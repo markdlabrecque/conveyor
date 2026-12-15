@@ -7,51 +7,16 @@
 // and the forge are the real ones; only the model is played, in the run's own
 // directory. Containers have their journey beside this file.
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { before, test } from "node:test";
-import { Engine, loadDefinitions, replay, SqliteJournal, type AgentBackend, type Json, type Ticket } from "@foundry/kernel";
+import { Engine, loadDefinitions, replay, SqliteJournal, type Ticket } from "@foundry/kernel";
 import { LocalForge, TicketDeliverer } from "@foundry/trackers";
-import { BROKEN, box, commitAll, FIXED, git, ticket, write } from "./support.ts";
+import { BROKEN, box, commitAll, FIXED, git, playedModel, ticket, write, type Play } from "./support.ts";
 
 // The gates' own `node --test` must fail like one, also while Foundry's tests run
 // it. Removed once this file reports to the runner, which reads it on the way in.
 before(() => void delete process.env.NODE_TEST_CONTEXT);
-
-interface Play {
-  /** What the implementer and the fixer leave in src/slug.js, call by call. The last one stays. */
-  writes?: string[];
-  /** The reviewer's findings, call by call. */
-  blocking?: string[][];
-  needsInput?: string;
-}
-
-function playedModel(play: Play) {
-  const calls: { agent: string; input: { [k: string]: any } }[] = [];
-  let writes = 0;
-  let reviews = 0;
-  const usage = { inputTokens: 100, outputTokens: 10, costUsd: 0.01, turns: 1 };
-  const backend: AgentBackend = {
-    async run({ agent, input, workspace }) {
-      calls.push({ agent: agent.name, input });
-      if (agent.name === "planner") {
-        const plan: { [k: string]: Json } = {
-          summary: "Trim the title and join words with one dash.", steps: ["Change slug()", "Add a test"], files: ["src/slug.js"],
-          risks: [], needs_input: play.needsInput !== undefined,
-        };
-        if (play.needsInput) plan.question = play.needsInput;
-        return { usage, output: plan };
-      }
-      if (agent.name === "reviewer") {
-        return { usage, output: { blocking: play.blocking?.[reviews++] ?? [], notes: ["Reads well."] } };
-      }
-      const list = play.writes ?? [FIXED];
-      writeFileSync(join(workspace.dir, "src/slug.js"), list[Math.min(writes++, list.length - 1)]!);
-      return { usage, output: { summary: "Slugs no longer keep extra spaces.", tests_added: [], notes: [] } };
-    },
-  };
-  return { backend, calls };
-}
 
 async function start(play: Play, options: { box?: ReturnType<typeof box>; ticket?: Ticket } = {}) {
   const made = options.box ?? box();

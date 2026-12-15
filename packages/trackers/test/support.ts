@@ -1,10 +1,10 @@
 // The sample project with this repository's own factory/, made on disk with real git.
-import { cpSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
-import { parseTicket, type Ticket } from "@foundry/kernel";
+import { parseTicket, type AgentBackend, type Json, type Ticket } from "@foundry/kernel";
 import { sample } from "../../../examples/setup.mjs";
 import { commitAll, git, write } from "../../kernel/test/support.ts";
 
@@ -36,3 +36,42 @@ export function slug(title) {
 }
 `;
 export const BROKEN = `export const slug = (title) => title;\n`;
+
+export interface Play {
+  /** What the implementer and the fixer leave in src/slug.js, call by call. The last one stays. */
+  writes?: string[];
+  /** The reviewer's findings, call by call. */
+  blocking?: string[][];
+  needsInput?: string;
+  /** The implementer goes on until it is stopped. */
+  hangs?: boolean;
+}
+
+/** The model, played in the run's own directory: a plan, a change to src/slug.js and a review. */
+export function playedModel(play: Play) {
+  const calls: { agent: string; input: { [k: string]: any } }[] = [];
+  let writes = 0;
+  let reviews = 0;
+  const usage = { inputTokens: 100, outputTokens: 10, costUsd: 0.01, turns: 1 };
+  const backend: AgentBackend = {
+    async run({ agent, input, workspace, signal }) {
+      calls.push({ agent: agent.name, input });
+      if (agent.name === "planner") {
+        const plan: { [k: string]: Json } = {
+          summary: "Trim the title and join words with one dash.", steps: ["Change slug()", "Add a test"], files: ["src/slug.js"],
+          risks: [], needs_input: play.needsInput !== undefined,
+        };
+        if (play.needsInput) plan.question = play.needsInput;
+        return { usage, output: plan };
+      }
+      if (agent.name === "reviewer") {
+        return { usage, output: { blocking: play.blocking?.[reviews++] ?? [], notes: ["Reads well."] } };
+      }
+      if (play.hangs) await new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+      const list = play.writes ?? [FIXED];
+      writeFileSync(join(workspace.dir, "src/slug.js"), list[Math.min(writes++, list.length - 1)]!);
+      return { usage, output: { summary: "Slugs no longer keep extra spaces.", tests_added: [], notes: [] } };
+    },
+  };
+  return { backend, calls };
+}

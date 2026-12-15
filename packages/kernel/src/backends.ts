@@ -73,4 +73,21 @@ export interface Forge {
   openChangeRequest(request: Omit<ChangeRequest, "url" | "base"> & { base?: string }): Promise<ChangeRequest>;
 }
 
+/** A ticket as its tracker holds it now. */
+export interface TrackedTicket {
+  ticket: Ticket;
+  open: boolean;
+}
+
+/** Where tickets come from. Ids are the ids of the tickets it returns. */
+export interface TicketSource {
+  /** The open tickets carrying this label. */
+  listReady(label: string): Promise<string[]>;
+  /** Null when the tracker no longer has the ticket. */
+  get(id: string): Promise<TrackedTicket | null>;
+  /** Posts once: nothing is posted when a comment with this key is already there. */
+  comment(id: string, body: string, key: string): Promise<void>;
+  setLabels(id: string, change: { add: string[]; remove: string[] }): Promise<void>;
+}
+
 export interface Backends { agent?: AgentBackend; mcp?: McpCaller; deliver?: Deliverer }

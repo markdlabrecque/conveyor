@@ -6,7 +6,9 @@ export type EventType =
   | "run.manifest" | "run.started" | "run.resumed" | "run.waiting" | "run.cancel_requested" | "run.finished"
   | "step.started" | "step.finished" | "step.interrupted"
   | "stage.started" | "stage.finished"
-  | "gate.opened" | "gate.answered" | "gate.expired";
+  | "gate.opened" | "gate.answered" | "gate.expired"
+  /** The run's end has been told to the tracker its ticket came from. */
+  | "ticket.reported";
 
 export interface NewEvent {
   type: EventType;

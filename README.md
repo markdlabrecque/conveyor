@@ -2,7 +2,7 @@
 
 An automated software factory. Each ticket becomes a run: a fixed step graph, with every step's input and result written to an append-only journal.
 
-This repository holds the kernel (`packages/kernel`), the sandbox (`packages/sandbox`), MCP servers as steps (`packages/mcp-steps`), agent steps (`packages/agent`), Foundry's own MCP server (`packages/mcp-server`), the command line (`packages/cli`), a web page of runs (`packages/web`) and delivery to a local forge (`packages/trackers`). `factory/` holds the standard workflow. Adapters for hosted trackers come later; the forge interface they implement is in `packages/kernel/src/backends.ts`.
+This repository holds the kernel (`packages/kernel`), the sandbox (`packages/sandbox`), MCP servers as steps (`packages/mcp-steps`), agent steps (`packages/agent`), Foundry's own MCP server (`packages/mcp-server`), the command line (`packages/cli`), a web page of runs (`packages/web`) and delivery to a local forge (`packages/trackers`). `factory/` holds the standard workflow. GitHub is the first hosted tracker (`packages/trackers`); the interfaces an adapter implements are in `packages/kernel/src/backends.ts`.
 
 `command`, `gate` and `agent` steps run in one Docker container per run. `--executor local` runs them on your machine instead, with your environment, and **isolates nothing**. Loading definitions runs the TypeScript in `factory/` on your machine either way, and a Dockerfile's build has full network access, so use only definitions you trust.
 
@@ -66,7 +66,25 @@ npm run foundry -- gate answer <run> approve --choice approve
 
 `run` reads `factory/` from the last commit. The merge request is in `.foundry/example/forge.git/change-requests/`. `examples/tickets/impossible.json` asks for two tests that cannot both pass.
 
-A project names its forge in `tracker`; `{ kind: "local", path }` is the only kind so far, with `path` relative to the factory repository.
+A project names its forge in `tracker`: `{ kind: "local", path }`, with `path` relative to the factory repository, or `{ kind: "github", repository: "owner/name" }`.
+
+## GitHub
+
+`foundry serve` polls every GitHub project of the committed definitions every 30 seconds. `factory/projects/pilot.ts` is the pilot. It needs a fine-grained token for that one repository, with read and write access to contents, issues and pull requests, in `FOUNDRY_GITHUB_TOKEN`.
+
+| The issue | What happens |
+| --- | --- |
+| labelled `foundry:ready` (or `tracker.label`) | a run starts; the label becomes `foundry:running` |
+| its run delivered | label `foundry:review`, a comment with the pull request |
+| its run stopped or failed | label `foundry:needs-person`, a comment with what it stopped on |
+| closed, or without `foundry:ready` and `foundry:running` | the run is cancelled and its container removed; a comment says so |
+| labelled `foundry:ready` again after a run ended | a new run, unless the branch already has a pull request |
+
+- The plan still waits for a person: `foundry gate list` and `foundry gate answer`, or the MCP tools. The issue stays `foundry:running` while it waits.
+- Comments reach the agents only from the repository's owner, members and collaborators. The issue's title and body always do, so label only issues you have read.
+- A project's `repo` is a bare copy of the GitHub repository that the poll makes and updates, such as `./.foundry/mirrors/pilot.git`.
+- The token stays in the `serve` process. git gets it through its environment, without this computer's git setup or credential helpers; no run's container sees it.
+- Run one polling process per factory: two would start a run each.
 
 ## Web page
 

@@ -5,11 +5,13 @@ import { parseArgs } from "node:util";
 import { ClaudeCode } from "@foundry/agent";
 import {
   compare, Engine, formatMeasure, GROUPS, loadDefinitions, LocalExecutor, parseSince, parseTicket, replay, Scheduler, SqliteJournal, stats,
-  validate, ValidationError, type Executor, type Group, type Workflow,
+  validate, ValidationError, type Executor, type Group, type Project, type Workflow,
 } from "@foundry/kernel";
 import { McpSteps, writeLock } from "@foundry/mcp-steps";
 import { DockerExecutor } from "@foundry/sandbox";
-import { LocalForge, TicketDeliverer } from "@foundry/trackers";
+import {
+  GitHubForge, GitHubTickets, Intake, INTAKE_LABEL, issueNumber, LocalForge, TicketDeliverer,
+} from "@foundry/trackers";
 import { viewHandler } from "@foundry/web";
 
 const USAGE = `foundry <command> [options]
@@ -23,7 +25,8 @@ const USAGE = `foundry <command> [options]
         [--run <id>] [--compare <commit> <commit>] [--json]
   export [<workflow>] [--commit <c> | --dirty]
   serve [--port <n>]                   on 127.0.0.1 (default port 4680): the read-only web page of runs, and the MCP
-                                       server at /mcp, which asks for a bearer token
+                                       server at /mcp, which asks for a bearer token; and the intake of GitHub
+                                       projects, every 30 seconds, with the token in FOUNDRY_GITHUB_TOKEN
   serve --stdio                        the MCP server alone, on stdin and stdout
   gate list
   gate answer <run> <step> --choice <value> [--comment <text>]
@@ -51,6 +54,9 @@ const dataDir = resolve(flags.data ?? process.env.FOUNDRY_HOME ?? join(root, ".f
 const source = { ...(flags.commit && { commit: flags.commit }), ...(flags.dirty && { dirty: true }) };
 const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
 const mcp = new McpSteps({ cwd: root });
+// Taken out of the environment, which local steps and MCP servers may see.
+const githubToken = process.env.FOUNDRY_GITHUB_TOKEN;
+delete process.env.FOUNDRY_GITHUB_TOKEN;
 
 function executor(): Executor {
   const name = flags.executor ?? (process.env.FOUNDRY_EXECUTOR || "docker");
@@ -73,11 +79,24 @@ function executor(): Executor {
 
 const warn = (message: string) => console.error(`warning: ${message}`);
 
+/** A GitHub project's repository, or null when its tracker is another kind. */
+function github(project: Project): { repository: string; label: string; token?: string } | null {
+  const { kind, repository, label } = project.tracker ?? {};
+  if (kind !== "github") return null;
+  return {
+    repository: typeof repository === "string" ? repository : "",
+    label: typeof label === "string" && label ? label : INTAKE_LABEL,
+    ...(githubToken && { token: githubToken }),
+  };
+}
+
 /** The forge a project's `tracker` names. A local one is a bare repository, its path relative to the factory. */
 const deliverer = new TicketDeliverer((project) => {
+  const hosted = github(project);
+  if (hosted) return new GitHubForge(hosted);
   const { kind, path } = project.tracker ?? {};
   if (kind !== "local" || typeof path !== "string" || !path) {
-    throw new Error('delivery needs tracker: { kind: "local", path: "<a bare git repository>" }');
+    throw new Error('delivery needs tracker: { kind: "github", repository: "<owner/name>" } or { kind: "local", path: "<a bare git repository>" }');
   }
   return new LocalForge(resolve(root, path));
 });
@@ -200,6 +219,27 @@ async function serveCommand(): Promise<void> {
   console.log(`runs: ${url}`);
   console.log(`mcp: ${url}mcp`);
   console.log(`bearer token: ${given ? "FOUNDRY_MCP_TOKEN" : path}`);
+  await poll(served);
+}
+
+/** Watches the GitHub projects of the committed definitions, when there is a token for them. */
+async function poll(served: { engine: Engine; scheduler: Scheduler }): Promise<void> {
+  const loaded = await loadDefinitions(root).catch((error) => void warn(`no intake: ${(error as Error).message}`));
+  const watched = Object.values(loaded?.definitions.projects ?? {}).filter((p) => github(p));
+  if (!watched.length) return;
+  if (!githubToken) return warn(`no intake for ${watched.map((p) => p.id).join(", ")}: FOUNDRY_GITHUB_TOKEN is not set`);
+  new Intake({
+    engine: served.engine,
+    scheduler: served.scheduler,
+    root,
+    tracker: (project) => {
+      const hosted = github(project);
+      return hosted && { source: new GitHubTickets(hosted), forge: new GitHubForge(hosted), label: hosted.label };
+    },
+    owns: (id) => issueNumber(id) !== null,
+    warn,
+  }).start();
+  for (const project of watched) console.log(`intake: ${github(project)!.repository}, label ${github(project)!.label}`);
 }
 
 async function main(): Promise<number> {
@@ -278,6 +318,11 @@ async function main(): Promise<number> {
       }
       if (first !== "answer" || !second || !third || !flags.choice) throw new Error("gate answer <run> <step> --choice <value>");
       await foundry.answerGate(second, third, flags.choice, flags.comment);
+      // Without the token this process could not deliver: the one polling goes on with the run.
+      if (!githubToken && github((await foundry.bundle(second)).project)) {
+        console.log(`${second}: answered; the process polling GitHub goes on with it`);
+        return 0;
+      }
       return drain(foundry, [second]);
     }
     case "cancel": {
