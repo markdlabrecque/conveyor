@@ -13,7 +13,7 @@ import {
 import { McpSteps, writeLock } from "@foundry/mcp-steps";
 import { DockerExecutor, foundryImages } from "@foundry/sandbox";
 import {
-  DEFAULT_SERVER, GitHubForge, GitHubTickets, GitLabForge, GitLabTickets, gitlabIssueNumber, Intake, INTAKE_LABEL, issueNumber, LocalForge, TicketDeliverer,
+  DEFAULT_SERVER, foreignCopy, GitHubForge, GitHubTickets, GitLabForge, GitLabTickets, gitlabIssueNumber, Intake, INTAKE_LABEL, issueNumber, LocalForge, TicketDeliverer,
 } from "@foundry/trackers";
 import { viewHandler } from "@foundry/web";
 import * as service from "./service.ts";
@@ -157,6 +157,26 @@ const deliverer = new TicketDeliverer((project) => {
   }
   return new LocalForge(resolve(root, path));
 });
+
+/**
+ * Makes or updates the copy of a hosted project's repository, as the poll does. Without the token an existing copy
+ * is used as it is, when it is one the poll will accept.
+ */
+async function updateCopy(project: Project): Promise<void> {
+  const hosted = github(project);
+  const lab = gitlab(project);
+  const where = hosted ?? lab;
+  if (!where) return;
+  if (where.token) {
+    console.error(`updating the copy of ${where.repository}`);
+    return (hosted ? new GitHubForge(hosted) : new GitLabForge(lab!)).mirror(project.repo);
+  }
+  const variable = service.CREDENTIALS[hosted ? "github-token" : "gitlab-token"];
+  if (!existsSync(project.repo)) throw new Error(`there is no copy of ${where.repository} yet, and ${variable} is not set: set it, and this command makes the copy`);
+  const foreign = await foreignCopy(project.repo, where.repository);
+  if (foreign) throw new Error(foreign);
+  warn(`${variable} is not set, so the copy of ${where.repository} is checked as it was last updated`);
+}
 
 function engine() {
   const otlpEndpoint = flags["otlp-endpoint"] ?? process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
@@ -596,6 +616,7 @@ async function main(): Promise<number> {
       const found = definitions.projects[second];
       if (!found) throw new Error(`project "${second}" does not exist`);
       const project = { ...found, repo: resolve(root, found.repo) };
+      await updateCopy(project);
       const report = await checkProject({
         executor: executor(), project, environment: definitions.environments[project.environment]!,
         dir: join(dataDir, "checks"), id: `check-${Date.now().toString(36)}`, log: (line) => console.error(line),

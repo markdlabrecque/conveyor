@@ -1,7 +1,7 @@
 // The step kinds later pieces implement. The kernel routes, records and times
 // them; it holds no model, MCP or forge code.
 import type { Workspace } from "./executor.ts";
-import type { AgentDef, Json, McpLock, McpServer, Project, Schema, Ticket, Usage } from "./types.ts";
+import type { AgentDef, GateCommand, Json, McpLock, McpServer, Project, Schema, Service, Ticket, Usage } from "./types.ts";
 
 export interface StepContext {
   runId: string;
@@ -16,7 +16,11 @@ export interface AgentBackend {
    * `servers` are those the agent's definition names, as the run pinned them, with the run's `lock`.
    * A rejection may carry `usage` and `transcript`, which are recorded like a result's.
    */
-  run(request: StepContext & { agent: AgentDef; input: { [k: string]: Json }; schema: Schema; servers: McpServer[]; lock: McpLock | null }):
+  run(request: StepContext & {
+    agent: AgentDef; input: { [k: string]: Json }; schema: Schema; servers: McpServer[]; lock: McpLock | null;
+    /** The gates the workflow runs on the agent's work, and the containers beside the run's own that they may use. */
+    gates: GateCommand[]; services: Service[];
+  }):
     Promise<{ output: Json; usage: Usage; transcript?: string }>;
 }
 
@@ -131,6 +135,10 @@ export interface TicketComment {
 
 /** Where tickets come from. Ids are the ids of the tickets it returns. */
 export interface TicketSource {
+  /** Whether the token was given this repository. Anything else that goes wrong is thrown. */
+  reachable?(): Promise<boolean>;
+  /** Makes the label when the tracker has none of this name; whether it did. */
+  ensureLabel?(label: string): Promise<boolean>;
   /** The open tickets carrying this label. */
   listReady(label: string): Promise<string[]>;
   /** Null when the tracker no longer has the ticket. */

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { commitAll, git, write } from "../../kernel/test/support.ts";
-import { instructions, renderPrompt } from "../src/prompt.ts";
+import { checks, instructions, renderPrompt } from "../src/prompt.ts";
 
 const input = {
   ticket: { id: "AG-2", title: "Trim spaces", labels: ["bug"] },
@@ -22,6 +22,18 @@ test("a prompt is filled from the ticket and what the step is given", () => {
 
 test("a name the step is not given ends the prompt", () => {
   assert.throws(() => renderPrompt("Fix {{ticket.id}} after {{review.blocking}}", input), /"review\.blocking" has no value/);
+});
+
+// Intent: the first real run. The gates ran a test against the run's database while the agent, told of neither,
+// reported that it could not run for want of one.
+test("an agent is told the gate commands and the services beside it", () => {
+  const text = checks(
+    [{ name: "test", run: "DATABASE_URL=postgres://postgres:password@db:5432/laravel cargo test --locked --offline" }],
+    [{ name: "db", image: "postgres:18-alpine" }],
+  );
+  assert.match(text, /^- test: DATABASE_URL=postgres:\/\/postgres:password@db:5432\/laravel cargo test --locked --offline$/m);
+  assert.match(text, /running now, each reached by its name as the host: db \(postgres:18-alpine\)\./);
+  assert.equal(checks([], []), "");
 });
 
 test("the instruction files come from the base commit, a linked one once", async (t) => {

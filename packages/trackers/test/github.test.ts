@@ -230,6 +230,8 @@ test("a failing poll backs off, stays visible, and clears when the tracker answe
   let broken = true;
   const real = new GitHubTickets(github.options);
   const source = Object.assign(Object.create(real), {
+    reachable: () => real.reachable(),
+    ensureLabel: (label: string) => real.ensureLabel(label),
     listReady: async (label: string) => {
       asked++;
       if (broken) throw new Error("GitHub answered 503");

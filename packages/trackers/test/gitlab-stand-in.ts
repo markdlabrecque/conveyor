@@ -35,6 +35,10 @@ export async function standIn(gitRoot: string) {
   const bare = join(gitRoot, "pilot.git");
   const sh = (...args: string[]) => execFileSync("git", ["-C", bare, ...args], { encoding: "utf8" }).trim();
   const state = { lost: false };
+  /** The project's own labels. */
+  const labels = new Set<string>();
+  /** Every API request, by path. */
+  const asked: string[] = [];
   let url = "";
   let nextNote = 1000;
 
@@ -58,6 +62,7 @@ export async function standIn(gitRoot: string) {
   });
 
   function api(method: string, path: string, query: URLSearchParams, body: any): [number, unknown] {
+    asked.push(path);
     const missing: [number, unknown] = [404, { message: "404 Not found" }];
     if (path === "/api/v4/users") {
       const login = query.get("username") ?? "";
@@ -68,6 +73,9 @@ export async function standIn(gitRoot: string) {
     const rest = path.slice(base.length);
     const page = <T>(all: T[]) => all.slice((Number(query.get("page") ?? 1) - 1) * 100).slice(0, 100);
     if (rest === "") return [200, { default_branch: "main" }];
+    if (rest === "/labels") return labels.add(body.name), [201, { name: body.name }];
+    const label = /^\/labels\/(.+)$/.exec(rest);
+    if (label) return labels.has(decodeURIComponent(label[1]!)) ? [200, {}] : missing;
     const member = /^\/members\/all\/(\d+)$/.exec(rest);
     if (member) {
       const level = LEVELS.get(Number(member[1]));
@@ -177,7 +185,7 @@ export async function standIn(gitRoot: string) {
   url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   return {
     options: { repository: PROJECT, token: TOKEN, server: url },
-    issues, issue, say, merges, state,
+    issues, issue, say, merges, labels, asked, state,
     /** A person's comment on the merge request itself. */
     sayOnChange: (iid: number, login: keyof typeof USERS, body: string) => {
       const at = new Date().toISOString();

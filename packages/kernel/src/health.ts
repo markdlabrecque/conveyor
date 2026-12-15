@@ -90,7 +90,9 @@ export function healthLine(queued: Queue, health: HealthFile | null, now: number
   if (health?.diskBytes != null) parts.push(`disk ${formatBytes(health.diskBytes)}`);
   for (const p of health?.polls ?? []) {
     const ago = p.lastPollAt === null ? "not yet polled" : `polled ${Math.round((now - p.lastPollAt) / 1000)}s ago`;
-    parts.push(p.lastError ? `${p.project}: ${ago}, failing ×${p.failures}: ${p.lastError}` : `${p.project}: ${ago}`);
+    // A project that is not polled at all has no failures to count.
+    if (p.lastError && !p.failures) parts.push(`${p.project}: ${p.lastError}`);
+    else parts.push(p.lastError ? `${p.project}: ${ago}, failing ×${p.failures}: ${p.lastError}` : `${p.project}: ${ago}`);
   }
   return parts.join("; ");
 }

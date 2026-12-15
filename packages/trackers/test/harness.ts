@@ -77,7 +77,7 @@ export async function played(kind: "github" | "gitlab", play: Play, approving: s
       await once();
     };
     const events = async () => engine.store.events((await runs())[0]!.runId);
-    return { engine, tick, runs, events, warnings };
+    return { engine, tick, runs, events, warnings, health: () => intake.health() };
   };
   const h = hosted as any;
   const change = () => (kind === "github" ? h.pulls[0].number : h.merges[0].iid) as number;

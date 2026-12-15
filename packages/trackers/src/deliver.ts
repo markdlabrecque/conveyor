@@ -84,7 +84,9 @@ export function changeText(runId: string, ticket: { id: string }, input: { [k: s
     ...section("Files", list(plan.files)),
     ...section("Risks", list(plan.risks)),
     ...section("Tests added", list(change.tests_added)),
-    ...section("Notes", [...list(change.notes), ...list(review.notes)]),
+    // The implementer writes before the gates run, so its word on what ran is not the last one.
+    ...section("Implementer's notes, written before the gates ran", list(change.notes)),
+    ...section("Reviewer's notes", list(review.notes)),
     ...section("Tests already failing before this change", named(oldTests)),
     ...section("Unstable", unstable.map((u) => quote(`${u.gate}: ${u.tests.join("; ")}`))),
     ...section("Tests removed", named(removed)),

@@ -127,6 +127,47 @@ for (const kind of ["github", "gitlab"] as const) {
       assert.equal(t.pulls(), 0);
     });
 
+    // Intent: the first real run. Its owner wrote "Plan approved" on the waiting plan, and nothing told them it did nothing.
+    test("a comment that answers nothing gets a reply with the command to use", async () => {
+      const t = await played(kind, {});
+      const run = t.start();
+      await run.tick();
+      const plan = t.plan();
+      t.say("mallory", "Plan approved");
+      await run.tick();
+      assert.equal(t.ours().length, 1, "a stranger is not answered");
+
+      t.say("alice", "Plan approved");
+      await run.tick();
+      assert.equal(t.ours().length, 2);
+      assert.ok(t.ours()[1]!.startsWith(
+        `Foundry acts on commands only, so that comment changed nothing. The plan still waits for approval.\n\n- Approve: \`/foundry approve ${plan}\`\n`));
+      assert.equal((await run.runs())[0]!.state, "waiting", "words approve nothing");
+
+      // Talk goes on unanswered, after a restart too. A command gone wrong is answered each time.
+      t.say("alice", "Thanks, looking now.");
+      await run.tick();
+      await t.start().tick();
+      assert.equal(t.ours().length, 2);
+      t.say("alice", "/foundry approve");
+      await run.tick();
+      assert.match(t.ours()[2]!, /^Foundry could not read that command\. /);
+      t.say("alice", "/foundry approve 0123456789");
+      await run.tick();
+      assert.match(t.ours()[3]!, /^That approval names another plan\. /);
+      t.say("alice", "/foundry answer Yes.");
+      await run.tick();
+      assert.match(t.ours()[4]!, /^`\/foundry answer` does not answer this\. /);
+      assert.equal(t.ours().length, 5);
+
+      // Words beside the command that answers are left alone.
+      t.say("alice", "Looks right.");
+      t.say("alice", `/foundry approve ${plan}`);
+      await run.tick();
+      assert.equal((await run.runs())[0]!.state, "delivered");
+      assert.equal(t.ours().length, 6, "the last is the delivery");
+    });
+
     test("a comment that predates the plan does nothing, and cancel stops the run", async () => {
       const t = await played(kind, {});
       const run = t.start();

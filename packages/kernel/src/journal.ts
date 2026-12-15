@@ -19,6 +19,8 @@ export type EventType =
   | "ticket.asked"
   /** A command in a ticket comment was read: applied, or set aside with the reason. */
   | "ticket.command"
+  /** A comment that answered nothing was replied to with how to answer. */
+  | "ticket.helped"
   /** A failed check or a conflict of the delivered change request was told to the ticket, once. */
   | "change.reported"
   /** The change request's commits by people, seen while it was open. */

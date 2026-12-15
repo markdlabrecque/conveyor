@@ -7,7 +7,7 @@ import {
   BACKOFF_FROM, backoff, git, hashOf, history, loadDefinitions, type ChangeRequest, type Engine, type Event, type Forge, type GateRow,
   type PollHealth, type Project, type ReviewForge, type RunRow, type Scheduler, type Ticket, type TicketComment, type TicketSource,
 } from "@foundry/kernel";
-import { readCommands, type Given } from "./commands.ts";
+import { meansCommand, parseCommand, readCommands, readTrusted, type Given } from "./commands.ts";
 import { branchName, FOUNDRY_EMAIL } from "./deliver.ts";
 import { changeDiff, isRevision, MAX_REVISIONS, mergeConflicts, reviseBody } from "./revise.ts";
 
@@ -51,6 +51,8 @@ export class Intake {
   /** Tracker ids of approvers' logins, asked again each tick so that a renamed or removed login is noticed. */
   #ids = new Map<string, string>();
   #health = new Map<string, PollHealth>();
+  /** Whether the token was given each project's repository, asked once in this process's life. */
+  #reached = new Map<string, boolean>();
 
   /** Each project's last poll, last error and next due time. */
   health(): PollHealth[] {
@@ -87,10 +89,27 @@ export class Intake {
       if (!tracker) continue;
       const health = this.#health.get(project.id) ?? { project: project.id, lastPollAt: null, lastOkAt: null, lastError: null, failures: 0, nextPollAt: null };
       this.#health.set(project.id, health);
+      // One token serves every project of its tracker, and may not have been given them all.
+      const where = `${project.id} ${JSON.stringify(project.tracker)}`;
+      if (this.#reached.get(where) === false) continue;
       // A project that keeps failing is asked less often, and the failure stays in view.
       if (health.failures >= BACKOFF_FROM && health.nextPollAt !== null && Date.now() < health.nextPollAt) continue;
       health.lastPollAt = Date.now();
       try {
+        if (!this.#reached.has(where)) {
+          const reached = (await tracker.source.reachable?.()) ?? true;
+          this.#reached.set(where, reached);
+          if (!reached) {
+            health.lastPollAt = null;
+            health.lastError = "not polled: the token was not given this repository; give it access, then restart the service";
+            health.failures = 0;
+            health.nextPollAt = null;
+            this.#warn(`project "${project.id}": ${health.lastError}`);
+            this.#options.onHealth?.(this.health());
+            continue;
+          }
+          await this.#label(project, tracker);
+        }
         await this.#project(project, tracker, loaded);
         health.lastOkAt = Date.now();
         health.lastError = null;
@@ -103,6 +122,15 @@ export class Intake {
       // A healthy project is polled at every tick; only a failing one waits.
       health.nextPollAt = health.failures ? Date.now() + backoff(health.failures, interval) : null;
       this.#options.onHealth?.(this.health());
+    }
+  }
+
+  /** A repository new to Foundry has no label to ask for a run with. The others come with their first use. */
+  async #label(project: Project, tracker: Tracker): Promise<void> {
+    try {
+      await tracker.source.ensureLabel?.(tracker.label);
+    } catch (error) {
+      this.#warn(`project "${project.id}": the label ${tracker.label} could not be made, so make it by hand: ${(error as Error).message}`);
     }
   }
 
@@ -193,7 +221,8 @@ export class Intake {
 
   /**
    * Applies what approvers wrote on the ticket: /foundry approve, reject, answer and cancel. Each comment is used
-   * once, the journal holding which, so a restart or a second process applies nothing twice.
+   * once, the journal holding which, so a restart or a second process applies nothing twice. A comment that was
+   * likely meant as an answer, and is none, gets a reply that says how to answer.
    */
   async #commands(run: RunRow, project: Project, tracker: Tracker): Promise<void> {
     const { engine, scheduler } = this.#options;
@@ -201,8 +230,8 @@ export class Intake {
     if (!approvers.size) return;
     const events = await engine.store.events(run.runId);
     const used = new Set(events.filter((e) => e.type === "ticket.command").map((e) => String(e.payload.comment)));
-    const given = readCommands(await tracker.source.comments!(run.ticket), { approvers, from: run.createdAt, used });
-    if (!given.length) return;
+    const comments = await tracker.source.comments!(run.ticket);
+    const given = readCommands(comments, { approvers, from: run.createdAt, used });
     const note = (g: Given, outcome: "applied" | "ignored", reason?: string) =>
       engine.store.append(run.runId, {
         type: "ticket.command",
@@ -219,10 +248,12 @@ export class Intake {
       // Only what was written while the gate was open, and before it ran out, answers it.
       if (!gate || comment.createdAt < Math.floor(gate.openedAt / 1000) * 1000 || comment.createdAt > gate.expiresAt || Date.now() > gate.expiresAt) continue;
       if (command.name === "approve" && command.plan !== planId(run, gate)) {
+        await this.#help(run, gate, comment, "That approval names another plan.", tracker);
         await note(one, "ignored", "it names another plan");
         continue;
       }
       if (!gate.choices.includes(command.name)) {
+        await this.#help(run, gate, comment, `\`/foundry ${command.name}\` does not answer this.`, tracker);
         await note(one, "ignored", `the gate takes: ${gate.choices.join(", ")}`);
         continue;
       }
@@ -241,6 +272,34 @@ export class Intake {
       gate = undefined;
       scheduler.submit(run.runId);
     }
+    if (!gate || Date.now() > gate.expiresAt) return;
+    // Only once the question is on the ticket: before that, nobody was answering it.
+    const at = ({ type, step, payload }: Event, of: string) => type === of && step === gate!.step && payload.visit === gate!.visit;
+    const asked = events.find((e) => at(e, "ticket.asked"));
+    if (!asked) return;
+    const helped = events.filter((e) => at(e, "ticket.helped"));
+    const unread = readTrusted(comments, { approvers, from: asked.at, until: gate.expiresAt, used: new Set(helped.map((e) => String(e.payload.comment))) })
+      .filter((c) => !parseCommand(c.body));
+    // A command gone wrong is always told. People may also just talk: plain words are told once per question.
+    const wrong = unread.findLast((c) => meansCommand(c.body));
+    const plain = helped.some((e) => e.payload.plain) ? undefined : unread.at(-1);
+    if (wrong) {
+      // One reply serves all that is unread.
+      for (const c of unread) if (c !== wrong) await this.#helped(run, gate, c);
+      await this.#help(run, gate, wrong, "Foundry could not read that command.", tracker);
+    } else if (plain) await this.#help(run, gate, plain, "Foundry acts on commands only, so that comment changed nothing.", tracker);
+  }
+
+  /** Answers a comment that changed nothing with how to answer the question, once per comment. */
+  async #help(run: RunRow, gate: GateRow, comment: TicketComment, why: string, tracker: Tracker): Promise<void> {
+    await tracker.source.comment(run.ticket, helpText(run, gate, why), `${run.runId}:${gate.step}:${gate.visit}:help:${comment.id}`);
+    await this.#helped(run, gate, comment);
+  }
+
+  async #helped(run: RunRow, gate: GateRow, comment: TicketComment): Promise<void> {
+    await this.#options.engine.store.append(run.runId, {
+      type: "ticket.helped", step: gate.step, payload: { visit: gate.visit, comment: comment.id, plain: !meansCommand(comment.body) },
+    });
   }
 
   async #markWaiting(id: string, labels: string[], tracker: Tracker): Promise<void> {
@@ -491,6 +550,30 @@ export function endText(run: RunRow, events: Event[]): string {
 export const planId = (run: Pick<RunRow, "runId">, gate: Pick<GateRow, "step" | "visit" | "question">): string =>
   hashOf({ run: run.runId, step: gate.step, visit: gate.visit, question: gate.question }).slice(0, 10);
 
+/** The commands that answer a gate, as a list. */
+const answers = (run: RunRow, gate: GateRow): string[] => (gate.choices.includes("approve")
+  ? [`- Approve: \`/foundry approve ${planId(run, gate)}\``, "- Reject, with the reason: `/foundry reject <reason>`", "- Stop: `/foundry cancel`"]
+  : ["- Answer: `/foundry answer <text>`", "- Stop: `/foundry cancel`"]);
+
+/** The reply to a comment that did not answer a waiting gate. */
+export function helpText(run: RunRow, gate: GateRow, why: string): string {
+  return [
+    `${why} ${gate.choices.includes("approve") ? "The plan still waits for approval." : "The question still waits for an answer."}`,
+    "",
+    ...answers(run, gate),
+    "",
+    "Write it as a new comment that starts with the command. An edited comment does not count.",
+    "",
+    "<details><summary>For agents</summary>",
+    "",
+    `Run: ${run.runId}`,
+    `Step: ${gate.step} (visit ${gate.visit})`,
+    "",
+    "</details>",
+    "",
+  ].join("\n");
+}
+
 /** The comment a waiting gate leaves: a short summary for people, the rest collapsed for agents. */
 export function askText(run: RunRow, gate: GateRow, commands: boolean): string {
   const lines = gate.question.split("\n");
@@ -498,9 +581,7 @@ export function askText(run: RunRow, gate: GateRow, commands: boolean): string {
   const id = planId(run, gate);
   const how = !commands
     ? ["- Answer with the CLI or MCP: only approvers named in the project file can answer here, and none are."]
-    : gate.choices.includes("approve")
-      ? [`- Approve: \`/foundry approve ${id}\``, "- Reject, with the reason: `/foundry reject <reason>`", "- Stop: `/foundry cancel`"]
-      : ["- Answer: `/foundry answer <text>`", "- Stop: `/foundry cancel`"];
+    : answers(run, gate);
   return [
     question ? "Foundry has a question." : "Foundry needs the plan approved.",
     "",

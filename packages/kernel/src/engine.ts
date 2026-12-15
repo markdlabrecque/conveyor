@@ -54,6 +54,12 @@ export interface Bundle {
   mcp: { [name: string]: McpServer };
 }
 
+/** Every gate of the run's workflow, once each. */
+function gatesOf({ workflow, project }: Bundle): GateCommand[] {
+  const all = Object.values(workflow.steps).flatMap((s) => (s.kind !== "gate" ? [] : Array.isArray(s.gates) ? s.gates : project.gates));
+  return all.filter((gate, i) => all.findIndex((g) => g.name === gate.name && g.run === gate.run) === i);
+}
+
 export interface EngineOptions {
   store: JournalStore;
   dataDir: string;
@@ -734,6 +740,7 @@ export class Engine {
         const done = await this.#backends.agent!.run({
           ...context, agent: step.agent, input, schema: step.out!, lock: bundle.lock,
           servers: step.agent.mcp.map((name) => bundle.mcp[name]!),
+          gates: gatesOf(bundle), services: bundle.environment.services ?? [],
         });
         // A backend that answers after the stop has not met the step's limit.
         signal.throwIfAborted();

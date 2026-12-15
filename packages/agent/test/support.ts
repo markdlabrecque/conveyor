@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ClaudeCode, type ClaudeCodeOptions } from "@foundry/agent";
 import {
-  agent, defineAgent, Engine, loadDefinitions, SqliteJournal, workflow, type Event, type Executor, type Limits, type Schema,
+  agent, defineAgent, Engine, gate, loadDefinitions, SqliteJournal, workflow, type Event, type Executor, type GateCommand, type Limits, type Schema,
 } from "@foundry/kernel";
 import { DockerExecutor, type DockerExecutorOptions } from "@foundry/sandbox";
 import { git, sandbox, type Sandbox } from "../../kernel/test/support.ts";
@@ -30,6 +30,8 @@ export interface AgentRun {
   limits?: Partial<Limits>;
   model?: string;
   schema?: Schema;
+  /** Gates run before the agent. */
+  gates?: GateCommand[];
 }
 
 export const Change = { type: "object", required: ["summary"], properties: { summary: { type: "string" } }, additionalProperties: false };
@@ -42,7 +44,9 @@ export function graph(spec: AgentRun = {}) {
     mcp: spec.mcp ?? [],
     limits: { turns: 8, usd: 1, minutes: 3, ...spec.limits },
   });
-  return workflow("probe", { steps: { implement: agent(definition, { out: spec.schema ?? Change }) }, flow: ["implement"] });
+  const implement = agent(definition, { out: spec.schema ?? Change });
+  if (spec.gates) return workflow("probe", { steps: { before: gate(spec.gates, { timeout: "1m" }), implement }, flow: ["before", "implement"] });
+  return workflow("probe", { steps: { implement }, flow: ["implement"] });
 }
 
 /** Puts the stand-in on each run's outside network, and reads what it was asked before the run is removed. */

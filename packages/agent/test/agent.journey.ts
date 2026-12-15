@@ -76,6 +76,15 @@ test("a credential pasted across two lines reaches the model whole", async () =>
   assert.equal(ran.asked[0]!.authorization, `Bearer ${CREDENTIAL}`);
 });
 
+// Intent: the first real run, where the agent reported that a test the gates ran could not be run.
+test("the model is told the run's gate commands when it can run them", async () => {
+  for (const [tools, told] of [[["Read", "Bash"], true], [["Read"], false]] as const) {
+    const ran = await run({ turns: [structured({ summary: "Looked." })], spec: { tools: [...tools], gates: [{ name: "probe", run: "test -d /workspace" }] } });
+    assert.equal(ran.state, "delivered", ran.finished.error);
+    assert.equal(JSON.stringify(ran.asked[0]!.body).includes("- probe: test -d /workspace"), told);
+  }
+});
+
 test("an invalid result gets one repair in the same session", async () => {
   const ran = await run({ turns: [structured({ nope: 1 }), structured({ summary: "Repaired." })] });
   assert.equal(ran.state, "delivered", ran.finished.error);

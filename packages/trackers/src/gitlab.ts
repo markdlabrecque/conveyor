@@ -2,11 +2,11 @@
 // here runs on this computer: the token is sent to the GitLab server alone,
 // never into a run's container, a command line, the journal or a post.
 import { execFile } from "node:child_process";
-import { mkdir, stat } from "node:fs/promises";
 import {
   type ChangeCommit, type ChangeRequest, type FailedCheck, type Forge, type ReviewForge, type ReviewThread, type TicketComment,
   type TicketSource, type TrackedTicket,
 } from "@foundry/kernel";
+import { updateMirror } from "./mirror.ts";
 
 export interface GitLabOptions {
   /** The project's path, `group/name` or `group/subgroup/name`; the one project the token is used on. */
@@ -23,6 +23,8 @@ const TICKET_ID = /^GL-([1-9]\d*)$/;
 const TRUSTED_LEVEL = 30;
 /** Marks what Foundry wrote, so that it is found again and never read as part of a ticket. */
 const MARK = "<!-- foundry-";
+const LABEL_COLOR = "#1d76db";
+const LABEL_DESCRIPTION = "Foundry starts a run on this issue";
 
 export const gitlabIssueNumber = (id: string): number | null => {
   const match = TICKET_ID.exec(id);
@@ -161,6 +163,26 @@ export class GitLabTickets implements TicketSource {
   #client: Client;
   constructor(options: GitLabOptions) { this.#client = new Client(options); }
 
+  async reachable(): Promise<boolean> {
+    return this.#client.project().then(() => true, (error) => {
+      // What GitLab answers for a project the token was not given.
+      if ((error as GitLabError).status === 404) return false;
+      throw error;
+    });
+  }
+
+  async ensureLabel(label: string): Promise<boolean> {
+    try {
+      // A label of a group above the project is found here too.
+      await this.#client.request("GET", `/labels/${encodeURIComponent(label)}`);
+      return false;
+    } catch (error) {
+      if ((error as GitLabError).status !== 404) throw error;
+    }
+    await this.#client.request("POST", "/labels", { name: label, color: LABEL_COLOR, description: LABEL_DESCRIPTION });
+    return true;
+  }
+
   async listReady(label: string): Promise<string[]> {
     const issues = await this.#client.list<Issue>(`/issues?state=opened&labels=${encodeURIComponent(label)}&order_by=created_at&sort=asc`);
     return issues.map((issue) => `GL-${issue.iid}`);
@@ -243,17 +265,11 @@ export class GitLabForge implements Forge, ReviewForge {
    * date. Runs take their base commit from it.
    */
   async mirror(dir: string): Promise<void> {
-    if (!(await stat(dir).catch(() => null))) {
-      await mkdir(dir, { recursive: true });
-      await this.#client.git(dir, "init", "--quiet", "--bare");
-      await this.#client.git(dir, "config", "foundry.mirror", this.#client.repository);
-    }
-    // The fetch below overwrites and removes branches, so only a copy made here is touched.
-    const made = await this.#client.git(dir, "config", "--local", "--get", "foundry.mirror").catch(() => "");
-    if (made.trim() !== this.#client.repository) throw new Error(`${dir} is not Foundry's copy of ${this.#client.repository}`);
-    const { default_branch } = await this.#client.project();
-    await this.#client.git(dir, "fetch", "--quiet", "--prune", "--no-tags", this.#client.remote, "+refs/heads/*:refs/heads/*");
-    await this.#client.git(dir, "symbolic-ref", "HEAD", `refs/heads/${default_branch}`);
+    const client = this.#client;
+    await updateMirror(dir, {
+      repository: client.repository, remote: client.remote, git: (cwd, ...args) => client.git(cwd, ...args),
+      defaultBranch: async () => (await client.project()).default_branch,
+    });
   }
 
   /** Never overwrites: a branch that holds other commits stays as it is. */

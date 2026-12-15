@@ -35,6 +35,10 @@ export async function standIn(gitRoot: string) {
   const bare = join(gitRoot, "pilot.git");
   const sh = (...args: string[]) => execFileSync("git", ["-C", bare, ...args], { encoding: "utf8" }).trim();
   const writes: string[] = [];
+  /** The repository's own labels, which an issue's label must be one of to be offered to a person. */
+  const labels = new Set<string>();
+  /** Every API request, by path. */
+  const asked: string[] = [];
   /** Set to lose the repository, as a token without access to it does: every route answers 404. */
   const state = { lost: false, staleList: null as number[] | null, refuseLabels: false };
   let url = "";
@@ -63,6 +67,7 @@ export async function standIn(gitRoot: string) {
   });
 
   function api(method: string, path: string, query: URLSearchParams, body: any): [number, unknown] {
+    asked.push(path);
     const missing: [number, unknown] = [404, { message: "Not Found" }];
     const user = /^\/users\/([A-Za-z0-9-]+)$/.exec(path);
     if (user) return Object.hasOwn(USERS, user[1]!) ? [200, { id: USERS[user[1] as keyof typeof USERS] }] : missing;
@@ -87,6 +92,9 @@ export async function standIn(gitRoot: string) {
         : [...issues.values()].filter((i) => i.state === query.get("state") && i.labels.includes(wanted));
       return [200, page(listed.map(issueJson))];
     }
+    if (rest === "/labels") return labels.add(body.name), [201, { name: body.name }];
+    const label = /^\/labels\/(.+)$/.exec(rest);
+    if (label) return labels.has(decodeURIComponent(label[1]!)) ? [200, {}] : missing;
     const commits = /^\/pulls\/(\d+)\/commits$/.exec(rest);
     if (commits) {
       const pull = pulls.find((p) => p.number === Number(commits[1]));
@@ -192,7 +200,7 @@ export async function standIn(gitRoot: string) {
   url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   return {
     options: { repository: REPO, token: TOKEN, api: url, remote: `${url}/git/pilot.git` },
-    issues, issue, say, pulls, writes, state, leaked,
+    issues, issue, say, pulls, writes, labels, asked, state, leaked,
     /** A person's comment on the pull request itself. */
     sayOnChange: (n: number, login: keyof typeof USERS, body: string) => {
       const at = new Date().toISOString();

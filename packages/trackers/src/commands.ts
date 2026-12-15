@@ -18,6 +18,9 @@ export const OWN_MARK = "<!-- foundry-";
 
 const FIRST_LINE = /^\/foundry[ \t]+([a-z]+)[ \t]*([^\n]*)/;
 
+/** Whether a comment is meant as a command, also one that parseCommand cannot read. */
+export const meansCommand = (body: string): boolean => /^\/foundry\b/.test(body.trimStart());
+
 /** The command a comment gives, or null. It is the comment's first line, so a quote or a mention is never one. */
 export function parseCommand(body: string): Command | null {
   const text = body.replace(/\r\n/g, "\n").trimStart();
@@ -49,17 +52,21 @@ export interface ReadOptions {
 
 export interface Given { comment: TicketComment; command: Command }
 
-/** The commands of trusted comments, oldest first. */
-export function readCommands(comments: readonly TicketComment[], options: ReadOptions): Given[] {
+/** The comments that count, oldest first, whether or not they give a command. */
+export function readTrusted(comments: readonly TicketComment[], options: ReadOptions): TicketComment[] {
   // A tracker keeps whole seconds, so a comment is as old as its second.
   const from = Math.floor(options.from / 1000) * 1000;
   return comments
     .filter((c) =>
       options.approvers.has(c.authorId) && !c.edited && !options.used.has(c.id) && !c.body.includes(OWN_MARK)
       && c.createdAt >= from && (options.until === undefined || c.createdAt <= options.until))
-    .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id, "en", { numeric: true }))
-    .flatMap((comment) => {
-      const command = parseCommand(comment.body);
-      return command ? [{ comment, command }] : [];
-    });
+    .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id, "en", { numeric: true }));
+}
+
+/** The commands of trusted comments, oldest first. */
+export function readCommands(comments: readonly TicketComment[], options: ReadOptions): Given[] {
+  return readTrusted(comments, options).flatMap((comment) => {
+    const command = parseCommand(comment.body);
+    return command ? [{ comment, command }] : [];
+  });
 }

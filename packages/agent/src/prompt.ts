@@ -1,4 +1,4 @@
-import { git, lookup, render, type Json } from "@foundry/kernel";
+import { git, lookup, render, type GateCommand, type Json, type Service } from "@foundry/kernel";
 
 /** The prompt file filled from the ticket and the results the step is given. An unknown name is an error. */
 export function renderPrompt(text: string, input: { [k: string]: Json }): string {
@@ -15,6 +15,20 @@ export function renderPrompt(text: string, input: { [k: string]: Json }): string
   source.inputs = input.inputs ?? {};
   const out = render(text, source);
   return typeof out === "string" ? out : JSON.stringify(out);
+}
+
+/**
+ * The checks that decide on an agent's work, and what runs beside it, for an agent that can run commands. An agent
+ * that is not told cannot know that a database is up, and reports that the tests could not run.
+ */
+export function checks(gates: readonly GateCommand[], services: readonly Service[]): string {
+  if (!gates.length && !services.length) return "";
+  return [
+    "How this work is checked, from Foundry:",
+    ...(gates.length ? ["", "These commands run after you finish, at the repository's root. You can run them yourself, as written:", "", ...gates.map((g) => `- ${g.name}: ${g.run}`),
+      "", "Your summary is read beside their results. Say that something was not tested only when none of them covers it."] : []),
+    ...(services.length ? ["", `These services are running now, each reached by its name as the host: ${services.map((s) => `${s.name} (${s.image})`).join(", ")}.`] : []),
+  ].join("\n");
 }
 
 /** The instruction files at the root of the target repository that are handed to the agent. */
