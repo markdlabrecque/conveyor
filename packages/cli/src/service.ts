@@ -141,6 +141,10 @@ export function readState(data: string): State | null {
   }
 }
 
+/** Whether a service of this name is installed with its data in the default folder. Uninstall keeps the data and removes the unit. */
+export const isInstalled = (name: string): boolean =>
+  existsSync(join(unitDirectory(), `${name}.service`)) && readState(dataDirectory(name)) !== null;
+
 function writeState(data: string, state: State): void {
   mkdirSync(data, { recursive: true });
   writeFileSync(statePath(data), `${JSON.stringify(state, null, 2)}\n`);

@@ -69,7 +69,8 @@ const USAGE = `foundry <command> [options]
                                        failed): finished steps are reused, nothing in the journal is rewritten
 
   --factory <dir>        git repository holding factory/ (default: the current directory)
-  --data <dir>           journal, artifacts and workspaces (default: <factory>/.foundry, or FOUNDRY_HOME; the service: $XDG_DATA_HOME/foundry/<name>)
+  --data <dir>           journal, artifacts and workspaces (default: FOUNDRY_HOME, or <factory>/.foundry; the service: $XDG_DATA_HOME/foundry/<name>,
+                         which stats, replay, gate list and status read too when a service of that --name is installed)
   --executor docker|local  where steps run (default: FOUNDRY_EXECUTOR, or docker); local isolates nothing
   --concurrency <n>      runs at once (default 2)
   --stop-seconds <n>     how long a step may finish after the service is asked to stop (default 60)
@@ -92,9 +93,14 @@ const { values: flags, positionals } = parseArgs({
 
 const root = resolve(flags.factory ?? ".");
 // The service keeps its data outside every checkout. `status` finds it when this name has a service installed.
-const serviceData = service.dataDirectory(/^[a-z][a-z0-9-]{0,62}$/.test(flags.name ?? "foundry") ? flags.name ?? "foundry" : "foundry");
+const serviceName = /^[a-z][a-z0-9-]{0,62}$/.test(flags.name ?? "foundry") ? flags.name ?? "foundry" : "foundry";
+const serviceData = service.dataDirectory(serviceName);
+// So do the commands that only read runs. Those that start, change or remove a run keep to the checkout's folder.
+const readsRuns = ["stats", "replay"].includes(positionals[0] ?? "") || (positionals[0] === "gate" && positionals[1] === "list");
+const readsService = !flags.help && flags.data === undefined && process.env.FOUNDRY_HOME === undefined && readsRuns && service.isInstalled(serviceName);
 const dataDir = resolve(flags.data ?? process.env.FOUNDRY_HOME
-  ?? (positionals[0] === "service" || (positionals[0] === "status" && service.readState(serviceData)) ? serviceData : join(root, ".foundry")));
+  ?? (positionals[0] === "service" || readsService || (positionals[0] === "status" && service.readState(serviceData)) ? serviceData : join(root, ".foundry")));
+if (readsService) console.error(`reading the installed service's data: ${dataDir} (--data names another folder)`);
 const source = { ...(flags.commit && { commit: flags.commit }), ...(flags.dirty && { dirty: true }) };
 const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
 const mcp = new McpSteps({ cwd: root });
