@@ -183,3 +183,42 @@ test("a project's limit leaves room for another project's run", async () => {
   assert.equal(git(join(box.base, "greeter"), "status", "--porcelain"), "", "runs never touch the target repository");
   await store.close();
 });
+
+// Intent: "a run submitted while the scheduler is finishing its last pass is driven at once". The reads of the run
+// list are the pass that drives the first run, the pass that finds nothing left, and the last look for parked runs.
+test("a run submitted during any of the scheduler's reads of the run list is driven", { timeout: 30_000 }, async () => {
+  const box = sandbox();
+  await agentProject(box);
+  for (const nth of [1, 2, 3]) {
+    const forge = forgeStandIn();
+    const second = Promise.withResolvers<void>();
+    const { engine, store, create } = library(box, {
+      backends: {
+        agent: agentStandIn(),
+        deliver: {
+          find: forge.find,
+          async deliver(request) {
+            if (request.ticket.id === `second-${nth}`) second.resolve();
+            return forge.deliver(request);
+          },
+        },
+      },
+    });
+    const runIds = [await create("greeter", { id: `first-${nth}` }), await create("greeter", { id: `second-${nth}` })];
+    const scheduler = new Scheduler(engine);
+    const runs = store.runs.bind(store);
+    let reads = 0;
+    store.runs = async () => {
+      const rows = await runs();
+      if (++reads === nth) scheduler.submit(runIds[1]!);
+      return rows;
+    };
+    scheduler.submit(runIds[0]!);
+    await second.promise;
+    for (const runId of runIds) {
+      await scheduler.settled(runId);
+      assert.equal((await store.run(runId))!.state, "delivered", `submitted during read ${nth}`);
+    }
+    await store.close();
+  }
+});

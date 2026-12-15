@@ -71,8 +71,11 @@ export class Scheduler {
     if (this.#serving) return;
     this.#serving = true;
     try {
-      while (this.#again.size) await this.drain(this.#submitted);
-      await this.#later();
+      // A run submitted while #later() reads the run list finds #serving still set, so it is looked for after that too.
+      do {
+        while (this.#again.size) await this.drain(this.#submitted);
+        await this.#later();
+      } while (this.#again.size);
     } catch (error) {
       this.#again.clear();
       this.#onError(error as Error);
