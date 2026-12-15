@@ -104,14 +104,14 @@ test("a labelled issue becomes a merge request, its labels and comment follow th
 
   assert.equal(gitlab.merges.length, 1);
   assert.deepEqual([gitlab.merges[0]!.source_branch, gitlab.merges[0]!.target_branch, gitlab.merges[0]!.title], [BRANCH, "main", TITLE]);
-  assert.match(gitlab.merges[0]!.description, /- Ticket: GL-7/);
+  assert.match(gitlab.merges[0]!.description, /- Ticket: #7/);
   assert.match(gitlab.merges[0]!.description, /<details><summary>For agents<\/summary>/);
   assert.match(git(join(made.base, "pilot.git"), "show", `${BRANCH}:src/slug.js`), /trim\(\)/);
   assert.deepEqual(issue.labels.sort(), ["bug", "foundry:review"]);
   const ours = issue.notes.slice(4);
   assert.equal(ours.length, 2);
   assert.match(ours[0]!.body, /^Foundry needs the plan approved\./);
-  assert.match(ours[1]!.body, /^Foundry opened a pull request: \S+\/-\/merge_requests\/100\n/);
+  assert.match(ours[1]!.body, /^Foundry opened a merge request: \S+\/-\/merge_requests\/100\n/);
   assert.deepEqual([...first.warnings, ...second.warnings], []);
 
   const kept = JSON.stringify([await second.engine.store.events(run!.runId), gitlab.merges, issue.notes, model.calls]);
@@ -147,5 +147,5 @@ test("an issue whose branch already has a merge request starts no run", async ()
   assert.equal((await watching.runs()).length, 0);
   assert.equal(model.calls.length, 0);
   assert.deepEqual(issue.labels, ["foundry:review"]);
-  assert.match(issue.notes[0]!.body, /already has a pull request: \S+\/merge_requests\/3/);
+  assert.match(issue.notes[0]!.body, /already has a merge request: \S+\/merge_requests\/3/);
 });

@@ -1,0 +1,166 @@
+// Intent: FOUN-39 piece 2 ("keep issues and merge requests true to the run"), on both played trackers - a
+// retried run is not cancelled by the next poll; a reaction on an approve command does not void it, a real edit
+// does; a merge or close takes foundry:review off the issue, also for an outcome recorded before that was done;
+// a project's title pattern, stage labels and close-on-merge are followed; a restart posts and labels nothing
+// twice; replay calls no model. The factory, the engine and git are the real ones; the tracker and model are played.
+import assert from "node:assert/strict";
+import { before, describe, test } from "node:test";
+import { loadDefinitions, replay, validate } from "@foundry/kernel";
+import { endText } from "@foundry/trackers";
+import { played } from "./harness.ts";
+
+before(() => void delete process.env.NODE_TEST_CONTEXT);
+
+const TITLE = "{ pattern: \"{type}: #{number} {subject}\", types: { bug: \"fix\", feature: \"feat\" }, fallback: \"chore\" }";
+// On GitLab a scoped label replaces its siblings itself; GitHub has no scopes, so there the earlier stage is named.
+const settings = (kind: "github" | "gitlab", close: boolean) => `tracking: { title: ${TITLE}, closeOnMerge: ${close}, labels: {
+    start: { add: ["stage::building"] },
+    review: { add: ["stage::review"]${kind === "github" ? ', remove: ["stage::building"]' : ""} },
+    merge: { add: ["stage::ready-to-release"]${kind === "github" ? ', remove: ["stage::review"]' : ""} } } },`;
+const noun = (kind: string) => (kind === "gitlab" ? "merge request" : "pull request");
+
+for (const kind of ["github", "gitlab"] as const) {
+  describe(`on ${kind}`, () => {
+    test("a retried needs_person run is relabelled and goes on; closing the issue later still cancels it", async () => {
+      const t = await played(kind, {});
+      const run = t.start();
+      for (const reason of ["one", "two", "three"]) {
+        await run.tick();
+        t.say("alice", `/foundry reject ${reason}`);
+      }
+      await run.tick();
+      const [ended] = await run.runs();
+      assert.equal(ended!.state, "needs_person");
+      assert.deepEqual(t.labels(), ["foundry:needs-person"]);
+      await run.engine.retry(ended!.runId, { from: "plan" });
+      await run.tick();
+      assert.notEqual((await run.runs())[0]!.state, "cancelled");
+      assert.ok(!t.labels().includes("foundry:needs-person"), `still labelled ${t.labels()}`);
+      assert.ok(t.labels().some((l) => ["foundry:running", "foundry:approval"].includes(l)), `labelled ${t.labels()}`);
+      t.issue.state = "closed";
+      await run.tick();
+      assert.equal((await run.runs())[0]!.state, "cancelled");
+    });
+
+    test("a reaction on an approve command does not void it, and a real edit does", async () => {
+      const reacted = await played(kind, {});
+      const run = reacted.start();
+      await run.tick();
+      const plan = reacted.plan();
+      reacted.say("alice", `/foundry approve ${plan}`);
+      reacted.react("bob", { holds: `/foundry approve ${plan}`, content: kind === "github" ? "+1" : "thumbsup" });
+      await run.tick();
+      assert.equal((await run.runs())[0]!.state, "delivered");
+
+      const edited = await played(kind, {});
+      const second = edited.start();
+      await second.tick();
+      const text = `/foundry approve ${edited.plan()}`;
+      edited.say("alice", text);
+      (edited.hosted as any).edit(edited.issue, text);
+      await second.tick();
+      assert.equal((await second.runs())[0]!.state, "waiting");
+    });
+
+    test("a merge takes foundry:review off, follows the project's settings, and a restart changes and posts nothing", async () => {
+      const t = await played(kind, {}, ["alice"], undefined, settings(kind, true));
+      t.issue.labels.push("bug");
+      const run = t.start();
+      await run.tick();
+      assert.deepEqual(t.labels(), ["bug", "foundry:approval", "stage::building"]);
+      t.say("alice", `/foundry approve ${t.plan()}`);
+      await run.tick();
+      assert.equal((t.hosted.merges ?? t.hosted.pulls)[0].title, "fix: #7 Slugs keep extra spaces as dashes");
+      assert.deepEqual(t.labels(), ["bug", "foundry:review", "stage::review"]);
+      assert.match(t.ours().at(-1)!, new RegExp(`^Foundry opened a ${noun(kind)}: `));
+      t.finish("merged");
+      await run.tick();
+      assert.deepEqual(t.labels(), ["bug", "stage::ready-to-release"]);
+      assert.equal(t.issue.state, "closed");
+
+      const comments = t.ours().length;
+      const events = (await run.events()).length;
+      const again = t.start();
+      await again.tick();
+      assert.equal(t.ours().length, comments);
+      assert.equal((await again.events()).length, events);
+      assert.equal((await again.events()).filter((e) => e.type === "ticket.settled").length, 1);
+      const calls = t.model.calls.length;
+      assert.equal((await replay(run.engine, (await run.runs())[0]!.runId)).difference, null);
+      assert.equal(t.model.calls.length, calls, "replay called the model");
+    });
+
+    test("without close-on-merge the issue stays open; a close unmerged takes foundry:review off and no merge label on", async () => {
+      const kept = await played(kind, {}, ["alice"], undefined, settings(kind, false));
+      const run = kept.start();
+      await run.tick();
+      kept.say("alice", `/foundry approve ${kept.plan()}`);
+      await run.tick();
+      kept.finish("merged");
+      await run.tick();
+      assert.notEqual(kept.issue.state, "closed");
+      assert.deepEqual(kept.labels(), ["stage::ready-to-release"]);
+
+      const closed = await played(kind, {}, ["alice"], undefined, settings(kind, true));
+      const second = closed.start();
+      await second.tick();
+      closed.say("alice", `/foundry approve ${closed.plan()}`);
+      await second.tick();
+      closed.finish("closed");
+      await second.tick();
+      assert.deepEqual(closed.labels(), ["stage::review"]);
+      assert.notEqual(closed.issue.state, "closed");
+    });
+
+    test("a ticket whose outcome was recorded before the label was removed is repaired once", async () => {
+      const t = await played(kind, {}, ["alice"], undefined, "tracking: { closeOnMerge: true },");
+      const run = t.start();
+      await run.tick();
+      t.say("alice", `/foundry approve ${t.plan()}`);
+      await run.tick();
+      assert.deepEqual(t.labels(), ["foundry:review"]);
+      // What an earlier version left: the outcome is in the journal and the label is still on the issue.
+      t.finish("merged");
+      const [one] = await run.runs();
+      await run.engine.store.append(one!.runId, { type: "change.outcome", payload: { state: "merged", peopleCommits: 0, revisions: 0, url: "x" } });
+      await run.tick();
+      assert.deepEqual(t.labels(), []);
+      assert.equal(t.issue.state, "closed");
+      // A person who reopens it afterwards is not overruled.
+      t.issue.state = kind === "github" ? "open" : "opened";
+      t.issue.labels.push("foundry:review");
+      await run.tick();
+      assert.deepEqual(t.labels(), ["foundry:review"]);
+      assert.notEqual(t.issue.state, "closed");
+    });
+  });
+}
+
+test("a merge request is called one on GitLab and a pull request elsewhere; a GitLab issue is #n in the description", async () => {
+  const t = await played("gitlab", {});
+  const run = t.start();
+  await run.tick();
+  t.say("alice", `/foundry approve ${t.plan()}`);
+  await run.tick();
+  assert.match(t.hosted.merges[0].description, /- Ticket: #7\n/);
+  assert.doesNotMatch(t.hosted.merges[0].description, /GL-7/);
+  const events = await run.events();
+  assert.match(endText((await run.runs())[0]!, events), /^Foundry opened a pull request: /);
+  assert.match(endText((await run.runs())[0]!, events, "merge request"), /^Foundry opened a merge request: /);
+});
+
+test("the validator checks a project's tracking settings, and the real projects pass", async () => {
+  const loaded = await loadDefinitions(new URL("../../..", import.meta.url).pathname);
+  assert.deepEqual(validate(loaded.definitions), []);
+  const registry = loaded.definitions.projects.registry!;
+  assert.equal(registry.tracking?.closeOnMerge, false);
+  assert.equal(loaded.definitions.projects.seymour!.tracking?.closeOnMerge, true);
+  const check = (tracking: unknown) => validate({ ...loaded.definitions, projects: { ...loaded.definitions.projects, registry: { ...registry, tracking: tracking as any } } }).join("\n");
+  assert.match(check({ title: { pattern: "{type}: #{number}", types: {}, fallback: "chore" } }), /pattern must be a text with \{subject\}/);
+  assert.match(check({ title: { pattern: "{kind} {subject}", types: {}, fallback: "chore" } }), /has \{kind\}/);
+  assert.match(check({ title: { pattern: "{subject}", types: { bug: "Fix" }, fallback: "chore" } }), /lower-case type words/);
+  assert.match(check({ labels: { merged: { add: ["x"] } } }), /no moment "merged"/);
+  assert.match(check({ labels: { start: { add: "x" } } }), /tracking.labels.start is/);
+  assert.match(check({ closeOnMerge: "yes" }), /true or false/);
+  assert.match(check({ close: true }), /no setting "close"/);
+});

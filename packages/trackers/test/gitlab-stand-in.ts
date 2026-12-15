@@ -85,9 +85,10 @@ export async function standIn(gitRoot: string) {
       const wanted = query.get("labels")!;
       return [200, page([...issues.values()].filter((i) => i.state === query.get("state") && i.labels.includes(wanted)))];
     }
-    const awarded = /^\/issues\/(\d+)\/notes\/(\d+)\/award_emoji$/.exec(rest);
+    const awarded = /^\/(issues|merge_requests)\/(\d+)\/notes\/(\d+)\/award_emoji$/.exec(rest);
     if (awarded) {
-      const found = issues.get(Number(awarded[1]))?.notes.find((n) => n.id === Number(awarded[2]));
+      const owner = awarded[1] === "issues" ? issues.get(Number(awarded[2])) : merges.find((m) => m.iid === Number(awarded[2]));
+      const found = owner?.notes.find((n) => n.id === Number(awarded[3]));
       return found ? [200, page(found.awards ?? [])] : missing;
     }
     const one = /^\/issues\/(\d+)(\/notes)?$/.exec(rest);
@@ -102,7 +103,12 @@ export async function standIn(gitRoot: string) {
       }
       if (method === "PUT") {
         const split = (s: string) => s.split(",").filter(Boolean);
-        found.labels = [...new Set([...found.labels.filter((l) => !split(body.remove_labels).includes(l)), ...split(body.add_labels)])];
+        // A scoped label (`stage::review`) replaces the others of its scope, as GitLab does.
+        const scope = (l: string) => (l.includes("::") ? l.slice(0, l.indexOf("::")) : null);
+        const added = split(body.add_labels ?? "");
+        const replaced = (l: string) => scope(l) !== null && added.some((a) => a !== l && scope(a) === scope(l));
+        found.labels = [...new Set([...found.labels.filter((l) => !split(body.remove_labels ?? "").includes(l) && !replaced(l)), ...added])];
+        if (body.state_event === "close") found.state = "closed";
       }
       return [200, found];
     }

@@ -68,6 +68,21 @@ export interface Workflow {
   flow: FlowNode[];
 }
 
+/** Labels added to and removed from an issue at a moment of its run. A scoped GitLab label (`stage::review`) replaces its siblings itself. */
+export interface LabelChange { add?: string[]; remove?: string[] }
+
+export interface TrackingSettings {
+  /**
+   * The change request's title. `pattern` holds {type}, {number} and {subject}, such as "{type}: #{number} {subject}".
+   * The type is the first value of `types` whose label the ticket has, else `fallback`; no model chooses it.
+   */
+  title?: { pattern: string; types: { [label: string]: string }; fallback: string };
+  /** Labels of the issue when its run starts, when its change request is opened for review, and when that is merged. */
+  labels?: { start?: LabelChange; review?: LabelChange; merge?: LabelChange };
+  /** Whether a merge closes the issue. Default: it stays open. */
+  closeOnMerge?: boolean;
+}
+
 export interface Project {
   type: "project";
   id: string;
@@ -90,6 +105,8 @@ export interface Project {
    */
   approval?: "command" | "thumbs-up" | "plain-words";
   rules?: RuleSettings;
+  /** How the project's tickets and change requests are kept: the change request's title, the issue's labels, what a merge does. */
+  tracking?: TrackingSettings;
   /**
    * What a step that changes a manifest or lockfile leads to. `fetch-only` (the default): one stage fetches the
    * packages from the registries with install scripts off, then builds offline. `stop`: the ticket ends needs_person.

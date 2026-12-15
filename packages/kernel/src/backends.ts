@@ -82,6 +82,8 @@ export interface ChangeRequest {
 
 /** Where a delivery goes: a repository that takes branches and holds change requests. */
 export interface Forge {
+  /** What this forge calls a change request; "pull request" when not set. */
+  noun?: "pull request" | "merge request";
   pushBranch(push: { repository: string; commit: string; branch: string }): Promise<void>;
   findChangeRequest(branch: string): Promise<ChangeRequest | null>;
   openChangeRequest(request: Omit<ChangeRequest, "url" | "base"> & { base?: string }): Promise<ChangeRequest>;
@@ -163,6 +165,8 @@ export interface TicketSource {
   reactions?(id: string, key: string): Promise<CommentReactions | null>;
   /** The tracker's id of a login, or null when it has no such user. */
   userId?(login: string): Promise<string | null>;
+  /** Closes the ticket. Nothing happens when it is already closed. */
+  close?(id: string): Promise<void>;
 }
 
 export interface Backends { agent?: AgentBackend; mcp?: McpCaller; deliver?: Deliverer }

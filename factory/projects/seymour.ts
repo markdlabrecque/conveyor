@@ -13,6 +13,8 @@ export default project("seymour", {
   approvers: ["markdlabrecque"],
   approval: "thumbs-up",
   dependencies: "fetch-only",
+  // A merged change closes its issue.
+  tracking: { closeOnMerge: true },
   // scripts/check on develop, minus its network steps: npm ci and cargo fetch run in setup; npm audit and the advisories
   // part of cargo deny stay in CI. cargo deny's bans, licenses and sources need no network.
   gates: [

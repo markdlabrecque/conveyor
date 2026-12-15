@@ -216,7 +216,8 @@ export class GitLabTickets implements TicketSource {
   }
 
   async comments(id: string): Promise<TicketComment[]> {
-    return notesOf(await this.#client.list<Note>(`/issues/${gitlabIssueNumber(id)}/notes?sort=asc&order_by=created_at`));
+    const path = `/issues/${gitlabIssueNumber(id)}/notes`;
+    return notesOf(this.#client, path, await this.#client.list<Note>(`${path}?sort=asc&order_by=created_at`));
   }
 
   async reactions(id: string, key: string): Promise<CommentReactions | null> {
@@ -224,11 +225,8 @@ export class GitLabTickets implements TicketSource {
     const own = (await this.#client.list<Note>(`/issues/${iid}/notes?sort=asc&order_by=created_at`)).find((n) => n.id !== undefined && n.body?.includes(`${MARK}comment: ${key} -->`));
     if (!own) return null;
     const all = await this.#client.list<{ name: string; user?: { id: number } | null; created_at?: string }>(`/issues/${iid}/notes/${own.id}/award_emoji`);
-    // GitLab sets a note's updated_at when someone reacts to it (seen on git.affinitybridge.com: 65 ms after the reaction),
-    // so a note counts as edited only when it changed later than the last reaction.
-    const reactedAt = Math.max(0, ...all.map((r) => Date.parse(r.created_at ?? "")).filter((t) => Number.isFinite(t)));
     return {
-      commentId: String(own.id), edited: Date.parse(own.updated_at ?? "") > Math.max(Date.parse(own.created_at ?? ""), reactedAt) + REACTION_BUMP_MS,
+      commentId: String(own.id), edited: editedAfter(own, all),
       thumbsUp: all.filter((r) => r.name === "thumbsup" && r.user && r.created_at).map((r) => ({ userId: String(r.user!.id), createdAt: Date.parse(r.created_at!) })),
     };
   }
@@ -237,6 +235,10 @@ export class GitLabTickets implements TicketSource {
     const found = await this.#client.request<{ id: number; username: string }[]>("GET", `?username=${encodeURIComponent(login)}`, undefined, "/users");
     const user = found.find((u) => u.username.toLowerCase() === login.toLowerCase());
     return user ? String(user.id) : null;
+  }
+
+  async close(id: string): Promise<void> {
+    await this.#client.request("PUT", `/issues/${gitlabIssueNumber(id)}`, { state_event: "close" });
   }
 
   async setLabels(id: string, change: { add: string[]; remove: string[] }): Promise<void> {
@@ -249,14 +251,26 @@ export class GitLabTickets implements TicketSource {
   }
 }
 
-/** The notes of people, as the tracker's own ids and times give them. */
-function notesOf(notes: Note[]): TicketComment[] {
-  return notes
-    .filter((n) => !n.system && n.id !== undefined && n.created_at && !n.body?.includes(MARK))
-    .map((n) => ({
-      id: String(n.id), authorId: String(n.author.id), body: n.body ?? "", createdAt: Date.parse(n.created_at!),
-      edited: n.updated_at !== n.created_at,
-    }));
+/**
+ * Whether a note was changed by a person. GitLab sets a note's updated_at when someone reacts to it (seen on
+ * git.affinitybridge.com: 65 ms after the reaction), so a note counts as edited only when it changed later than
+ * its last reaction.
+ */
+function editedAfter(note: Note, awards: { created_at?: string }[]): boolean {
+  const reactedAt = Math.max(0, ...awards.map((r) => Date.parse(r.created_at ?? "")).filter((t) => Number.isFinite(t)));
+  return Date.parse(note.updated_at ?? "") > Math.max(Date.parse(note.created_at ?? ""), reactedAt) + REACTION_BUMP_MS;
+}
+
+/** The notes of people, as the tracker's own ids and times give them. `path` is the notes' own, below the project. */
+async function notesOf(client: Client, path: string, notes: Note[]): Promise<TicketComment[]> {
+  const out: TicketComment[] = [];
+  for (const n of notes) {
+    if (n.system || n.id === undefined || !n.created_at || n.body?.includes(MARK)) continue;
+    // Only a note that changed after it was made can be edited; the others need no read of their reactions.
+    const edited = n.updated_at !== n.created_at && editedAfter(n, await client.list<{ created_at?: string }>(`${path}/${n.id}/award_emoji`));
+    out.push({ id: String(n.id), authorId: String(n.author.id), body: n.body ?? "", createdAt: Date.parse(n.created_at), edited });
+  }
+  return out;
 }
 
 async function post(client: Client, path: string, body: string, key: string): Promise<void> {
@@ -268,6 +282,7 @@ async function post(client: Client, path: string, body: string, key: string): Pr
 const KEY = /\n*<!-- foundry-key: (\S+) -->\s*$/;
 
 export class GitLabForge implements Forge, ReviewForge {
+  readonly noun = "merge request";
   #client: Client;
   constructor(options: GitLabOptions) { this.#client = new Client(options); }
 
@@ -331,7 +346,8 @@ export class GitLabForge implements Forge, ReviewForge {
   }
 
   async comments(request: ChangeRequest): Promise<TicketComment[]> {
-    return notesOf(await this.#client.list<Note>(`/merge_requests/${request.id}/notes?sort=asc&order_by=created_at`));
+    const path = `/merge_requests/${request.id}/notes`;
+    return notesOf(this.#client, path, await this.#client.list<Note>(`${path}?sort=asc&order_by=created_at`));
   }
 
   async comment(request: ChangeRequest, body: string, key: string): Promise<void> {

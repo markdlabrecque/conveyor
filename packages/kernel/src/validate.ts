@@ -62,6 +62,7 @@ export function validate(definitions: Definitions): string[] {
     if (project.approval !== undefined && !["command", "thumbs-up", "plain-words"].includes(project.approval)) {
       errors.push(`${at}: approval is "command", "thumbs-up" or "plain-words"`);
     }
+    errors.push(...validateTracking(at, project.tracking));
     errors.push(...validateRules(at, project.rules));
     for (const problem of gateProblems(project.gates ?? [])) errors.push(`${at}: ${problem}`);
     if (!definitions.environments[project.environment]) errors.push(`${at}: environment "${project.environment}" does not exist`);
@@ -291,5 +292,44 @@ function validateRules(at: string, rules: unknown): string[] {
     const n = settings[key];
     if (n !== undefined && (!Number.isInteger(n) || (n as number) < 1)) error(`${key} must be a whole number above zero`);
   }
+  return errors;
+}
+
+const TYPE_WORD = /^[a-z]+$/;
+const isLabels = (v: unknown): boolean => Array.isArray(v) && v.every((l) => typeof l === "string" && l.trim() !== "" && !l.includes(","));
+
+function validateTracking(at: string, tracking: unknown): string[] {
+  if (tracking === undefined) return [];
+  const t = tracking as Record<string, any>;
+  if (typeof tracking !== "object" || tracking === null || Array.isArray(tracking)) return [`${at}: tracking must be an object`];
+  const errors: string[] = [];
+  for (const key of Object.keys(t)) if (!["title", "labels", "closeOnMerge"].includes(key)) errors.push(`${at}: tracking has no setting "${key}"`);
+  if (t.title !== undefined) {
+    const { pattern, types, fallback } = t.title ?? {};
+    if (typeof pattern !== "string" || !pattern.includes("{subject}")) errors.push(`${at}: tracking.title.pattern must be a text with {subject}`);
+    else {
+      for (const [, name] of pattern.matchAll(/\{([^}]*)\}/g)) {
+        if (!["type", "number", "subject"].includes(name!)) errors.push(`${at}: tracking.title.pattern has {${name}}; it holds {type}, {number} and {subject}`);
+      }
+    }
+    if (typeof types !== "object" || types === null || Array.isArray(types)
+      || Object.entries(types).some(([label, type]) => !label.trim() || typeof type !== "string" || !TYPE_WORD.test(type))) {
+      errors.push(`${at}: tracking.title.types maps labels to lower-case type words such as fix`);
+    }
+    if (typeof fallback !== "string" || !TYPE_WORD.test(fallback)) errors.push(`${at}: tracking.title.fallback is a lower-case type word such as chore`);
+  }
+  if (t.labels !== undefined) {
+    if (typeof t.labels !== "object" || t.labels === null || Array.isArray(t.labels)) errors.push(`${at}: tracking.labels must be an object`);
+    else {
+      for (const [moment, change] of Object.entries<any>(t.labels)) {
+        if (!["start", "review", "merge"].includes(moment)) errors.push(`${at}: tracking.labels has no moment "${moment}"; it has start, review and merge`);
+        else if (typeof change !== "object" || change === null || Object.keys(change).some((k) => k !== "add" && k !== "remove")
+          || (change.add !== undefined && !isLabels(change.add)) || (change.remove !== undefined && !isLabels(change.remove))) {
+          errors.push(`${at}: tracking.labels.${moment} is { add?: [labels], remove?: [labels] }`);
+        }
+      }
+    }
+  }
+  if (t.closeOnMerge !== undefined && typeof t.closeOnMerge !== "boolean") errors.push(`${at}: tracking.closeOnMerge is true or false`);
   return errors;
 }

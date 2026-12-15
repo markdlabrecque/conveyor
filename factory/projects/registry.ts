@@ -11,6 +11,18 @@ export default project("registry", {
   environment: "registry",
   approvers: ["mark"],
   approval: "thumbs-up",
+  // Its AGENTS.md: a merge request is titled "docs: #211 subject", the type taken from the issue's label, never chosen by
+  // a model. The issue's stage is a scoped label, so each one replaces the one before. The issue stays open after a merge,
+  // for the release. The label names in `types` are the registry's type labels; one it lacks falls to chore.
+  tracking: {
+    title: {
+      pattern: "{type}: #{number} {subject}",
+      types: { bug: "fix", fix: "fix", feature: "feat", enhancement: "feat", docs: "docs", documentation: "docs", refactor: "refactor", test: "test", chore: "chore" },
+      fallback: "chore",
+    },
+    labels: { start: { add: ["stage::building"] }, review: { add: ["stage::review"] }, merge: { add: ["stage::ready-to-release"] } },
+    closeOnMerge: false,
+  },
   // The CI's deploy and container files are the captain's to change: a plan that needs one says so in an `allow:` line.
   rules: { protectedPaths: [".gitlab-ci.yml", ".gitlab/**", "deploy/**", "docker/**", "scripts/deploy/**", "**/Dockerfile*", "docker-compose*.yml"] },
   // The verify job of .gitlab-ci.yml, in its order. `npm test` is vitest, then the registry-mcp workspace's tests; vitest

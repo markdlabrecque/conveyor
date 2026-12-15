@@ -7,16 +7,17 @@ import { Engine, Scheduler, SqliteJournal, type Project, type RunRow } from "@fo
 import { GitHubForge, GitHubTickets, GitLabForge, GitLabTickets, Intake, TicketDeliverer } from "@foundry/trackers";
 import { standIn as github } from "./github-stand-in.ts";
 import { standIn as gitlab } from "./gitlab-stand-in.ts";
-import { approvers, box, git, playedModel, write, type Play } from "./support.ts";
+import { approvers, box, configure, git, playedModel, write, type Play } from "./support.ts";
 
 type Login = "alice" | "mallory" | "bob";
 const closers: (() => Promise<unknown>)[] = [];
 after(async () => void (await Promise.all(closers.map((close) => close()))));
 
 /** One played tracker, in the same terms for both. */
-export async function played(kind: "github" | "gitlab", play: Play, approving: string[] | null = ["alice"], approval?: "thumbs-up" | "plain-words") {
+export async function played(kind: "github" | "gitlab", play: Play, approving: string[] | null = ["alice"], approval?: "thumbs-up" | "plain-words", settings?: string) {
   const made = box();
   if (approving) approvers(made, approving, approval);
+  if (settings) configure(made, settings);
   git(made.base, "clone", "--quiet", "--bare", made.repo, join(made.base, "pilot.git"));
   const hosted = kind === "github" ? await github(made.base) : await gitlab(made.base);
   closers.push(hosted.close);

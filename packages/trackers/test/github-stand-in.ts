@@ -168,7 +168,10 @@ export async function standIn(gitRoot: string, app?: StandInApp) {
     if (one) {
       const found = issues.get(Number(one[1]));
       if (!found) return missing;
-      if (!one[2]) return [200, issueJson(found)];
+      if (!one[2]) {
+        if (method === "PATCH" && body.state === "closed") found.state = "closed";
+        return [200, issueJson(found)];
+      }
       if (one[2] === "/comments") {
         if (method === "GET") return [200, page(found.comments)];
         const at = new Date().toISOString();

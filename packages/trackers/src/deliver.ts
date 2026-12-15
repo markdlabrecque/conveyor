@@ -3,7 +3,7 @@
 // collapsed, for agents. It runs on this computer; the run's container cannot push.
 import { execFile } from "node:child_process";
 import {
-  dependencyChanges, describeChanges, git, noDependencyChanges, type DependencyChanges, type Deliverer, type Delivery, type DeliveryRequest, type Forge, type Json, type Project,
+  dependencyChanges, describeChanges, git, noDependencyChanges, type DependencyChanges, type Deliverer, type Delivery, type DeliveryRequest, type Forge, type Json, type Project, type TrackingSettings,
 } from "@foundry/kernel";
 
 const slug = (text: string, length: number) =>
@@ -25,6 +25,19 @@ interface Check {
   removed?: Named[];
   newlySkipped?: Named[];
   preexistingTests?: Named[];
+}
+
+/** How a ticket is named in text a person reads: a GitLab issue as #211, which GitLab links, any other as its id. */
+export const ticketRef = (id: string): string => /^GL-[1-9]\d*$/.test(id) ? `#${id.slice(3)}` : id;
+
+/** The title of a ticket's change request: the project's pattern, with a type from its label map, else the ticket's own title. */
+export function changeTitle(project: { tracking?: TrackingSettings }, ticket: { id: string; title: string; labels?: string[] }): string {
+  const subject = ticket.title.replace(/\s+/g, " ").trim() || ticket.id;
+  const rule = project.tracking?.title;
+  if (!rule) return subject;
+  const type = Object.entries(rule.types).find(([label]) => ticket.labels?.includes(label))?.[1] ?? rule.fallback;
+  const number = /(\d+)$/.exec(ticket.id)?.[1] ?? ticket.id;
+  return rule.pattern.replace(/\{(type|number|subject)\}/g, (_, name: string) => ({ type, number, subject })[name]!);
 }
 
 const list = (items: unknown): string[] => (Array.isArray(items) ? items.map(String) : []);
@@ -62,7 +75,7 @@ export function changeText(runId: string, ticket: { id: string }, input: { [k: s
   return [
     String(change.summary ?? plan.summary ?? ""),
     "",
-    `- Ticket: ${ticket.id}`,
+    `- Ticket: ${ticketRef(ticket.id)}`,
     ...(passed.length ? [`- Gates passed: ${passed.join(", ")}`] : []),
     ...(stillFailing.length ? [`- Already failing before this change: ${stillFailing.join(", ")}`] : []),
     ...(warnings.length ? ["", "**Rule warnings**", "", ...warnings.map((w) => `- ${w}`)] : []),
@@ -170,8 +183,8 @@ export class TicketDeliverer implements Deliverer {
     if (await forge.findChangeRequest(branch)) {
       throw new Error(`${branch} already has a change request from another run`);
     }
-    const title = ticket.title.replace(/\s+/g, " ").trim() || ticket.id;
-    const commit = await squash(workspace.repository, baseCommit, head, `${title}\n\nTicket ${ticket.id}, run ${runId}.`);
+    const title = changeTitle(project, ticket);
+    const commit = await squash(workspace.repository, baseCommit, head, `${title}\n\nTicket ${ticketRef(ticket.id)}, run ${runId}.`);
     await forge.pushBranch({ repository: workspace.repository, commit, branch });
     const made = await forge.openChangeRequest({
       branch, title, key, body: changeText(runId, ticket, input, await dependencyChanges(workspace.repository, baseCommit, head)), ...(project.branch && { base: project.branch }),
@@ -208,7 +221,7 @@ export class TicketDeliverer implements Deliverer {
     const parents = [tip, ...(revise.merge ? [revise.merge] : [])];
     if (tree === (await treeOf(repository, tip)) && !revise.merge) throw new Error("the revision changed nothing, so there is nothing to push");
     const title = ticket.title.replace(/\s+/g, " ").trim() || ticket.id;
-    const message = `Revise: ${title}\n\nRevision ${revise.round} of ${ticket.id}, run ${runId}.\n\nFoundry-Key: ${key}`;
+    const message = `Revise: ${title}\n\nRevision ${revise.round} of ${ticketRef(ticket.id)}, run ${runId}.\n\nFoundry-Key: ${key}`;
     const commit = await commitOf(repository, tree, parents, message, await dateOf(repository, head));
     await forge.pushBranch({ repository, commit, branch });
     return { url: change.url, branch, text: message };

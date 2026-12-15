@@ -190,6 +190,7 @@ export class Intake {
       }
     }
     await each(open, (run: RunRow) => this.#follow(run, project, tracker, loaded));
+    await each((await runs()).filter((r) => r.state === "delivered" && !isRevision(r.workflow)), (run: RunRow) => this.#settle(run, project, tracker));
     await each(await tracker.source.listReady(tracker.label), (id: string) => this.#take(id, project, tracker, loaded));
   }
 
@@ -204,7 +205,10 @@ export class Intake {
       else scheduler.submit(run.runId);
       return;
     }
-    if (!found?.open || ![tracker.label, LABELS.running, LABELS.approval].some((l) => labels.includes(l))) {
+    // A run a person retried is live while its ticket still shows the end it had; the next label it gets replaces that.
+    const retried = (await engine.store.events(run.runId)).some((e) => e.type === "run.retried");
+    const live = [tracker.label, LABELS.running, LABELS.approval, ...(retried ? [LABELS.needsPerson] : [])];
+    if (!found?.open || !live.some((l) => labels.includes(l))) {
       await engine.cancel(run.runId);
       return;
     }
@@ -375,6 +379,37 @@ export class Intake {
     });
   }
 
+  /** Applies a project's own label change for a moment of the run. */
+  async #moment(id: string, moment: "start" | "review" | "merge", project: Project, tracker: Tracker, plus: { add?: string[]; remove?: string[] } = {}): Promise<void> {
+    const change = project.tracking?.labels?.[moment];
+    const add = [...(change?.add ?? []), ...(plus.add ?? [])];
+    const remove = [...(change?.remove ?? []), ...(plus.remove ?? [])].filter((l) => !add.includes(l));
+    if (add.length || remove.length) await tracker.source.setLabels(id, { add, remove });
+  }
+
+  /**
+   * What a merge or a close leaves on the ticket, once per run: foundry:review goes, the project's merge labels are
+   * set, and a merge closes the issue when the project says so. A run whose outcome was recorded before this was
+   * done is settled the same way the first time it is seen, so a ticket left behind is repaired.
+   */
+  async #settle(run: RunRow, project: Project, tracker: Tracker): Promise<void> {
+    const { engine } = this.#options;
+    const events = await engine.store.events(run.runId);
+    const outcome = events.findLast((e) => e.type === "change.outcome");
+    if (!outcome || events.some((e) => e.type === "ticket.settled")) return;
+    const found = await tracker.source.get(run.ticket);
+    if (found) {
+      const merged = outcome.payload.state === "merged";
+      const has = (l: string) => found.ticket.labels.includes(l);
+      const change = merged ? project.tracking?.labels?.merge : undefined;
+      const add = (change?.add ?? []).filter((l) => !has(l));
+      const remove = [LABELS.review, ...(change?.remove ?? [])].filter((l) => has(l) && !add.includes(l));
+      if (add.length || remove.length) await tracker.source.setLabels(run.ticket, { add, remove });
+      if (merged && found.open && project.tracking?.closeOnMerge) await tracker.source.close?.(run.ticket);
+    }
+    await engine.store.append(run.runId, { type: "ticket.settled", payload: { state: outcome.payload.state } });
+  }
+
   async #markWaiting(id: string, labels: string[], tracker: Tracker): Promise<void> {
     const add = [LABELS.approval].filter((l) => !labels.includes(l));
     const remove = [tracker.label, LABELS.running, LABELS.review, LABELS.needsPerson].filter((l) => labels.includes(l));
@@ -402,13 +437,14 @@ export class Intake {
         await engine.store.append(run.runId, { type: "ticket.reported", payload: { state: run.state } });
         return;
       }
-      await tracker.source.comment(run.ticket, endText(run, events) + mention(project), key);
+      await tracker.source.comment(run.ticket, endText(run, events, tracker.forge.noun) + mention(project), key);
       const end = run.state === "delivered" ? LABELS.review : run.state === "cancelled" ? null : LABELS.needsPerson;
       const has = (l: string) => found.ticket.labels.includes(l);
       await tracker.source.setLabels(run.ticket, {
         add: end && !has(end) ? [end] : [],
         remove: [tracker.label, LABELS.running, LABELS.review, LABELS.needsPerson, LABELS.approval].filter((l) => l !== end && has(l)),
       });
+      if (run.state === "delivered") await this.#moment(run.ticket, "review", project, tracker);
     }
     await engine.store.append(run.runId, { type: "ticket.reported", payload: { state: run.state } });
   }
@@ -609,7 +645,8 @@ export class Intake {
       if (!earlier && !(await branchExists(repoPath(root, engine.dataDir, project.repo), branch))) break;
       if (earlier && (earlier.state ?? "open") !== "closed") {
         // Another run of it would be refused at delivery, after its model calls were spent.
-        const said = earlier.state === "merged" ? "a merged pull request" : "a pull request";
+        const noun = tracker.forge.noun ?? "pull request";
+        const said = earlier.state === "merged" ? `a merged ${noun}` : `a ${noun}`;
         await tracker.source.comment(id, `Not started: branch \`${branch}\` already has ${said}: ${earlier.url}`, branch);
         await tracker.source.setLabels(id, { add: [LABELS.review], remove: [tracker.label] });
         return;
@@ -620,17 +657,18 @@ export class Intake {
     const runId = await engine.createRun({ loaded, root, project: project.id, ticket });
     scheduler.submit(runId);
     await this.#markRunning(id, found.ticket.labels, tracker);
+    await this.#moment(id, "start", project, tracker);
   }
 }
 
 /** The comment a run's end leaves on its ticket. Errors of the engine stay here: they can hold this computer's paths. */
-export function endText(run: RunRow, events: Event[]): string {
+export function endText(run: RunRow, events: Event[], noun: string = "pull request"): string {
   const finished = events.findLast((e) => e.type === "run.finished")!.payload;
   const steps = history(events);
   const delivery = events.findLast((e) => e.type === "step.finished" && e.payload.kind === "deliver" && e.payload.status === "succeeded");
   const stopped = finished.stopped?.output as { failures?: string[]; blocking?: string[] } | undefined;
   const lines =
-    run.state === "delivered" ? [`Foundry opened a pull request: ${(delivery?.payload.output as { url: string } | undefined)?.url ?? "none"}`]
+    run.state === "delivered" ? [`Foundry opened a ${noun}: ${(delivery?.payload.output as { url: string } | undefined)?.url ?? "none"}`]
     : run.state === "cancelled" ? ["Foundry cancelled this run. Nothing was delivered."]
     : run.state === "needs_person" ? [
       "Foundry stopped and needs a person. Nothing was delivered.",

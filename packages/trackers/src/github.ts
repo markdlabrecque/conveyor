@@ -279,6 +279,10 @@ export class GitHubTickets implements TicketSource {
     }
   }
 
+  async close(id: string): Promise<void> {
+    await this.#client.request("PATCH", `/issues/${issueNumber(id)}`, { state: "closed", state_reason: "completed" });
+  }
+
   async setLabels(id: string, change: { add: string[]; remove: string[] }): Promise<void> {
     const path = `/issues/${issueNumber(id)}/labels`;
     // Added first: an issue with no label of Foundry's is one whose run is cancelled.

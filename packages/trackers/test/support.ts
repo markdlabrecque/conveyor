@@ -24,6 +24,13 @@ export function approvers(made: { factory: string }, logins: string[], approval?
   commitAll(made.factory, "chore: name the approvers");
 }
 
+/** Adds settings to the pilot project, as lines of its definition, and commits that to the factory. */
+export function configure(made: { factory: string }, lines: string): void {
+  const file = join(made.factory, "factory/projects/pilot.ts");
+  write(made.factory, { "factory/projects/pilot.ts": readFileSync(file, "utf8").replace('workflow: "ticket-to-merge-request",', `workflow: "ticket-to-merge-request",\n  ${lines}`) });
+  commitAll(made.factory, "chore: configure the project");
+}
+
 export function box(): { base: string; factory: string; data: string; repo: string; forge: string } {
   const base = mkdtempSync(join(tmpdir(), "foundry-ticket-"));
   process.on("exit", () => rmSync(base, { recursive: true, force: true }));
