@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { homedir } from "node:os";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -36,7 +37,7 @@ const USAGE = `foundry <command> [options]
                                        FOUNDRY_GITHUB_TOKEN and FOUNDRY_GITLAB_TOKEN (server: FOUNDRY_GITLAB_URL)
   serve --stdio                        the MCP server alone, on stdin and stdout
   bench list                           the cases in factory/bench
-  bench run [--definitions <commit>] [--trials <n>] [--case <id,...>] [--yes] [--json]
+  bench run [--definitions <commit>] [--trials <n>] [--case <id,...>] [--stop-at-usd <n>] [--yes] [--json]
                                        runs each case n times (default 3) through the engine with a local forge,
                                        in <data>/bench; without --yes it prints the most it could cost and stops
   bench compare <a> <b> [--json]       two definitions commits, case by case, from the saved trials
@@ -83,7 +84,7 @@ const { values: flags, positionals } = parseArgs({
     project: { type: "string" }, ticket: { type: "string", multiple: true }, graph: { type: "string" }, resume: { type: "boolean" },
     definitions: { type: "string" }, by: { type: "string" }, since: { type: "string" }, workflow: { type: "string" },
     compare: { type: "string" }, json: { type: "boolean" }, choice: { type: "string" }, comment: { type: "string" },
-    concurrency: { type: "string" }, "daily-cap": { type: "string" }, from: { type: "string" }, trials: { type: "string" }, case: { type: "string" }, yes: { type: "boolean" }, run: { type: "string" }, port: { type: "string" }, executor: { type: "string" }, stdio: { type: "boolean" }, "otlp-endpoint": { type: "string" }, name: { type: "string" }, "app-name": { type: "string" }, organization: { type: "string" }, credentials: { type: "string" },
+    concurrency: { type: "string" }, "daily-cap": { type: "string" }, from: { type: "string" }, trials: { type: "string" }, case: { type: "string" }, "stop-at-usd": { type: "string" }, yes: { type: "boolean" }, run: { type: "string" }, port: { type: "string" }, executor: { type: "string" }, stdio: { type: "boolean" }, "otlp-endpoint": { type: "string" }, name: { type: "string" }, "app-name": { type: "string" }, organization: { type: "string" }, credentials: { type: "string" },
     "stop-seconds": { type: "string" }, workspaces: { type: "string" }, artifacts: { type: "string" }, images: { type: "string" },
     "dry-run": { type: "boolean" }, source: { type: "string" }, to: { type: "string" }, force: { type: "boolean" }, "move-existing": { type: "boolean" }, "no-start": { type: "boolean" }, "purge-credentials": { type: "boolean" }, follow: { type: "boolean" }, lines: { type: "string" }, help: { type: "boolean" },
   },
@@ -318,7 +319,9 @@ async function statsCommand(foundry: Engine) {
 }
 
 async function benchCommand(sub: string | undefined, a: string | undefined, b: string | undefined): Promise<number> {
-  const data = join(dataDir, "bench");
+  // Results outlive a task's working folder: without --data or FOUNDRY_HOME they go under the user's data folder.
+  const home = flags.data || process.env.FOUNDRY_HOME ? dataDir : join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "foundry");
+  const data = join(home, "bench");
   if (sub === "list") {
     for (const c of await loadCases(root)) console.log(`${c.id.padEnd(22)} ${c.ticket.id}  expects ${c.expect.state.padEnd(12)} ${c.kind}`);
     return 0;
@@ -339,6 +342,8 @@ async function benchCommand(sub: string | undefined, a: string | undefined, b: s
   if (sub !== "run") throw new Error("bench takes: list, run, compare, pin");
   const trials = Number(flags.trials ?? 3);
   if (!Number.isInteger(trials) || trials < 1) throw new Error("--trials must be 1 or more");
+  const stopAt = flags["stop-at-usd"] === undefined ? undefined : Number(flags["stop-at-usd"]);
+  if (stopAt !== undefined && !(stopAt > 0)) throw new Error("--stop-at-usd takes a number of dollars above 0");
   const only = flags.case?.split(",").map((id) => id.trim()).filter(Boolean);
   const all = await loadCases(root);
   const unknown = (only ?? []).filter((id) => !all.some((c) => c.id === id));
@@ -353,7 +358,8 @@ async function benchCommand(sub: string | undefined, a: string | undefined, b: s
   }
   const ran = await runBench({
     factory: root, data, trials, ...(flags.definitions && { definitions: flags.definitions }), ...(only && { cases: only }),
-    agent: new ClaudeCode({ mcp, warn }), executor: executor(), warn,
+    agent: new ClaudeCode({ mcp, warn }), executor: executor(), warn, ...(stopAt !== undefined && { stopAtUsd: stopAt }),
+    onStop: (s) => { if (!flags.json) console.log(`stopped at $${s.spentUsd.toFixed(2)} (limit $${s.stopAtUsd}); not started: ${s.leftOut.map((l) => `${l.case} #${l.trial}`).join(", ")}`); },
     onTrial: (r) => { if (!flags.json) console.log(`${r.case} #${r.trial}: ${r.passed ? "passed" : `failed, ${r.why}`}`); },
   });
   if (flags.json) print(ran);

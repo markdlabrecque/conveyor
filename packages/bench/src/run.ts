@@ -49,7 +49,21 @@ export interface BenchOptions {
   agent: AgentBackend;
   executor?: Executor;
   warn?: (message: string) => void;
+  /**
+   * Starts no further trial once the trials so far have cost this much at list price. Trials under way finish.
+   * The trials run one round at a time, every case once, then every case again, so a stop leaves out the last rounds.
+   */
+  stopAtUsd?: number;
+  /** Called once when the stop left trials out. */
+  onStop?: (stop: BenchStop) => void;
   onTrial?: (result: TrialResult) => void;
+}
+
+export interface BenchStop {
+  stopAtUsd: number;
+  spentUsd: number;
+  /** The trials never started. */
+  leftOut: { case: string; trial: number }[];
 }
 
 export const resultsDir = (data: string, commit: string) => join(data, "results", commit);
@@ -101,15 +115,32 @@ export async function runBench(options: BenchOptions): Promise<TrialResult[]> {
     ...(options.warn && { warn: options.warn }),
   });
   const results: TrialResult[] = [];
-  for (const c of cases) {
-    const before = (await savedResults(data, commit)).filter((r) => r.case === c.id).length;
-    for (let n = 1; n <= options.trials; n++) {
-      const result = await trial({ engine, store, options, c, commit, definitions: loaded.definitions, number: before + n, data });
+  const next = new Map<string, number>();
+  for (const c of cases) next.set(c.id, (await savedResults(data, commit)).filter((r) => r.case === c.id).length);
+  let spent = 0;
+  let stop: BenchStop | null = null;
+  for (let n = 1; n <= options.trials; n++) {
+    for (const c of cases) {
+      const number = next.get(c.id)! + 1;
+      next.set(c.id, number);
+      if (options.stopAtUsd !== undefined && spent >= options.stopAtUsd) {
+        stop ??= { stopAtUsd: options.stopAtUsd, spentUsd: spent, leftOut: [] };
+        stop.leftOut.push({ case: c.id, trial: number });
+        continue;
+      }
+      const result = await trial({ engine, store, options, c, commit, definitions: loaded.definitions, number, data });
+      spent += result.costUsd;
       await mkdir(resultsDir(data, commit), { recursive: true });
       await writeFile(join(resultsDir(data, commit), `${c.id}-${String(result.trial).padStart(3, "0")}.json`), `${JSON.stringify(result, null, 2)}\n`);
       results.push(result);
       options.onTrial?.(result);
     }
+  }
+  if (stop) {
+    stop.spentUsd = spent;
+    await mkdir(join(data, "stops"), { recursive: true });
+    await writeFile(join(data, "stops", `${commit.slice(0, 12)}-${new Date().toISOString().replace(/[:.]/g, "-")}.json`), `${JSON.stringify(stop, null, 2)}\n`);
+    options.onStop?.(stop);
   }
   return results;
 }
@@ -178,12 +209,15 @@ async function trial({ engine, store, options, c, commit, definitions, number, d
     why = passed ? "delivered; the hidden checks passed" : `delivered; the hidden checks failed (exit ${hidden.exitCode})`;
   }
 
+  // Every agent step counts, a failed or abandoned one too: the sum is over the steps' own rows.
+  const rows = await store.steps(runId);
+  const sum = (f: (r: (typeof rows)[number]) => number) => rows.reduce((t, r) => t + f(r), 0);
   const measures = (await stats(store, ["workflow"], { run: runId })).runs[0]?.measures;
   await rm(work, { recursive: true, force: true });
   return {
     case: c.id, trial: number, definitions: commit, caseHash: c.hash, runId, state, reason, expected: c.expect.state,
     delivered: state === "delivered", branch, hidden, passed, why, answers,
-    costUsd: measures?.costUsd ?? 0, inputTokens: measures?.inputTokens ?? 0, outputTokens: measures?.outputTokens ?? 0,
+    costUsd: sum((r) => r.costUsd), inputTokens: sum((r) => r.inputTokens), outputTokens: sum((r) => r.outputTokens),
     durationMs: measures?.durationMs ?? 0, fixRounds: measures?.fixRounds ?? 0, at: new Date().toISOString(),
   };
 }

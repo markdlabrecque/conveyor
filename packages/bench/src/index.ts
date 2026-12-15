@@ -6,4 +6,4 @@ export { ceiling, ticketCeiling } from "./cost.ts";
 export type { AgentCost, Ceiling } from "./cost.ts";
 export { formatCeiling, formatComparison, formatTrials } from "./format.ts";
 export { answerFor, resultsDir, runBench, savedResults } from "./run.ts";
-export type { BenchOptions, TrialResult } from "./run.ts";
+export type { BenchOptions, BenchStop, TrialResult } from "./run.ts";

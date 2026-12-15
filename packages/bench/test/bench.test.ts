@@ -243,3 +243,37 @@ test("foundry bench compare reads the saved trials of two commits as text and as
   assert.deepEqual([json.changed, json.cases[0].a.passes, json.cases[0].b.passes], [["small-fix"], 0, 1]);
   assert.match(EDGES, /edges/);
 });
+
+// Intent: FOUN-24 piece 5, "--stop-at-usd <n>: starts no further trial once the trials so far have cost that much
+// at list price; trials under way finish, and the result says which were left out. Count every agent step, failed
+// ones too." The model is played: every agent call costs $0.02, and the implementer's first call fails after using $0.02.
+test("a stop at a dollar amount starts no further trial, counts a failed agent step, and names the trials left out", async () => {
+  const made = factoryWithTwoPrompts();
+  const played = playedBench();
+  let failed = false;
+  const agent = {
+    async run(request: Parameters<typeof played.run>[0]) {
+      if (request.agent.name === "implementer" && !failed) {
+        failed = true;
+        throw Object.assign(new Error("the model call failed"), { usage: { inputTokens: 100, outputTokens: 10, costUsd: 0.02, turns: 1 } });
+      }
+      return played.run(request);
+    },
+  };
+  let stop: Parameters<NonNullable<Parameters<typeof runBench>[0]["onStop"]>>[0] | undefined;
+  const results = await runBench({
+    factory: made.factory, data: made.data, definitions: made.a, trials: 2, cases: ["small-fix", "docs-change", "refactor"],
+    agent, stopAtUsd: 0.1, onStop: (s) => void (stop = s),
+  });
+  // The first trial ends at the implementer's failure: planner and the failed implementer = $0.04, under $0.10, so the next starts.
+  // The second: planner, implementer, reviewer = $0.06.
+  assert.deepEqual(results.map((r) => `${r.case}#${r.trial}`), ["docs-change#1", "refactor#1"]);
+  assert.ok(Math.abs(results[0]!.costUsd - 0.04) < 1e-9, `cost ${results[0]!.costUsd} ${results[0]!.state} ${results[0]!.reason}`);
+  assert.ok(Math.abs(results[1]!.costUsd - 0.06) < 1e-9, `cost ${results[1]!.costUsd}`);
+  // $0.10 reaches $0.10: the third case and the whole second round never start.
+  assert.deepEqual(stop!.leftOut, [
+    { case: "small-fix", trial: 1 }, { case: "docs-change", trial: 2 }, { case: "refactor", trial: 2 }, { case: "small-fix", trial: 2 },
+  ]);
+  assert.ok(Math.abs(stop!.spentUsd - 0.10) < 1e-9);
+  assert.equal((await savedResults(made.data, made.a)).length, 2);
+});
