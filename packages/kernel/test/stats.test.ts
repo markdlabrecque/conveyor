@@ -75,9 +75,9 @@ test("step measures, by step and by model", async () => {
 
 test("the wait at a human gate is measured, and the filters narrow the runs", async () => {
   const { runs, steps } = await stats(store, ["project", "step"], { project: "handbook" });
-  // Opened, then the run noted that it waits, then answered.
-  assert.equal(of(runs, { project: "handbook" }).measures.gateWaitMs, 2000);
-  assert.equal(of(steps, { project: "handbook", step: "approve" }).measures.gateWaitMs, 2000);
+  // Opened, the run noted that it waits, its workspace was torn down (two events), then answered.
+  assert.equal(of(runs, { project: "handbook" }).measures.gateWaitMs, 4000);
+  assert.equal(of(steps, { project: "handbook", step: "approve" }).measures.gateWaitMs, 4000);
   assert.deepEqual((await stats(store, ["workflow"], { since: Date.parse("2027-01-01") })).runs, []);
 });
 

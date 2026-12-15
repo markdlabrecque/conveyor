@@ -1,0 +1,48 @@
+// The standard workflow. The engine does snapshot, provision, setup and teardown
+// around every run and records each in the journal; the steps here are the rest.
+// Dependencies are installed by the environment's setup: a step has no network.
+import { agent, branch, deliver, gate, human, loop, projectGates, stop, workflow, type Json, type Schema } from "@foundry/kernel";
+import { fixer, implementer, planner, reviewer } from "../agents/agents.ts";
+
+const text = { type: "string" };
+const texts = { type: "array", items: text };
+const object = (properties: { [name: string]: Json }, required = Object.keys(properties)): Schema =>
+  ({ type: "object", required, properties, additionalProperties: false });
+
+export const Plan = object(
+  { summary: text, steps: texts, files: texts, risks: texts, needs_input: { type: "boolean" }, question: text },
+  ["summary", "steps", "files", "risks", "needs_input"],
+);
+export const Change = object({ summary: text, tests_added: texts, notes: texts });
+export const Review = object({ blocking: texts, notes: texts });
+
+export default workflow("ticket-to-merge-request", {
+  steps: {
+    baseline: gate(projectGates, { record: "baseline", timeout: "10m" }),
+    plan: agent(planner, { out: Plan }),
+    // The human gate: the plan is approved first, and a person reviews the merge request.
+    approve: human(
+      "Approve the plan for {{ticket.id}}, {{ticket.title}}?\n{{plan.summary}}\nSteps: {{plan.steps}}\nRisks: {{plan.risks}}",
+      { timeout: "7d" },
+    ),
+    implement: agent(implementer, { in: ["plan"], out: Change }),
+    verify: gate(projectGates, { timeout: "10m" }),
+    fix: agent(fixer, { in: ["plan", "verify"], out: Change }),
+    review: agent(reviewer, { in: ["diff"], out: Review }),
+    // A blocking finding gets one fix, and the gates run again on what it left.
+    rework: agent(fixer, { in: ["plan", "review"], out: Change }),
+    recheck: gate(projectGates, { timeout: "10m" }),
+    deliver: deliver({ in: ["plan", "implement", "review"], timeout: "5m" }),
+  },
+  flow: [
+    "baseline",
+    "plan",
+    branch("plan.needs_input", { true: [stop("needs_person")], false: [] }),
+    "approve",
+    branch("approve.choice", { approve: [], reject: [stop("cancelled")] }),
+    "implement",
+    loop("verify", { onFail: "fix", max: 2 }),
+    loop("review", { onFail: ["rework", "recheck"], max: 1, until: { field: "review.blocking", op: "empty" } }),
+    "deliver",
+  ],
+});

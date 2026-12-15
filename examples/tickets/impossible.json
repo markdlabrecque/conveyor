@@ -1,0 +1,7 @@
+{
+  "id": "SA-2",
+  "title": "Make both slug separators pass",
+  "body": "Add two tests and make both pass without changing either: slug(\"Release Notes\") is \"release-notes\", and slug(\"Release Notes\") is \"release_notes\".",
+  "labels": [],
+  "priority": 3
+}

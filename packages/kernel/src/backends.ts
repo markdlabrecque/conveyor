@@ -1,7 +1,7 @@
 // The step kinds later pieces implement. The kernel routes, records and times
 // them; it holds no model, MCP or forge code.
 import type { Workspace } from "./executor.ts";
-import type { AgentDef, Json, McpLock, McpServer, Schema, Ticket, Usage } from "./types.ts";
+import type { AgentDef, Json, McpLock, McpServer, Project, Schema, Ticket, Usage } from "./types.ts";
 
 export interface StepContext {
   runId: string;
@@ -38,12 +38,39 @@ export interface McpCaller {
   call(request: StepContext & { server: McpServer; lock: McpLock | null; tool: string; args: Json }): Promise<{ output: Json }>;
 }
 
-export interface Delivery { url: string; branch: string }
+export interface Delivery {
+  url: string;
+  branch: string;
+  /** The change request's title and description, which the journal keeps. */
+  text?: string;
+}
+
+export type DeliveryRequest = StepContext & {
+  /** The same for every attempt of one delivery. */
+  key: string;
+  input: { [k: string]: Json };
+  ticket: Ticket;
+  project: Project;
+  baseCommit: string;
+  /** The commit to deliver, held in `workspace.repository`. */
+  head: string;
+};
 
 export interface Deliverer {
+  /** Why this project cannot be delivered to; asked before a run is created. */
+  check?(project: Project): Promise<string[]>;
   /** Looks up an earlier delivery, so that a resumed run never delivers twice. */
-  find(key: string): Promise<Delivery | null>;
-  deliver(request: StepContext & { key: string; input: { [k: string]: Json }; ticket: Ticket }): Promise<Delivery>;
+  find(request: DeliveryRequest): Promise<Delivery | null>;
+  deliver(request: DeliveryRequest): Promise<Delivery>;
+}
+
+export interface ChangeRequest { url: string; branch: string; base: string; title: string; body: string; key: string }
+
+/** Where a delivery goes: a repository that takes branches and holds change requests. */
+export interface Forge {
+  pushBranch(push: { repository: string; commit: string; branch: string }): Promise<void>;
+  findChangeRequest(branch: string): Promise<ChangeRequest | null>;
+  openChangeRequest(request: Omit<ChangeRequest, "url" | "base"> & { base?: string }): Promise<ChangeRequest>;
 }
 
 export interface Backends { agent?: AgentBackend; mcp?: McpCaller; deliver?: Deliverer }

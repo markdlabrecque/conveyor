@@ -2,7 +2,7 @@
 
 An automated software factory. Each ticket becomes a run: a fixed step graph, with every step's input and result written to an append-only journal.
 
-This repository holds the kernel (`packages/kernel`), the sandbox (`packages/sandbox`), MCP servers as steps (`packages/mcp-steps`), agent steps (`packages/agent`), Foundry's own MCP server (`packages/mcp-server`), the command line (`packages/cli`) and a web page of runs (`packages/web`). Tracker adapters come later; their interfaces are in `packages/kernel/src/backends.ts`.
+This repository holds the kernel (`packages/kernel`), the sandbox (`packages/sandbox`), MCP servers as steps (`packages/mcp-steps`), agent steps (`packages/agent`), Foundry's own MCP server (`packages/mcp-server`), the command line (`packages/cli`), a web page of runs (`packages/web`) and delivery to a local forge (`packages/trackers`). `factory/` holds the standard workflow. Adapters for hosted trackers come later; the forge interface they implement is in `packages/kernel/src/backends.ts`.
 
 `command`, `gate` and `agent` steps run in one Docker container per run. `--executor local` runs them on your machine instead, with your environment, and **isolates nothing**. Loading definitions runs the TypeScript in `factory/` on your machine either way, and a Dockerfile's build has full network access, so use only definitions you trust.
 
@@ -16,6 +16,8 @@ npm run check            # type check and tests
 npm run test:collector   # needs Docker; run when the trace export changes
 npm run test:sandbox     # needs Docker and the npm registry; run when the sandbox or the executor changes
 npm run test:agent       # needs Docker; run when the agent step changes; the model API is played
+npm run test:workflow    # needs Docker; run when factory/ or the delivery changes; the model API is played
+npm run test:workflow:live  # real model calls on CLAUDE_CODE_OAUTH_TOKEN; run when a prompt changes
 npm run test:agent:live  # real model calls on CLAUDE_CODE_OAUTH_TOKEN; run when Claude Code's version changes, report kept in .foundry/live.log
 
 npm run foundry -- validate
@@ -42,6 +44,29 @@ A ticket file:
 ```
 
 Priority 1 is the most urgent.
+
+## The standard workflow
+
+`factory/workflows/ticket-to-merge-request.ts` takes a ticket to a branch and a merge request:
+
+`snapshot`, `provision`, `setup`, `baseline`, `plan`, `approve`, `implement`, `verify` (with `fix`, at most 2 rounds), `review` (with `rework` and `recheck`, once), `deliver`, `teardown`
+
+- `snapshot`, `provision`, `setup` and `teardown` are the engine's part of every run. They are journal events (`stage.started`, `stage.finished`), not steps: the measures and the web page count steps.
+- A person approves the plan (`approve`), then reviews the merge request. A plan that needs an answer ends the run as `needs_person`.
+- The reviewer is a fresh session with `Read`, `Grep` and `Glob`, given the ticket and the diff from the base commit.
+- `deliver` puts the run's work on the base commit as one commit, pushes it as `foundry/<ticket>-<title>` and writes the merge request: a short summary, and a collapsed "For agents" part with the plan, gate results and run id. It never overwrites a branch another run delivered.
+
+The sample project runs it on this computer:
+
+```sh
+npm run example:setup     # .foundry/example: a repository and a bare repository as its forge
+npm run foundry -- run --project sample --ticket examples/tickets/slug-spaces.json
+npm run foundry -- gate answer <run> approve --choice approve
+```
+
+`run` reads `factory/` from the last commit. The merge request is in `.foundry/example/forge.git/change-requests/`. `examples/tickets/impossible.json` asks for two tests that cannot both pass.
+
+A project names its forge in `tracker`; `{ kind: "local", path }` is the only kind so far, with `path` relative to the factory repository.
 
 ## Web page
 
@@ -175,6 +200,7 @@ implement: agent(implementer, { in: ["plan"], out: Change }),
 ## Rules of a run
 
 - Routing reads only finished steps' results.
+- An agent or deliver step may list `diff` in `in`: the patch from the base commit to the run's tree, cut at 200,000 characters. A prompt may use `{{inputs}}` for everything its step is given.
 - A run ends `delivered` (the flow finished), `needs_person` (a loop ran out, or a gate failed or went unanswered), `failed` or `cancelled`.
 - The tree is committed to `refs/foundry/steps/<n>` after each step. A retry or resume starts from that commit; ignored files stay.
 - `retries` repeat a failed command, or a step that timed out or crashed, after a fixed `backoff`.

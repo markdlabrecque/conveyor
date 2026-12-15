@@ -2,11 +2,12 @@
 import { lookup, render, stepReferences } from "./refs.ts";
 import type { Json, Project, StepRecord, Ticket, Workflow } from "./types.ts";
 
-export function stepInput(flow: Workflow, project: Project, ticket: Ticket, history: readonly StepRecord[], id: string): { [k: string]: Json } {
+export function stepInput(flow: Workflow, project: Project, ticket: Ticket, history: readonly StepRecord[], id: string, diff?: string): { [k: string]: Json } {
   const step = flow.steps[id]!;
   const outputs: { [k: string]: Json } = {};
   for (const record of history) outputs[record.step] = record.output;
-  const source = { ...outputs, ticket: ticket as unknown as Json };
+  // The run's patch so far: it comes from the workspace, so the caller reads it.
+  const source = { ...outputs, ticket: ticket as unknown as Json, ...(diff !== undefined && { diff }) };
   const input: { [k: string]: Json } = { definition: step as unknown as Json };
 
   if (step.kind === "gate") {
@@ -25,6 +26,16 @@ export function stepInput(flow: Workflow, project: Project, ticket: Ticket, hist
   if (step.kind === "agent" || step.kind === "deliver") {
     input.ticket = source.ticket;
     input.inputs = Object.fromEntries(stepReferences(step).map((path) => [path, lookup(source, path) ?? null]));
+  }
+  if (step.kind === "deliver") {
+    // The last word of every gate, so that the delivery reports the tree it ships.
+    const checks: { [step: string]: Json } = {};
+    for (const record of history) {
+      if (flow.steps[record.step]?.kind !== "gate" || !record.output) continue;
+      const { results, preexisting } = record.output as { results: { name: string; exitCode: number }[]; preexisting: string[] };
+      checks[record.step] = { results: results.map(({ name, exitCode }) => ({ name, exitCode })), preexisting };
+    }
+    input.checks = checks;
   }
   if (step.kind === "mcp") input.args = render(step.args, source);
   if (step.kind === "human") input.question = render(step.question, source);

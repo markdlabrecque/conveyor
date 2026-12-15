@@ -9,6 +9,7 @@ import {
 } from "@foundry/kernel";
 import { McpSteps, writeLock } from "@foundry/mcp-steps";
 import { DockerExecutor } from "@foundry/sandbox";
+import { LocalForge, TicketDeliverer } from "@foundry/trackers";
 import { viewHandler } from "@foundry/web";
 
 const USAGE = `foundry <command> [options]
@@ -72,6 +73,15 @@ function executor(): Executor {
 
 const warn = (message: string) => console.error(`warning: ${message}`);
 
+/** The forge a project's `tracker` names. A local one is a bare repository, its path relative to the factory. */
+const deliverer = new TicketDeliverer((project) => {
+  const { kind, path } = project.tracker ?? {};
+  if (kind !== "local" || typeof path !== "string" || !path) {
+    throw new Error('delivery needs tracker: { kind: "local", path: "<a bare git repository>" }');
+  }
+  return new LocalForge(resolve(root, path));
+});
+
 function engine() {
   const otlpEndpoint = flags["otlp-endpoint"] ?? process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
   return new Engine({
@@ -79,6 +89,7 @@ function engine() {
     dataDir,
     backends: {
       mcp,
+      deliver: deliverer,
       agent: new ClaudeCode({ mcp, ...(otlpEndpoint && { otlpEndpoint }), warn }),
     },
     executor: executor(),
@@ -98,10 +109,31 @@ async function drain(foundry: Engine, only?: string[]): Promise<number> {
   for (const [runId, state] of states) {
     const run = (await foundry.store.run(runId))!;
     console.log(`${runId}  ${run.ticket}  ${run.workflow}  ${state}${run.reason ? `  ${run.reason}` : ""}`);
+    if (state === "needs_person") await printStopped(foundry, runId);
+    if (state === "delivered") {
+      for (const step of await foundry.store.steps(runId)) {
+        if (step.kind !== "deliver") continue;
+        const { url, branch } = step.output as { url: string; branch: string };
+        console.log(`  ${branch}  ${url}`);
+      }
+    }
   }
   return [...states.values()].every((s) => s === "delivered" || s === "waiting") ? 0 : 1;
 }
 
+
+/** What a run that needs a person stopped on: the failed gates with their output, or the blocking findings. */
+async function printStopped(foundry: Engine, runId: string): Promise<void> {
+  const finished = (await foundry.store.events(runId)).findLast((e) => e.type === "run.finished");
+  const output = finished?.payload.stopped?.output;
+  const indent = (text: string) => text.replace(/^/gm, "    ");
+  for (const result of output?.results ?? []) {
+    if (!output.failures.includes(result.name)) continue;
+    console.log(`  gate ${result.name} exited ${result.exitCode}\n${indent(result.output)}`);
+  }
+  for (const finding of output?.blocking ?? []) console.log(`  blocking: ${finding}`);
+  if (output?.question) console.log(`  question: ${output.question}`);
+}
 
 const heading = (group: { [k: string]: string }) =>
   Object.entries(group).map(([k, v]) => `${k}=${k === "commit" ? v.slice(0, 12) : v}`).join(" ") || "all";

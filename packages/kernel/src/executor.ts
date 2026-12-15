@@ -12,7 +12,13 @@ export interface CommandResult { exitCode: number; output: string }
 
 export interface Workspace {
   dir: string;
+  /** A git repository on this computer that holds the base commit and every checkpoint. */
+  repository: string;
   run(command: string, signal: AbortSignal): Promise<CommandResult>;
+  /** Runs the environment's setup, once the workspace stands on the base commit. */
+  setup?(): Promise<void>;
+  /** What changed between two commits of the run, as a patch. */
+  diff(from: string, to: string): Promise<string>;
   /** Commits the tree to refs/foundry/steps/<n> and returns the commit. */
   checkpoint(n: number): Promise<string>;
   /** Returns the tree to a checkpoint. Ignored files, such as installed dependencies, stay. */
@@ -60,6 +66,10 @@ export class LocalExecutor implements Executor {
 class LocalWorkspace implements Workspace {
   dir: string;
   constructor(dir: string) { this.dir = dir; }
+
+  get repository() { return this.dir; }
+
+  diff(from: string, to: string) { return patch(this.dir, from, to); }
 
   get #pidFile() { return join(this.dir, ".git", "foundry-command"); }
 
@@ -118,6 +128,15 @@ class LocalWorkspace implements Workspace {
   }
 
   async dispose(): Promise<void> {}
+}
+
+const DIFF_LIMIT = 200_000;
+
+/** A patch read by git on this computer, with nothing a tree's attributes could make it run. */
+export async function patch(repository: string, from: string, to: string): Promise<string> {
+  const text = await git(repository, "diff", "--no-ext-diff", "--no-textconv", "--no-color", from, to, "--");
+  return text.length <= DIFF_LIMIT ? text
+    : `${text.slice(0, DIFF_LIMIT)}\n[The diff is cut here, after ${DIFF_LIMIT} of ${text.length} characters. Read the files for the rest.]\n`;
 }
 
 function killGroup(pid: number): void {

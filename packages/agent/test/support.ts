@@ -42,7 +42,7 @@ export function graph(spec: AgentRun = {}) {
 }
 
 /** Puts the stand-in on each run's outside network, and reads what it was asked before the run is removed. */
-function withStandIn(executor: DockerExecutor, turns: Turn[], seen: Asked[]): Executor {
+export function withStandIn(executor: DockerExecutor, turns: Turn[], seen: Asked[]): Executor {
   return {
     describe: (environment) => executor.describe(environment),
     sweep: () => executor.sweep(),

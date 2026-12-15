@@ -5,7 +5,7 @@ export type * from "./backends.ts";
 export { canonical, hashOf } from "./canonical.ts";
 export { Engine, ValidationError, history, parseTicket, selectWorkflow } from "./engine.ts";
 export type { Bundle, EngineOptions, Manifest } from "./engine.ts";
-export { LocalExecutor } from "./executor.ts";
+export { LocalExecutor, patch } from "./executor.ts";
 export type { CommandResult, Executor, RunSpec, Workspace } from "./executor.ts";
 export { git, revParse } from "./git.ts";
 export { alive, processStart } from "./process.ts";

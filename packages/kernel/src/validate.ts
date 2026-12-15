@@ -10,6 +10,8 @@ const SERVICE = /^[a-z][a-z0-9-]{0,30}$/;
 const KINDS = ["command", "gate", "agent", "mcp", "human", "deliver"];
 /** Tools that start further agents, whose turns the step's limit would not count. */
 const SUBAGENT_TOOLS = ["Agent", "Task", "Workflow"];
+/** Names a prompt or an "in" list gives a meaning of its own, so no step may take them. */
+const RESERVED = ["ticket", "diff", "inputs"];
 const TICKET_FIELDS = ["id", "title", "body", "comments", "labels", "priority"];
 
 export function validate(definitions: Definitions): string[] {
@@ -83,6 +85,12 @@ export function validateWorkflow(flow: Workflow, definitions: Definitions): stri
       if (fields.length && !TICKET_FIELDS.includes(fields[0]!)) error(`${from} reads "${path}", which a ticket does not have`);
       return null;
     }
+    // The patch of the run so far, which only an agent or a delivery can be given.
+    if (source === "diff" && !fields.length) {
+      const kind = flow.steps[from.match(/step "([^"]+)"/)?.[1] ?? ""]?.kind;
+      if (kind !== "agent" && kind !== "deliver") error(`${from} reads "diff", which only an agent or a deliver step is given`);
+      return null;
+    }
     if (!done.has(source)) {
       error(`${from} refers to step "${source}", which has not run on every path to it`);
       return null;
@@ -107,6 +115,8 @@ export function validateWorkflow(flow: Workflow, definitions: Definitions): stri
     if (step.kind !== "agent") return;
     // The prompt is a strict template: it reads the ticket and what the step is given, nothing else.
     for (const path of templatePaths(step.agent?.prompt?.text ?? "")) {
+      // "inputs" is everything the step is given, as one value.
+      if (path === "inputs") continue;
       const given = path === "ticket" || path.startsWith("ticket.") || (step.in ?? []).some((i) => path === i || path.startsWith(`${i}.`));
       if (given) reference(path, done, `the prompt of step "${id}"`);
       else error(`the prompt of step "${id}" reads "{{${path}}}", which the step is not given`);
@@ -174,7 +184,7 @@ export function validateWorkflow(flow: Workflow, definitions: Definitions): stri
 
 function checkStep(id: string, step: StepDef, definitions: Definitions, report: (text: string) => void): void {
   const error = (text: string) => report(`step "${id}" ${text}`);
-  if (id === "ticket" || id.includes(".")) error('cannot be named "ticket" or hold a dot');
+  if (RESERVED.includes(id) || id.includes(".")) error(`cannot be named ${RESERVED.map((n) => `"${n}"`).join(", ")} or hold a dot`);
   if (!KINDS.includes(step?.kind)) return error(`has an unknown kind "${step?.kind}"`);
   if (durationMs(step.timeout) === null) error("has no timeout (such as 30s, 10m or 2h)");
   if (step.retries !== undefined && (!Number.isInteger(step.retries) || step.retries < 0)) error("has a retries value that is not a count");

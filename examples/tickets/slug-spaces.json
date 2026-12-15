@@ -1,0 +1,7 @@
+{
+  "id": "SA-1",
+  "title": "Slugs keep extra spaces as dashes",
+  "body": "slug(\"  Release   Notes \") gives \"--release---notes-\". Surrounding spaces should be dropped and a run of spaces should become one dash, so that it gives \"release-notes\".",
+  "labels": [],
+  "priority": 2
+}

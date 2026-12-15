@@ -12,6 +12,7 @@ export function renderPrompt(text: string, input: { [k: string]: Json }): string
     }
     into[parts.at(-1)!] = (input.inputs as { [k: string]: Json })[path]!;
   }
+  source.inputs = input.inputs ?? {};
   const out = render(text, source);
   return typeof out === "string" ? out : JSON.stringify(out);
 }

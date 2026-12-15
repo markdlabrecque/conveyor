@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import { appendFile, mkdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
-  alive, git, processStart, revParse, type CommandResult, type Environment, type Executor, type RunSpec, type Service,
+  alive, git, patch, processStart, revParse, type CommandResult, type Environment, type Executor, type RunSpec, type Service,
   type Workspace,
 } from "@foundry/kernel";
 import { docker, lines, tryDocker, type DockerResult } from "./docker.ts";
@@ -210,21 +210,6 @@ export class DockerExecutor implements Executor {
     ]);
 
     await workspace.cloneIn();
-    // Setup sees the base commit only, also on a resume: what a run wrote never
-    // runs while the network is open. The engine moves to the run's tree after.
-    if (environment.setup?.length) {
-      await workspace.control({ hosts: egressHosts(environment.egress, run.egress) });
-      try {
-        for (const command of environment.setup) {
-          const signal = AbortSignal.timeout(this.#options.setupTimeoutMs ?? 15 * 60_000);
-          const { exitCode, output } = await workspace.run(command, signal);
-          if (exitCode !== 0) throw new Error(`setup command "${command}" exited ${exitCode}: ${output.trim().slice(-2000)}`);
-        }
-      } finally {
-        await workspace.control({ hosts: [] });
-      }
-      await workspace.restart();
-    }
   }
 }
 
@@ -302,6 +287,30 @@ class ContainerWorkspace implements SandboxWorkspace {
     } finally {
       await rm(bundle, { force: true });
     }
+  }
+
+  get repository() { return this.hostRepo; }
+
+  diff(from: string, to: string) { return patch(this.hostRepo, from, to); }
+
+  /**
+   * The only time the run reaches the network. Setup sees the base commit only,
+   * also on a resume: what a run wrote never runs while the network is open.
+   */
+  async setup(): Promise<void> {
+    const { environment, egress } = this.#run;
+    if (!environment.setup?.length) return;
+    await this.control({ hosts: egressHosts(environment.egress, egress) });
+    try {
+      for (const command of environment.setup) {
+        const signal = AbortSignal.timeout(this.#options.setupTimeoutMs ?? 15 * 60_000);
+        const { exitCode, output } = await this.run(command, signal);
+        if (exitCode !== 0) throw new Error(`setup command "${command}" exited ${exitCode}: ${output.trim().slice(-2000)}`);
+      }
+    } finally {
+      await this.control({ hosts: [] });
+    }
+    await this.restart();
   }
 
   async run(command: string, signal: AbortSignal): Promise<CommandResult> {

@@ -115,15 +115,17 @@ test("a retried delivery finds the earlier one instead of delivering twice", asy
 test("a workflow with a step kind this engine cannot run is refused before the run starts", async () => {
   const box = sandbox();
   await agentProject(box);
-  const result = box.cli(["run", "--project", "greeter", "--ticket", box.ticket("GR-34")]);
-  assert.match(result.err, /step "deliver" is of kind deliver, which this engine cannot run yet/);
-  const { store, create } = library(box);
-  assert.deepEqual(await store.runs(), [], "no run was recorded");
+  const without = library(box, { backends: { agent: agentStandIn() } });
+  await assert.rejects(without.create("greeter", { id: "GR-34" }), /step "deliver" is of kind deliver, which this engine cannot run yet/);
+  assert.deepEqual(await without.store.runs(), [], "no run was recorded");
   // A queued run that needs a backend stays queued for an engine that has it.
-  const runId = await create("greeter", { id: "GR-35" });
-  assert.match(box.cli(["run", "--resume"]).err, /is left alone: step "deliver"/);
-  assert.equal((await store.run(runId))!.state, "queued");
-  await store.close();
+  const full = library(box);
+  const runId = await full.create("greeter", { id: "GR-35" });
+  const warned: string[] = [];
+  const again = library(box, { backends: { agent: agentStandIn() }, warn: (message) => warned.push(message) });
+  assert.equal(await again.engine.drive(runId), "queued");
+  assert.match(warned.join("\n"), /is left alone: step "deliver"/);
+  await Promise.all([without.store.close(), full.store.close(), again.store.close()]);
 });
 
 /** Plans are held open until the expected number are running at once. */

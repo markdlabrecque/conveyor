@@ -36,7 +36,8 @@ export async function replay(engine: Engine, runId: string, definitions?: Defini
     if (!started) return null;
     let input: { [k: string]: Json };
     try {
-      input = stepInput(flow, project, manifest.ticket, past, step);
+      const diff = (started.payload.input as { inputs?: { diff?: string } }).inputs?.diff;
+      input = stepInput(flow, project, manifest.ticket, past, step, diff);
     } catch (error) {
       return { execution, step, reason: (error as Error).message, changed: [] };
     }

@@ -157,6 +157,10 @@ export class Engine {
     const mcp = Object.fromEntries([...new Set(named)].sort().map((name) => [name, definitions.mcp[name]!]));
     const stale = named.length ? ((await this.#backends.mcp?.check(Object.values(mcp), definitions.lock)) ?? []) : [];
     if (stale.length) throw new ValidationError(stale);
+    if (Object.values(workflow.steps).some((s) => s.kind === "deliver")) {
+      const problems = (await this.#backends.deliver!.check?.(project)) ?? [];
+      if (problems.length) throw new ValidationError(problems);
+    }
 
     const repo = resolve(request.root, project.repo);
     const bundle: Bundle = {
@@ -182,7 +186,22 @@ export class Engine {
       ...(request.traceparent && { traceparent: request.traceparent }),
     };
     await this.store.append(runId, { type: "run.manifest", payload: { manifest } });
+    // The manifest is the snapshot: the ticket, the definitions and the base commit, pinned.
+    await this.store.append(runId, { type: "stage.finished", payload: { stage: "snapshot", status: "succeeded" } });
     return runId;
+  }
+
+  /** A part of every run that no workflow can leave out: its workspace made, set up and removed. */
+  async #stage<T>(runId: string, stage: "provision" | "setup" | "teardown", work: () => Promise<T>): Promise<T> {
+    await this.store.append(runId, { type: "stage.started", payload: { stage } });
+    try {
+      const result = await work();
+      await this.store.append(runId, { type: "stage.finished", payload: { stage, status: "succeeded" } });
+      return result;
+    } catch (error) {
+      await this.store.append(runId, { type: "stage.finished", payload: { stage, status: "error", error: (error as Error).message } });
+      throw error;
+    }
   }
 
   #missing(workflow: Workflow): string[] {
@@ -221,15 +240,16 @@ export class Engine {
 
       try {
         const bundle: Bundle = JSON.parse(await this.artifacts.read(runId, manifest.bundle));
-        const workspace = await this.#executor.prepare({
+        await this.store.append(runId, { type: events.some((e) => e.type === "run.started") ? "run.resumed" : "run.started" });
+        await this.#markInterrupted(runId, events);
+        const workspace = await this.#stage(runId, "provision", () => this.#executor.prepare({
           runId, dir: join(this.#dataDir, "runs", runId), repo: bundle.project.repo,
           baseCommit: manifest.baseCommit, environment: bundle.environment, image: manifest.image,
           ...(bundle.project.egress && { egress: bundle.project.egress }),
-        });
-        await this.store.append(runId, { type: events.some((e) => e.type === "run.started") ? "run.resumed" : "run.started" });
-        await this.#markInterrupted(runId, events);
-        await workspace.reset(this.#lastRef(events) ?? manifest.baseCommit);
+        }));
         try {
+          await this.#stage(runId, "setup", async () => workspace.setup?.());
+          await workspace.reset(this.#lastRef(events) ?? manifest.baseCommit);
           for (;;) {
             events = await this.store.events(runId);
             if (await this.store.cancelRequested(runId)) return await this.#finish(runId, "cancelled", "cancelled on request", false);
@@ -241,7 +261,7 @@ export class Engine {
             }
           }
         } finally {
-          await workspace.dispose();
+          await this.#stage(runId, "teardown", () => workspace.dispose());
         }
       } catch (error) {
         return await this.#finish(runId, "failed", `engine error: ${(error as Error).message}`, false);
@@ -276,7 +296,12 @@ export class Engine {
   }
 
   async #finish(runId: string, state: RunState, reason: string, routed: boolean): Promise<RunState> {
-    await this.store.append(runId, { type: "run.finished", payload: { state, reason, routed } });
+    // What a person is to look at: the result the run stopped on, such as the failed gates and their output.
+    const stopped = state === "needs_person" ? history(await this.store.events(runId)).at(-1) : undefined;
+    await this.store.append(runId, {
+      type: "run.finished",
+      payload: { state, reason, routed, ...(stopped && { stopped: { step: stopped.step, output: stopped.output } }) },
+    });
     if (this.#otlp) {
       try {
         await exportTrace(this.#otlp, await this.store.events(runId));
@@ -351,14 +376,16 @@ export class Engine {
     for (;;) {
       let input: { [k: string]: Json };
       try {
-        input = stepInput(bundle.workflow, bundle.project, manifest.ticket, past, id);
+        const wantsDiff = (step.kind === "agent" || step.kind === "deliver") && step.in.includes("diff");
+        const diff = wantsDiff ? await workspace.diff(manifest.baseCommit, startRef) : undefined;
+        input = stepInput(bundle.workflow, bundle.project, manifest.ticket, past, id, diff);
       } catch (error) {
         await started({ definition: step as unknown as Json });
         await finished({ status: "error", output: null, error: (error as Error).message }, true);
         return "done";
       }
       await started(input);
-      const result = await this.#perform(runId, id, visit, step, input, bundle, manifest, workspace);
+      const result = await this.#perform(runId, id, visit, step, input, bundle, manifest, workspace, startRef);
       const retryable = result.status === "error" || (result.status === "failed" && step.kind === "command");
       const retry = retryable && failures < (step.retries ?? 0) && !(await this.store.cancelRequested(runId));
       await finished(result, !retry);
@@ -372,7 +399,7 @@ export class Engine {
   /** Runs one attempt under its timeout, stopping it too when the run is cancelled. */
   async #perform(
     runId: string, id: string, visit: number, step: StepDef, input: { [k: string]: Json },
-    bundle: Bundle, manifest: Manifest, workspace: Workspace,
+    bundle: Bundle, manifest: Manifest, workspace: Workspace, head: string,
   ): Promise<Result> {
     const stopper = new AbortController();
     const timer = setTimeout(() => stopper.abort(new Error(`timed out after ${step.timeout}`)), durationMs(step.timeout)!);
@@ -387,7 +414,7 @@ export class Engine {
     const context = { runId, signal: stopper.signal, traceparent: traceparent(runId, id, visit), workspace };
     try {
       // The race ends an attempt even when a backend ignores the signal.
-      return await Promise.race([this.#kind(step, input, context, bundle, manifest, id, visit), aborted]);
+      return await Promise.race([this.#kind(step, input, context, bundle, manifest, id, visit, head), aborted]);
     } catch (error) {
       const { usage, transcript } = error as { usage?: Usage; transcript?: string };
       const artifacts = transcript === undefined ? undefined : { transcript: await this.artifacts.write(runId, transcript) };
@@ -401,7 +428,7 @@ export class Engine {
 
   async #kind(
     step: StepDef, input: { [k: string]: Json }, context: { runId: string; signal: AbortSignal; traceparent: string; workspace: Workspace },
-    bundle: Bundle, manifest: Manifest, id: string, visit: number,
+    bundle: Bundle, manifest: Manifest, id: string, visit: number, head: string,
   ): Promise<Result> {
     const { runId, workspace, signal } = context;
     const checked = (output: Json): Result => {
@@ -455,8 +482,12 @@ export class Engine {
       case "deliver": {
         const key = `foundry:${runId}:${id}:${visit}`;
         const deliverer = this.#backends.deliver!;
-        const delivery = (await deliverer.find(key)) ?? (await deliverer.deliver({ ...context, key, input, ticket: manifest.ticket }));
-        return { status: "succeeded", output: { url: delivery.url, branch: delivery.branch } };
+        const request = {
+          ...context, key, input, ticket: manifest.ticket, project: bundle.project, baseCommit: manifest.baseCommit, head,
+        };
+        const delivery = (await deliverer.find(request)) ?? (await deliverer.deliver(request));
+        const artifacts = delivery.text === undefined ? undefined : { request: await this.artifacts.write(runId, delivery.text) };
+        return { status: "succeeded", output: { url: delivery.url, branch: delivery.branch }, ...(artifacts && { artifacts }) };
       }
       case "human":
         throw new Error("a human step is answered, not run");

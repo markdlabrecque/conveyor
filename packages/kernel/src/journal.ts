@@ -5,6 +5,7 @@ import type { Json, RunState } from "./types.ts";
 export type EventType =
   | "run.manifest" | "run.started" | "run.resumed" | "run.waiting" | "run.cancel_requested" | "run.finished"
   | "step.started" | "step.finished" | "step.interrupted"
+  | "stage.started" | "stage.finished"
   | "gate.opened" | "gate.answered" | "gate.expired";
 
 export interface NewEvent {

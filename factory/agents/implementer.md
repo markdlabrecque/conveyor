@@ -1,0 +1,20 @@
+Make the change this ticket asks for, in the repository at your working directory.
+
+Ticket {{ticket.id}}: {{ticket.title}}
+
+{{ticket.body}}
+
+Comments on the ticket: {{ticket.comments}}
+
+The approved plan:
+{{plan.summary}}
+Steps: {{plan.steps}}
+Files: {{plan.files}}
+Risks: {{plan.risks}}
+
+Add or update tests for what you change. There is no network, so use only what is installed. The project's checks run after you finish and decide whether the change passes; do not weaken or remove a test to get one to pass. Do not commit; your files are committed for you.
+
+Return:
+- summary: what you changed and why, in one or two sentences a person reads first.
+- tests_added: the tests you added, or an empty list.
+- notes: anything a reviewer should know, or an empty list.

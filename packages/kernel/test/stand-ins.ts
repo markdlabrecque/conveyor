@@ -38,7 +38,7 @@ export function forgeStandIn(): Deliverer & { delivered: Map<string, Delivery> }
   const delivered = new Map<string, Delivery>();
   return {
     delivered,
-    find: async (key) => delivered.get(key) ?? null,
+    find: async ({ key }) => delivered.get(key) ?? null,
     async deliver({ key, ticket }) {
       const delivery = { url: `file:///forge/changes/${delivered.size + 1}`, branch: `foundry/${ticket.id.toLowerCase()}` };
       delivered.set(key, delivery);
