@@ -13,4 +13,4 @@ Return:
 - steps: the changes to make, in order. Include the tests that will show the change works.
 - files: the files to change or add.
 - risks: what could go wrong, or an empty list.
-- needs_input: true only when the ticket cannot be built without an answer from a person, such as when it contradicts itself. Then put the question in question.
+- needs_input: true only when the ticket gives no way to tell what result is wanted, so that two different changes would both fit it and nothing in the ticket, its comments or the repository (code, tests, docs) picks one. Then put the question in question. A ticket that reads as vague or short is not a reason to ask when the repository settles what is wanted, and a contradiction the repository resolves is not one either. Ask when you would otherwise be guessing at the result; build when you can name the result from what you can read.

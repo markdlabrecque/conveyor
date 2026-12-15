@@ -1,0 +1,30 @@
+{
+  "id": "several-files",
+  "kind": "a change across several files with a hidden check",
+  "ticket": {
+    "id": "BN-10",
+    "title": "Cart summary is wrong when quantities come from the form",
+    "body": "The checkout form sends each line's qty as text, such as \"2\". Then the cart summary shows a huge item count and the wrong shipping and total. Make the summary, the item count and the shipping come out right for those carts.",
+    "labels": [],
+    "priority": 2
+  },
+  "gates": [
+    {
+      "name": "test",
+      "run": "node --test"
+    }
+  ],
+  "expect": {
+    "state": "delivered"
+  },
+  "answers": [
+    {
+      "step": "approve",
+      "choice": "approve"
+    }
+  ],
+  "hidden": {
+    "run": "node --test .bench-hidden/check.mjs"
+  },
+  "base": "31a44508cba160ebec3e02f24b233ffa2b5f2317"
+}

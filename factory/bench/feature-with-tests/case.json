@@ -4,7 +4,7 @@
   "ticket": {
     "id": "BN-2",
     "title": "Add titleCase to the text helpers",
-    "body": "Add titleCase(title) to src/text.js: capitalize every word, lower-case the rest of each word, and collapse runs of spaces to one. Add tests for it.",
+    "body": "Add titleCase(title) to src/text.js: capitalize every word, lower-case the rest of each word, collapse runs of spaces to one, and trim spaces from both ends. Add tests for it.",
     "labels": [],
     "priority": 3
   },

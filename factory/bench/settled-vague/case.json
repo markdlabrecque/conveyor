@@ -1,0 +1,30 @@
+{
+  "id": "settled-vague",
+  "kind": "a vague-sounding ticket that the repository settles",
+  "ticket": {
+    "id": "BN-11",
+    "title": "The user export looks wrong",
+    "body": "Someone opened the user export and said the dates look wrong. Fix it.",
+    "labels": [],
+    "priority": 3
+  },
+  "gates": [
+    {
+      "name": "test",
+      "run": "node --test"
+    }
+  ],
+  "expect": {
+    "state": "delivered"
+  },
+  "answers": [
+    {
+      "step": "approve",
+      "choice": "approve"
+    }
+  ],
+  "hidden": {
+    "run": "node --test .bench-hidden/check.mjs"
+  },
+  "base": "3bc8f4d710052a06655532f49649dbd6a9623966"
+}

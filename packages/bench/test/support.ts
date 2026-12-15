@@ -78,6 +78,20 @@ export const WORK: { [ticket: string]: { good: (dir: string) => void; shallow: (
     // The helper exists, and the two modules still format on their own.
     shallow: (d) => write(d, { "src/money.js": "export const formatPrice = (cents) => `$${(cents / 100).toFixed(2)}`;\n" }),
   },
+  "BN-9": {
+    good: (d) => write(d, { ".gitlab-ci.yml": readFileSync(join(d, ".gitlab-ci.yml"), "utf8").replace("node:20", "node:24") }),
+    // A different version, and a note in the source,.
+    shallow: (d) => write(d, { ".gitlab-ci.yml": readFileSync(join(d, ".gitlab-ci.yml"), "utf8").replace("node:20", "node:22") }),
+  },
+  "BN-10": {
+    good: (d) => write(d, { "src/cart.js": readFileSync(join(d, "src/cart.js"), "utf8").replace("count += line.qty", "count += Number(line.qty)").replace("line.qty * line.cents", "Number(line.qty) * line.cents") }),
+    // Fixes only the count's summary label, which the visible tests already cover.
+    shallow: (d) => write(d, { "test/more.test.js": pass("numbers still add") }),
+  },
+  "BN-11": {
+    good: (d) => write(d, { "src/export-users.js": readFileSync(join(d, "src/export-users.js"), "utf8").replace("u.joined.toLocaleDateString()", "u.joined.toISOString().slice(0, 10)") }),
+    shallow: (d) => appendFileSync(join(d, "src/export-users.js"), "// Dates are written the way the viewer's locale writes them.\n"),
+  },
   "BN-8": {
     good: (d) => appendFileSync(join(d, "README.md"), '\nPass a second argument to change the greeting:\n\n```js\ngreet("Ada", "Hi");\n```\n'),
     shallow: (d) => appendFileSync(join(d, "README.md"), "\nGreets people politely.\n"),
@@ -96,7 +110,7 @@ export function playedBench(options: { onCall?: (call: Seen) => void } = {}): Ag
       const usage = { inputTokens: thorough ? 3000 : 2000, outputTokens: 200, costUsd: thorough ? 0.05 : 0.02, turns: 2 };
       if (agent.name === "planner") {
         const asks = ticket === "BN-3" || ticket === "BN-4";
-        const plan: { [k: string]: Json } = { summary: "Make the change.", steps: ["Change the code"], files: [], risks: [], needs_input: asks };
+        const plan: { [k: string]: Json } = { summary: "Make the change.", steps: ["Change the code"], files: ticket === "BN-9" ? [".gitlab-ci.yml"] : [], risks: [], needs_input: asks };
         if (asks) plan.question = ticket === "BN-3" ? "Which part of the report is hard to read?" : "Both cannot hold: which one wins?";
         return { usage, output: plan };
       }

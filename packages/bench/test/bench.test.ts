@@ -22,9 +22,9 @@ const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 // The gates' own `node --test` must fail like one, also while Foundry's tests run it.
 before(() => void delete process.env.NODE_TEST_CONTEXT);
 
-const DELIVERED = ["already-failing-test", "docs-change", "feature-with-tests", "misleading-ticket", "refactor", "small-fix"];
+const DELIVERED = ["already-failing-test", "docs-change", "feature-with-tests", "misleading-ticket", "protected-file", "refactor", "settled-vague", "several-files", "small-fix"];
 
-test("the eight cases are pinned, small and cover the kinds of ticket the plan names", async () => {
+test("the eleven cases are pinned, small and cover the kinds of ticket the plan names", async () => {
   const cases = await loadCases(ROOT);
   assert.deepEqual(cases.map((c) => c.id), [...DELIVERED, "cannot-be-met", "needs-question"].sort());
   assert.deepEqual(
@@ -210,7 +210,7 @@ test("foundry bench run prints the most it could cost and starts nothing without
   });
   const text = cli("bench", "run", "--trials", "2");
   assert.equal(text.status, 2, text.stderr);
-  assert.match(text.stdout, /8 cases x 2 trials = 16 tickets\.\nMost it could cost, from the agents' limits: \$416\.00/);
+  assert.match(text.stdout, /11 cases x 2 trials = 22 tickets\.\nMost it could cost, from the agents' limits: \$572\.00/);
   assert.match(text.stdout, /Nothing ran\. Run again with --yes/);
   const json = cli("bench", "run", "--trials", "1", "--case", "small-fix,docs-change", "--definitions", made.a, "--json");
   assert.equal(json.status, 2);
