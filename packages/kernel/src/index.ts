@@ -26,3 +26,5 @@ export type { Compared, Filter, Group, Row, RunMeasures, StepMeasures, Stats } f
 export { mismatch } from "./schema.ts";
 export { validate, validateWorkflow } from "./validate.ts";
 export { VERSION } from "./version.ts";
+export { parseJunit, compareTests, MAX_TESTS } from "./junit.ts";
+export type { TestReport, TestStatus } from "./junit.ts";

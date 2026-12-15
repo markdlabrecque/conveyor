@@ -7,7 +7,9 @@ import { Artifacts } from "./artifacts.ts";
 import type { Backends } from "./backends.ts";
 import { durationMs, hashOf } from "./canonical.ts";
 import { LocalExecutor, type Executor, type Workspace } from "./executor.ts";
+import { judge, settle } from "./gates.ts";
 import { revParse } from "./git.ts";
+import { parseJunit, type TestReport, type TestStatus } from "./junit.ts";
 import { stepInput } from "./input.ts";
 import type { Event, JournalStore } from "./journal.ts";
 import type { Loaded } from "./load.ts";
@@ -102,6 +104,9 @@ export function parseTicket(value: unknown): Ticket {
 
 const AGENT_STOP_MS = 20_000;
 
+/** How many failing tests a gate's result names; the rest are counted. */
+const MAX_LISTED = 100;
+const shellQuote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
 const tail = (text: string, length: number) => (text.length > length ? text.slice(-length) : text);
 
 export class Engine {
@@ -430,6 +435,12 @@ export class Engine {
     }
   }
 
+  /** The report a gate command wrote, read as data; null when there is none or it holds no tests. */
+  async #readReport(workspace: Workspace, path: string, signal: AbortSignal): Promise<TestReport | null> {
+    const { exitCode, output } = await workspace.run(`cat -- ${shellQuote(path)}`, signal);
+    return exitCode === 0 ? parseJunit(output) : null;
+  }
+
   async #kind(
     step: StepDef, input: { [k: string]: Json }, context: { runId: string; signal: AbortSignal; traceparent: string; workspace: Workspace },
     bundle: Bundle, manifest: Manifest, id: string, visit: number, head: string,
@@ -450,25 +461,78 @@ export class Engine {
         };
       }
       case "gate": {
-        const results: { name: string; exitCode: number; output: string }[] = [];
-        const logs: { [name: string]: string } = {};
-        for (const gate of input.gates as unknown as GateCommand[]) {
-          const { exitCode, output } = await workspace.run(gate.run, signal);
-          logs[gate.name] = await this.artifacts.write(runId, output);
-          results.push({ name: gate.name, exitCode, output: tail(output.trim(), 2000) });
-        }
-        const failed = results.filter((r) => r.exitCode !== 0).map((r) => r.name);
-        // A gate that already failed on the untouched base commit is not charged to this run.
+        const baseline = step.record === "baseline";
         const known = new Set((input.baselineFailures as string[] | undefined) ?? []);
+        const was = (input.baselineTests ?? {}) as { [gate: string]: { [id: string]: TestStatus } };
+        const results: { name: string; exitCode: number; output: string; reran?: boolean }[] = [];
+        const logs: { [name: string]: string } = {};
+        const failingTests: { gate: string; test: string; message: string }[] = [];
+        const preexistingTests: { gate: string; test: string }[] = [];
+        const removed: { gate: string; test: string }[] = [];
+        const newlySkipped: { gate: string; test: string }[] = [];
+        const unstable: { gate: string; tests: string[] }[] = [];
+        const unchecked: string[] = [];
+        const failures: string[] = [];
+        const preexisting: string[] = [];
+        const tests: { [gate: string]: { [id: string]: TestStatus } } = {};
+        const failed: string[] = [];
+        let failingCount = 0;
+
+        for (const gate of input.gates as unknown as GateCommand[]) {
+          const attempt = async () => {
+            // Every command starts from the services as setup left them, and from no old report.
+            await workspace.resetServices?.();
+            if (gate.report) await workspace.run(`rm -f -- ${shellQuote(gate.report.path)}`, signal);
+            const ran = await workspace.run(gate.run, signal);
+            const report = gate.report ? await this.#readReport(workspace, gate.report.path, signal) : null;
+            return { ...ran, report };
+          };
+          const base = baseline ? null : { failed: known.has(gate.name), ...(was[gate.name] && { tests: was[gate.name] }) };
+          let run = await attempt();
+          let judgement = judge(run, base);
+          let reran = false;
+          let unsteady: string[] = [];
+          if (!baseline && judgement.charged.length) {
+            // The same tree once more: a different answer is not this change's failure.
+            const again = await attempt();
+            const second = judge(again, base);
+            reran = true;
+            const settled = settle(judgement, second);
+            unsteady = settled.unstable;
+            if (settled.unstable.length) {
+              judgement = { ...judgement, charged: settled.charged };
+              if (!settled.charged.length && again.exitCode === 0) run = again;
+            }
+          }
+          logs[gate.name] = await this.artifacts.write(runId, run.output);
+          results.push({ name: gate.name, exitCode: run.exitCode, output: tail(run.output.trim(), 2000), ...(reran && { reran }) });
+          if (run.exitCode !== 0) failed.push(gate.name);
+          if (run.report) tests[gate.name] = run.report.tests;
+          if (unsteady.length) unstable.push({ gate: gate.name, tests: unsteady });
+          if (baseline) {
+            if (run.exitCode !== 0 && !run.report) unchecked.push(gate.name);
+            continue;
+          }
+          for (const test of judgement.charged.slice(0, MAX_LISTED)) failingTests.push({ gate: gate.name, test, message: run.report?.messages[test] ?? "" });
+          for (const test of judgement.preexisting) preexistingTests.push({ gate: gate.name, test });
+          for (const test of judgement.removed) removed.push({ gate: gate.name, test });
+          for (const test of judgement.newlySkipped) newlySkipped.push({ gate: gate.name, test });
+          if (judgement.unchecked) unchecked.push(gate.name);
+          failingCount += judgement.charged.length;
+          if (judgement.charged.length) failures.push(gate.name);
+          else if (run.exitCode !== 0 && (judgement.preexisting.length || judgement.unchecked)) preexisting.push(gate.name);
+        }
         // The rules read the run's own diff, so no workflow can leave them out of a gate.
-        const rules = input.rules && step.record !== "baseline"
+        const rules = input.rules && !baseline
           ? await evaluate(workspace.repository, manifest.baseCommit, head, input.rules as unknown as RuleInput) : undefined;
-        const failures = [...failed.filter((n) => !known.has(n)), ...(rules?.blocked ?? []).map((r) => `rule:${r}`)];
+        const ruleFailures = (rules?.blocked ?? []).map((r) => `rule:${r}`);
+        const failing = baseline ? failed : [...failures, ...ruleFailures];
         return {
-          status: step.record === "baseline" || !failures.length ? "succeeded" : "failed",
+          status: baseline || !failing.length ? "succeeded" : "failed",
+          // The tests that failed are named first, for the fixer and for a person.
           output: {
-            passed: !failures.length, results, failures, preexisting: failed.filter((n) => known.has(n)),
-            ...(rules && { rules: asJson(rules) }),
+            passed: !failing.length, failingTests, failingTestsCount: failingCount, failures: failing, preexisting, preexistingTests, unchecked, unstable, removed,
+            newlySkipped, results, ...(baseline && { tests }), ...(rules && { rules: asJson(rules) }),
           },
           artifacts: logs,
         };

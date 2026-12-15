@@ -27,7 +27,10 @@ export function stepInput(flow: Workflow, project: Project, ticket: Ticket, hist
     // Only a person's approval can allow a protected path: the ticket and the agents' words cannot.
     if (step.record !== "baseline") input.rules = ruleInput(flow, project, history);
     if (baseline && step.record !== "baseline") {
-      input.baselineFailures = (baseline.output as { failures?: Json }).failures ?? [];
+      const output = baseline.output as { failures?: Json; tests?: Json };
+      input.baselineFailures = output.failures ?? [];
+      // Test names and results only: they do not change from one run of a tree to the next.
+      if (output.tests) input.baselineTests = output.tests;
     }
   }
   if (step.kind === "agent" || step.kind === "deliver") {
@@ -40,8 +43,13 @@ export function stepInput(flow: Workflow, project: Project, ticket: Ticket, hist
     const checks: { [step: string]: Json } = {};
     for (const record of history) {
       if (flow.steps[record.step]?.kind !== "gate" || !record.output) continue;
-      const { results, preexisting } = record.output as { results: { name: string; exitCode: number }[]; preexisting: string[] };
-      checks[record.step] = { results: results.map(({ name, exitCode }) => ({ name, exitCode })), preexisting };
+      const out = record.output as { results: { name: string; exitCode: number }[]; preexisting: string[] } & { [k: string]: Json };
+      checks[record.step] = {
+        results: out.results.map(({ name, exitCode }) => ({ name, exitCode })), preexisting: out.preexisting,
+        // What a person is told about the tests: all of it names and counts, none of it timings.
+        unchecked: out.unchecked ?? [], unstable: out.unstable ?? [], removed: out.removed ?? [], newlySkipped: out.newlySkipped ?? [],
+        preexistingTests: out.preexistingTests ?? [],
+      };
     }
     input.checks = checks;
   }

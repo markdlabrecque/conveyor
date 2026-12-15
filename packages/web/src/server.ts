@@ -18,7 +18,7 @@ const FILES: { [path: string]: [string, string] } = {
 };
 
 const RUN_MEASURES = [
-  "deliveryRate", "verifyFirstTryRate", "fixRounds", "ruleBlocks", "reviewBlockRate",
+  "deliveryRate", "verifyFirstTryRate", "fixRounds", "ruleBlocks", "unstableGates", "reviewBlockRate",
   "costUsd", "inputTokens", "outputTokens", "durationMs", "gateWaitMs",
 ] as const;
 const STEP_MEASURES = ["durationMs", "costUsd", "inputTokens", "outputTokens", "gateWaitMs"] as const;
@@ -65,7 +65,17 @@ async function runView(store: SqliteJournal, artifacts: Artifacts, runId: string
       measures: cells(STEP_MEASURES, measures ?? null),
     }];
   }));
-  return { run, graph, steps, current: current?.step ?? null, totals: cells(RUN_MEASURES, whole.runs[0]!.measures) };
+  // What each gate said about tests, from its last execution: names only, cut short.
+  const gates = Object.fromEntries(Object.entries(bundle.workflow.steps).flatMap(([id, def]) => {
+    const output = rows.filter((r) => r.step === id).at(-1)?.output as { [k: string]: unknown[] } | null | undefined;
+    if (def.kind !== "gate" || !output) return [];
+    const named = (items: unknown) => (Array.isArray(items) ? items.slice(0, 50).map((i) => (typeof i === "string" ? i : JSON.stringify(i))) : []);
+    return [[id, {
+      failing: named(output.failingTests), unstable: named(output.unstable), unchecked: named(output.unchecked),
+      removed: named(output.removed), newlySkipped: named(output.newlySkipped),
+    }]];
+  }));
+  return { run, graph, steps, gates, current: current?.step ?? null, totals: cells(RUN_MEASURES, whole.runs[0]!.measures) };
 }
 
 async function measures(store: SqliteJournal, a: string | null, b: string | null) {

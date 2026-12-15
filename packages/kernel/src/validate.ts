@@ -41,6 +41,9 @@ export function validate(definitions: Definitions): string[] {
       if (!SERVICE.test(service.name ?? "") || !service.image) errors.push(`${at}: each service needs a name and an image`);
     }
     egress(at, environment.egress);
+    for (const service of environment.services ?? []) {
+      if (service.data !== undefined && !/^\/[\w.\-/]*$/.test(service.data)) errors.push(`${at}: service "${service.name}" has a data path that is not an absolute folder`);
+    }
   }
 
   for (const project of Object.values(definitions.projects)) {
@@ -51,6 +54,7 @@ export function validate(definitions: Definitions): string[] {
       errors.push(`${at}: approvers must be a list of tracker logins`);
     }
     errors.push(...validateRules(at, project.rules));
+    for (const problem of gateProblems(project.gates ?? [])) errors.push(`${at}: ${problem}`);
     if (!definitions.environments[project.environment]) errors.push(`${at}: environment "${project.environment}" does not exist`);
     for (const name of new Set([project.workflow, ...Object.values(project.labels ?? {})])) {
       const flow = definitions.workflows[name];
@@ -196,6 +200,20 @@ export function validateWorkflow(flow: Workflow, definitions: Definitions): stri
   return errors;
 }
 
+/** A report is read from inside the working tree, by a path that cannot leave it. */
+function gateProblems(gates: { name: string; report?: { format?: string; path?: string } }[]): string[] {
+  const problems: string[] = [];
+  for (const gate of gates) {
+    if (gate.report === undefined) continue;
+    const { format, path } = gate.report;
+    if (format !== "junit") problems.push(`gate "${gate.name}" has a report format "${format}"; only "junit" is read`);
+    if (typeof path !== "string" || !/^[\w@%+=:,.\-/]+$/.test(path) || path.startsWith("/") || path.split("/").includes("..")) {
+      problems.push(`gate "${gate.name}" has a report path that is not a relative path inside the working tree`);
+    }
+  }
+  return problems;
+}
+
 function checkStep(id: string, step: StepDef, definitions: Definitions, report: (text: string) => void): void {
   const error = (text: string) => report(`step "${id}" ${text}`);
   if (RESERVED.includes(id) || id.includes(".")) error(`cannot be named ${RESERVED.map((n) => `"${n}"`).join(", ")} or hold a dot`);
@@ -209,6 +227,7 @@ function checkStep(id: string, step: StepDef, definitions: Definitions, report: 
   };
   if (step.kind === "command" && !step.run) error("has no command");
   if (step.kind === "gate" && Array.isArray(step.gates) && !step.gates.length) error("has no gate commands");
+  if (step.kind === "gate" && Array.isArray(step.gates)) for (const problem of gateProblems(step.gates)) error(problem);
   if (step.kind === "human" && !step.choices?.length) error("has no choices");
   if (step.kind === "agent") {
     const agent = step.agent;

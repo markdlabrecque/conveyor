@@ -205,7 +205,7 @@ Servers run on your machine, not in a run's container. A `command` starts in the
 ```ts
 export default environment("node-24", {
   image: "node:24-slim",            // or dockerfile: "node.Dockerfile", built with no context files
-  services: [{ name: "db", image: "postgres:18-alpine", env: { POSTGRES_PASSWORD: "test" }, ready: "pg_isready -h 127.0.0.1" }],
+  services: [{ name: "db", image: "postgres:18-alpine", env: { POSTGRES_PASSWORD: "test" }, ready: "pg_isready -h 127.0.0.1", data: "/var/lib/postgresql" }],
   setup: ["npm ci"],
   egress: ["npm", "git.example.com"],
   limits: { cpus: 2, memoryMb: 4096, pids: 512 },
@@ -252,6 +252,10 @@ implement: agent(implementer, { in: ["plan"], out: Change }),
 - A run ends `delivered` (the flow finished), `needs_person` (a loop ran out, or a gate failed or went unanswered), `failed` or `cancelled`.
 - The tree is committed to `refs/foundry/steps/<n>` after each step. A retry or resume starts from that commit; ignored files stay.
 - `retries` repeat a failed command, or a step that timed out or crashed, after a fixed `backoff`.
-- A gate that already failed on the untouched base commit (`record: "baseline"`) is not charged to the run. This compares gate names, not individual test failures.
+- **Gates are judged test by test when they can be.** A gate command may declare a JUnit XML report, at a relative path inside the working tree that git does not track (for example `.git/report.xml`): `{ name: "test", run: "node --test --test-reporter=junit --test-reporter-destination=.git/report.xml", report: { format: "junit", path: ".git/report.xml" } }`. `node --test`, vitest and cargo nextest can write one. The baseline gate records every test's result. Later, a test that passed at baseline and now fails, or is new and fails, is charged to the run; a test that failed at baseline and still fails is listed under `preexisting` and not charged. Removed and newly skipped tests are reported, not charged. The report is read as data the run wrote: it is cut to 20,000 tests, with names and messages kept short, and a message reaches the fixer as text, never as an instruction.
+- **A gate with no report cannot tell an old failure from a new one.** The rule is the strictest that still lets a run proceed: a gate that failed at baseline with no report (or with one the baseline could not read) is excused by its name alone, and it is named as `unchecked` in the baseline result, in the question a person answers when approving the plan, and in the change request. A gate whose report is missing or unreadable now, where the baseline had one, is charged. Add a report to any gate that fails at baseline.
+- **A failed gate runs once more on the same tree.** What fails both times is charged. What fails in only one run is recorded as `unstable` on the step, shown in the change request, counted in `foundry stats` (`unstableGates`) and on the web page, and costs no fix round.
+- **Every gate command starts from the same services.** Before each one, services are put back as setup left them: a service with `data` (the folder that holds its files, such as `/var/lib/postgresql`) gets its files restored from a copy taken after setup; a service without it starts again from its image, so declare `data` for a database that setup fills.
+- **The fixer is given the failing tests first**: `failingTests` (gate, test name, message) comes before the gate output, which is still the last 2,000 characters.
 
 The journal, artifacts and workspaces live in `<factory>/.foundry` (`--data` or `FOUNDRY_HOME` to move them). Set `OTEL_EXPORTER_OTLP_ENDPOINT` to send one trace per finished run over OTLP/HTTP.
