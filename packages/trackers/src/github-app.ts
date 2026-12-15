@@ -53,11 +53,11 @@ export class GitHubApp {
     return `${head}.${claims}.${base64url(signature)}`;
   }
 
-  async #call<T>(method: string, path: string, bearer: string, body?: unknown): Promise<T> {
+  async #call<T>(method: string, path: string, bearer: string | null, body?: unknown): Promise<T> {
     const response = await fetch(`${this.#api}${path}`, {
       method, redirect: "error", signal: AbortSignal.timeout(30_000),
       headers: {
-        accept: "application/vnd.github+json", authorization: `Bearer ${bearer}`, "user-agent": "foundry", "x-github-api-version": "2022-11-28",
+        accept: "application/vnd.github+json", ...(bearer !== null && { authorization: `Bearer ${bearer}` }), "user-agent": "foundry", "x-github-api-version": "2022-11-28",
         ...(body !== undefined && { "content-type": "application/json" }),
       },
       ...(body !== undefined && { body: JSON.stringify(body) }),
@@ -102,7 +102,7 @@ export class GitHubApp {
   async identity(): Promise<{ slug: string; botId: string }> {
     if (this.#identity) return this.#identity;
     const app = await this.#call<{ slug: string }>("GET", "/app", this.jwt());
-    const bot = await this.#call<{ id: number }>("GET", `/users/${encodeURIComponent(`${app.slug}[bot]`)}`, this.jwt());
+    const bot = await this.#call<{ id: number }>("GET", `/users/${encodeURIComponent(`${app.slug}[bot]`)}`, null);
     return (this.#identity = { slug: app.slug, botId: String(bot.id) });
   }
 }

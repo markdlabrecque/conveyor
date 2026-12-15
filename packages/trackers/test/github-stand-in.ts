@@ -240,7 +240,10 @@ export async function standIn(gitRoot: string, app?: StandInApp) {
     const chunks: Buffer[] = [];
     request.on("data", (chunk) => chunks.push(chunk));
     request.on("end", () => {
-      const jwt = app && jwtOk(request.headers.authorization) ? appApi(request.method!, pathname) : null;
+      // GitHub answers a user's page with 401 to an app's signed token (a bad credential) and with 200 to nobody.
+      const user = pathname.startsWith("/users/");
+      const jwt = app && !user && jwtOk(request.headers.authorization) ? appApi(request.method!, pathname)
+        : app && user && !request.headers.authorization ? appApi(request.method!, pathname) : null;
       const [status, answer] = jwt ?? (tokenOk(request.headers.authorization)
         ? api(request.method!, pathname, searchParams, chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined)
         : [401, { message: "Bad credentials" }]);
