@@ -25,7 +25,7 @@ export default workflow("ticket-to-merge-request", {
     refine: agent(refiner, { in: ["plan", "clarify"], out: Plan, revises: "plan" }),
     // The human gate: the plan is approved first, and a person reviews the merge request.
     approve: human(
-      "Approve the plan for {{ticket.id}}, {{ticket.title}}?\n{{plan.summary}}\nSteps: {{plan.steps}}\nRisks: {{plan.risks}}",
+      "Approve the plan for {{ticket.id}}, {{ticket.title}}?\n{{plan.summary}}\nSteps: {{plan.steps}}\nRisks: {{plan.risks}}\nFailing before this change, with no test report to tell old failures from new ones: {{baseline.unchecked}}",
       { timeout: "7d" },
     ),
     // A rejected plan is made again from the reason; later steps read the newest plan as "plan".

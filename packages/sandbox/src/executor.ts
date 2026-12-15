@@ -220,12 +220,25 @@ async function startService(runId: string, network: string, name: string, servic
     // What a database image needs to hand its files to its own user.
     ...["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"].flatMap((c) => ["--cap-add", c]),
     "--pids-limit", "512", "--memory", "2048m", "--network", network, "--network-alias", service.name,
+    // Its data in a volume of its own, which a reset can put back as it was.
+    ...(service.data ? ["--mount", `type=volume,target=${service.data}`] : []),
     ...Object.entries(service.env ?? {}).flatMap(([key, value]) => ["--env", `${key}=${value}`]),
     service.image, ...(service.command ?? []),
   ]);
+  await waitReady(name, service);
+}
+
+async function waitReady(name: string, service: Service): Promise<void> {
   if (!service.ready) return;
   await docker(["exec", name, "sh", "-c", 'n=0; until sh -c "$0"; do n=$((n+1)); [ $n -lt 120 ] || exit 1; sleep 0.5; done', service.ready]);
 }
+
+/** What a helper that copies a service's data is allowed: the service's own capabilities, and no network. */
+const COPY = (runId: string, name: string, service: Service, snapshot: string, script: string) => [
+  "run", "--rm", ...labels(runId), ...confined, ...["CHOWN", "DAC_OVERRIDE", "FOWNER"].flatMap((c) => ["--cap-add", c]),
+  "--network", "none", "--user", "0", "--volumes-from", name, "--mount", `type=volume,source=${snapshot},target=/foundry-snapshot`,
+  "--entrypoint", "sh", service.image, "-c", script, service.data!,
+];
 
 /** A bare repository holding the base commit's history and nothing else of the project's. */
 async function hostRepository(run: RunSpec): Promise<string> {
@@ -299,7 +312,7 @@ class ContainerWorkspace implements SandboxWorkspace {
    */
   async setup(): Promise<void> {
     const { environment, egress } = this.#run;
-    if (!environment.setup?.length) return;
+    if (!environment.setup?.length) return this.#snapshotServices();
     await this.control({ hosts: egressHosts(environment.egress, egress) });
     try {
       for (const command of environment.setup) {
@@ -311,6 +324,7 @@ class ContainerWorkspace implements SandboxWorkspace {
       await this.control({ hosts: [] });
     }
     await this.restart();
+    await this.#snapshotServices();
   }
 
   async run(command: string, signal: AbortSignal): Promise<CommandResult> {
@@ -318,6 +332,40 @@ class ContainerWorkspace implements SandboxWorkspace {
     await docker(["start", this.container]);
     const result = await this.#exec(["sh", "-c", 'exec sh -c "$1" 2>&1', "sh", command], { signal });
     return { exitCode: result.code, output: result.stdout + result.stderr };
+  }
+
+  /** The services of this run: their containers, and the volume that holds each one's data as setup left it. */
+  get #services() {
+    return (this.#run.environment.services ?? []).map((service) => ({
+      service, name: `${this.names.container}-${service.name}`, snapshot: `${this.names.container}-${service.name}-snapshot`,
+    }));
+  }
+
+  /** Keeps each service's data as it stands, to put back before every gate command. */
+  async #snapshotServices(): Promise<void> {
+    for (const { service, name, snapshot } of this.#services) {
+      if (!service.data) continue;
+      await docker(["volume", "create", ...labels(this.#run.runId), snapshot]);
+      await docker(["stop", name]);
+      await docker(COPY(this.#run.runId, name, service, snapshot, 'rm -rf /foundry-snapshot/* /foundry-snapshot/.[!.]* ; cp -a "$0"/. /foundry-snapshot/'));
+      await docker(["start", name]);
+      await waitReady(name, service);
+    }
+  }
+
+  async resetServices(): Promise<void> {
+    for (const { service, name, snapshot } of this.#services) {
+      if (service.data) {
+        await docker(["stop", name]);
+        await docker(COPY(this.#run.runId, name, service, snapshot, 'find "$0" -mindepth 1 -delete; cp -a /foundry-snapshot/. "$0"/'));
+        await docker(["start", name]);
+        await waitReady(name, service);
+      } else {
+        // Nothing says where it keeps its data, so it starts again from its image.
+        await docker(["rm", "--force", "--volumes", name]);
+        await startService(this.#run.runId, this.names.internal, name, service);
+      }
+    }
   }
 
   /** Ends every process in the container, so nothing a step started outlives it. Files stay. */

@@ -17,6 +17,8 @@ export interface Workspace {
   run(command: string, signal: AbortSignal): Promise<CommandResult>;
   /** Runs the environment's setup, once the workspace stands on the base commit. */
   setup?(): Promise<void>;
+  /** Puts every service back as setup left it, so that each gate command starts from the same state. */
+  resetServices?(): Promise<void>;
   /** What changed between two commits of the run, as a patch. */
   diff(from: string, to: string): Promise<string>;
   /** Commits the tree to refs/foundry/steps/<n> and returns the commit. */

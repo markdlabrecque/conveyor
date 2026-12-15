@@ -5,7 +5,6 @@ export type Json = null | boolean | number | string | Json[] | { [key: string]: 
 export type Schema = { [key: string]: Json };
 
 export interface Condition { field: string; op: "eq" | "ne" | "empty" | "notEmpty"; value?: Json }
-export interface GateCommand { name: string; run: string }
 export type RuleName = "protected-path" | "change-size" | "deleted-test" | "binary-or-large" | "secret";
 export type RuleMode = "block" | "warn" | "off";
 /** A project's settings for the rules checked by code. A rule left out blocks. */
@@ -17,6 +16,9 @@ export interface RuleSettings {
   maxLines?: number;
   maxFileBytes?: number;
 }
+/** A test report a gate command writes: JUnit XML, at a path inside the working tree. */
+export interface GateReport { format: "junit"; path: string }
+export interface GateCommand { name: string; run: string; report?: GateReport }
 export interface Limits { turns: number; usd: number; minutes: number }
 
 export interface AgentDef {
@@ -91,6 +93,11 @@ export interface Service {
   command?: string[];
   /** A shell command in the service's container that succeeds once it serves. */
   ready?: string;
+  /**
+   * The directory that holds the service's data, such as /var/lib/postgresql. Its files as setup left them
+   * are put back before every gate command. Without it, the service starts again from its image.
+   */
+  data?: string;
 }
 
 export interface Environment {

@@ -5,6 +5,7 @@ const problem = document.getElementById("problem");
 
 const TITLES = {
   deliveryRate: "Delivery rate", verifyFirstTryRate: "Verify pass rate, first try", fixRounds: "Fix rounds per run", ruleBlocks: "Rule blocks per run",
+  unstableGates: "Unstable gates per run",
   reviewBlockRate: "Review block rate", costUsd: "Cost", inputTokens: "Input tokens", outputTokens: "Output tokens",
   durationMs: "Duration", gateWaitMs: "Wait at human gates",
 };
@@ -95,7 +96,7 @@ function runPage(view) {
       " · definitions ", el("code", {}, short(run.definitions))),
     el("p", { class: "muted" }, run.finishedAt === null ? "The run's totals appear when it ends."
       : `Duration ${totals.durationMs.text} · cost ${totals.costUsd.text} · `
-        + `tokens ${totals.inputTokens.text} in, ${totals.outputTokens.text} out · fix rounds ${totals.fixRounds.text} · `
+        + `tokens ${totals.inputTokens.text} in, ${totals.outputTokens.text} out · fix rounds ${totals.fixRounds.text} · unstable gates ${totals.unstableGates.text} · `
         + `waited at gates ${totals.gateWaitMs.text}`),
     el("div", { class: "scroll" }, graph(view)),
     el("h2", {}, "Steps"),
@@ -103,7 +104,18 @@ function runPage(view) {
     table(["Step", "Last outcome", "Executions", "Duration", "Cost", "Input tokens", "Output tokens", "Gate wait"],
       Object.entries(view.steps).map(([id, s]) => [id, state(s.status), String(s.executions),
         ...["durationMs", "costUsd", "inputTokens", "outputTokens", "gateWaitMs"].map((m) => s.measures[m].text)])),
+    ...gatesSection(view.gates),
   ];
+}
+
+/** What each gate reported about single tests. The names come from a report the run wrote, so they are shown as text. */
+function gatesSection(gates) {
+  const rows = Object.entries(gates ?? {}).flatMap(([id, g]) => [
+    ["failing", g.failing], ["unstable", g.unstable], ["failed before, no test report", g.unchecked],
+    ["removed", g.removed], ["newly skipped", g.newlySkipped],
+  ].filter(([, items]) => items.length).map(([what, items]) => [id, what, items.join(" · ")]));
+  if (!rows.length) return [];
+  return [el("h2", {}, "Tests"), table(["Gate step", "Kind", "Names"], rows)];
 }
 
 /** One chart per measure, each on its own scale; `rows` are {name, sides: [{value, text}]}. */

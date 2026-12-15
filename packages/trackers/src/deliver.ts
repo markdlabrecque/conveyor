@@ -13,7 +13,16 @@ export function branchName(ticket: { id: string; title: string }): string {
   return `foundry/${[slug(ticket.id, 40) || "ticket", slug(ticket.title, 40)].filter(Boolean).join("-")}`;
 }
 
-interface Check { results: { name: string; exitCode: number }[]; preexisting: string[] }
+type Named = { gate: string; test: string };
+interface Check {
+  results: { name: string; exitCode: number }[];
+  preexisting: string[];
+  unchecked?: string[];
+  unstable?: { gate: string; tests: string[] }[];
+  removed?: Named[];
+  newlySkipped?: Named[];
+  preexistingTests?: Named[];
+}
 
 const list = (items: unknown): string[] => (Array.isArray(items) ? items.map(String) : []);
 const section = (title: string, items: string[]) => (items.length ? [`**${title}**`, "", ...items.map((i) => `- ${i}`), ""] : []);
@@ -39,6 +48,14 @@ export function changeText(runId: string, ticket: { id: string }, input: { [k: s
     .map((f) => `${f.rule}: ${f.path}${f.line ? `:${f.line}` : ""}, ${f.reason}`);
   const passed = [...latest].filter(([, code]) => code === 0).map(([name]) => name);
   const stillFailing = [...preexisting].filter((name) => latest.get(name) !== 0);
+  const all = <T>(pick: (check: Check) => T[] | undefined) => checks.filter(([step]) => step !== "baseline").flatMap(([, check]) => pick(check) ?? []);
+  const unchecked = [...new Set(all((c) => c.unchecked))];
+  const unstable = all((c) => c.unstable);
+  const removed = all((c) => c.removed);
+  const skipped = all((c) => c.newlySkipped);
+  const oldTests = all((c) => c.preexistingTests);
+  const quote = (text: string) => `\`${text.replaceAll("`", "'")}\``;
+  const named = (items: Named[]) => items.map((i) => quote(`${i.gate}: ${i.test}`));
   return [
     String(change.summary ?? plan.summary ?? ""),
     "",
@@ -46,6 +63,10 @@ export function changeText(runId: string, ticket: { id: string }, input: { [k: s
     ...(passed.length ? [`- Gates passed: ${passed.join(", ")}`] : []),
     ...(stillFailing.length ? [`- Already failing before this change: ${stillFailing.join(", ")}`] : []),
     ...(warnings.length ? ["", "**Rule warnings**", "", ...warnings.map((w) => `- ${w}`)] : []),
+    ...(unchecked.length ? [`- Failed before this change with no test report, so a new failure in ${unchecked.join(", ")} cannot be told from the old one`] : []),
+    ...(unstable.length ? [`- Unstable: ${[...new Set(unstable.map((u) => u.gate))].join(", ")} failed once and then differed on a second run of the same tree`] : []),
+    ...(removed.length ? [`- Tests removed since the base commit: ${removed.length}`] : []),
+    ...(skipped.length ? [`- Tests newly skipped: ${skipped.length}`] : []),
     "",
     "<details><summary>For agents</summary>",
     "",
@@ -60,6 +81,10 @@ export function changeText(runId: string, ticket: { id: string }, input: { [k: s
     ...section("Risks", list(plan.risks)),
     ...section("Tests added", list(change.tests_added)),
     ...section("Notes", [...list(change.notes), ...list(review.notes)]),
+    ...section("Tests already failing before this change", named(oldTests)),
+    ...section("Unstable", unstable.map((u) => quote(`${u.gate}: ${u.tests.join("; ")}`))),
+    ...section("Tests removed", named(removed)),
+    ...section("Tests newly skipped", named(skipped)),
     "**Gate results**",
     "",
     "| Step | Gate | Exit code |",

@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { test } from "node:test";
-import { command, human } from "@foundry/kernel";
+import { command, gate, human } from "@foundry/kernel";
 import { CLAUDE_CODE_VERSION } from "@foundry/sandbox";
 import { git, runsIn } from "../../kernel/test/support.ts";
 import { DOCKER, manifest, objects, outputs, reason, runGraph, sandbox, step, useEnvironment } from "./support.ts";
@@ -103,5 +103,28 @@ test("an environment built from a Dockerfile runs with its service", async () =>
   const run = runGraph(box, { ask: step(`cat /etc/foundry-tools; node -e "fetch('http://db:5432').then(async (r) => console.log(await r.text()))"`) });
   assert.equal(run.state, "delivered", run.err);
   assert.equal((await outputs(box, run.id)).ask!.output, "built\nrows");
+  assert.deepEqual(objects(run.id), []);
+});
+
+test("a Postgres service gives both runs of a gate the same rows", async () => {
+  const box = sandbox();
+  useEnvironment(box, {
+    dockerfile: "pg.Dockerfile",
+    services: [{
+      name: "db", image: "postgres:18-alpine", env: { POSTGRES_PASSWORD: "test" }, ready: "pg_isready -h 127.0.0.1",
+      data: "/var/lib/postgresql",
+    }],
+    setup: [`PGPASSWORD=test psql -h db -U postgres -c "create table t(n int); insert into t values (1)"`],
+  }, { "factory/environments/pg.Dockerfile": "FROM node:24-slim\nRUN apt-get update && apt-get install -y --no-install-recommends postgresql-client && rm -rf /var/lib/apt/lists/*\n" });
+  // Each run of the gate adds a row and writes how many there are. The first run fails, so the gate runs again.
+  const count = `PGPASSWORD=test psql -h db -U postgres -tA -c "insert into t values (2); select count(*) from t" | tail -1 >> counts.txt; ` +
+    "[ -e flag ] || { touch flag; exit 1; }";
+  const run = runGraph(box, {
+    check: gate([{ name: "rows", run: count }], { timeout: "5m" }),
+    after: step("cat counts.txt"),
+  });
+  assert.equal(run.state, "delivered", run.err);
+  // Without the reset, the second run would count three.
+  assert.equal((await outputs(box, run.id)).after!.output, "2\n2");
   assert.deepEqual(objects(run.id), []);
 });
