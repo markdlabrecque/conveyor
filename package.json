@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test \"packages/*/test/*.test.ts\"",
     "test:collector": "node --test packages/kernel/test/collector.journey.ts",
+    "test:sandbox": "node --test --test-concurrency=1 \"packages/sandbox/test/*.journey.ts\"",
     "check": "npm run typecheck && npm test"
   },
   "devDependencies": {

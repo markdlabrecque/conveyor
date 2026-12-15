@@ -1,0 +1,356 @@
+// One Docker container per run. The work container sits on a network with no
+// way out but the proxy; the repository goes in and comes out as git bundles,
+// so git on this computer never runs inside a tree the run could write to.
+import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
+import { appendFile, mkdir, readFile, rm } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  alive, git, processStart, revParse, type CommandResult, type Environment, type Executor, type RunSpec, type Service,
+  type Workspace,
+} from "@foundry/kernel";
+import { docker, lines, tryDocker, type DockerResult } from "./docker.ts";
+import { CLAUDE_CODE_VERSION, ensureImage, NODE_IMAGE, runImage } from "./images.ts";
+
+export const PRESETS: { [name: string]: string[] } = {
+  npm: ["registry.npmjs.org"],
+  pypi: ["pypi.org", "files.pythonhosted.org"],
+  crates: ["crates.io", "index.crates.io", "static.crates.io"],
+  go: ["proxy.golang.org", "sum.golang.org"],
+  composer: ["repo.packagist.org", "packagist.org"],
+};
+
+/** The names setup may reach: each entry is a preset's name or a host name. */
+export function egressHosts(...lists: (string[] | undefined)[]): string[] {
+  return [...new Set(lists.flatMap((list) => list ?? []).flatMap((entry) => PRESETS[entry] ?? [entry]))].sort();
+}
+
+export interface DockerExecutorOptions {
+  /** Where the model route leads, and the header the proxy adds. The credential stays outside the run's container. */
+  model?: { upstream: string; header: "authorization" | "x-api-key"; value: string };
+  /** How long each of an environment's setup commands may take. */
+  setupTimeoutMs?: number;
+}
+
+export interface ModelRoute {
+  /** What a process in the container needs: the proxy's address and a token that only opens this route. */
+  env: { [name: string]: string };
+  close(): Promise<void>;
+}
+
+export interface SandboxWorkspace extends Workspace {
+  container: string;
+  /** A bare repository on this computer holding the base commit and every step's ref. */
+  hostRepo: string;
+  openModelRoute(): Promise<ModelRoute>;
+}
+
+const PROXY = "foundry-proxy:3128";
+const RUN_LABEL = "foundry.run";
+const OWNER_LABEL = "foundry.owner";
+
+const owner = `${process.pid}:${processStart(process.pid) ?? ""}`;
+const labels = (runId: string) => ["--label", `${RUN_LABEL}=${runId}`, "--label", `${OWNER_LABEL}=${owner}`];
+/** What every container Foundry starts is held to. */
+const confined = ["--cap-drop", "ALL", "--security-opt", "no-new-privileges"];
+
+type Kind = "container" | "network" | "volume";
+const LIST: Record<Kind, string[]> = {
+  container: ["ps", "--all", "--quiet", "--no-trunc"],
+  network: ["network", "ls", "--quiet"],
+  volume: ["volume", "ls", "--quiet"],
+};
+const REMOVE: Record<Kind, string[]> = {
+  container: ["rm", "--force", "--volumes"],
+  network: ["network", "rm"],
+  volume: ["volume", "rm", "--force"],
+};
+/** Containers first: a network or a volume in use cannot be removed. */
+const KINDS: Kind[] = ["container", "network", "volume"];
+
+async function list(kind: Kind, filter: string): Promise<string[]> {
+  return lines(await docker([...LIST[kind], "--filter", `label=${filter}`]));
+}
+
+async function remove(kind: Kind, id: string): Promise<void> {
+  const result = await tryDocker([...REMOVE[kind], id]);
+  // Another engine's sweep may have taken it first.
+  if (result.code !== 0 && !/no such|not found|already in progress/i.test(result.stderr)) {
+    throw new Error(`could not remove ${kind} ${id}: ${result.stderr.trim()}`);
+  }
+}
+
+async function removeRun(runId: string): Promise<void> {
+  for (const kind of KINDS) for (const id of await list(kind, `${RUN_LABEL}=${runId}`)) await remove(kind, id);
+}
+
+export class DockerExecutor implements Executor {
+  #options: DockerExecutorOptions;
+  #live = new Set<string>();
+
+  constructor(options: DockerExecutorOptions = {}) {
+    this.#options = options;
+  }
+
+  async describe(environment: Environment) {
+    return { image: await runImage(environment), claudeCode: CLAUDE_CODE_VERSION };
+  }
+
+  /** Removes what engines that no longer run left behind. A live engine's runs are left alone. */
+  async sweep(): Promise<void> {
+    for (const kind of KINDS) {
+      for (const id of await list(kind, RUN_LABEL)) {
+        const inspect = kind === "container" ? ["inspect", "--format", `{{index .Config.Labels "${OWNER_LABEL}"}}`, id]
+          : [kind, "inspect", "--format", `{{index .Labels "${OWNER_LABEL}"}}`, id];
+        const found = await tryDocker(inspect);
+        if (found.code !== 0) continue;
+        const [pid, start] = found.stdout.trim().split(":");
+        if (!alive(Number(pid), start || null)) await remove(kind, id);
+      }
+    }
+  }
+
+  /** For a signal handler: removes this process's runs before it exits. */
+  disposeAllSync(): void {
+    for (const runId of this.#live) {
+      for (const kind of KINDS) {
+        try {
+          const ids = lines(execFileSync("docker", [...LIST[kind], "--filter", `label=${RUN_LABEL}=${runId}`], { encoding: "utf8" }));
+          for (const id of ids) execFileSync("docker", [...REMOVE[kind], id], { stdio: "ignore" });
+        } catch {
+          // The next engine's sweep removes what is left.
+        }
+      }
+    }
+  }
+
+  async prepare(run: RunSpec): Promise<SandboxWorkspace> {
+    const image = run.image ?? (await runImage(run.environment));
+    await docker(["image", "inspect", "--format", "{{.Id}}", image]);
+    await removeRun(run.runId);
+    await mkdir(run.dir, { recursive: true });
+    const hostRepo = await hostRepository(run);
+    this.#live.add(run.runId);
+    const workspace = new ContainerWorkspace(run, hostRepo, this.#options, () => this.#live.delete(run.runId));
+    try {
+      await this.#start(run, image, workspace);
+      return workspace;
+    } catch (error) {
+      await workspace.dispose();
+      throw error;
+    }
+  }
+
+  async #start(run: RunSpec, image: string, workspace: ContainerWorkspace): Promise<void> {
+    const { runId, environment } = run;
+    const { internal, external, volume, proxy, container } = workspace.names;
+    // Isolated: this computer gets no address on the run's network, so nothing here is reachable from it.
+    await docker(["network", "create", "--internal", "--opt", "com.docker.network.bridge.gateway_mode_ipv4=isolated", ...labels(runId), internal]);
+    await docker(["network", "create", ...labels(runId), external]);
+    await docker(["volume", "create", ...labels(runId), volume]);
+
+    await ensureImage(NODE_IMAGE);
+    const model = this.#options.model;
+    const source = await readFile(new URL("./proxy.mjs", import.meta.url), "utf8");
+    await docker([
+      "create", "--name", proxy, ...labels(runId), ...confined, "--user", "1000:1000", "--read-only", "--pids-limit", "256",
+      "--memory", "256m", "--network", internal, "--network-alias", "foundry-proxy",
+      // Named without values, so that the credential is never on a command line.
+      "--env", "FOUNDRY_UPSTREAM", "--env", "FOUNDRY_HEADER_NAME", "--env", "FOUNDRY_HEADER_VALUE",
+      "--entrypoint", "node", NODE_IMAGE, "--input-type=module", "--eval", source,
+    ], {
+      env: {
+        FOUNDRY_UPSTREAM: model?.upstream ?? "",
+        FOUNDRY_HEADER_NAME: model?.header ?? "",
+        FOUNDRY_HEADER_VALUE: model ? (model.header === "authorization" ? `Bearer ${model.value}` : model.value) : "",
+      },
+    });
+    await docker(["network", "connect", external, proxy]);
+    await docker(["start", proxy]);
+    await workspace.control({});
+
+    const services = environment.services ?? [];
+    for (const service of services) await startService(runId, internal, `${container}-${service.name}`, service);
+
+    const limits = environment.limits ?? {};
+    const memory = `${limits.memoryMb ?? 4096}m`;
+    const noProxy = ["localhost", "127.0.0.1", "foundry-proxy", ...services.map((s) => s.name)].join(",");
+    const env = {
+      HOME: "/home/foundry",
+      HTTP_PROXY: `http://${PROXY}`, HTTPS_PROXY: `http://${PROXY}`, http_proxy: `http://${PROXY}`, https_proxy: `http://${PROXY}`,
+      NO_PROXY: noProxy, no_proxy: noProxy, NODE_USE_ENV_PROXY: "1",
+      GIT_AUTHOR_NAME: "Foundry", GIT_AUTHOR_EMAIL: "foundry@localhost",
+      GIT_COMMITTER_NAME: "Foundry", GIT_COMMITTER_EMAIL: "foundry@localhost",
+    };
+    await docker([
+      "run", "--detach", "--name", container, "--hostname", "foundry", ...labels(runId), ...confined, "--user", "1000:1000",
+      "--pids-limit", String(limits.pids ?? 512), "--memory", memory, "--memory-swap", memory,
+      "--cpus", String(limits.cpus ?? 2), "--network", internal, "--mount", `type=volume,source=${volume},target=/workspace`,
+      "--workdir", "/workspace", ...Object.entries(env).flatMap(([name, value]) => ["--env", `${name}=${value}`]),
+      // The image's own shell is process 1 and collects what ends; Docker's --init would mount a file of this computer's.
+      "--entrypoint", "sh", image, "-c", "while :; do sleep 3600 & wait $!; done",
+    ]);
+
+    await workspace.cloneIn();
+    // Setup sees the base commit only, also on a resume: what a run wrote never
+    // runs while the network is open. The engine moves to the run's tree after.
+    if (environment.setup?.length) {
+      await workspace.control({ hosts: egressHosts(environment.egress, run.egress) });
+      try {
+        for (const command of environment.setup) {
+          const signal = AbortSignal.timeout(this.#options.setupTimeoutMs ?? 15 * 60_000);
+          const { exitCode, output } = await workspace.run(command, signal);
+          if (exitCode !== 0) throw new Error(`setup command "${command}" exited ${exitCode}: ${output.trim().slice(-2000)}`);
+        }
+      } finally {
+        await workspace.control({ hosts: [] });
+      }
+      await workspace.restart();
+    }
+  }
+}
+
+async function startService(runId: string, network: string, name: string, service: Service): Promise<void> {
+  await ensureImage(service.image);
+  await docker([
+    "run", "--detach", "--name", name, ...labels(runId), ...confined,
+    // What a database image needs to hand its files to its own user.
+    ...["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"].flatMap((c) => ["--cap-add", c]),
+    "--pids-limit", "512", "--memory", "2048m", "--network", network, "--network-alias", service.name,
+    ...Object.entries(service.env ?? {}).flatMap(([key, value]) => ["--env", `${key}=${value}`]),
+    service.image, ...(service.command ?? []),
+  ]);
+  if (!service.ready) return;
+  await docker(["exec", name, "sh", "-c", 'n=0; until sh -c "$0"; do n=$((n+1)); [ $n -lt 120 ] || exit 1; sleep 0.5; done', service.ready]);
+}
+
+/** A bare repository holding the base commit's history and nothing else of the project's. */
+async function hostRepository(run: RunSpec): Promise<string> {
+  const dir = join(run.dir, "repo.git");
+  if (!existsSync(join(dir, "HEAD"))) await git(run.dir, "init", "--quiet", "--bare", dir);
+  if (!(await revParse(dir, "refs/foundry/base").catch(() => null))) {
+    await git(dir, "fetch", "--quiet", "--no-tags", run.repo, `${run.baseCommit}:refs/foundry/base`);
+  }
+  return dir;
+}
+
+class ContainerWorkspace implements SandboxWorkspace {
+  dir = "/workspace";
+  container: string;
+  hostRepo: string;
+  names: { internal: string; external: string; volume: string; proxy: string; container: string };
+  #run: RunSpec;
+  #options: DockerExecutorOptions;
+  #released: () => void;
+
+  constructor(run: RunSpec, hostRepo: string, options: DockerExecutorOptions, released: () => void) {
+    const name = `foundry-${run.runId}`;
+    this.names = { internal: `${name}-internal`, external: `${name}-external`, volume: `${name}-workspace`, proxy: `${name}-proxy`, container: name };
+    this.container = name;
+    this.hostRepo = hostRepo;
+    this.#run = run;
+    this.#options = options;
+    this.#released = released;
+  }
+
+  /** Tells the proxy what is open now. It waits for a proxy that is still starting. */
+  async control(change: { hosts?: string[]; model?: string | null }): Promise<void> {
+    const send = `for (let n = 0; ; n++) {
+      try { await fetch("http://127.0.0.1:9000/", { method: "POST", body: process.argv[1] }); break; }
+      catch (error) { if (n > 200) throw error; await new Promise((r) => setTimeout(r, 50)); }
+    }`;
+    await docker(["exec", "--env", "NODE_USE_ENV_PROXY=0", this.names.proxy, "node", "--input-type=module", "--eval", send, JSON.stringify(change)]);
+  }
+
+  #exec(args: string[], options: Parameters<typeof tryDocker>[1] = {}): Promise<DockerResult> {
+    return tryDocker(["exec", ...(options.input === undefined ? [] : ["--interactive"]), this.container, ...args], options);
+  }
+
+  async #shell(script: string, args: string[] = [], options: Parameters<typeof tryDocker>[1] = {}): Promise<string> {
+    const result = await this.#exec(["sh", "-c", script, "sh", ...args], options);
+    if (result.code !== 0) throw new Error(`in the run's container: ${(result.stderr || result.stdout).trim().slice(-2000)}`);
+    return result.stdout;
+  }
+
+  async cloneIn(): Promise<void> {
+    const bundle = join(this.#run.dir, "in.bundle");
+    await git(this.hostRepo, "bundle", "create", bundle, "--glob=refs/foundry/*");
+    try {
+      await this.#shell(
+        'cat > /tmp/in.bundle && git init --quiet /workspace && git fetch --quiet /tmp/in.bundle "refs/foundry/*:refs/foundry/*" ' +
+        '&& git checkout --quiet --detach "$1" && rm /tmp/in.bundle',
+        [this.#run.baseCommit], { input: await readFile(bundle) },
+      );
+    } finally {
+      await rm(bundle, { force: true });
+    }
+  }
+
+  async run(command: string, signal: AbortSignal): Promise<CommandResult> {
+    signal.throwIfAborted();
+    await docker(["start", this.container]);
+    const result = await this.#exec(["sh", "-c", 'exec sh -c "$1" 2>&1', "sh", command], { signal });
+    return { exitCode: result.code, output: result.stdout + result.stderr };
+  }
+
+  /** Ends every process in the container, so nothing a step started outlives it. Files stay. */
+  async restart(): Promise<void> {
+    await docker(["restart", "--time", "0", this.container]);
+  }
+
+  async checkpoint(n: number): Promise<string> {
+    await this.restart();
+    const git_ = "git -c core.hooksPath=/dev/null -c commit.gpgsign=false";
+    const commit = (await this.#shell(
+      `${git_} add --all && { [ -z "$(git status --porcelain)" ] || ${git_} commit --quiet --no-verify --message "foundry: step $1"; } ` +
+      '&& git update-ref "refs/foundry/steps/$1" HEAD && git rev-parse HEAD',
+      [String(n)],
+    )).trim();
+    await this.#fetchOut(`refs/foundry/steps/${n}`, commit);
+    return commit;
+  }
+
+  /** Brings one ref out as a bundle, which is data: nothing in the run's repository runs here. */
+  async #fetchOut(ref: string, commit: string): Promise<void> {
+    if (!/^[0-9a-f]{40,64}$/.test(commit)) throw new Error("the run's container did not name a commit");
+    const base = this.#run.baseCommit;
+    // Already here, such as a step that changed nothing: a bundle of no commits cannot be made.
+    const known = await git(this.hostRepo, "cat-file", "-e", `${commit}^{commit}`).then(() => true, () => false);
+    if (known) return void (await git(this.hostRepo, "update-ref", ref, commit));
+    const bundle = join(this.#run.dir, "out.bundle");
+    try {
+      const made = await this.#exec(["git", "bundle", "create", "--quiet", "-", ref, `^${base}`], { stdoutFile: bundle });
+      if (made.code !== 0) throw new Error(`could not bundle ${ref}: ${made.stderr.trim()}`);
+      await git(this.hostRepo, "-c", "fetch.fsckObjects=true", "fetch", "--quiet", "--no-tags", bundle, `+${ref}:${ref}`);
+      if ((await revParse(this.hostRepo, ref)) !== commit) throw new Error(`${ref} did not arrive as the container named it`);
+    } finally {
+      await rm(bundle, { force: true });
+    }
+  }
+
+  async reset(ref: string): Promise<void> {
+    await docker(["start", this.container]);
+    await this.#shell(
+      'rm -f .git/index.lock && git -c core.hooksPath=/dev/null checkout --quiet --force --detach "$1" && git clean --quiet --force -d',
+      [ref],
+    );
+  }
+
+  async openModelRoute(): Promise<ModelRoute> {
+    const model = this.#options.model;
+    if (!model) throw new Error("no model credential is configured");
+    const token = `foundry-route-${randomBytes(24).toString("hex")}`;
+    await this.control({ model: token });
+    const name = model.header === "authorization" ? "CLAUDE_CODE_OAUTH_TOKEN" : "ANTHROPIC_API_KEY";
+    return { env: { ANTHROPIC_BASE_URL: `http://${PROXY}`, [name]: token }, close: () => this.control({ model: null }) };
+  }
+
+  /** Keeps the proxy's log with the run, then removes everything the run has in Docker. */
+  async dispose(): Promise<void> {
+    const log = await tryDocker(["logs", this.names.proxy]);
+    if (log.code === 0 && log.stdout) await appendFile(join(this.#run.dir, "egress.log"), log.stdout);
+    await removeRun(this.#run.runId);
+    this.#released();
+  }
+}

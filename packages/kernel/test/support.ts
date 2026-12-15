@@ -36,8 +36,8 @@ import { slug } from "./slug.js";
 test("a title becomes a slug", () => assert.equal(slug("Release Notes"), "release-notes"));
 `;
 
-/** The environment for a foundry process. */
-export const clean = (): NodeJS.ProcessEnv => ({ ...process.env, OTEL_EXPORTER_OTLP_ENDPOINT: "" });
+/** The environment for a foundry process. The kernel's steps run here; the sandbox has its own journeys. */
+export const clean = (): NodeJS.ProcessEnv => ({ ...process.env, OTEL_EXPORTER_OTLP_ENDPOINT: "", FOUNDRY_EXECUTOR: "local" });
 
 export interface Sandbox {
   base: string;

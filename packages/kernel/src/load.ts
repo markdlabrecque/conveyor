@@ -107,6 +107,19 @@ async function readFactory(factory: string): Promise<Definitions> {
   };
   for (const agentDef of Object.values(defs.agents)) await prompts(agentDef);
   for (const flow of Object.values(defs.workflows)) await resolveWorkflow(flow);
+  for (const env of Object.values(defs.environments)) {
+    if (env.dockerfile === undefined || env.dockerfileText !== undefined) continue;
+    const path = resolve(factory, "environments", env.dockerfile);
+    if (!path.startsWith(factory + sep)) {
+      defs.loadErrors.push(`environment "${env.id}": the Dockerfile is outside factory/`);
+      continue;
+    }
+    try {
+      env.dockerfileText = await readFile(path, "utf8");
+    } catch {
+      defs.loadErrors.push(`environment "${env.id}": factory/environments/${env.dockerfile} does not exist`);
+    }
+  }
 
   async function resolveWorkflow(flow: Workflow) {
     for (const step of Object.values(flow.steps ?? {})) {

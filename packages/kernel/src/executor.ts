@@ -20,14 +20,30 @@ export interface Workspace {
   dispose(): Promise<void>;
 }
 
+/** What an executor is given to make a run's workspace. */
+export interface RunSpec {
+  runId: string;
+  /** The run's folder on this computer. */
+  dir: string;
+  repo: string;
+  baseCommit: string;
+  environment: Environment;
+  /** The image the run's manifest pinned; null when the executor uses none. */
+  image?: string | null;
+  /** The project's additions to the environment's egress list. */
+  egress?: string[];
+}
+
 export interface Executor {
   /** The image and agent version a run will use, recorded in its manifest. */
   describe?(environment: Environment): Promise<{ image: string | null; claudeCode: string | null }>;
-  prepare(run: { runId: string; dir: string; repo: string; baseCommit: string; environment: Environment }): Promise<Workspace>;
+  /** Removes what killed engines left behind. Called before an engine drives its first run. */
+  sweep?(): Promise<void>;
+  prepare(run: RunSpec): Promise<Workspace>;
 }
 
 export class LocalExecutor implements Executor {
-  async prepare(run: { dir: string; repo: string; baseCommit: string }): Promise<Workspace> {
+  async prepare(run: RunSpec): Promise<Workspace> {
     const dir = join(run.dir, "workspace");
     const ready = join(dir, ".git", "foundry-ready");
     if (!existsSync(ready)) {

@@ -3,10 +3,11 @@ import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
-  compare, Engine, formatMeasure, GROUPS, loadDefinitions, parseTicket, replay, Scheduler, SqliteJournal, stats, validate, ValidationError,
-  type Group, type Workflow,
+  compare, Engine, formatMeasure, GROUPS, loadDefinitions, LocalExecutor, parseTicket, replay, Scheduler, SqliteJournal, stats,
+  validate, ValidationError, type Executor, type Group, type Workflow,
 } from "@foundry/kernel";
 import { McpSteps, writeLock } from "@foundry/mcp-steps";
+import { DockerExecutor } from "@foundry/sandbox";
 import { serveView } from "@foundry/web";
 
 const USAGE = `foundry <command> [options]
@@ -26,6 +27,7 @@ const USAGE = `foundry <command> [options]
 
   --factory <dir>        git repository holding factory/ (default: the current directory)
   --data <dir>           journal, artifacts and workspaces (default: <factory>/.foundry, or FOUNDRY_HOME)
+  --executor docker|local  where steps run (default: FOUNDRY_EXECUTOR, or docker); local isolates nothing
   --concurrency <n>      runs at once (default 2)
   --otlp-endpoint <url>  send each finished run's trace (default: OTEL_EXPORTER_OTLP_ENDPOINT; off when unset)`;
 
@@ -36,7 +38,7 @@ const { values: flags, positionals } = parseArgs({
     project: { type: "string" }, ticket: { type: "string", multiple: true }, graph: { type: "string" }, resume: { type: "boolean" },
     definitions: { type: "string" }, by: { type: "string" }, since: { type: "string" }, workflow: { type: "string" },
     compare: { type: "string" }, json: { type: "boolean" }, choice: { type: "string" }, comment: { type: "string" },
-    concurrency: { type: "string" }, run: { type: "string" }, port: { type: "string" }, "otlp-endpoint": { type: "string" }, help: { type: "boolean" },
+    concurrency: { type: "string" }, run: { type: "string" }, port: { type: "string" }, executor: { type: "string" }, "otlp-endpoint": { type: "string" }, help: { type: "boolean" },
   },
 });
 
@@ -46,12 +48,32 @@ const source = { ...(flags.commit && { commit: flags.commit }), ...(flags.dirty 
 const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
 const mcp = new McpSteps({ cwd: root });
 
+function executor(): Executor {
+  const name = flags.executor ?? (process.env.FOUNDRY_EXECUTOR || "docker");
+  if (name === "local") return new LocalExecutor();
+  if (name !== "docker") throw new Error(`--executor takes docker or local, not "${name}"`);
+  // The proxy adds the credential outside the run's container. A subscription token comes first.
+  const upstream = "https://api.anthropic.com";
+  const { CLAUDE_CODE_OAUTH_TOKEN: oauth, ANTHROPIC_API_KEY: key } = process.env;
+  const model = oauth ? { upstream, header: "authorization" as const, value: oauth }
+    : key ? { upstream, header: "x-api-key" as const, value: key } : undefined;
+  const sandbox = new DockerExecutor({ ...(model && { model }) });
+  for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]] as const) {
+    process.once(signal, () => {
+      sandbox.disposeAllSync();
+      process.exit(code);
+    });
+  }
+  return sandbox;
+}
+
 function engine() {
   const otlpEndpoint = flags["otlp-endpoint"] ?? process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
   return new Engine({
     store: new SqliteJournal(join(dataDir, "journal.sqlite")),
     dataDir,
     backends: { mcp },
+    executor: executor(),
     ...(otlpEndpoint && { otlpEndpoint }),
     warn: (message) => console.error(`warning: ${message}`),
   });

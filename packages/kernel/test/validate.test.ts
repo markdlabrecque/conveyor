@@ -91,6 +91,17 @@ test("a project naming a workflow, environment or MCP server that does not exist
   assert.match(errorsAfter((_, steps) => { steps.plan.agent.mcp = ["search"]; }), /MCP server "search", which does not exist/);
 });
 
+// Intent: the sandbox's environment definitions - an image by Dockerfile or
+// reference, services, and an egress allowlist of host names.
+test("an environment without one image source, or with an egress entry that is no host name, is refused", () => {
+  const broken = (change: object) => errorsAfter((d) => { Object.assign(d.environments["node-24"]!, change); });
+  assert.match(broken({ image: undefined }), /environment "node-24": needs an image or a dockerfile/);
+  assert.match(broken({ dockerfile: "tools.Dockerfile" }), /needs an image or a dockerfile, and not both/);
+  assert.match(broken({ egress: ["https://registry.npmjs.org/"] }), /egress "https:\/\/registry.npmjs.org\/" is not a host name/);
+  assert.match(broken({ services: [{ name: "My DB", image: "postgres:18" }] }), /each service needs a name and an image/);
+  assert.match(errorsAfter((d) => { d.projects.greeter!.egress = ["*.example.com"]; }), /project "greeter": egress "\*.example.com" is not a host name/);
+});
+
 test("an mcp step naming a tool that is not in the lock file is refused", () => {
   const call = (tool: string) => errorsAfter((d, steps) => {
     d.mcp.tracker = { type: "mcp", name: "tracker", command: ["tracker-mcp"], version: "1.2.0", tools: ["get_issue", "close_issue"] };

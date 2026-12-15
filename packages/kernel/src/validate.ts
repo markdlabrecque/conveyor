@@ -5,6 +5,8 @@ import type { Definitions, FlowNode, Schema, StepDef, Workflow } from "./types.t
 
 /** A full model id names a version. `opus`, `sonnet` or `-latest` move under a run's feet. */
 const MODEL_ID = /^claude-(?:[a-z]+(?:-\d{1,2}){1,2}|\d(?:-\d)?-[a-z]+)(?:-\d{8})?$/;
+const HOST = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/;
+const SERVICE = /^[a-z][a-z0-9-]{0,30}$/;
 const KINDS = ["command", "gate", "agent", "mcp", "human", "deliver"];
 const TICKET_FIELDS = ["id", "title", "body", "comments", "labels", "priority"];
 
@@ -21,9 +23,23 @@ export function validate(definitions: Definitions): string[] {
   for (const name of Object.keys(definitions.lock?.servers ?? {})) {
     if (!definitions.mcp[name]) errors.push(`factory/mcp.lock.json: server "${name}" is not in factory/mcp.ts; run foundry mcp lock`);
   }
+  const egress = (at: string, list: string[] | undefined) => {
+    for (const entry of list ?? []) {
+      if (!HOST.test(entry)) errors.push(`${at}: egress "${entry}" is not a host name or a preset`);
+    }
+  };
+  for (const environment of Object.values(definitions.environments)) {
+    const at = `environment "${environment.id}"`;
+    if (!environment.image === !environment.dockerfile) errors.push(`${at}: needs an image or a dockerfile, and not both`);
+    for (const service of environment.services ?? []) {
+      if (!SERVICE.test(service.name ?? "") || !service.image) errors.push(`${at}: each service needs a name and an image`);
+    }
+    egress(at, environment.egress);
+  }
 
   for (const project of Object.values(definitions.projects)) {
     const at = `project "${project.id}"`;
+    egress(at, project.egress);
     if (!project.repo) errors.push(`${at}: has no repo`);
     if (!definitions.environments[project.environment]) errors.push(`${at}: environment "${project.environment}" does not exist`);
     for (const name of new Set([project.workflow, ...Object.values(project.labels ?? {})])) {

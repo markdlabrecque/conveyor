@@ -118,6 +118,19 @@ export class Engine {
     this.#warn = options.warn ?? (() => {});
   }
 
+  #started: Promise<void> | undefined;
+
+  /** Has the executor remove what killed engines left behind, once per engine. */
+  start(): Promise<void> {
+    return (this.#started ??= (async () => {
+      try {
+        await this.#executor.sweep?.();
+      } catch (error) {
+        this.#warn(`leftovers of earlier runs were not removed: ${(error as Error).message}`);
+      }
+    })());
+  }
+
   /** Validates, pins the run's inputs and records them as the run's first event. */
   async createRun(request: { loaded: Loaded; root: string; project: string; ticket: Ticket; graph?: Workflow }): Promise<string> {
     const { definitions, commit } = request.loaded;
@@ -185,6 +198,7 @@ export class Engine {
 
   /** Runs, or resumes, until the run ends or waits for a person. */
   async drive(runId: string): Promise<RunState> {
+    await this.start();
     const manifest = await this.manifest(runId);
     const release = await this.store.claim(runId);
     if (!release) return "running";
@@ -204,7 +218,8 @@ export class Engine {
         const bundle: Bundle = JSON.parse(await this.artifacts.read(runId, manifest.bundle));
         const workspace = await this.#executor.prepare({
           runId, dir: join(this.#dataDir, "runs", runId), repo: bundle.project.repo,
-          baseCommit: manifest.baseCommit, environment: bundle.environment,
+          baseCommit: manifest.baseCommit, environment: bundle.environment, image: manifest.image,
+          ...(bundle.project.egress && { egress: bundle.project.egress }),
         });
         await this.store.append(runId, { type: events.some((e) => e.type === "run.started") ? "run.resumed" : "run.started" });
         await this.#markInterrupted(runId, events);

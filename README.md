@@ -2,18 +2,19 @@
 
 An automated software factory. Each ticket becomes a run: a fixed step graph, with every step's input and result written to an append-only journal.
 
-This repository holds the kernel (`packages/kernel`), MCP servers as steps (`packages/mcp-steps`), the command line (`packages/cli`) and a web page of runs (`packages/web`). Running steps in a container, agent steps, Foundry's own MCP server and tracker adapters come later; their interfaces are in `packages/kernel/src/backends.ts` and `executor.ts`.
+This repository holds the kernel (`packages/kernel`), the sandbox (`packages/sandbox`), MCP servers as steps (`packages/mcp-steps`), the command line (`packages/cli`) and a web page of runs (`packages/web`). Agent steps, Foundry's own MCP server and tracker adapters come later; their interfaces are in `packages/kernel/src/backends.ts`.
 
-**The local executor isolates nothing.** It runs `command` and `gate` steps on your machine, with your environment. Loading definitions also runs the TypeScript in `factory/`. Use it only with definitions and repositories you trust.
+`command` and `gate` steps run in one Docker container per run. `--executor local` runs them on your machine instead, with your environment, and **isolates nothing**. Loading definitions runs the TypeScript in `factory/` on your machine either way, and a Dockerfile's build has full network access, so use only definitions you trust.
 
 ## Commands
 
-Node 24 or later.
+Node 24 or later, and Docker 28 or later with buildx.
 
 ```sh
 npm install
 npm run check            # type check and tests
 npm run test:collector   # needs Docker; run when the trace export changes
+npm run test:sandbox     # needs Docker and the npm registry; run when the sandbox or the executor changes
 
 npm run foundry -- validate
 npm run foundry -- mcp lock
@@ -97,6 +98,26 @@ branch("triage.severity", { high: ["urgent"], low: ["later"] })
 The result of a step is the tool's structured content, checked against its output schema; a tool without one gives `{ text }`.
 
 Servers run on your machine, not in a run's container. A `command` starts in the factory repository and is given only a minimal environment, with no credentials.
+
+## The sandbox
+
+```ts
+export default environment("node-24", {
+  image: "node:24-slim",            // or dockerfile: "node.Dockerfile", built with no context files
+  services: [{ name: "db", image: "postgres:18-alpine", env: { POSTGRES_PASSWORD: "test" }, ready: "pg_isready -h 127.0.0.1" }],
+  setup: ["npm ci"],
+  egress: ["npm", "git.example.com"],
+  limits: { cpus: 2, memoryMb: 4096, pids: 512 },
+});
+```
+
+- The image must be Debian-based. A shared layer adds git and a pinned Claude Code, and the run records the image's digest.
+- **Only `setup` has a network.** It may reach the environment's and the project's `egress` names (or a preset: `npm`, `pypi`, `crates`, `go`, `composer`) on ports 80 and 443, through a proxy. Steps reach nothing but the run's services. Install dependencies in `setup`: a `command` step cannot.
+- Setup always runs on the base commit, also when a run resumes, so code a run wrote never runs with a network. Ignored files it makes, such as installed packages, stay.
+- The container runs as user 1000 with no capabilities, no new privileges, limits, one volume and no mounts from your machine. The repository goes in and comes out as git bundles, into `runs/<id>/repo.git`.
+- Processes a step leaves behind end with the step. Disk use is not limited.
+- The model route is closed until an agent step opens it. The proxy adds `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`; neither enters the run's container.
+- Each proxy decision is logged to `runs/<id>/egress.log`. An engine removes what a killed engine left in Docker before it drives a run.
 
 ## Rules of a run
 

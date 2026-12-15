@@ -22,6 +22,7 @@ export class Scheduler {
 
   /** Drives every runnable run (or only those named) until none is left. */
   async drain(only?: string[]): Promise<Map<string, RunState>> {
+    await this.#engine.start();
     const states = new Map<string, RunState>();
     const active = new Map<string, { project: string; done: Promise<void> }>();
     const tried = new Set<string>();

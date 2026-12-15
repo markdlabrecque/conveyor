@@ -1,0 +1,140 @@
+// The egress proxy, the only way out of a run's internal network. It runs alone
+// in its own container, from this file's text, with Node's own modules only.
+//
+// It refuses everything until the engine says otherwise, over a control port
+// that only the proxy container itself can reach:
+//   hosts - the names that may be reached now (open during setup, then empty)
+//   model - the one-time token that opens the model route, or null
+import { lookup } from "node:dns/promises";
+import { createServer, request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
+import { BlockList, connect, isIP } from "node:net";
+
+let hosts = new Set();
+let token = null;
+const open = new Set();
+const upstream = process.env.FOUNDRY_UPSTREAM ? new URL(process.env.FOUNDRY_UPSTREAM) : null;
+const header = process.env.FOUNDRY_HEADER_NAME;
+const credential = process.env.FOUNDRY_HEADER_VALUE;
+
+const log = (entry) => console.log(JSON.stringify({ at: new Date().toISOString(), ...entry }));
+
+const inside = new BlockList();
+for (const [address, prefix] of [["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16],
+  ["172.16.0.0", 12], ["192.168.0.0", 16], ["198.18.0.0", 15], ["224.0.0.0", 3]]) inside.addSubnet(address, prefix);
+for (const [address, prefix] of [["::", 127], ["fc00::", 7], ["fe80::", 10], ["ff00::", 8]]) inside.addSubnet(address, prefix, "ipv6");
+
+/** The address to connect to, or null. An allowed name that points inwards is refused. */
+async function outside(host) {
+  if (!hosts.has(host)) return null;
+  const found = isIP(host) ? [{ address: host, family: isIP(host) }] : await lookup(host, { all: true }).catch(() => []);
+  // The opening may have closed while the name was looked up.
+  if (!hosts.has(host) || !found.length || found.some((a) => inside.check(a.address, a.family === 6 ? "ipv6" : "ipv4"))) return null;
+  return (found.find((a) => a.family === 4) ?? found[0]).address;
+}
+
+function track(kind, ...sockets) {
+  for (const socket of sockets) {
+    const entry = { kind, socket };
+    open.add(entry);
+    socket.once("close", () => open.delete(entry));
+  }
+}
+
+const hopByHop = /^(connection|keep-alive|proxy-.*|te|trailer|transfer-encoding|upgrade)$/i;
+const forwardable = (headers) => Object.fromEntries(Object.entries(headers).filter(([name]) => !hopByHop.test(name)));
+const refuse = (response, status, text) => response.writeHead(status, { "content-type": "text/plain" }).end(`${text}\n`);
+
+function relay(send, options, incoming, response) {
+  const outgoing = send(options, (answer) => {
+    response.writeHead(answer.statusCode, forwardable(answer.headers));
+    answer.pipe(response);
+  });
+  outgoing.on("error", () => (response.headersSent ? response.destroy() : refuse(response, 502, "the other side did not answer")));
+  incoming.pipe(outgoing);
+}
+
+async function forward(incoming, response) {
+  let url;
+  try {
+    url = new URL(incoming.url);
+  } catch {
+    return refuse(response, 400, "bad request");
+  }
+  const address = url.protocol === "http:" && (url.port === "" || url.port === "80") ? await outside(url.hostname) : null;
+  log({ kind: "http", host: url.hostname, port: Number(url.port || 80), allowed: address !== null });
+  if (!address) return refuse(response, 403, `${url.hostname} is not allowed`);
+  track("egress", incoming.socket);
+  relay(httpRequest, {
+    host: address, port: 80, method: incoming.method, path: url.pathname + url.search,
+    headers: { ...forwardable(incoming.headers), host: url.host },
+  }, incoming, response);
+}
+
+/** The model API. The caller shows the step's token; the credential is added here. */
+function model(incoming, response) {
+  const shown = incoming.headers["x-api-key"] ?? incoming.headers.authorization?.replace(/^Bearer /, "");
+  // Only the normalized path is checked and sent on. Appended to a fixed origin, it cannot name another host.
+  const { pathname: path, search } = new URL(`http://proxy${incoming.url}`);
+  const allowed = token !== null && shown === token && (path === "/v1/messages" || path === "/v1/messages/count_tokens");
+  log({ kind: "model", path, allowed });
+  if (!allowed) return refuse(response, 403, "the model route is closed to this request");
+  if (!upstream || !credential) return refuse(response, 503, "no model credential is configured");
+  const headers = forwardable(incoming.headers);
+  delete headers["x-api-key"];
+  delete headers.authorization;
+  headers.host = upstream.host;
+  headers[header] = credential;
+  track("model", incoming.socket);
+  relay(upstream.protocol === "https:" ? httpsRequest : httpRequest, {
+    hostname: upstream.hostname, port: upstream.port || undefined, method: incoming.method, path: path + search, headers,
+  }, incoming, response);
+}
+
+const proxy = createServer((incoming, response) => {
+  incoming.on("error", () => {});
+  void (incoming.url.startsWith("/") ? model(incoming, response) : forward(incoming, response));
+});
+
+proxy.on("connect", async (incoming, client, head) => {
+  client.on("error", () => {});
+  const at = incoming.url.lastIndexOf(":");
+  const host = incoming.url.slice(0, at).toLowerCase();
+  const port = Number(incoming.url.slice(at + 1));
+  // Some clients tunnel plain HTTP too.
+  const address = port === 443 || port === 80 ? await outside(host) : null;
+  log({ kind: "connect", host, port, allowed: address !== null });
+  if (!address) return client.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
+  const server = connect(port, address, () => {
+    client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+    server.write(head);
+    server.pipe(client);
+    client.pipe(server);
+  });
+  track("egress", client, server);
+  server.on("error", () => client.destroy());
+  client.on("close", () => server.destroy());
+  server.on("close", () => client.destroy());
+});
+
+/** Closing an opening also drops what is still connected through it. */
+function drop(kind) {
+  for (const entry of open) if (entry.kind === kind) entry.socket.destroy();
+}
+
+const control = createServer(async (incoming, response) => {
+  let body = "";
+  for await (const chunk of incoming) body += chunk;
+  const change = body ? JSON.parse(body) : {};
+  if (change.hosts) {
+    hosts = new Set(change.hosts);
+    drop("egress");
+  }
+  if (change.model !== undefined) {
+    token = change.model;
+    drop("model");
+  }
+  response.end("ok");
+});
+
+proxy.listen(3128, "0.0.0.0", () => control.listen(9000, "127.0.0.1"));

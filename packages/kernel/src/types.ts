@@ -60,12 +60,26 @@ export interface Project {
   egress?: string[];
 }
 
+/** A container beside the run's own, such as a database, reached by its name. */
+export interface Service {
+  name: string;
+  image: string;
+  env?: { [name: string]: string };
+  command?: string[];
+  /** A shell command in the service's container that succeeds once it serves. */
+  ready?: string;
+}
+
 export interface Environment {
   type: "environment";
   id: string;
   image?: string;
+  /** A file in factory/environments, built with no context files. */
   dockerfile?: string;
-  services?: { [key: string]: Json }[];
+  /** The Dockerfile's text, put here by the loader. */
+  dockerfileText?: string;
+  services?: Service[];
+  /** Run in order on the base commit, the only time the run may reach the egress list. */
   setup?: string[];
   egress?: string[];
   limits?: { cpus?: number; memoryMb?: number; pids?: number };
