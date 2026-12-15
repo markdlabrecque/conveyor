@@ -9,6 +9,8 @@ export interface PollHealth {
   lastPollAt: number | null;
   lastOkAt: number | null;
   lastError: string | null;
+  /** The project is marked paused: it is not polled and is no error. */
+  paused?: boolean;
   /** Polls that failed one after another. */
   failures: number;
   /** When the next poll is due; later than one interval while it backs off. */
@@ -17,11 +19,46 @@ export interface PollHealth {
   tickets?: { ticket: string; error: string }[];
 }
 
+/** What the service knows of its GitLab token's life. It never holds the token. */
+export interface TokenHealth {
+  /** `YYYY-MM-DD`, or null when the token does not expire or was not read. */
+  expiresAt: string | null;
+  checkedAt: number;
+  /** Why the expiry could not be read, or why the last renewal failed. */
+  error?: string;
+  /** What the last renewal did, such as `renewed`. */
+  renewal?: string;
+}
+
+/** Days before expiry from which status warns, and from which the service renews by itself. */
+export const TOKEN_WARN_DAYS = 14;
+export const TOKEN_RENEW_DAYS = 10;
+
+/** Calendar days (UTC) from today to the expiry day; 0 on the day itself, negative once it has passed. */
+export function daysLeft(expiresAt: string, now: number): number {
+  return Math.round((Date.parse(`${expiresAt}T00:00:00Z`) - Date.parse(`${new Date(now).toISOString().slice(0, 10)}T00:00:00Z`)) / 86_400_000);
+}
+
+export function tokenLine(token: TokenHealth, now: number): string {
+  const parts: string[] = [];
+  if (token.expiresAt) {
+    const days = daysLeft(token.expiresAt, now);
+    const when = days < 0 ? `expired ${token.expiresAt}` : `expires ${token.expiresAt}, in ${days} day${days === 1 ? "" : "s"}`;
+    parts.push(`${days <= TOKEN_WARN_DAYS ? "WARNING: " : ""}GitLab token ${when}`);
+  } else if (!token.error) {
+    parts.push("GitLab token does not expire");
+  }
+  if (token.renewal) parts.push(`renewal: ${token.renewal}`);
+  if (token.error) parts.push(`GitLab token: ${token.error}`);
+  return parts.join("; ");
+}
+
 export interface HealthFile {
   pid: number;
   writtenAt: number;
   polls: PollHealth[];
   diskBytes: number | null;
+  gitlabToken?: TokenHealth;
 }
 
 export interface Queue {
@@ -91,11 +128,16 @@ export function healthLine(queued: Queue, health: HealthFile | null, now: number
   const parts = [`${queued.queued} queued, ${queued.running} running, ${queued.waiting} waiting`];
   if (health?.diskBytes != null) parts.push(`disk ${formatBytes(health.diskBytes)}`);
   for (const p of health?.polls ?? []) {
+    if (p.paused) {
+      parts.push(`${p.project}: paused`);
+      continue;
+    }
     const ago = p.lastPollAt === null ? "not yet polled" : `polled ${Math.round((now - p.lastPollAt) / 1000)}s ago`;
     // A project that is not polled at all has no failures to count.
     if (p.lastError && !p.failures) parts.push(`${p.project}: ${p.lastError}`);
     else parts.push(p.lastError ? `${p.project}: ${ago}, failing ×${p.failures}: ${p.lastError}` : `${p.project}: ${ago}`);
     for (const t of p.tickets ?? []) parts.push(`${p.project} ${t.ticket}: ${t.error}`);
   }
+  if (health?.gitlabToken) parts.push(tokenLine(health.gitlabToken, now));
   return parts.join("; ");
 }

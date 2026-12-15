@@ -101,6 +101,12 @@ export class Intake {
       if (!tracker) continue;
       const health = this.#health.get(project.id) ?? { project: project.id, lastPollAt: null, lastOkAt: null, lastError: null, failures: 0, nextPollAt: null };
       this.#health.set(project.id, health);
+      if (project.paused === true) {
+        Object.assign(health, { paused: true, lastError: null, failures: 0, nextPollAt: null, tickets: [] });
+        this.#options.onHealth?.(this.health());
+        continue;
+      }
+      delete health.paused;
       // One token serves every project of its tracker, and may not have been given them all.
       const where = `${project.id} ${JSON.stringify(project.tracker)}`;
       if (this.#reached.get(where) === false) {

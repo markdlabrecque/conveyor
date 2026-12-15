@@ -9,7 +9,7 @@ import { ClaudeCode } from "@foundry/agent";
 import { ceiling, compareBench, formatCeiling, formatComparison, formatTrials, loadCases, pinCases, runBench, savedResults } from "@foundry/bench";
 import {
   acquire, checkProject, MERGED_LOOKED_AT, clean as cleanUp, compare, diskUsed, durationMs, Engine, formatCheck, formatMeasure, GROUPS, healthLine, loadDefinitions, lockPath, LocalExecutor,
-  parseSince, parseTicket, queue, readHealth, readHolder, replay, repoPath, Scheduler, SqliteJournal, stats, validate, ValidationError, VERSION, writeHealth,
+  parseSince, parseTicket, queue, readHealth, readHolder, type TokenHealth, replay, repoPath, Scheduler, SqliteJournal, stats, validate, ValidationError, VERSION, writeHealth,
   type Executor, type Group, type PollHealth, type Project, type Workflow,
 } from "@foundry/kernel";
 import { McpSteps, writeLock } from "@foundry/mcp-steps";
@@ -20,6 +20,7 @@ import {
 import { viewHandler } from "@foundry/web";
 import { connect } from "./github-connect.ts";
 import * as service from "./service.ts";
+import { renewToken, TokenWatch } from "./token-renewal.ts";
 
 const USAGE = `foundry <command> [options]
 
@@ -60,6 +61,7 @@ const USAGE = `foundry <command> [options]
   github connect [--app-name <n>] [--organization <org>]
                                        registers Foundry's GitHub App (manifest flow on a loopback address) and keeps its
                                        id and key as encrypted credentials; then install the app on the repositories
+  service credential gitlab-token --renew  rotates the stored GitLab token with itself and keeps the new one (the service also does it from 10 days before expiry)
   service credential <name>            reads the value on stdin, encrypts it with systemd-creds --user for the unit
                                        (github-token, gitlab-token, mcp-token, claude-oauth-token, anthropic-api-key)
   gate list
@@ -87,7 +89,7 @@ const { values: flags, positionals } = parseArgs({
     compare: { type: "string" }, json: { type: "boolean" }, choice: { type: "string" }, comment: { type: "string" },
     concurrency: { type: "string" }, "daily-cap": { type: "string" }, from: { type: "string" }, trials: { type: "string" }, case: { type: "string" }, "stop-at-usd": { type: "string" }, yes: { type: "boolean" }, run: { type: "string" }, port: { type: "string" }, executor: { type: "string" }, stdio: { type: "boolean" }, "otlp-endpoint": { type: "string" }, name: { type: "string" }, "app-name": { type: "string" }, organization: { type: "string" }, credentials: { type: "string" },
     "stop-seconds": { type: "string" }, workspaces: { type: "string" }, artifacts: { type: "string" }, images: { type: "string" },
-    "dry-run": { type: "boolean" }, source: { type: "string" }, to: { type: "string" }, force: { type: "boolean" }, "move-existing": { type: "boolean" }, "no-start": { type: "boolean" }, "purge-credentials": { type: "boolean" }, follow: { type: "boolean" }, lines: { type: "string" }, help: { type: "boolean" },
+    "dry-run": { type: "boolean" }, source: { type: "string" }, to: { type: "string" }, force: { type: "boolean" }, "move-existing": { type: "boolean" }, "no-start": { type: "boolean" }, "purge-credentials": { type: "boolean" }, renew: { type: "boolean" }, follow: { type: "boolean" }, lines: { type: "string" }, help: { type: "boolean" },
   },
 });
 
@@ -125,6 +127,8 @@ delete process.env.FOUNDRY_GITHUB_API;
 /** Whether Foundry can sign in to GitHub: as its app, or with a personal token. */
 const githubSignedIn = !!(githubApp || githubToken);
 const gitlabToken = secret("gitlab-token", true);
+/** The GitLab token in use. A renewal replaces it, and every client reads it afresh. */
+let gitlabLive = gitlabToken ?? "";
 const gitlabServer = process.env.FOUNDRY_GITLAB_URL || DEFAULT_SERVER;
 delete process.env.FOUNDRY_GITLAB_URL;
 
@@ -163,14 +167,14 @@ function github(project: Project): { repository: string; label: string; token?: 
 }
 
 /** A GitLab project's path, or null when its tracker is another kind. */
-function gitlab(project: Project): { repository: string; label: string; token?: string; server: string } | null {
+function gitlab(project: Project): { repository: string; label: string; token?: () => string; server: string } | null {
   const { kind, repository, label } = project.tracker ?? {};
   if (kind !== "gitlab") return null;
   return {
     repository: typeof repository === "string" ? repository : "",
     label: typeof label === "string" && label ? label : INTAKE_LABEL,
     server: gitlabServer,
-    ...(gitlabToken && { token: gitlabToken }),
+    ...(gitlabToken && { token: () => gitlabLive }),
   };
 }
 
@@ -434,7 +438,8 @@ async function serveCommand(): Promise<void> {
 
   let diskBytes: number | null = null;
   let polls: PollHealth[] = [];
-  const flush = () => writeHealth(dataDir, { pid: process.pid, writtenAt: Date.now(), polls, diskBytes });
+  let tokenHealth: TokenHealth | undefined;
+  const flush = () => writeHealth(dataDir, { pid: process.pid, writtenAt: Date.now(), polls, diskBytes, ...(tokenHealth && { gitlabToken: tokenHealth }) });
   const measure = () => { diskBytes = diskUsed(dataDir); flush(); };
   measure();
   const timers = [setInterval(measure, 5 * 60_000)];
@@ -476,6 +481,22 @@ async function serveCommand(): Promise<void> {
 
   intake = await poll(served, (health) => { polls = health; flush(); });
 
+  if (gitlabToken) {
+    // Only a token the service was given as a credential can be renewed: there is a file to keep the new one in.
+    const kept = flags.credentials && fromFile("gitlab-token") ? service.credentialStore("gitlab-token", resolve(flags.credentials)) : null;
+    const watch = new TokenWatch({
+      server: gitlabServer, current: () => gitlabLive, adopt: (token) => void (gitlabLive = token),
+      store: kept ?? { check: async () => { throw new Error("the token is not a credential of this service, so it cannot be stored"); }, write: async () => {}, read: async () => gitlabLive },
+    });
+    const look = async () => {
+      tokenHealth = await watch.check();
+      if (tokenHealth.renewal || tokenHealth.error) console.log(`gitlab token: ${[tokenHealth.renewal, tokenHealth.error].filter(Boolean).join("; ")}`);
+      flush();
+    };
+    void look();
+    timers.push(setInterval(() => void look(), 3_600_000));
+  }
+
   const daily = async () => {
     try {
       const done = await cleanUp({ store, dataDir, retention: retention(), ...(flags.executor !== "local" && process.env.FOUNDRY_EXECUTOR !== "local" && { images: foundryImages }) });
@@ -495,7 +516,8 @@ async function poll(served: { engine: Engine; scheduler: Scheduler }, onHealth: 
   const projects = Object.values(loaded?.definitions.projects ?? {});
   const watching = (kind: string, token: string | boolean | undefined, variable: string) => {
     const found = projects.filter((p) => (kind === "github" ? github(p) : gitlab(p)));
-    if (found.length && !token) warn(`no intake for ${found.map((p) => p.id).join(", ")}: ${variable} is not set`);
+    const unpaused = found.filter((p) => !p.paused);
+    if (unpaused.length && !token) warn(`no intake for ${unpaused.map((p) => p.id).join(", ")}: ${variable} is not set`);
     return token ? found : [];
   };
   const watched = [...watching("github", githubSignedIn, "FOUNDRY_GITHUB_TOKEN or a GitHub App"), ...watching("gitlab", gitlabToken, "FOUNDRY_GITLAB_TOKEN")];
@@ -554,6 +576,23 @@ async function cleanCommand(): Promise<void> {
   }
 }
 
+/** `service credential gitlab-token --renew`: rotates the stored token with itself and keeps the new one. */
+async function renewCredential(name: string, credential: service.CredentialName, credentials: string, settings: service.ServiceFlags): Promise<number> {
+  if (credential !== "gitlab-token") throw new Error("only gitlab-token can be renewed by itself");
+  const store = service.credentialStore(credential, credentials);
+  if (!existsSync(join(credentials, "gitlab-token.cred"))) throw new Error("there is no gitlab-token credential to renew: store one first");
+  let held = await store.read();
+  const renewed = await renewToken({ server: gitlabServer, current: () => held, adopt: (token) => void (held = token), store });
+  if (!renewed.written) throw new Error(`GitLab rotated the token, but the new one could not be stored (${renewed.error}); the old one no longer works. Create a new token by hand and store it`);
+  console.log(`gitlab-token: renewed${renewed.expiresAt ? `, expires ${renewed.expiresAt}` : ""}`);
+  if ((await service.unitActive(name))) {
+    // The running process holds the old token, which GitLab has ended.
+    await service.restart(name);
+    console.log(`${name}.service restarted to use it`);
+  } else if (existsSync(join(service.unitDirectory(), `${name}.service`))) service.refreshUnit(settings);
+  return 0;
+}
+
 async function serviceCommand(action: string | undefined, argument: string | undefined): Promise<number> {
   const name = service.serviceName(flags.name ?? "foundry");
   const credentials = resolve(flags.credentials ?? service.credentialsDirectory(name));
@@ -582,6 +621,7 @@ async function serviceCommand(action: string | undefined, argument: string | und
     case "logs": return service.logs(name, flags.follow === true, Number(flags.lines ?? 100));
     case "credential": {
       if (!argument || !service.isCredential(argument)) throw new Error(`service credential takes one of: ${Object.keys(service.CREDENTIALS).join(", ")}`);
+      if (flags.renew) return renewCredential(name, argument, credentials, settings());
       if (process.stdin.isTTY) throw new Error("the value is read from stdin: pipe it in, for example from a password manager");
       const chunks: Buffer[] = [];
       for await (const chunk of process.stdin) chunks.push(chunk as Buffer);

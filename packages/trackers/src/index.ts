@@ -10,5 +10,7 @@ export type { IntakeOptions, Tracker } from "./intake.ts";
 export { foreignCopy } from "./mirror.ts";
 export { LocalForge } from "./local-forge.ts";
 export { DEFAULT_SERVER, GitLabError, GitLabForge, GitLabTickets, gitlabIssueNumber, PROJECT_PATH } from "./gitlab.ts";
+export { rotateToken, tokenInfo } from "./gitlab-token.ts";
+export type { TokenInfo } from "./gitlab-token.ts";
 export type { GitLabOptions } from "./gitlab.ts";
 export { MAX_REVISIONS, isRevision, mergeConflicts, reviseBody, untrusted } from "./revise.ts";

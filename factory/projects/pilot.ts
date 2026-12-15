@@ -12,4 +12,6 @@ export default project("pilot", {
     { name: "style", run: "node scripts/check-style.mjs" },
   ],
   workflow: "ticket-to-merge-request",
+  // The GitLab token was not given this repository, so it is not polled.
+  paused: true,
 });

@@ -4,7 +4,7 @@
 import { execFile, spawn } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { lockPath, readHolder, SqliteJournal } from "@foundry/kernel";
 import { promisify } from "node:util";
 
@@ -157,7 +157,7 @@ function writeUnit(flags: ServiceFlags, state: State): string {
   writeFileSync(file, unitText({
     name: flags.name, node: process.execPath, cli: join(copy, "packages", "cli", "src", "foundry.ts"),
     factory: state.factory ?? copy, data: flags.data, executor: flags.executor, credentials: presentCredentials(flags.credentials),
-    stopSeconds: flags.stopSeconds, extra: flags.retention, path: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
+    stopSeconds: flags.stopSeconds, extra: [...flags.retention, "--credentials", flags.credentials], path: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
   }));
   return file;
 }
@@ -172,6 +172,21 @@ export async function worktreeAround(dir: string): Promise<string | null> {
 
 const gitIn = async (dir: string, ...args: string[]) => (await run("git", ["-C", dir, ...args])).stdout.trim();
 
+/**
+ * Where the versions are copied from. A task's linked worktree is removed when the task ends, so it is never the source:
+ * the main checkout it belongs to is, and the worktree only names the commit to build.
+ */
+export async function sourceOf(dir: string): Promise<{ checkout: string; worktree: string | null }> {
+  const [gitDir, common] = (await gitIn(dir, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")).split("\n");
+  if (!gitDir || !common || resolve(gitDir) === resolve(common)) return { checkout: (await gitIn(dir, "rev-parse", "--show-toplevel").catch(() => dir)) || dir, worktree: null };
+  return { checkout: basename(common) === ".git" ? dirname(common) : common, worktree: await gitIn(dir, "rev-parse", "--show-toplevel") };
+}
+
+/** The ref a main checkout is compared with and upgraded to: its main branch, else what it has checked out. */
+async function mainRef(checkout: string): Promise<string> {
+  return (await gitIn(checkout, "rev-parse", "--verify", "--quiet", "refs/heads/main").then(() => "refs/heads/main", () => "HEAD"));
+}
+
 /** A copy of Foundry at `commit`, with its packages, in the data folder; refused when its definitions do not validate. */
 async function prepareVersion(source: string, commit: string, data: string, factory: string | null, log: (line: string) => void): Promise<string> {
   const dir = versionDirectory(data, commit);
@@ -180,6 +195,10 @@ async function prepareVersion(source: string, commit: string, data: string, fact
   try {
     log(`copying ${commit.slice(0, 12)} from ${source}`);
     await run("git", ["clone", "--quiet", "--no-hardlinks", "--no-checkout", source, dir]);
+    // A commit of a worktree that no branch holds is in the shared object store but not in what a clone takes.
+    if (!(await gitIn(dir, "cat-file", "-e", `${commit}^{commit}`).then(() => true, () => false))) {
+      await run("git", ["-C", dir, "fetch", "--quiet", "--no-tags", source, commit], { env: { ...process.env, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "uploadpack.allowAnySHA1InWant", GIT_CONFIG_VALUE_0: "true" } });
+    }
     await gitIn(dir, "checkout", "--quiet", "--detach", commit);
     await gitIn(dir, "remote", "remove", "origin");
     log("installing its packages");
@@ -303,10 +322,11 @@ export async function install(flags: ServiceFlags, options: InstallOptions, log:
     throw new Error(`${flags.data} is inside the git worktree ${around}: the service's journal would be lost with it. Choose a folder outside (--data), or --force`);
   }
   if (options.moveExisting) out.push(moveExisting(join(flags.factory ?? options.source, ".foundry"), flags.data));
-  const commit = await resolveCommit(options.source, options.commit ?? "HEAD");
-  await prepareVersion(options.source, commit, flags.data, flags.factory ?? null, log);
+  const from = await sourceOf(options.source);
+  const commit = from.worktree ? await resolveCommit(from.worktree, options.commit ?? "HEAD") : await resolveCommit(from.checkout, options.commit ?? await mainRef(from.checkout));
+  await prepareVersion(from.checkout, commit, flags.data, flags.factory ?? null, log);
   const earlier = readState(flags.data);
-  const state: State = { source: options.source, factory: flags.factory ?? null, current: commit, previous: earlier && earlier.current !== commit ? earlier.current : earlier?.previous ?? null };
+  const state: State = { source: from.checkout, factory: flags.factory ?? null, current: commit, previous: earlier && earlier.current !== commit ? earlier.current : earlier?.previous ?? null };
   writeState(flags.data, state);
   const file = writeUnit(flags, state);
   await systemctl("daemon-reload");
@@ -322,12 +342,13 @@ export async function install(flags: ServiceFlags, options: InstallOptions, log:
 export async function upgrade(flags: ServiceFlags, to: string | undefined, source: string | undefined, log: (line: string) => void): Promise<{ ok: boolean; lines: string[] }> {
   const state = readState(flags.data);
   if (!state) throw new Error(`${flags.name} is not installed here (no ${statePath(flags.data)})`);
-  const from = source ?? state.source;
-  if (!existsSync(from)) throw new Error(`the source checkout ${from} is gone: name another with --source`);
-  const commit = await resolveCommit(from, to ?? "HEAD");
+  const named = source ?? state.source;
+  if (!existsSync(named)) throw new Error(`the folder the service was installed from, ${named}, is gone (a task's worktree is removed when it ends): name a checkout of Foundry with foundry service upgrade --source <checkout>`);
+  const found = await sourceOf(named).catch(() => { throw new Error(`${named} is not a git checkout: name a checkout of Foundry with foundry service upgrade --source <checkout>`); });
+  const commit = found.worktree && !to ? await resolveCommit(found.worktree, "HEAD") : await resolveCommit(found.checkout, to ?? (source ? "HEAD" : await mainRef(found.checkout)));
   if (commit === state.current) return { ok: true, lines: [`already running ${commit.slice(0, 12)}`] };
-  await prepareVersion(from, commit, flags.data, state.factory, log);
-  const target: State = { source: from, factory: state.factory, current: commit, previous: state.current };
+  await prepareVersion(found.checkout, commit, flags.data, state.factory, log);
+  const target: State = { source: found.checkout, factory: state.factory, current: commit, previous: state.current };
   const result = await switchTo(flags, state, target, log);
   prune(flags.data, result.ok ? target : state);
   return result;
@@ -351,10 +372,11 @@ export async function versionLines(data: string): Promise<string[]> {
   const lines = [running ? `commit: ${running.slice(0, 12)}` : `commit: ${state.current.slice(0, 12)} installed, not running`];
   if (state.previous) lines.push(`previous: ${state.previous.slice(0, 12)} (foundry service rollback)`);
   if (!existsSync(state.source)) return [...lines, `source: ${state.source} is gone; foundry service upgrade --source <checkout> names another`];
-  const head = await gitIn(state.source, "rev-parse", "HEAD").catch(() => null);
+  const checkout = (await sourceOf(state.source).catch(() => null))?.checkout;
+  const head = checkout ? await gitIn(checkout, "rev-parse", await mainRef(checkout)).catch(() => null) : null;
   if (!head) return [...lines, `source: ${state.source} is not a git checkout any more`];
   if (head === state.current) return [...lines, "source: no newer commit"];
-  const ahead = await gitIn(state.source, "rev-list", "--count", `${state.current}..${head}`).catch(() => "0");
+  const ahead = await gitIn(checkout!, "rev-list", "--count", `${state.current}..${head}`).catch(() => "0");
   return [...lines, Number(ahead) > 0 ? `source: ${ahead} newer commit(s), at ${head.slice(0, 12)}; foundry service upgrade` : `source: at ${head.slice(0, 12)}, which does not build on the running commit`];
 }
 
@@ -396,23 +418,92 @@ export function logs(name: string, follow: boolean, lines: number): Promise<numb
   });
 }
 
-/** Encrypts a credential read from stdin. The value goes to systemd-creds on its stdin, never on a command line. */
+/** Encrypts `value` to `file`; the value goes to systemd-creds on its stdin, never on a command line. */
+function encryptTo(name: string, value: string, file: string): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const child = spawn("systemd-creds", ["--user", "encrypt", `--name=${name}`, "-", file], { stdio: ["pipe", "ignore", "pipe"] });
+    let err = "";
+    child.stderr.on("data", (d: Buffer) => (err += d.toString()));
+    child.on("error", reject);
+    child.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`systemd-creds failed: ${err.trim()}`))));
+    child.stdin.end(value);
+  });
+}
+
+function decryptFrom(name: string, file: string): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const child = spawn("systemd-creds", ["--user", "decrypt", `--name=${name}`, file, "-"], { stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (d: Buffer) => (out += d.toString()));
+    child.stderr.on("data", (d: Buffer) => (err += d.toString()));
+    child.on("error", reject);
+    child.on("close", (code) => (code === 0 ? resolve(out) : reject(new Error(`systemd-creds failed: ${err.trim()}`))));
+  });
+}
+
+/** Encrypts a credential read from stdin. The file is made beside the old one and moved over it once it reads back. */
 export async function storeCredential(name: string, value: string, dir: string): Promise<string> {
   const secret = value.replace(/\r?\n$/, "");
   if (!secret) throw new Error("the credential on stdin is empty");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700);
   const file = join(dir, `${name}.cred`);
-  await new Promise<void>((resolve, reject) => {
-    const child = spawn("systemd-creds", ["--user", "encrypt", `--name=${name}`, "-", file], { stdio: ["pipe", "ignore", "pipe"] });
-    let err = "";
-    child.stderr.on("data", (d: Buffer) => (err += d.toString()));
-    child.on("error", reject);
-    child.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`systemd-creds failed: ${err.trim()}`))));
-    child.stdin.end(secret);
-  });
-  chmodSync(file, 0o600);
+  const made = `${file}.new`;
+  try {
+    await encryptTo(name, secret, made);
+    chmodSync(made, 0o600);
+    if ((await decryptFrom(name, made)) !== secret) throw new Error("the encrypted credential does not read back as written");
+    renameSync(made, file);
+  } finally {
+    rmSync(made, { force: true });
+  }
   return file;
+}
+
+/** One credential's file, which a running service renews: checked, written, and read back. */
+export interface CredentialStore {
+  /** Throws when a credential could not be written here now. Writes nothing that stays. */
+  check(): Promise<void>;
+  /** Writes it and reads it back; throws when it does not read back equal. */
+  write(value: string): Promise<void>;
+  read(): Promise<string>;
+}
+
+export function credentialStore(name: CredentialName, dir: string): CredentialStore {
+  const file = join(dir, `${name}.cred`);
+  return {
+    async check() {
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const probe = join(dir, `.probe-${process.pid}`);
+      try {
+        await encryptTo(name, "probe", probe);
+        if ((await decryptFrom(name, probe)) !== "probe") throw new Error("a probe did not read back");
+        // Moving over the credential needs the folder to take a new name in it.
+        renameSync(probe, `${probe}.moved`);
+      } catch (error) {
+        throw new Error(`${dir} cannot take a credential: ${(error as Error).message}`);
+      } finally {
+        rmSync(probe, { force: true });
+        rmSync(`${probe}.moved`, { force: true });
+      }
+    },
+    async write(value) {
+      await storeCredential(name, value, dir);
+      if ((await decryptFrom(name, file)) !== value) throw new Error("the stored credential does not read back as written");
+    },
+    async read() {
+      return (await decryptFrom(name, file)).replace(/\r?\n$/, "");
+    },
+  };
+}
+
+export async function unitActive(name: string): Promise<boolean> {
+  return (await unitProperty(name, "ActiveState").catch(() => "inactive")) === "active";
+}
+
+export async function restart(name: string): Promise<void> {
+  await systemctl("restart", `${name}.service`);
 }
 
 export function refreshUnit(flags: ServiceFlags): void {

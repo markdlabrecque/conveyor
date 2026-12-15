@@ -36,7 +36,7 @@ export { baseWarning, checkProject, formatCheck, MERGED_LOOKED_AT } from "./chec
 export type { CheckReport, GateReport } from "./check.ts";
 export { acquire, LockHeld, lockPath, readHolder } from "./lock.ts";
 export type { Holder } from "./lock.ts";
-export { backoff, BACKOFF_FROM, diskUsed, formatBytes, healthLine, healthPath, queue, readHealth, writeHealth } from "./health.ts";
-export type { HealthFile, PollHealth, Queue } from "./health.ts";
+export { daysLeft, TOKEN_RENEW_DAYS, TOKEN_WARN_DAYS, tokenLine, backoff, BACKOFF_FROM, diskUsed, formatBytes, healthLine, healthPath, queue, readHealth, writeHealth } from "./health.ts";
+export type { HealthFile, TokenHealth, PollHealth, Queue } from "./health.ts";
 export { clean } from "./retention.ts";
 export type { Cleaned, ImageInfo, ImageStore, Retention } from "./retention.ts";

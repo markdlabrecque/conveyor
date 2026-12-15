@@ -11,7 +11,8 @@ import { updateMirror } from "./mirror.ts";
 export interface GitLabOptions {
   /** The project's path, `group/name` or `group/subgroup/name`; the one project the token is used on. */
   repository: string;
-  token?: string;
+  /** The token, or a function that gives the current one, so that a renewed token is used without a restart. */
+  token?: string | (() => string);
   /** The GitLab server. Not read from factory/, so that no definition can send the token elsewhere. */
   server?: string;
 }
@@ -50,16 +51,18 @@ interface Merge { iid: number; web_url: string; title: string; description: stri
 
 class Client {
   repository: string;
-  #token: string;
+  #given: string | (() => string);
   #server: string;
   #trust = new Map<number, boolean>();
 
   constructor(options: GitLabOptions) {
     this.repository = options.repository;
-    // Without the line breaks a pasted token may carry.
-    this.#token = (options.token ?? "").replace(/\s/g, "");
+    this.#given = options.token ?? "";
     this.#server = (options.server ?? DEFAULT_SERVER).replace(/\/+$/, "");
   }
+
+  /** Without the line breaks a pasted token may carry. */
+  get #token(): string { return (typeof this.#given === "function" ? this.#given() : this.#given).replace(/\s/g, ""); }
 
   get remote(): string { return `${this.#server}/${this.repository}.git`; }
 
