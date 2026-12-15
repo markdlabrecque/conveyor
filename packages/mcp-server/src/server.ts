@@ -1,0 +1,337 @@
+// Foundry's control tools and run resources. No tool edits a definition: a
+// definition changes only through a git commit, which definitions_validate reads.
+import { fromJsonSchema, McpServer, ResourceNotFoundError, ResourceTemplate, type ServerContext } from "@modelcontextprotocol/server";
+import {
+  compare, GROUPS, loadDefinitions, parseSince, parseTraceparent, stats, validate, ValidationError, VERSION,
+  type Definitions, type Group, type RunRow, type StepRow, type Ticket,
+} from "@foundry/kernel";
+import type { Foundry } from "./foundry.ts";
+import { mermaid, type StepNumbers } from "./mermaid.ts";
+
+type Schema = { [key: string]: unknown };
+
+const string = (description: string, more: Schema = {}) => ({ type: "string", description, ...more });
+const integer = (description: string, more: Schema = {}) => ({ type: "integer", description, ...more });
+const object = (properties: Schema, required: string[] = []) => ({ type: "object" as const, properties, required, additionalProperties: false });
+
+const RUN_ID = string("A run id, as run_start and run_list return it.", { pattern: "^r-[a-z0-9]+-[0-9a-f]+$" });
+const COMMIT = string("A commit of the repository holding factory/. Default: HEAD.", { pattern: "^[^-]" });
+const RUN_STATES = ["queued", "running", "waiting", "delivered", "needs_person", "failed", "cancelled"];
+const ARTIFACT = /^[0-9a-f]{64}$/;
+
+const resources = (runId: string) => ({ manifest: `foundry://runs/${runId}/manifest`, journal: `foundry://runs/${runId}/journal` });
+
+/** The trace context a call carries in _meta, when it is a well-formed one. */
+function traceparentOf(context: ServerContext): string | undefined {
+  const value = context.mcpReq._meta?.traceparent;
+  return parseTraceparent(value) ? (value as string) : undefined;
+}
+
+export function createServer({ engine, root, scheduler, check }: Foundry): McpServer {
+  const server = new McpServer({ name: "foundry", version: VERSION }, {
+    instructions:
+      "Foundry runs tickets through fixed workflows. Start a run with run_start, then poll run_events with the last seq you saw "
+      + "until finished is true. A run in state waiting needs gate_answer, and the answer should be a person's. Definitions live in "
+      + "factory/ in git and change only by a commit; check one with definitions_validate.",
+  });
+
+  // Tools are listed in the order they are registered here.
+  const tool = <Args>(
+    name: string, description: string, input: ReturnType<typeof object>, readOnly: boolean,
+    handle: (args: Args, context: ServerContext) => Promise<{ [key: string]: unknown }>,
+  ) => {
+    server.registerTool(
+      name,
+      { description, inputSchema: fromJsonSchema<Args>(input as never), annotations: { readOnlyHint: readOnly } },
+      async (args, context) => {
+        const result = await handle(args as Args, context);
+        return { content: [{ type: "text" as const, text: JSON.stringify(result) }], structuredContent: result };
+      },
+    );
+  };
+
+  async function existing(runId: string): Promise<RunRow> {
+    const run = await engine.store.run(runId);
+    if (!run) throw new Error(`run "${runId}" does not exist`);
+    return run;
+  }
+
+  async function definitions(commit?: string): Promise<{ definitions: Definitions; commit: string }> {
+    const loaded = await loadDefinitions(root, commit ? { commit } : {});
+    return { definitions: loaded.definitions, commit: loaded.commit! };
+  }
+
+  async function valid(commit?: string) {
+    const loaded = await definitions(commit);
+    const errors = validate(loaded.definitions);
+    if (errors.length) throw new ValidationError(errors);
+    return loaded;
+  }
+
+  const openGates = async (runId?: string) => {
+    const open = [];
+    for (const gate of await engine.store.gates(runId)) {
+      if (gate.answeredAt !== null || (await engine.store.run(gate.runId))?.finishedAt) continue;
+      open.push({ run_id: gate.runId, step: gate.step, question: gate.question, choices: gate.choices, expiresAt: new Date(gate.expiresAt).toISOString() });
+    }
+    return open;
+  };
+
+  // A run at an open gate is on its way out of the scheduler. Its container may take seconds to go.
+  const atRest = async (runId: string) => {
+    if ((await openGates(runId)).length) await scheduler.settled(runId);
+  };
+
+  const position = (run: RunRow, steps: StepRow[]) => {
+    const current = run.finishedAt === null ? steps.findLast((s) => s.finishedAt === null) : undefined;
+    return current ? { step: current.step, status: current.status, visit: current.visit, attempt: current.attempts } : null;
+  };
+
+  tool<{ project: string; ticket: Partial<Ticket> & { id: string; title: string }; commit?: string }>(
+    "run_start",
+    "Start a run of a ticket in a project. Returns its run id at once; the run goes on in this server.",
+    object({
+      project: string("A project id from project_list."),
+      ticket: object({
+        id: string("The ticket's id.", { minLength: 1 }),
+        title: string("The ticket's title."),
+        body: string("The ticket's text."),
+        comments: { type: "array", items: { type: "string" } },
+        labels: { type: "array", items: { type: "string" }, description: "Labels may pick the project's workflow." },
+        priority: integer("1 is the most urgent. Default 3."),
+      }, ["id", "title"]),
+      commit: COMMIT,
+    }, ["project", "ticket"]),
+    false,
+    async (args, context) => {
+      const loaded = await loadDefinitions(root, args.commit ? { commit: args.commit } : {});
+      const traceparent = traceparentOf(context);
+      const runId = await engine.createRun({ loaded, root, project: args.project, ticket: args.ticket as Ticket, ...(traceparent && { traceparent }) });
+      scheduler.submit(runId);
+      return { run_id: runId, state: "queued", definitions: loaded.commit, resources: resources(runId) };
+    },
+  );
+
+  tool<{ run_id: string }>(
+    "run_get", "One run: its state, where it is, its pins, each step execution and any open gate.", object({ run_id: RUN_ID }, ["run_id"]), true,
+    async ({ run_id }) => {
+      const run = await existing(run_id);
+      const steps = await engine.store.steps(run_id);
+      return {
+        run, position: position(run, steps), manifest: await engine.manifest(run_id), steps,
+        gates: await openGates(run_id), resources: resources(run_id),
+      };
+    },
+  );
+
+  tool<{ project?: string; state?: string; limit?: number }>(
+    "run_list", "Runs, newest first.",
+    object({
+      project: string("Only this project's runs."),
+      state: string("Only runs in this state.", { enum: RUN_STATES }),
+      limit: integer("Default 50.", { minimum: 1, maximum: 500 }),
+    }),
+    true,
+    async ({ project, state, limit = 50 }) => {
+      const runs = (await engine.store.runs())
+        .filter((r) => (!project || r.project === project) && (!state || r.state === state))
+        .reverse();
+      return { runs: runs.slice(0, limit), total: runs.length };
+    },
+  );
+
+  tool<{ run_id: string; after_seq?: number; limit?: number }>(
+    "run_events",
+    "A run's journal events after after_seq. Poll with next_after_seq until finished is true. A run in state waiting needs gate_answer.",
+    object({
+      run_id: RUN_ID,
+      after_seq: integer("The last seq already read. Default 0.", { minimum: 0 }),
+      limit: integer("Default 200.", { minimum: 1, maximum: 1000 }),
+    }, ["run_id"]),
+    true,
+    async ({ run_id, after_seq = 0, limit = 200 }) => {
+      // The state is read first, so that finished is never true with events still unread.
+      const run = await existing(run_id);
+      const later = (await engine.store.events(run_id)).filter((e) => e.seq > after_seq);
+      const events = later.slice(0, limit).map(({ runId: _, at, ...event }) => ({ ...event, at: new Date(at).toISOString() }));
+      const more = later.length > events.length;
+      return {
+        run_id, state: run.state, events, next_after_seq: events.at(-1)?.seq ?? after_seq, more,
+        finished: run.finishedAt !== null && !more,
+      };
+    },
+  );
+
+  tool<{ run_id: string }>(
+    "run_cancel", "Ask a run to stop.", object({ run_id: RUN_ID }, ["run_id"]), false,
+    async ({ run_id }, context) => {
+      await atRest(run_id);
+      return { run_id, state: await engine.cancel(run_id, traceparentOf(context)) };
+    },
+  );
+
+  tool<{ run_id: string }>(
+    "run_resume",
+    "Drive a run that was left unfinished, such as after this server stopped. A finished run is left as it is.",
+    object({ run_id: RUN_ID }, ["run_id"]), false,
+    async ({ run_id }) => {
+      const run = await existing(run_id);
+      if (run.finishedAt === null) scheduler.submit(run_id);
+      return { run_id, state: run.state };
+    },
+  );
+
+  tool<Record<string, never>>(
+    "gate_list", "The human gates waiting for an answer.", object({}), true,
+    async () => ({ gates: await openGates() }),
+  );
+
+  tool<{ run_id: string; step: string; choice: string; comment?: string }>(
+    "gate_answer",
+    "Record a person's answer to a waiting gate, and let the run go on. Ask the person; do not choose for them.",
+    object({
+      run_id: RUN_ID,
+      step: string("The gate's step id."),
+      choice: string("One of the gate's choices."),
+      comment: string("What the person added."),
+    }, ["run_id", "step", "choice"]),
+    false,
+    async ({ run_id, step, choice, comment }, context) => {
+      await atRest(run_id);
+      await engine.answerGate(run_id, step, choice, comment, traceparentOf(context));
+      scheduler.submit(run_id);
+      return { run_id, step, choice };
+    },
+  );
+
+  tool<{ commit?: string }>(
+    "workflow_list", "The workflows at a definitions commit, and the projects that use each.", object({ commit: COMMIT }), true,
+    async (args) => {
+      const { definitions, commit } = await valid(args.commit);
+      return {
+        commit,
+        workflows: Object.values(definitions.workflows).sort((a, b) => (a.id < b.id ? -1 : 1)).map((w) => ({
+          id: w.id,
+          steps: Object.entries(w.steps).map(([id, s]) => ({ id, kind: s.kind })),
+          projects: Object.values(definitions.projects)
+            .filter((p) => p.workflow === w.id || Object.values(p.labels ?? {}).includes(w.id)).map((p) => p.id).sort(),
+        })),
+      };
+    },
+  );
+
+  tool<{ workflow?: string; commit?: string; run_id?: string }>(
+    "workflow_describe",
+    "A workflow's graph as JSON and as Mermaid. With run_id, the graph that run uses, its live position and each step's numbers.",
+    object({
+      workflow: string("A workflow id. Needed without run_id."),
+      commit: COMMIT,
+      run_id: RUN_ID,
+    }),
+    true,
+    async (args) => {
+      if (args.run_id) {
+        if (args.commit) throw new Error("a run has its own definitions; give run_id or commit, not both");
+        const run = await existing(args.run_id);
+        if (args.workflow && args.workflow !== run.workflow) throw new Error(`run "${args.run_id}" runs the workflow "${run.workflow}"`);
+        const { workflow } = await engine.bundle(args.run_id);
+        const rows = await engine.store.steps(args.run_id);
+        const steps: { [step: string]: StepNumbers } = {};
+        for (const row of rows) {
+          const sum = (steps[row.step] ??= {
+            status: row.status, visits: 0, attempts: 0, durationMs: 0, costUsd: 0, inputTokens: 0, outputTokens: 0, turns: 0,
+          });
+          sum.status = row.status;
+          sum.visits++;
+          sum.attempts += row.attempts;
+          sum.durationMs += (row.finishedAt ?? Date.now()) - row.startedAt;
+          sum.costUsd += row.costUsd;
+          sum.inputTokens += row.inputTokens;
+          sum.outputTokens += row.outputTokens;
+          sum.turns += row.turns;
+        }
+        return {
+          commit: run.definitions, graph: workflow, mermaid: mermaid(workflow, steps),
+          run: { run_id: run.runId, state: run.state, position: position(run, rows), steps },
+        };
+      }
+      if (!args.workflow) throw new Error("give a workflow id or a run_id");
+      const { definitions, commit } = await valid(args.commit);
+      if (!Object.hasOwn(definitions.workflows, args.workflow)) throw new Error(`workflow "${args.workflow}" does not exist`);
+      const workflow = definitions.workflows[args.workflow]!;
+      return { commit, graph: workflow, mermaid: mermaid(workflow) };
+    },
+  );
+
+  tool<{ commit?: string }>(
+    "definitions_validate",
+    "Check factory/ at a commit, and list every error. It runs the definition files of that commit, so name only commits you trust.",
+    object({ commit: COMMIT }), true,
+    async (args) => {
+      const loaded = await definitions(args.commit);
+      const errors = [...validate(loaded.definitions), ...(await check(loaded.definitions))];
+      return { valid: !errors.length, commit: loaded.commit, errors };
+    },
+  );
+
+  tool<{ commit?: string }>(
+    "project_list", "The projects a ticket can be run in.", object({ commit: COMMIT }), true,
+    async (args) => {
+      const { definitions, commit } = await valid(args.commit);
+      return {
+        commit,
+        projects: Object.values(definitions.projects).sort((a, b) => (a.id < b.id ? -1 : 1)).map((p) => ({
+          id: p.id, repo: p.repo, workflow: p.workflow, labels: p.labels ?? {}, environment: p.environment,
+          gates: p.gates?.map((g) => g.name) ?? [],
+        })),
+      };
+    },
+  );
+
+  tool<{ by?: Group[]; since?: string; project?: string; workflow?: string; compare?: [string, string] }>(
+    "stats_get",
+    "The measures of recorded runs: delivery rate, verify pass rate, fix rounds, review block rate, cost, tokens, duration and gate waits.",
+    object({
+      by: { type: "array", items: { type: "string", enum: [...GROUPS] }, minItems: 1, description: "Default: workflow." },
+      since: string("A date, or a span such as 24h or 7d."),
+      project: string("Only this project's runs."),
+      workflow: string("Only this workflow's runs."),
+      compare: { type: "array", items: { type: "string" }, minItems: 2, maxItems: 2, description: "Two definitions commits to set side by side." },
+    }),
+    true,
+    async (args) => {
+      const filter = {
+        ...(args.since && { since: parseSince(args.since) }),
+        ...(args.project && { project: args.project }),
+        ...(args.workflow && { workflow: args.workflow }),
+      };
+      const result = args.compare
+        ? await compare(engine.store, args.compare[0], args.compare[1], args.by, filter)
+        : await stats(engine.store, args.by, filter);
+      return { ...result };
+    },
+  );
+
+  // Every run id and artifact name is checked before it becomes part of a path.
+  const resource = (name: string, template: string, description: string, mimeType: string, read: (runId: string, artifact: string) => Promise<string>) => {
+    server.registerResource(name, new ResourceTemplate(template, { list: undefined }), { description, mimeType }, async (uri, variables) => {
+      const runId = String(variables.run_id);
+      const artifact = String(variables.name);
+      if (!(await engine.store.run(runId)) || (variables.name !== undefined && !ARTIFACT.test(artifact))) throw new ResourceNotFoundError(uri.href);
+      try {
+        return { contents: [{ uri: uri.href, mimeType, text: await read(runId, artifact) }] };
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new ResourceNotFoundError(uri.href);
+        throw error;
+      }
+    });
+  };
+  resource("run-manifest", "foundry://runs/{run_id}/manifest", "The inputs a run was pinned to.", "application/json",
+    async (runId) => JSON.stringify(await engine.manifest(runId), null, 2));
+  resource("run-journal", "foundry://runs/{run_id}/journal", "Every event of a run.", "application/json",
+    async (runId) => JSON.stringify(await engine.store.events(runId), null, 2));
+  resource("run-artifact", "foundry://runs/{run_id}/artifacts/{name}", "A log, transcript or input of a run, named in its journal.", "text/plain",
+    (runId, name) => engine.artifacts.read(runId, name));
+
+  return server;
+}

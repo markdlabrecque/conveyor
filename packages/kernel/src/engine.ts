@@ -34,6 +34,8 @@ export interface Manifest {
   ticketHash: string;
   /** The artifact holding the definitions this run uses, so a resume needs no reload. */
   bundle: string;
+  /** The trace context of the call that started the run, when it gave one. */
+  traceparent?: string;
 }
 
 export interface Bundle {
@@ -132,7 +134,7 @@ export class Engine {
   }
 
   /** Validates, pins the run's inputs and records them as the run's first event. */
-  async createRun(request: { loaded: Loaded; root: string; project: string; ticket: Ticket; graph?: Workflow }): Promise<string> {
+  async createRun(request: { loaded: Loaded; root: string; project: string; ticket: Ticket; graph?: Workflow; traceparent?: string }): Promise<string> {
     const { definitions, commit } = request.loaded;
     const errors = validate(definitions);
     if (errors.length) throw new ValidationError(errors);
@@ -175,6 +177,7 @@ export class Engine {
       ticket,
       ticketHash: hashOf(ticket),
       bundle: await this.artifacts.write(runId, JSON.stringify(bundle)),
+      ...(request.traceparent && { traceparent: request.traceparent }),
     };
     await this.store.append(runId, { type: "run.manifest", payload: { manifest } });
     return runId;
@@ -246,7 +249,7 @@ export class Engine {
     }
   }
 
-  async answerGate(runId: string, step: string, choice: string, comment = ""): Promise<void> {
+  async answerGate(runId: string, step: string, choice: string, comment = "", traceparent?: string): Promise<void> {
     await this.manifest(runId);
     const release = await this.store.claim(runId);
     if (!release) throw new Error(`run "${runId}" is busy in another process`);
@@ -255,16 +258,18 @@ export class Engine {
       if (!gate || (await this.store.run(runId))?.finishedAt) throw new Error(`run "${runId}" is not waiting at "${step}"`);
       if (!gate.choices.includes(choice)) throw new Error(`"${choice}" is not one of: ${gate.choices.join(", ")}`);
       if (Date.now() > gate.expiresAt) throw new Error(`the gate "${step}" has expired; resume the run to end it`);
-      await this.store.append(runId, { type: "gate.answered", step, payload: { visit: gate.visit, choice, comment } });
+      await this.store.append(runId, { type: "gate.answered", step, payload: { visit: gate.visit, choice, comment, ...(traceparent && { traceparent }) } });
     } finally {
       await release();
     }
   }
 
   /** Asks the run to stop. A run no process is driving ends at once. */
-  async cancel(runId: string): Promise<RunState> {
+  async cancel(runId: string, traceparent?: string): Promise<RunState> {
     await this.manifest(runId);
-    if (!(await this.store.run(runId))?.finishedAt) await this.store.append(runId, { type: "run.cancel_requested" });
+    if (!(await this.store.run(runId))?.finishedAt) {
+      await this.store.append(runId, { type: "run.cancel_requested", ...(traceparent && { payload: { traceparent } }) });
+    }
     return this.drive(runId);
   }
 

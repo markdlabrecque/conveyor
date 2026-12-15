@@ -3,12 +3,12 @@ import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
-  compare, Engine, formatMeasure, GROUPS, loadDefinitions, LocalExecutor, parseTicket, replay, Scheduler, SqliteJournal, stats,
+  compare, Engine, formatMeasure, GROUPS, loadDefinitions, LocalExecutor, parseSince, parseTicket, replay, Scheduler, SqliteJournal, stats,
   validate, ValidationError, type Executor, type Group, type Workflow,
 } from "@foundry/kernel";
 import { McpSteps, writeLock } from "@foundry/mcp-steps";
 import { DockerExecutor } from "@foundry/sandbox";
-import { serveView } from "@foundry/web";
+import { viewHandler } from "@foundry/web";
 
 const USAGE = `foundry <command> [options]
 
@@ -19,8 +19,10 @@ const USAGE = `foundry <command> [options]
   replay <run> [--definitions <commit> | --dirty]
   stats [--by workflow,step,project,model,commit] [--since 7d] [--project <id>] [--workflow <id>]
         [--run <id>] [--compare <commit> <commit>] [--json]
-  serve [--port <n>]     read-only web page of runs on 127.0.0.1 (default port 4680)
   export [<workflow>] [--commit <c> | --dirty]
+  serve [--port <n>]                   on 127.0.0.1 (default port 4680): the read-only web page of runs, and the MCP
+                                       server at /mcp, which asks for a bearer token
+  serve --stdio                        the MCP server alone, on stdin and stdout
   gate list
   gate answer <run> <step> --choice <value> [--comment <text>]
   cancel <run>
@@ -38,7 +40,7 @@ const { values: flags, positionals } = parseArgs({
     project: { type: "string" }, ticket: { type: "string", multiple: true }, graph: { type: "string" }, resume: { type: "boolean" },
     definitions: { type: "string" }, by: { type: "string" }, since: { type: "string" }, workflow: { type: "string" },
     compare: { type: "string" }, json: { type: "boolean" }, choice: { type: "string" }, comment: { type: "string" },
-    concurrency: { type: "string" }, run: { type: "string" }, port: { type: "string" }, executor: { type: "string" }, "otlp-endpoint": { type: "string" }, help: { type: "boolean" },
+    concurrency: { type: "string" }, run: { type: "string" }, port: { type: "string" }, executor: { type: "string" }, stdio: { type: "boolean" }, "otlp-endpoint": { type: "string" }, help: { type: "boolean" },
   },
 });
 
@@ -79,10 +81,14 @@ function engine() {
   });
 }
 
+function concurrency(): number {
+  const value = Number(flags.concurrency ?? 2);
+  if (!Number.isInteger(value) || value < 1) throw new Error("--concurrency must be 1 or more");
+  return value;
+}
+
 async function drain(foundry: Engine, only?: string[]): Promise<number> {
-  const concurrency = Number(flags.concurrency ?? 2);
-  if (!Number.isInteger(concurrency) || concurrency < 1) throw new Error("--concurrency must be 1 or more");
-  const states = await new Scheduler(foundry, { concurrency }).drain(only);
+  const states = await new Scheduler(foundry, { concurrency: concurrency() }).drain(only);
   for (const [runId, state] of states) {
     const run = (await foundry.store.run(runId))!;
     console.log(`${runId}  ${run.ticket}  ${run.workflow}  ${state}${run.reason ? `  ${run.reason}` : ""}`);
@@ -90,12 +96,6 @@ async function drain(foundry: Engine, only?: string[]): Promise<number> {
   return [...states.values()].every((s) => s === "delivered" || s === "waiting") ? 0 : 1;
 }
 
-function since(text: string): number {
-  const relative = /^(\d+)([hd])$/.exec(text);
-  const at = relative ? Date.now() - Number(relative[1]) * (relative[2] === "h" ? 3_600_000 : 86_400_000) : Date.parse(text);
-  if (Number.isNaN(at)) throw new Error(`--since "${text}" is neither a date nor a span such as 24h or 7d`);
-  return at;
-}
 
 const heading = (group: { [k: string]: string }) =>
   Object.entries(group).map(([k, v]) => `${k}=${k === "commit" ? v.slice(0, 12) : v}`).join(" ") || "all";
@@ -105,7 +105,7 @@ async function statsCommand(foundry: Engine) {
   const unknown = by.filter((k) => !GROUPS.includes(k));
   if (unknown.length) throw new Error(`--by takes ${GROUPS.join(", ")}; not ${unknown.join(", ")}`);
   const filter = {
-    ...(flags.since && { since: since(flags.since) }),
+    ...(flags.since && { since: parseSince(flags.since) }),
     ...(flags.project && { project: flags.project }),
     ...(flags.workflow && { workflow: flags.workflow }),
     ...(flags.run && { run: flags.run }),
@@ -138,6 +138,30 @@ async function statsCommand(foundry: Engine) {
       for (const [name, value] of Object.entries(row.measures)) console.log(`    ${name.padEnd(20)} ${formatMeasure(name, value)}`);
     }
   }
+}
+
+async function serveCommand(): Promise<void> {
+  const server = await import("@foundry/mcp-server");
+  const served = server.foundry({
+    engine: engine(), root, concurrency: concurrency(),
+    check: (definitions) => mcp.check(Object.values(definitions.mcp), definitions.lock),
+  });
+  // A server that was killed may have left containers; they go now, not at the first run.
+  void served.engine.start();
+  if (flags.stdio) {
+    if (flags.port !== undefined) throw new Error("--port does not go with --stdio");
+    return server.serveOverStdio(served);
+  }
+  const port = Number(flags.port ?? 4680);
+  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("--port must be a port number");
+  const given = process.env.FOUNDRY_MCP_TOKEN;
+  const path = join(dataDir, "mcp-token");
+  const token = given || (await server.bearerToken(path));
+  const listening = await server.serveOverHttp(served, { token, port, other: viewHandler({ dataDir }) });
+  const url = `http://127.0.0.1:${(listening.address() as { port: number }).port}/`;
+  console.log(`runs: ${url}`);
+  console.log(`mcp: ${url}mcp`);
+  console.log(`bearer token: ${given ? "FOUNDRY_MCP_TOKEN" : path}`);
 }
 
 async function main(): Promise<number> {
@@ -199,16 +223,12 @@ async function main(): Promise<number> {
       console.log(`${first}: differs at execution ${execution}: ${reason}${changed.length ? ` (${changed.join(", ")})` : ""}`);
       return 1;
     }
+    case "serve":
+      await serveCommand();
+      return 0;
     case "stats":
       await statsCommand(engine());
       return 0;
-    case "serve": {
-      const port = Number(flags.port ?? 4680);
-      if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("--port must be a port number");
-      const { url } = await serveView({ dataDir, port });
-      console.log(`runs: ${url}`);
-      return 0;
-    }
     case "gate": {
       const foundry = engine();
       if (first === "list") {

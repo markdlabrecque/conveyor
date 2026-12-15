@@ -2,7 +2,7 @@
 
 An automated software factory. Each ticket becomes a run: a fixed step graph, with every step's input and result written to an append-only journal.
 
-This repository holds the kernel (`packages/kernel`), the sandbox (`packages/sandbox`), MCP servers as steps (`packages/mcp-steps`), the command line (`packages/cli`) and a web page of runs (`packages/web`). Agent steps, Foundry's own MCP server and tracker adapters come later; their interfaces are in `packages/kernel/src/backends.ts`.
+This repository holds the kernel (`packages/kernel`), the sandbox (`packages/sandbox`), MCP servers as steps (`packages/mcp-steps`), Foundry's own MCP server (`packages/mcp-server`), the command line (`packages/cli`) and a web page of runs (`packages/web`). Agent steps and tracker adapters come later; their interfaces are in `packages/kernel/src/backends.ts`.
 
 `command` and `gate` steps run in one Docker container per run. `--executor local` runs them on your machine instead, with your environment, and **isolates nothing**. Loading definitions runs the TypeScript in `factory/` on your machine either way, and a Dockerfile's build has full network access, so use only definitions you trust.
 
@@ -26,7 +26,8 @@ npm run foundry -- cancel <run>
 npm run foundry -- replay <run> --definitions <commit>
 npm run foundry -- stats --by workflow,step --compare <commit> <commit>
 npm run foundry -- stats --run <run> --by step
-npm run foundry -- serve    # web page on http://127.0.0.1:4680/
+npm run foundry -- serve    # web page on http://127.0.0.1:4680/, MCP at /mcp
+npm run foundry -- serve --stdio   # MCP on stdin and stdout
 npm run foundry -- export <workflow>
 ```
 
@@ -43,6 +44,31 @@ Priority 1 is the most urgent.
 ## Web page
 
 `foundry serve` lists the runs, draws a run's step graph with its live position, and charts the measures with two definitions commits side by side. It listens on 127.0.0.1 only, opens the journal read-only and loads nothing from outside. Anyone who can reach that port on this computer can read it.
+
+## MCP server
+
+Foundry's tools over MCP (protocol 2026-07-28; older clients are served too):
+
+`run_start`, `run_get`, `run_list`, `run_events`, `run_cancel`, `run_resume`, `gate_list`, `gate_answer`, `workflow_list`, `workflow_describe`, `definitions_validate`, `project_list`, `stats_get`
+
+A run's manifest, journal and artifacts are resources under `foundry://runs/<id>/`. No tool edits a definition: that takes a git commit.
+
+Add it to Claude Code over stdio:
+
+```sh
+claude mcp add foundry -- node /path/to/foundry/packages/cli/src/foundry.ts serve --stdio --factory /path/to/factory-repo
+```
+
+Or over HTTP, with `foundry serve` running. The token is made on first start in `<data>/mcp-token`; set `FOUNDRY_MCP_TOKEN` to give your own.
+
+```sh
+claude mcp add --transport http foundry http://127.0.0.1:4680/mcp --header "Authorization: Bearer $(cat /path/to/factory-repo/.foundry/mcp-token)"
+```
+
+- `run_start` returns at once; the run goes on in the server process. Follow it with `run_events` and `after_seq`.
+- A run left unfinished because the server stopped goes on with `run_resume`.
+- A `traceparent` in a call's `_meta` is recorded with the run, and the exported trace links to it.
+- Anyone who can call the tools can start runs, and can run code on this computer: `run_start`, `definitions_validate` and the list tools load the definition files of the commit they name, which is TypeScript that runs on this computer.
 
 ## Definitions
 

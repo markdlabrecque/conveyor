@@ -9,6 +9,12 @@ export const spanId = (runId: string, step: string, visit: number) => sha256(`${
 const rootId = (runId: string) => sha256(`${runId}:run`).slice(0, 16);
 export const traceparent = (runId: string, step: string, visit: number) => `00-${traceId(runId)}-${spanId(runId, step, visit)}-01`;
 
+/** The ids in a W3C traceparent, or null when it is not one. */
+export function parseTraceparent(value: unknown): { traceId: string; spanId: string } | null {
+  const match = typeof value === "string" ? /^00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$/.exec(value) : null;
+  return match && !/^0+$/.test(match[1]!) && !/^0+$/.test(match[2]!) ? { traceId: match[1]!, spanId: match[2]! } : null;
+}
+
 type Value = string | number | boolean | null | undefined;
 
 function attributes(values: { [key: string]: Value }) {
@@ -45,11 +51,19 @@ export function tracePayload(events: Event[]) {
     }
   }
 
+  // The traces of the callers who started or steered the run, joined as links.
+  const callers = [...new Set(events.map((e) => e.payload.manifest?.traceparent ?? e.payload.traceparent).filter(Boolean) as string[])];
+  const links = callers.flatMap((value) => {
+    const parsed = parseTraceparent(value);
+    return parsed ? [parsed] : [];
+  });
+
   const base = { traceId: traceId(runId), kind: 1 };
   const root = {
     ...base,
     spanId: rootId(runId),
     name: `run ${manifest.workflow}`,
+    ...(links.length && { links }),
     startTimeUnixNano: nanos(first.at),
     endTimeUnixNano: nanos(end.at),
     attributes: attributes({

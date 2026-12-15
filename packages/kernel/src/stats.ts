@@ -105,6 +105,14 @@ function stepMeasures(steps: StepRow[], gates: GateRow[]): StepMeasures {
   };
 }
 
+/** A date, or a span back from now such as 24h or 7d, as a time in milliseconds. */
+export function parseSince(text: string): number {
+  const relative = /^(\d+)([hd])$/.exec(text);
+  const at = relative ? Date.now() - Number(relative[1]) * (relative[2] === "h" ? 3_600_000 : 86_400_000) : Date.parse(text);
+  if (Number.isNaN(at)) throw new Error(`since "${text}" is neither a date nor a span such as 24h or 7d`);
+  return at;
+}
+
 export async function stats(store: JournalStore, by: Group[] = ["workflow"], filter: Filter = {}): Promise<Stats> {
   const runs = (await store.runs()).filter((r) =>
     (filter.since === undefined || r.createdAt >= filter.since) &&
