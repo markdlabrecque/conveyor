@@ -10,8 +10,11 @@ export interface StandInIssue {
   description: string;
   state: "opened" | "closed";
   labels: string[];
-  notes: { body: string; system: boolean; author: { id: number } }[];
+  notes: { body: string; system: boolean; author: { id: number }; id?: number; created_at?: string; updated_at?: string }[];
 }
+
+/** The people of the played project, by login. Foundry's own token belongs to the bot. */
+export const USERS = { bot: 1, alice: 2, mallory: 3 };
 
 export const TOKEN = "glpat-stand-in-1234567890";
 export const PROJECT = "team/sub/pilot";
@@ -23,16 +26,29 @@ export async function standIn(gitRoot: string) {
   const merges: { iid: number; title: string; description: string; source_branch: string; target_branch: string }[] = [];
   const state = { lost: false };
   let url = "";
+  let nextNote = 1000;
 
   const issue = (iid: number, title: string, description: string, labels: string[] = ["foundry:ready"]) => {
     const made: StandInIssue = { iid, title, description, state: "opened", labels: [...labels], notes: [] };
     issues.set(iid, made);
     return made;
   };
+  /** A person's note. `at` is when they wrote it, `edited` that they changed it afterwards. */
+  const say = (i: StandInIssue, login: keyof typeof USERS, body: string, options: { at?: number; edited?: boolean } = {}) => {
+    const at = new Date(Math.floor((options.at ?? Date.now()) / 1000) * 1000).toISOString();
+    i.notes.push({
+      body, system: false, author: { id: USERS[login] }, id: nextNote++, created_at: at,
+      updated_at: options.edited ? new Date(Date.parse(at) + 60_000).toISOString() : at,
+    });
+  };
   const mergeJson = (m: (typeof merges)[number]) => ({ ...m, web_url: `${url}/${PROJECT}/-/merge_requests/${m.iid}` });
 
   function api(method: string, path: string, query: URLSearchParams, body: any): [number, unknown] {
     const missing: [number, unknown] = [404, { message: "404 Not found" }];
+    if (path === "/api/v4/users") {
+      const login = query.get("username") ?? "";
+      return [200, Object.hasOwn(USERS, login) ? [{ id: USERS[login as keyof typeof USERS], username: login }] : []];
+    }
     const base = `/api/v4/projects/${encodeURIComponent(PROJECT)}`;
     if (state.lost || !path.startsWith(base)) return missing;
     const rest = path.slice(base.length);
@@ -53,7 +69,8 @@ export async function standIn(gitRoot: string) {
       if (!found) return missing;
       if (one[2]) {
         if (method === "GET") return [200, page(found.notes)];
-        found.notes.push({ body: body.body, system: false, author: { id: 1 } });
+        const at = new Date().toISOString();
+        found.notes.push({ body: body.body, system: false, author: { id: USERS.bot }, id: nextNote++, created_at: at, updated_at: at });
         return [201, {}];
       }
       if (method === "PUT") {
@@ -115,7 +132,7 @@ export async function standIn(gitRoot: string) {
   url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   return {
     options: { repository: PROJECT, token: TOKEN, server: url },
-    issues, issue, merges, state,
+    issues, issue, say, merges, state,
     close: () => new Promise((resolve) => server.close(resolve)),
   };
 }

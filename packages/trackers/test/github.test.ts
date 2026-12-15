@@ -11,7 +11,7 @@ import { after, before, test } from "node:test";
 import { Engine, loadDefinitions, Scheduler, SqliteJournal, type Project } from "@foundry/kernel";
 import { GitHubForge, GitHubTickets, Intake, TicketDeliverer } from "@foundry/trackers";
 import { standIn, TOKEN } from "./github-stand-in.ts";
-import { box, git, playedModel, type Play } from "./support.ts";
+import { box, BROKEN, git, playedModel, type Play } from "./support.ts";
 
 before(() => void delete process.env.NODE_TEST_CONTEXT);
 
@@ -85,6 +85,9 @@ test("a labelled issue becomes a pull request, and its labels and comment follow
 
   await first.tick();
   assert.deepEqual(issue.labels.sort(), ["bug", "foundry:running"]);
+  // The next poll finds the plan waiting, says so, and the label follows.
+  await first.tick();
+  assert.deepEqual(issue.labels.sort(), ["bug", "foundry:approval"]);
   const [run] = await first.runs();
   assert.equal(run!.state, "waiting", "the plan waits for a person");
   assert.deepEqual((await first.engine.manifest(run!.runId)).ticket.comments, ["Trim both ends."]);
@@ -108,8 +111,9 @@ test("a labelled issue becomes a pull request, and its labels and comment follow
   assert.match(git(join(made.base, "pilot.git"), "show", `${BRANCH}:src/slug.js`), /trim\(\)/);
   assert.deepEqual(issue.labels.sort(), ["bug", "foundry:review"]);
   const ours = issue.comments.slice(2);
-  assert.equal(ours.length, 1);
-  assert.match(ours[0]!.body, new RegExp(`^Foundry opened a pull request: \\S+/pull/100\n\n<details><summary>For agents</summary>\n\nRun: ${run!.runId}\n`));
+  assert.equal(ours.length, 2);
+  assert.match(ours[0]!.body, /^Foundry needs the plan approved\./);
+  assert.match(ours[1]!.body, new RegExp(`^Foundry opened a pull request: \\S+/pull/100\n\n<details><summary>For agents</summary>\n\nRun: ${run!.runId}\n`));
   assert.equal((await second.runs()).length, 1);
   assert.deepEqual([...first.warnings, ...second.warnings], []);
 
@@ -159,13 +163,15 @@ test("a repository the token can no longer reach cancels nothing", async () => {
 });
 
 test("a run that needs a person says why; labelling the issue again starts a new run, once", async () => {
-  const { github, process } = await setup({ needsInput: "Should numbers be kept?" });
+  const { github, process } = await setup({ writes: [BROKEN] });
   const issue = github.issue(7, TITLE, "slug() should trim.");
   const watching = process();
   await watching.tick();
   await watching.tick();
+  await watching.approve();
+  await watching.tick();
   assert.deepEqual(issue.labels, ["foundry:needs-person"]);
-  assert.match(issue.comments[0]!.body, /- Question: Should numbers be kept\?/);
+  assert.match(issue.comments.at(-1)!.body, /- Failing gates: test/);
 
   // A list that still shows the label just removed starts nothing.
   github.state.staleList = [7];
@@ -179,22 +185,25 @@ test("a run that needs a person says why; labelling the issue again starts a new
 });
 
 test("a label write GitHub refuses starts no second run and posts no second comment", async () => {
-  const { github, process } = await setup({ needsInput: "Should numbers be kept?" });
+  const { github, process } = await setup({ writes: [BROKEN] });
   const issue = github.issue(7, TITLE, "slug() should trim.");
   const watching = process();
   github.state.refuseLabels = true;
   await watching.tick();
   await watching.tick();
+  await watching.approve();
+  await watching.tick();
   await watching.tick();
   assert.deepEqual(issue.labels, ["foundry:ready"]);
   assert.equal((await watching.runs()).length, 1);
-  assert.equal(issue.comments.length, 1);
+  // The plan's question went out once; the run's end waits for its label to be written.
+  assert.equal(issue.comments.length, 2);
 
   github.state.refuseLabels = false;
   await watching.tick();
   assert.deepEqual(issue.labels, ["foundry:needs-person"]);
   assert.equal((await watching.runs()).length, 1);
-  assert.equal(issue.comments.length, 1);
+  assert.equal(issue.comments.length, 2);
 });
 
 test("an issue whose branch already has a pull request starts no run", async () => {

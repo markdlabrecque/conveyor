@@ -8,7 +8,11 @@ export type EventType =
   | "stage.started" | "stage.finished"
   | "gate.opened" | "gate.answered" | "gate.expired"
   /** The run's end has been told to the tracker its ticket came from. */
-  | "ticket.reported";
+  | "ticket.reported"
+  /** A plan's question was posted on the ticket it came from, for this gate. */
+  | "ticket.asked"
+  /** A command in a ticket comment was read: applied, or set aside with the reason. */
+  | "ticket.command";
 
 export interface NewEvent {
   type: EventType;

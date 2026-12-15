@@ -34,6 +34,8 @@ export function route(flow: Workflow, history: readonly StepRecord[]): Decision 
     if (record.step !== step) throw new Divergence(cursor, wanted);
     cursor++;
     latest[step] = record.output;
+    const revised = flow.steps[step]?.revises;
+    if (revised) latest[revised] = record.output;
     if (record.status === "error") throw new Halt({ type: "end", state: "failed", reason: `step "${step}" could not run` });
     return record;
   };
@@ -52,6 +54,8 @@ export function route(flow: Workflow, history: readonly StepRecord[]): Decision 
         const { step, onFail, max, until } = node.loop;
         for (let round = 0; ; round++) {
           const record = take(step, round ? { id: step, round } : undefined);
+          // A person's gate that went unanswered is not a verdict to repair.
+          if (record.status === "failed" && flow.steps[step]?.kind === "human") ordinary(record);
           if (record.status === "succeeded" && (!until || holds(until, latest))) break;
           if (round >= max!) {
             throw new Halt({ type: "end", state: "needs_person", reason: `"${step}" still fails after ${max} rounds` });

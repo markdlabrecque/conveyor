@@ -10,8 +10,12 @@ export interface StandInIssue {
   body: string;
   state: "open" | "closed";
   labels: string[];
-  comments: { body: string; author_association: string }[];
+  /** What a person wrote has an id, an author and a time; the first tests' plain ones have none. */
+  comments: { body: string; author_association: string; id?: number; user?: { id: number }; created_at?: string; updated_at?: string }[];
 }
+
+/** The people of the played repository, by login. Foundry's own token belongs to the bot. */
+export const USERS = { bot: 1, alice: 11, mallory: 12 };
 
 export const TOKEN = "github_pat_stand_in_1234567890";
 export const REPO = "octo/pilot";
@@ -23,11 +27,20 @@ export async function standIn(gitRoot: string) {
   /** Set to lose the repository, as a token without access to it does: every route answers 404. */
   const state = { lost: false, staleList: null as number[] | null, refuseLabels: false };
   let url = "";
+  let nextComment = 1000;
 
   const issue = (number: number, title: string, body: string, labels: string[] = ["foundry:ready"]) => {
     const made: StandInIssue = { number, title, body, state: "open", labels: [...labels], comments: [] };
     issues.set(number, made);
     return made;
+  };
+  /** A person's comment. `at` is when they wrote it, `edited` that they changed it afterwards. */
+  const say = (i: StandInIssue, login: keyof typeof USERS, body: string, options: { at?: number; edited?: boolean } = {}) => {
+    const at = new Date(Math.floor((options.at ?? Date.now()) / 1000) * 1000).toISOString();
+    i.comments.push({
+      body, author_association: "NONE", id: nextComment++, user: { id: USERS[login] }, created_at: at,
+      updated_at: options.edited ? new Date(Date.parse(at) + 60_000).toISOString() : at,
+    });
   };
   const issueJson = (i: StandInIssue) => ({
     number: i.number, title: i.title, body: i.body, state: i.state, labels: i.labels.map((name) => ({ name })), author_association: "OWNER",
@@ -38,6 +51,8 @@ export async function standIn(gitRoot: string) {
 
   function api(method: string, path: string, query: URLSearchParams, body: any): [number, unknown] {
     const missing: [number, unknown] = [404, { message: "Not Found" }];
+    const user = /^\/users\/([A-Za-z0-9-]+)$/.exec(path);
+    if (user) return Object.hasOwn(USERS, user[1]!) ? [200, { id: USERS[user[1] as keyof typeof USERS] }] : missing;
     if (state.lost || !path.startsWith(`/repos/${REPO}`)) return missing;
     const rest = path.slice(`/repos/${REPO}`.length);
     if (method !== "GET") writes.push(`${method} ${rest}`);
@@ -57,7 +72,8 @@ export async function standIn(gitRoot: string) {
       if (!one[2]) return [200, issueJson(found)];
       if (one[2] === "/comments") {
         if (method === "GET") return [200, page(found.comments)];
-        found.comments.push({ body: body.body, author_association: "OWNER" });
+        const at = new Date().toISOString();
+        found.comments.push({ body: body.body, author_association: "OWNER", id: nextComment++, user: { id: USERS.bot }, created_at: at, updated_at: at });
         return [201, {}];
       }
       if (state.refuseLabels) return [502, { message: "Server Error" }];
@@ -123,7 +139,7 @@ export async function standIn(gitRoot: string) {
   url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   return {
     options: { repository: REPO, token: TOKEN, api: url, remote: `${url}/git/pilot.git` },
-    issues, issue, pulls, writes, state,
+    issues, issue, say, pulls, writes, state,
     close: () => new Promise((resolve) => server.close(resolve)),
   };
 }

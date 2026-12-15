@@ -1,4 +1,4 @@
-import { durationMs } from "./canonical.ts";
+import { canonical, durationMs } from "./canonical.ts";
 import { stepReferences, templatePaths } from "./refs.ts";
 import { outputSchema, schemaError } from "./schema.ts";
 import type { Definitions, FlowNode, Schema, StepDef, Workflow } from "./types.ts";
@@ -6,6 +6,7 @@ import type { Definitions, FlowNode, Schema, StepDef, Workflow } from "./types.t
 /** A full model id names a version. `opus`, `sonnet` or `-latest` move under a run's feet. */
 const MODEL_ID = /^claude-(?:[a-z]+(?:-\d{1,2}){1,2}|\d(?:-\d)?-[a-z]+)(?:-\d{8})?$/;
 const HOST = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/;
+const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,98}[A-Za-z0-9])?$/;
 const SERVICE = /^[a-z][a-z0-9-]{0,30}$/;
 const KINDS = ["command", "gate", "agent", "mcp", "human", "deliver"];
 /** Tools that start further agents, whose turns the step's limit would not count. */
@@ -45,6 +46,9 @@ export function validate(definitions: Definitions): string[] {
     const at = `project "${project.id}"`;
     egress(at, project.egress);
     if (!project.repo) errors.push(`${at}: has no repo`);
+    if (project.approvers !== undefined && (!Array.isArray(project.approvers) || project.approvers.some((a) => typeof a !== "string" || !LOGIN.test(a)))) {
+      errors.push(`${at}: approvers must be a list of tracker logins`);
+    }
     if (!definitions.environments[project.environment]) errors.push(`${at}: environment "${project.environment}" does not exist`);
     for (const name of new Set([project.workflow, ...Object.values(project.labels ?? {})])) {
       const flow = definitions.workflows[name];
@@ -67,6 +71,14 @@ export function validateWorkflow(flow: Workflow, definitions: Definitions): stri
   }
 
   for (const [id, step] of Object.entries(flow.steps)) checkStep(id, step, definitions, error);
+  for (const [id, step] of Object.entries(flow.steps)) {
+    if (step?.revises === undefined) continue;
+    const target = flow.steps[step.revises];
+    if (!target || step.revises === id) error(`step "${id}" revises "${step.revises}", which is not another step of the workflow`);
+    else if (step.kind !== "agent" || target.kind !== "agent" || canonical(step.out ?? null) !== canonical(target.out ?? null)) {
+      error(`step "${id}" revises "${step.revises}", and both must be agent steps with the same output schema`);
+    }
+  }
 
   const used = new Set<string>();
   const use = (id: string) => {

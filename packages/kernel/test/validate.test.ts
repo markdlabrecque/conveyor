@@ -144,3 +144,14 @@ test("an agent tool whose turns cannot be counted is refused", () => {
   assert.match(errorsAfter((_, steps) => { steps.plan.agent.tools = ["Read", "Task"]; }), /the tool "Task", whose turns the limit cannot count/);
   assert.match(errorsAfter((_, steps) => { steps.plan.agent.limits.turns = 1.5; }), /turn limit that is not a whole number/);
 });
+
+// Intent: issue approval's "later steps read plan by id" - a step that revises another
+// replaces its result for later reads, so it must be another agent step with the same
+// output shape; and a project's approvers are tracker logins.
+test("a step that revises another needs that step, an agent with the same output", () => {
+  assert.match(errorsAfter((_, steps) => { steps.review.revises = "nowhere"; }), /step "review" revises "nowhere", which is not another step/);
+  assert.match(errorsAfter((_, steps) => { steps.review.revises = "plan"; }), /step "review" revises "plan", and both must be agent steps with the same output schema/);
+  assert.equal(errorsAfter((_, steps) => { steps.review.revises = "review"; }).includes("revises"), true);
+  assert.match(errorsAfter((d) => { d.projects["greeter"]!.approvers = ["ok-name", "bad name!"]; }), /approvers must be a list of tracker logins/);
+  assert.equal(errorsAfter((d) => { d.projects["greeter"]!.approvers = ["ok-name", "Mark_L"]; }), "");
+});

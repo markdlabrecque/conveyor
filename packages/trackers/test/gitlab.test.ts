@@ -87,6 +87,8 @@ test("a labelled issue becomes a merge request, its labels and comment follow th
 
   await first.tick();
   assert.deepEqual(issue.labels.sort(), ["bug", "foundry:running"]);
+  await first.tick();
+  assert.deepEqual(issue.labels.sort(), ["bug", "foundry:approval"]);
   const [run] = await first.runs();
   assert.equal(run!.state, "waiting");
   assert.deepEqual((await first.engine.manifest(run!.runId)).ticket.comments, ["Trim both ends."]);
@@ -107,8 +109,9 @@ test("a labelled issue becomes a merge request, its labels and comment follow th
   assert.match(git(join(made.base, "pilot.git"), "show", `${BRANCH}:src/slug.js`), /trim\(\)/);
   assert.deepEqual(issue.labels.sort(), ["bug", "foundry:review"]);
   const ours = issue.notes.slice(4);
-  assert.equal(ours.length, 1);
-  assert.match(ours[0]!.body, /^Foundry opened a pull request: \S+\/-\/merge_requests\/100\n/);
+  assert.equal(ours.length, 2);
+  assert.match(ours[0]!.body, /^Foundry needs the plan approved\./);
+  assert.match(ours[1]!.body, /^Foundry opened a pull request: \S+\/-\/merge_requests\/100\n/);
   assert.deepEqual([...first.warnings, ...second.warnings], []);
 
   const kept = JSON.stringify([await second.engine.store.events(run!.runId), gitlab.merges, issue.notes, model.calls]);

@@ -1,8 +1,8 @@
 // The standard workflow. The engine does snapshot, provision, setup and teardown
 // around every run and records each in the journal; the steps here are the rest.
 // Dependencies are installed by the environment's setup: a step has no network.
-import { agent, branch, deliver, gate, human, loop, projectGates, stop, workflow, type Json, type Schema } from "@foundry/kernel";
-import { fixer, implementer, planner, reviewer } from "../agents/agents.ts";
+import { agent, branch, deliver, gate, human, loop, projectGates, workflow, type Json, type Schema } from "@foundry/kernel";
+import { fixer, implementer, planner, refiner, replanner, reviewer } from "../agents/agents.ts";
 
 const text = { type: "string" };
 const texts = { type: "array", items: text };
@@ -20,11 +20,16 @@ export default workflow("ticket-to-merge-request", {
   steps: {
     baseline: gate(projectGates, { record: "baseline", timeout: "10m" }),
     plan: agent(planner, { out: Plan }),
+    // A plan that asks a question waits for the answer, then is made again with it.
+    clarify: human("{{ticket.id}}, {{ticket.title}}: Foundry needs an answer.\n{{plan.question}}", { choices: ["answer"], timeout: "7d" }),
+    refine: agent(refiner, { in: ["plan", "clarify"], out: Plan, revises: "plan" }),
     // The human gate: the plan is approved first, and a person reviews the merge request.
     approve: human(
       "Approve the plan for {{ticket.id}}, {{ticket.title}}?\n{{plan.summary}}\nSteps: {{plan.steps}}\nRisks: {{plan.risks}}",
       { timeout: "7d" },
     ),
+    // A rejected plan is made again from the reason; later steps read the newest plan as "plan".
+    replan: agent(replanner, { in: ["plan", "approve"], out: Plan, revises: "plan" }),
     implement: agent(implementer, { in: ["plan"], out: Change }),
     verify: gate(projectGates, { timeout: "10m" }),
     fix: agent(fixer, { in: ["plan", "verify"], out: Change }),
@@ -37,9 +42,9 @@ export default workflow("ticket-to-merge-request", {
   flow: [
     "baseline",
     "plan",
-    branch("plan.needs_input", { true: [stop("needs_person")], false: [] }),
-    "approve",
-    branch("approve.choice", { approve: [], reject: [stop("cancelled")] }),
+    branch("plan.needs_input", { true: ["clarify", "refine"], false: [] }),
+    // A rejection goes back to the planner with its reason, at most 2 times; then a person is needed.
+    loop("approve", { onFail: "replan", max: 2, until: { field: "approve.choice", op: "eq", value: "approve" } }),
     "implement",
     loop("verify", { onFail: "fix", max: 2 }),
     loop("review", { onFail: ["rework", "recheck"], max: 1, until: { field: "review.blocking", op: "empty" } }),

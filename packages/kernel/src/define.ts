@@ -5,7 +5,7 @@ import type {
   Workflow,
 } from "./types.ts";
 
-interface StepOptions { timeout?: string; retries?: number; backoff?: string }
+interface StepOptions { timeout?: string; retries?: number; backoff?: string; revises?: string }
 
 function compact<T>(value: T): T {
   return Object.fromEntries(Object.entries(value as object).filter(([, v]) => v !== undefined)) as T;

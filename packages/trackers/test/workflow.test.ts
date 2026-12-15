@@ -123,13 +123,58 @@ test("a finding that stays after its fix round needs a person", async () => {
   assert.deepEqual(end.payload.stopped.output.blocking, ["src/slug.js: still wrong"]);
 });
 
-test("a plan that needs an answer, or is rejected, builds nothing", async () => {
-  const asked = await start({ needsInput: "Dash or underscore?" });
-  assert.equal(asked.state, "needs_person");
-  assert.equal((await asked.events()).findLast((e) => e.type === "run.finished")!.payload.stopped.output.question, "Dash or underscore?");
-  const rejected = await start({});
-  assert.equal(await rejected.approve("reject"), "cancelled");
-  for (const run of [asked, rejected]) assert.deepEqual(run.calls.map((c) => c.agent), ["planner"]);
+test("a plan's question waits for an answer and goes on; the first answer wins", async () => {
+  const run = await start({ needsInput: "Dash or underscore?" });
+  assert.equal(run.state, "waiting");
+  const [gate] = await run.engine.store.gates(run.runId);
+  assert.deepEqual([gate!.step, gate!.choices], ["clarify", ["answer"]]);
+  assert.match(gate!.question, /Dash or underscore\?/);
+  await run.engine.answerGate(run.runId, "clarify", "answer", "Dash.");
+  await assert.rejects(run.engine.answerGate(run.runId, "clarify", "answer", "Underscore."), /is not waiting at "clarify"/);
+  assert.equal(await run.engine.drive(run.runId), "waiting", "the answered plan still waits for approval");
+  assert.match(run.calls.at(-1)!.input.inputs.clarify.comment, /^Dash\.$/);
+  assert.equal(await run.approve(), "delivered");
+  assert.deepEqual(run.calls.map((c) => c.agent), ["planner", "refiner", "implementer", "reviewer"]);
+  // Later steps read the plan the answer led to.
+  assert.match(run.calls[2]!.input.inputs.plan.summary, /given: Dash\./);
+});
+
+test("a rejected plan is made again from the reason, twice at most, then needs a person", async () => {
+  const run = await start({});
+  await run.engine.answerGate(run.runId, "approve", "reject", "Also cover tabs.");
+  assert.equal(await run.engine.drive(run.runId), "waiting");
+  assert.match(run.calls.at(-1)!.input.inputs.approve.comment, /^Also cover tabs\.$/);
+  const gates = await run.engine.store.gates(run.runId);
+  assert.match(gates.at(-1)!.question, /given: Also cover tabs\./, "the second gate shows the new plan");
+  assert.equal(await run.approve(), "delivered");
+  assert.match(run.calls.find((c) => c.agent === "implementer")!.input.inputs.plan.summary, /given: Also cover tabs\./);
+  const calls = run.calls.length;
+  assert.deepEqual((await replay(run.engine, run.runId)).difference, null);
+  assert.equal(run.calls.length, calls, "replay called the model");
+
+  const stubborn = await start({});
+  await stubborn.engine.answerGate(stubborn.runId, "approve", "reject", "No.");
+  await stubborn.engine.drive(stubborn.runId);
+  await stubborn.engine.answerGate(stubborn.runId, "approve", "reject", "Still no.");
+  await stubborn.engine.drive(stubborn.runId);
+  assert.equal(await stubborn.approve("reject"), "needs_person");
+  assert.deepEqual(stubborn.calls.map((c) => c.agent), ["planner", "replanner", "replanner"]);
+  assert.match((await stubborn.engine.store.run(stubborn.runId))!.reason!, /"approve" still fails after 2 rounds/);
+  assert.deepEqual((await replay(stubborn.engine, stubborn.runId)).difference, null);
+});
+
+test("a plan nobody answers in time ends as needs_person, not as another plan", async () => {
+  const run = await start({});
+  const gate = (await run.engine.store.gates(run.runId))[0]!;
+  // Past the gate's expiry, as the engine reads it.
+  const now = Date.now;
+  Date.now = () => gate.expiresAt + 1;
+  try {
+    assert.equal(await run.engine.drive(run.runId), "needs_person");
+  } finally {
+    Date.now = now;
+  }
+  assert.deepEqual(run.calls.map((c) => c.agent), ["planner"]);
 });
 
 test("a branch another run delivered is left as it is, and a repository that is no forge is refused first", async () => {

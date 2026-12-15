@@ -1,4 +1,4 @@
-// The four agents of the standard workflow. The planner and the reviewer can
+// The agents of the standard workflow. The planner and the reviewer can
 // only read; each step has its own session and sees only what its prompt names.
 import { defineAgent, file } from "@foundry/kernel";
 
@@ -7,6 +7,13 @@ const write = ["Read", "Edit", "Write", "Bash", "Grep", "Glob"];
 
 export const planner = defineAgent("planner", {
   model: "claude-opus-5-5", prompt: file("planner.md"), tools: read, limits: { turns: 30, usd: 2, minutes: 10 },
+});
+// Plans again from a person's reason for rejecting a plan, or from their answer to its question.
+export const replanner = defineAgent("replanner", {
+  model: "claude-opus-5-5", prompt: file("replanner.md"), tools: read, limits: { turns: 30, usd: 2, minutes: 10 },
+});
+export const refiner = defineAgent("refiner", {
+  model: "claude-opus-5-5", prompt: file("refiner.md"), tools: read, limits: { turns: 30, usd: 2, minutes: 10 },
 });
 export const implementer = defineAgent("implementer", {
   model: "claude-opus-5-5", prompt: file("implementer.md"), tools: write, limits: { turns: 60, usd: 5, minutes: 30 },

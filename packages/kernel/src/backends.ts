@@ -79,6 +79,18 @@ export interface TrackedTicket {
   open: boolean;
 }
 
+/** A comment a person wrote on a ticket, as its tracker holds it. */
+export interface TicketComment {
+  id: string;
+  /** The tracker's own id of the author, never the name they sign with. */
+  authorId: string;
+  body: string;
+  /** Milliseconds since the epoch; trackers keep whole seconds. */
+  createdAt: number;
+  /** The tracker says the comment was changed after it was written. */
+  edited: boolean;
+}
+
 /** Where tickets come from. Ids are the ids of the tickets it returns. */
 export interface TicketSource {
   /** The open tickets carrying this label. */
@@ -88,6 +100,10 @@ export interface TicketSource {
   /** Posts once: nothing is posted when a comment with this key is already there. */
   comment(id: string, body: string, key: string): Promise<void>;
   setLabels(id: string, change: { add: string[]; remove: string[] }): Promise<void>;
+  /** The comments of people, oldest first. Foundry's own and the tracker's system notes are left out. */
+  comments?(id: string): Promise<TicketComment[]>;
+  /** The tracker's id of a login, or null when it has no such user. */
+  userId?(login: string): Promise<string | null>;
 }
 
 export interface Backends { agent?: AgentBackend; mcp?: McpCaller; deliver?: Deliverer }

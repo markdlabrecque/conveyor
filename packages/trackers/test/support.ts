@@ -15,6 +15,15 @@ const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 export const ticket = (name: "slug-spaces" | "impossible"): Ticket =>
   parseTicket(JSON.parse(readFileSync(join(ROOT, "examples/tickets", `${name}.json`), "utf8")));
 
+/** Names the people whose comments may command the pilot project, and commits that to the factory. */
+export function approvers(made: { factory: string }, logins: string[]): void {
+  const file = join(made.factory, "factory/projects/pilot.ts");
+  write(made.factory, {
+    "factory/projects/pilot.ts": readFileSync(file, "utf8").replace('workflow: "ticket-to-merge-request",', `workflow: "ticket-to-merge-request",\n  approvers: ${JSON.stringify(logins)},`),
+  });
+  commitAll(made.factory, "chore: name the approvers");
+}
+
 export function box(): { base: string; factory: string; data: string; repo: string; forge: string } {
   const base = mkdtempSync(join(tmpdir(), "foundry-ticket-"));
   process.on("exit", () => rmSync(base, { recursive: true, force: true }));
@@ -63,6 +72,15 @@ export function playedModel(play: Play) {
         };
         if (play.needsInput) plan.question = play.needsInput;
         return { usage, output: plan };
+      }
+      // A plan made again from a person's words: it says which, so that a test sees they arrived.
+      if (agent.name === "replanner" || agent.name === "refiner") {
+        const inputs = input.inputs as any;
+        const said = agent.name === "replanner" ? inputs.approve.comment : inputs.clarify.comment;
+        return {
+          usage,
+          output: { summary: `Plan again, given: ${said}`, steps: ["Change slug()", "Add a test"], files: ["src/slug.js"], risks: [], needs_input: false },
+        };
       }
       if (agent.name === "reviewer") {
         return { usage, output: { blocking: play.blocking?.[reviews++] ?? [], notes: ["Reads well."] } };

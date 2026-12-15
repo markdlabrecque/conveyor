@@ -49,10 +49,11 @@ Priority 1 is the most urgent.
 
 `factory/workflows/ticket-to-merge-request.ts` takes a ticket to a branch and a merge request:
 
-`snapshot`, `provision`, `setup`, `baseline`, `plan`, `approve`, `implement`, `verify` (with `fix`, at most 2 rounds), `review` (with `rework` and `recheck`, once), `deliver`, `teardown`
+`snapshot`, `provision`, `setup`, `baseline`, `plan`, `clarify` and `refine` (only when the plan asks a question), `approve` (with `replan`, at most 2 rounds), `implement`, `verify` (with `fix`, at most 2 rounds), `review` (with `rework` and `recheck`, once), `deliver`, `teardown`
 
 - `snapshot`, `provision`, `setup` and `teardown` are the engine's part of every run. They are journal events (`stage.started`, `stage.finished`), not steps: the measures and the web page count steps.
-- A person approves the plan (`approve`), then reviews the merge request. A plan that needs an answer ends the run as `needs_person`.
+- A person approves the plan (`approve`), then reviews the merge request. Rejecting a plan sends the reason to the planner for a new plan, at most 2 times, then the run ends as `needs_person`. A plan that asks a question waits at `clarify` (`--choice answer --comment <text>`) and is made again with the answer.
+- A step with `revises: "plan"` (`replan`, `refine`) replaces that step's result for every later read, so later steps read the newest plan by its id while each step still runs once in the flow.
 - The reviewer is a fresh session with `Read`, `Grep` and `Glob`, given the ticket and the diff from the base commit.
 - `deliver` puts the run's work on the base commit as one commit, pushes it as `foundry/<ticket>-<title>` and writes the merge request: a short summary, and a collapsed "For agents" part with the plan, gate results and run id. It never overwrites a branch another run delivered.
 
@@ -84,7 +85,10 @@ A project with `tracker: { kind: "gitlab", repository: "group/subgroup/name" }` 
 | closed, or without `foundry:ready` and `foundry:running` | the run is cancelled and its container removed; a comment says so |
 | labelled `foundry:ready` again after a run ended | a new run, unless the branch already has a pull request |
 
-- The plan still waits for a person: `foundry gate list` and `foundry gate answer`, or the MCP tools. The issue stays `foundry:running` while it waits.
+- A plan that waits for a person is posted once on its issue (a short summary, the whole plan under a collapsed "For agents"), and the issue is `foundry:approval` while it waits. The CLI and MCP (`foundry gate list`, `foundry gate answer`) always answer; the first answer wins.
+- Comments can answer it too, from the logins in the project's `approvers` list (`approvers: ["alice"]` in `factory/projects/<project>.ts`; with none, only the CLI and MCP answer). The command is the comment's first line:
+  `/foundry approve <plan id>` (the id is in the question; an old plan's id approves nothing), `/foundry reject <reason>`, `/foundry answer <text>`, `/foundry cancel`.
+- A command counts only when its author's tracker id is an approver's, it was never edited, it is not Foundry's own comment, it was written while the gate was open and before it expired, and it was not used yet. Used comments are in the journal (`ticket.command`), so a restart applies nothing twice. `readCommands` in `packages/trackers` is the reader, for other commands later.
 - Comments reach the agents only from the repository's owner, members and collaborators. The issue's title and body always do, so label only issues you have read.
 - A project's `repo` is a bare copy of the GitHub repository that the poll makes and updates, such as `./.foundry/mirrors/pilot.git`.
 - The token stays in the `serve` process. git gets it through its environment, without this computer's git setup or credential helpers; no run's container sees it.

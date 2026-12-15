@@ -5,7 +5,11 @@ import type { Json, Project, StepRecord, Ticket, Workflow } from "./types.ts";
 export function stepInput(flow: Workflow, project: Project, ticket: Ticket, history: readonly StepRecord[], id: string, diff?: string): { [k: string]: Json } {
   const step = flow.steps[id]!;
   const outputs: { [k: string]: Json } = {};
-  for (const record of history) outputs[record.step] = record.output;
+  for (const record of history) {
+    outputs[record.step] = record.output;
+    const revised = flow.steps[record.step]?.revises;
+    if (revised) outputs[revised] = record.output;
+  }
   // The run's patch so far: it comes from the workspace, so the caller reads it.
   const source = { ...outputs, ticket: ticket as unknown as Json, ...(diff !== undefined && { diff }) };
   const input: { [k: string]: Json } = { definition: step as unknown as Json };

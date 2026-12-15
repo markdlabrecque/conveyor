@@ -3,7 +3,7 @@
 // never into a run's container, a command line, the journal or a post.
 import { execFile } from "node:child_process";
 import { mkdir, stat } from "node:fs/promises";
-import { type ChangeRequest, type Forge, type TicketSource, type TrackedTicket } from "@foundry/kernel";
+import { type ChangeRequest, type Forge, type TicketComment, type TicketSource, type TrackedTicket } from "@foundry/kernel";
 
 export interface GitLabOptions {
   /** The project's path, `group/name` or `group/subgroup/name`; the one project the token is used on. */
@@ -35,7 +35,7 @@ export class GitLabError extends Error {
 }
 
 interface Issue { iid: number; title: string; description: string | null; state: string; labels: string[]; web_url?: string }
-interface Note { body: string | null; system: boolean; author: { id: number } }
+interface Note { id?: number; body: string | null; system: boolean; author: { id: number }; created_at?: string; updated_at?: string }
 interface Merge { web_url: string; title: string; description: string | null; source_branch: string; target_branch: string }
 
 class Client {
@@ -177,6 +177,22 @@ export class GitLabTickets implements TicketSource {
     const mark = `${MARK}comment: ${key} -->`;
     if ((await this.#client.list<Note>(path)).some((n) => n.body?.includes(mark))) return;
     await this.#client.request("POST", path, { body: `${body}\n${mark}\n` });
+  }
+
+  async comments(id: string): Promise<TicketComment[]> {
+    const notes = await this.#client.list<Note>(`/issues/${gitlabIssueNumber(id)}/notes?sort=asc&order_by=created_at`);
+    return notes
+      .filter((n) => !n.system && n.id !== undefined && n.created_at && !n.body?.includes(MARK))
+      .map((n) => ({
+        id: String(n.id), authorId: String(n.author.id), body: n.body ?? "", createdAt: Date.parse(n.created_at!),
+        edited: n.updated_at !== n.created_at,
+      }));
+  }
+
+  async userId(login: string): Promise<string | null> {
+    const found = await this.#client.request<{ id: number; username: string }[]>("GET", `?username=${encodeURIComponent(login)}`, undefined, "/users");
+    const user = found.find((u) => u.username.toLowerCase() === login.toLowerCase());
+    return user ? String(user.id) : null;
   }
 
   async setLabels(id: string, change: { add: string[]; remove: string[] }): Promise<void> {

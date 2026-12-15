@@ -18,7 +18,16 @@ export interface AgentDef {
   limits?: Limits;
 }
 
-interface StepBase { timeout?: string; retries?: number; backoff?: string }
+interface StepBase {
+  timeout?: string;
+  retries?: number;
+  backoff?: string;
+  /**
+   * The id of an earlier step whose result this step's result replaces for every later read, such as a
+   * re-plan that a loop runs: a step runs once in a flow, and later steps read the plan by its id.
+   */
+  revises?: string;
+}
 export type StepDef = StepBase & (
   | { kind: "command"; run: string }
   | { kind: "gate"; gates: GateCommand[] | { from: "project" }; record?: "baseline" }
@@ -58,6 +67,8 @@ export interface Project {
   labels?: { [label: string]: string };
   limits?: { concurrent?: number };
   egress?: string[];
+  /** Tracker logins that may answer a waiting plan in an issue comment. None: only the CLI and MCP can. */
+  approvers?: string[];
 }
 
 /** A container beside the run's own, such as a database, reached by its name. */

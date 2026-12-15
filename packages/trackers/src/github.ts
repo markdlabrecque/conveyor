@@ -3,7 +3,7 @@
 // the journal or a post.
 import { execFile } from "node:child_process";
 import { mkdir, stat } from "node:fs/promises";
-import { type ChangeRequest, type Forge, type TicketSource, type TrackedTicket } from "@foundry/kernel";
+import { type ChangeRequest, type Forge, type TicketComment, type TicketSource, type TrackedTicket } from "@foundry/kernel";
 
 export interface GitHubOptions {
   /** `owner/name`, the one repository the token is used on. */
@@ -35,7 +35,7 @@ export class GitHubError extends Error {
 }
 
 interface Issue { number: number; title: string; body: string | null; state: string; labels: ({ name: string } | string)[]; author_association: string; pull_request?: unknown }
-interface Comment { body: string | null; author_association: string }
+interface Comment { id?: number; body: string | null; author_association: string; user?: { id: number } | null; created_at?: string; updated_at?: string }
 interface Pull { html_url: string; title: string; body: string | null; head: { ref: string }; base: { ref: string } }
 
 class Client {
@@ -70,7 +70,9 @@ class Client {
 
   /** `path` is below the repository. */
   async request<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const response = await fetch(`${this.#api}/repos/${this.repository}${path}`, {
+    // A user is not below the repository.
+    const where = path.startsWith("/users/") ? path : `/repos/${this.repository}${path}`;
+    const response = await fetch(`${this.#api}${where}`, {
       method,
       redirect: "error",
       signal: AbortSignal.timeout(30_000),
@@ -167,6 +169,26 @@ export class GitHubTickets implements TicketSource {
     const mark = `${MARK}comment: ${key} -->`;
     if ((await this.#client.list<Comment>(path)).some((c) => c.body?.includes(mark))) return;
     await this.#client.request("POST", path, { body: `${body}\n${mark}\n` });
+  }
+
+  async comments(id: string): Promise<TicketComment[]> {
+    const all = await this.#client.list<Comment>(`/issues/${issueNumber(id)}/comments`);
+    return all
+      .filter((c) => c.id !== undefined && c.user && c.created_at && !c.body?.includes(MARK))
+      .map((c) => ({
+        id: String(c.id), authorId: String(c.user!.id), body: c.body ?? "", createdAt: Date.parse(c.created_at!),
+        edited: c.updated_at !== c.created_at,
+      }));
+  }
+
+  async userId(login: string): Promise<string | null> {
+    if (!/^[A-Za-z0-9-]+$/.test(login)) return null;
+    try {
+      return String((await this.#client.request<{ id: number }>("GET", `/users/${login}`)).id);
+    } catch (error) {
+      if ((error as GitHubError).status === 404) return null;
+      throw error;
+    }
   }
 
   async setLabels(id: string, change: { add: string[]; remove: string[] }): Promise<void> {
