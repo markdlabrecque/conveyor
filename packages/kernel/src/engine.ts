@@ -741,6 +741,7 @@ export class Engine {
           ...context, agent: step.agent, input, schema: step.out!, lock: bundle.lock,
           servers: step.agent.mcp.map((name) => bundle.mcp[name]!),
           gates: gatesOf(bundle), services: bundle.environment.services ?? [],
+          ...(bundle.environment.packages && { packages: bundle.environment.packages }),
         });
         // A backend that answers after the stop has not met the step's limit.
         signal.throwIfAborted();

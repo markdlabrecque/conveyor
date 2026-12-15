@@ -352,6 +352,11 @@ export class GitHubForge implements Forge, ReviewForge {
     await post(this.#client, `/issues/${request.id}/comments`, body, key);
   }
 
+  async recentMergedBases(limit: number): Promise<string[]> {
+    const pulls = await this.#client.request<Pull[]>("GET", "/pulls?state=closed&sort=updated&direction=desc&per_page=100");
+    return pulls.filter((p) => p.merged_at).slice(0, limit).map((p) => p.base.ref);
+  }
+
   async findChangeRequest(branch: string): Promise<ChangeRequest | null> {
     const owner = this.#client.repository.split("/")[0];
     const [pull] = await this.#client.request<Pull[]>("GET", `/pulls?state=all&head=${encodeURIComponent(`${owner}:${branch}`)}&per_page=1`);

@@ -128,6 +128,9 @@ export async function standIn(gitRoot: string) {
     if (jobs) return [200, [...pipelines.values()].find((p) => p.id === Number(jobs[1]))?.jobs.map(({ id, name }) => ({ id, name })) ?? []];
     const trace = /^\/jobs\/(\d+)\/trace$/.exec(rest);
     if (trace) return [200, { __text: [...pipelines.values()].flatMap((p) => p.jobs).find((j) => j.id === Number(trace[1]))?.log ?? "" }];
+    if (rest.startsWith("/merge_requests") && method === "GET" && !query.get("source_branch")) {
+      return [200, merges.filter((m) => m.state === (query.get("state") === "merged" ? "merged" : m.state)).reverse().map(mergeJson)];
+    }
     if (rest.startsWith("/merge_requests") && method === "GET") {
       return [200, merges.filter((m) => m.source_branch === query.get("source_branch")).reverse().map(mergeJson)];
     }

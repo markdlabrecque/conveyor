@@ -5,4 +5,6 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends build-essential pkg-config libssl-dev ca-certificates curl git \
  && rm -rf /var/lib/apt/lists/* \
  && curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.100.1 -c rustfmt -c clippy \
+ && cargo install --locked cargo-deny@0.22.3 cargo-shear@1.14.1 \
+ && rm -rf /opt/cargo/registry/cache /opt/cargo/git \
  && chmod -R a+rwX /opt/rustup /opt/cargo

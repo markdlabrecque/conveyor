@@ -20,7 +20,7 @@ for (const kind of ["github", "gitlab"] as const) {
       await run.tick();
       assert.deepEqual(t.labels(), ["foundry:approval"]);
       const [question] = t.ours();
-      assert.match(question!, /^Foundry needs the plan approved\.\n\nApprove the plan for (GH|GL)-7, Slugs keep extra spaces as dashes\?\nTrim the title and join words with one dash\.\n\n- Approve: `\/foundry approve [0-9a-f]{10}`\n- Reject, with the reason: `\/foundry reject <reason>`\n/);
+      assert.match(question!, /^Foundry needs the plan approved\.\n\nApprove the plan for (GH|GL)-7, Slugs keep extra spaces as dashes\?\nTrim the title and join words with one dash\.\n\nThe change will be based on `main` and delivered to it\.\n\n- Approve: `\/foundry approve [0-9a-f]{10}`\n- Reject, with the reason: `\/foundry reject <reason>`\n/);
       assert.match(question!, /<details><summary>For agents<\/summary>[\s\S]*Steps: \["Change slug\(\)","Add a test"\]/);
 
       // Polling again, and a restarted process, post nothing new.

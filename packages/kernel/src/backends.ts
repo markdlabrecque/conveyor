@@ -20,6 +20,8 @@ export interface AgentBackend {
     agent: AgentDef; input: { [k: string]: Json }; schema: Schema; servers: McpServer[]; lock: McpLock | null;
     /** The gates the workflow runs on the agent's work, and the containers beside the run's own that they may use. */
     gates: GateCommand[]; services: Service[];
+    /** Where the environment keeps installed packages, for an agent that can only read. */
+    packages?: string[];
   }):
     Promise<{ output: Json; usage: Usage; transcript?: string }>;
 }
@@ -85,6 +87,8 @@ export interface Forge {
   openChangeRequest(request: Omit<ChangeRequest, "url" | "base"> & { base?: string }): Promise<ChangeRequest>;
   /** Fetches the branch into `repository` as refs/foundry/tip and returns its commit; null when the forge has no such branch. */
   fetchBranch(repository: string, branch: string): Promise<string | null>;
+  /** The branches the newest merged change requests went into, newest first. A read; absent for a forge that holds none. */
+  recentMergedBases?(limit: number): Promise<string[]>;
 }
 
 /** What a person said about a change, as one thread of a review. Only trusted authors' words are here. */

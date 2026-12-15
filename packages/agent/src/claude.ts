@@ -9,7 +9,7 @@ import {
   classify, mismatch, StepError, type AgentBackend, type ErrorClass, type Json, type McpCaller, type McpSession, type Schema, type Usage,
 } from "@foundry/kernel";
 import type { ModelRoute, SandboxWorkspace } from "@foundry/sandbox";
-import { checks, instructions, renderPrompt } from "./prompt.ts";
+import { checks, instructions, readOnlyChecks, renderPrompt } from "./prompt.ts";
 
 export interface ClaudeCodeOptions {
   /** Needed by agents that name MCP servers. */
@@ -284,13 +284,14 @@ export class ClaudeCode implements AgentBackend {
 
   async run(request: Request): Promise<{ output: Json; usage: Usage; transcript: string }> {
     const { agent, input, schema, signal, traceparent, runId, servers, lock, gates, services } = request;
+    const packages = request.packages ?? [];
     const workspace = request.workspace as Partial<SandboxWorkspace>;
     if (!workspace.openModelRoute || !workspace.hostRepo) throw new Error("agent steps run in a container: use the docker executor");
     if (!agent.limits) throw new Error(`agent "${agent.name}" has no limits`);
     // Before anything that costs: a prompt that cannot be filled ends the step.
     const prompt = renderPrompt(agent.prompt.text ?? "", input);
     const told = await instructions(workspace.hostRepo);
-    const system = [told.text, agent.tools.includes("Bash") ? checks(gates, services) : ""].filter(Boolean).join("\n\n");
+    const system = [told.text, agent.tools.includes("Bash") ? checks(gates, services) : readOnlyChecks(gates, services, packages)].filter(Boolean).join("\n\n");
 
     const mcp = new Map<string, McpSession>();
     const dir = `/tmp/foundry-agent-${randomBytes(8).toString("hex")}`;

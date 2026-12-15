@@ -117,6 +117,8 @@ export interface Environment {
   /** The Dockerfile's text, put here by the loader. */
   dockerfileText?: string;
   services?: Service[];
+  /** Where installed packages are, as an agent that can only read is told: such as "node_modules at the repository root". */
+  packages?: string[];
   /** Run in order on the base commit, the only time the run may reach the egress list. */
   setup?: string[];
   egress?: string[];

@@ -137,6 +137,9 @@ export async function standIn(gitRoot: string) {
       found.labels = found.labels.filter((l) => l !== name);
       return [200, []];
     }
+    if (rest === "/pulls" && method === "GET" && !query.get("head")) {
+      return [200, pulls.filter((p) => query.get("state") === "all" || p.state === query.get("state")).reverse().map(pullJson)];
+    }
     if (rest === "/pulls" && method === "GET") {
       const [, branch] = query.get("head")!.split(":");
       return [200, pulls.filter((p) => p.head === branch).reverse().map(pullJson)];

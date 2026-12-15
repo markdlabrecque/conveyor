@@ -323,6 +323,11 @@ export class GitLabForge implements Forge, ReviewForge {
     await post(this.#client, `/merge_requests/${request.id}/notes`, body, key);
   }
 
+  async recentMergedBases(limit: number): Promise<string[]> {
+    const merges = await this.#client.request<Merge[]>("GET", `/merge_requests?state=merged&order_by=updated_at&sort=desc&per_page=${Math.min(limit, 100)}`);
+    return merges.map((m) => m.target_branch);
+  }
+
   async findChangeRequest(branch: string): Promise<ChangeRequest | null> {
     const [merge] = await this.#client.request<Merge[]>("GET", `/merge_requests?state=all&source_branch=${encodeURIComponent(branch)}&per_page=1`);
     return merge ? change(merge) : null;

@@ -58,3 +58,17 @@ export async function instructions(hostRepo: string): Promise<{ files: string[];
   }
   return { files, text: parts.join("\n\n") };
 }
+
+/**
+ * What an agent that can only read is told: the checks that will judge the work and the services beside the run, none of
+ * which it can start or run, and where installed packages are, so that it reads them instead of reporting that it cannot.
+ */
+export function readOnlyChecks(gates: readonly GateCommand[], services: readonly Service[], packages: readonly string[]): string {
+  if (!gates.length && !services.length && !packages.length) return "";
+  return [
+    "What surrounds this work, from Foundry. You can read files and search them; you cannot run commands or start anything, so do not plan on running these yourself:",
+    ...(gates.length ? ["", "After the change is made, these commands run at the repository's root and must pass:", "", ...gates.map((g) => `- ${g.name}: ${g.run}`)] : []),
+    ...(services.length ? ["", `These services are already running for the change's builder and the commands above, each reached by its name as the host: ${services.map((s) => `${s.name} (${s.image})`).join(", ")}. Never plan to start them, for example with docker compose.`] : []),
+    ...(packages.length ? ["", "Installed packages are already in place; read their source here when you need a framework's behaviour:", "", ...packages.map((p) => `- ${p}`)] : []),
+  ].join("\n");
+}

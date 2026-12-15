@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { commitAll, git, write } from "../../kernel/test/support.ts";
-import { checks, instructions, renderPrompt } from "../src/prompt.ts";
+import { checks, instructions, readOnlyChecks, renderPrompt } from "../src/prompt.ts";
 
 const input = {
   ticket: { id: "AG-2", title: "Trim spaces", labels: ["bug"] },
@@ -52,4 +52,19 @@ test("the instruction files come from the base commit, a linked one once", async
   assert.deepEqual(await instructions(repo), {
     files: ["AGENTS.md"], text: "Instructions of the target repository, from its AGENTS.md:\n\nUse tabs.",
   });
+});
+
+// Intent: the first real run. The planner, which can only read, was told neither the gates nor the services, so its plan
+// said to run docker compose, and the reviewer wrote that it could not read the framework's source.
+test("an agent that can only read is told the gates, the services and where packages are, and that it runs none", () => {
+  const text = readOnlyChecks(
+    [{ name: "test", run: "DATABASE_URL=postgres://postgres:password@db:5432/laravel cargo test --locked --offline" }],
+    [{ name: "db", image: "postgres:18-alpine" }],
+    ["node_modules at the repository root", "/opt/cargo/registry/src, the source of the Rust crates"],
+  );
+  assert.match(text, /you cannot run commands or start anything/);
+  assert.match(text, /^- test: DATABASE_URL=postgres:\/\/postgres:password@db:5432\/laravel cargo test --locked --offline$/m);
+  assert.match(text, /db \(postgres:18-alpine\)\. Never plan to start them, for example with docker compose\./);
+  assert.match(text, /^- \/opt\/cargo\/registry\/src, the source of the Rust crates$/m);
+  assert.equal(readOnlyChecks([], [], []), "");
 });

@@ -6,7 +6,7 @@ import { parseArgs } from "node:util";
 import { ClaudeCode } from "@foundry/agent";
 import { ceiling, compareBench, formatCeiling, formatComparison, formatTrials, loadCases, pinCases, runBench, savedResults } from "@foundry/bench";
 import {
-  acquire, checkProject, clean as cleanUp, compare, diskUsed, durationMs, Engine, formatCheck, formatMeasure, GROUPS, healthLine, loadDefinitions, lockPath, LocalExecutor,
+  acquire, checkProject, MERGED_LOOKED_AT, clean as cleanUp, compare, diskUsed, durationMs, Engine, formatCheck, formatMeasure, GROUPS, healthLine, loadDefinitions, lockPath, LocalExecutor,
   parseSince, parseTicket, queue, readHealth, readHolder, replay, Scheduler, SqliteJournal, stats, validate, ValidationError, VERSION, writeHealth,
   type Executor, type Group, type PollHealth, type Project, type Workflow,
 } from "@foundry/kernel";
@@ -617,7 +617,11 @@ async function main(): Promise<number> {
       if (!found) throw new Error(`project "${second}" does not exist`);
       const project = { ...found, repo: resolve(root, found.repo) };
       await updateCopy(project);
+      const hosted = github(project);
+      const lab = gitlab(project);
+      const reader = hosted?.token ? new GitHubForge(hosted) : lab?.token ? new GitLabForge(lab) : null;
       const report = await checkProject({
+        ...(reader?.recentMergedBases && { mergedBases: () => reader.recentMergedBases!(MERGED_LOOKED_AT) }),
         executor: executor(), project, environment: definitions.environments[project.environment]!,
         dir: join(dataDir, "checks"), id: `check-${Date.now().toString(36)}`, log: (line) => console.error(line),
       });

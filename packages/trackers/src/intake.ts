@@ -189,6 +189,12 @@ export class Intake {
     scheduler.submit(run.runId);
   }
 
+  /** The branch a change of this project is made on and delivered to. */
+  async #base(project: Project): Promise<string | undefined> {
+    if (project.branch) return project.branch;
+    return git(resolve(this.#options.root, project.repo), "symbolic-ref", "--short", "HEAD").then((s) => s.trim() || undefined, () => undefined);
+  }
+
   /** Posts a waiting gate's question on the ticket, once. */
   async #ask(run: RunRow, gate: GateRow, project: Project, tracker: Tracker): Promise<void> {
     const { engine } = this.#options;
@@ -196,7 +202,7 @@ export class Intake {
     if (events.some((e) => e.type === "ticket.asked" && e.step === gate.step && e.payload.visit === gate.visit)) return;
     const commands = !!project.approvers?.length && !!tracker.source.comments;
     // The comment's key is the gate's, so that a restart before the journal heard of it posts nothing twice.
-    await tracker.source.comment(run.ticket, askText(run, gate, commands), `${run.runId}:${gate.step}:${gate.visit}`);
+    await tracker.source.comment(run.ticket, askText(run, gate, commands, await this.#base(project)), `${run.runId}:${gate.step}:${gate.visit}`);
     await engine.store.append(run.runId, { type: "ticket.asked", step: gate.step, payload: { visit: gate.visit } });
   }
 
@@ -575,7 +581,7 @@ export function helpText(run: RunRow, gate: GateRow, why: string): string {
 }
 
 /** The comment a waiting gate leaves: a short summary for people, the rest collapsed for agents. */
-export function askText(run: RunRow, gate: GateRow, commands: boolean): string {
+export function askText(run: RunRow, gate: GateRow, commands: boolean, base?: string): string {
   const lines = gate.question.split("\n");
   const question = gate.choices.includes("answer");
   const id = planId(run, gate);
@@ -586,6 +592,7 @@ export function askText(run: RunRow, gate: GateRow, commands: boolean): string {
     question ? "Foundry has a question." : "Foundry needs the plan approved.",
     "",
     ...lines.slice(0, 2).map((l) => l.slice(0, 300)),
+    ...(base && !question ? ["", `The change will be based on \`${base}\` and delivered to it.`] : []),
     "",
     ...how,
     "",
