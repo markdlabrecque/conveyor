@@ -16,6 +16,7 @@ import { parseJunit, type TestReport, type TestStatus } from "./junit.ts";
 import { stepInput } from "./input.ts";
 import type { Event, JournalStore } from "./journal.ts";
 import type { Loaded } from "./load.ts";
+import { classify, type ErrorClass } from "./errors.ts";
 import { exportTrace, traceparent } from "./otel.ts";
 import { route, type Decision } from "./router.ts";
 import { asJson, evaluate, redact, type RuleInput } from "./rules.ts";
@@ -60,6 +61,9 @@ export interface EngineOptions {
   backends?: Backends;
   otlpEndpoint?: string;
   warn?: (message: string) => void;
+  /** Tries again after a passing error in provision or setup: how many, and the fixed wait between. Default 2 and 5 seconds. */
+  stageRetries?: number;
+  stageBackoffMs?: number;
 }
 
 interface Result {
@@ -68,6 +72,10 @@ interface Result {
   usage?: Usage;
   artifacts?: { [name: string]: string };
   error?: string;
+  /** Set on every error: what kind it was. */
+  errorClass?: ErrorClass;
+  /** A usage limit's expected end. */
+  resumeAt?: number;
 }
 
 export class ValidationError extends Error {
@@ -78,10 +86,22 @@ export class ValidationError extends Error {
   }
 }
 
+/**
+ * The final step finishes that still count. A retry keeps the first `keep` of them
+ * and the steps after it start over; the events themselves stay in the journal.
+ */
+export function finals(events: Event[]): Event[] {
+  const kept: Event[] = [];
+  for (const e of events) {
+    if (e.type === "step.finished" && e.payload.final) kept.push(e);
+    else if (e.type === "run.retried") kept.length = Math.min(kept.length, e.payload.keep);
+  }
+  return kept;
+}
+
 /** The finished step executions, which is all routing reads. */
 export function history(events: Event[]): StepRecord[] {
-  return events.filter((e) => e.type === "step.finished" && e.payload.final)
-    .map((e) => ({ step: e.step!, status: e.payload.status, output: e.payload.output }));
+  return finals(events).map((e) => ({ step: e.step!, status: e.payload.status, output: e.payload.output }));
 }
 
 export function selectWorkflow(project: Project, ticket: Ticket): string {
@@ -122,6 +142,8 @@ export class Engine {
   #backends: Backends;
   #otlp: string | undefined;
   #warn: (message: string) => void;
+  #stageRetries: number;
+  #stageBackoffMs: number;
 
   constructor(options: EngineOptions) {
     this.store = options.store;
@@ -131,6 +153,8 @@ export class Engine {
     this.#backends = options.backends ?? {};
     this.#otlp = options.otlpEndpoint;
     this.#warn = options.warn ?? (() => {});
+    this.#stageRetries = options.stageRetries ?? 2;
+    this.#stageBackoffMs = options.stageBackoffMs ?? 5000;
   }
 
   #started: Promise<void> | undefined;
@@ -234,14 +258,24 @@ export class Engine {
 
   /** A part of every run that no workflow can leave out: its workspace made, set up and removed. */
   async #stage<T>(runId: string, stage: "provision" | "setup" | "dependencies" | "teardown", work: () => Promise<T>): Promise<T> {
-    await this.store.append(runId, { type: "stage.started", payload: { stage } });
-    try {
-      const result = await work();
-      await this.store.append(runId, { type: "stage.finished", payload: { stage, status: "succeeded" } });
-      return result;
-    } catch (error) {
-      await this.store.append(runId, { type: "stage.finished", payload: { stage, status: "error", error: (error as Error).message } });
-      throw error;
+    for (let attempt = 1; ; attempt++) {
+      await this.store.append(runId, { type: "stage.started", payload: { stage, attempt } });
+      try {
+        const result = await work();
+        await this.store.append(runId, { type: "stage.finished", payload: { stage, attempt, status: "succeeded" } });
+        return result;
+      } catch (error) {
+        const { errorClass } = classify(error);
+        // Only a passing error is tried again, and never the removal of a workspace.
+        const retry = stage !== "teardown" && errorClass === "passing" && attempt <= this.#stageRetries
+          && !(await this.store.cancelRequested(runId));
+        await this.store.append(runId, {
+          type: "stage.finished",
+          payload: { stage, attempt, status: "error", error: (error as Error).message, errorClass, ...(retry && { retrying: true }) },
+        });
+        if (!retry) throw Object.assign(error as Error, { errorClass });
+        await sleep(this.#stageBackoffMs);
+      }
     }
   }
 
@@ -276,9 +310,13 @@ export class Engine {
     if (!release) return "running";
     try {
       let events = await this.store.events(runId);
-      const finished = events.find((e) => e.type === "run.finished");
-      if (finished) return finished.payload.state;
+      // A retry after the end makes the run unfinished again.
+      const ended = events.findLast((e) => e.type === "run.finished" || e.type === "run.retried");
+      if (ended?.type === "run.finished") return ended.payload.state;
       if (await this.store.cancelRequested(runId)) return await this.#finish(runId, "cancelled", "cancelled on request", false);
+      // A parked run is left alone until its resume time.
+      const row = await this.store.run(runId);
+      if (row?.state === "parked" && (row.resumeAt ?? 0) > Date.now()) return "parked";
       // Left as it is, for an engine that has the backends.
       const missing = this.#missing((await this.bundle(runId)).workflow);
       if (missing.length) {
@@ -314,13 +352,15 @@ export class Engine {
               return "waiting";
             }
             if (done === "stopped") return "running";
+            // The run was parked by the step; the workspace and its container go in the finally below.
+            if (done === "parked") return "parked";
           }
         } finally {
           await this.#stage(runId, "teardown", () => workspace.dispose());
         }
       } catch (error) {
         if (error instanceof DependencyStop) return await this.#finish(runId, "needs_person", error.message, false);
-        return await this.#finish(runId, "failed", `engine error: ${(error as Error).message}`, false);
+        return await this.#finish(runId, "failed", `engine error: ${(error as Error).message}`, false, classify(error).errorClass);
       }
     } finally {
       await release();
@@ -351,14 +391,53 @@ export class Engine {
     return this.drive(runId);
   }
 
-  async #finish(runId: string, state: RunState, reason: string, routed: boolean): Promise<RunState> {
+  /**
+   * Goes on with a failed or needs_person run, from a checkpoint, as new journal events: the finished steps
+   * are reused and the rest runs again. By default the checkpoint is just before the step that failed.
+   * The caller drives the run after it.
+   */
+  async retry(runId: string, options: { from?: string; traceparent?: string } = {}): Promise<{ keep: number; from: string | null }> {
+    await this.manifest(runId);
+    const release = await this.store.claim(runId);
+    if (!release) throw new Error(`run "${runId}" is busy in another process`);
+    try {
+      const events = await this.store.events(runId);
+      const ended = events.findLast((e) => e.type === "run.finished" || e.type === "run.retried");
+      if (ended?.type !== "run.finished") throw new Error(`run "${runId}" has not finished, so there is nothing to retry`);
+      const { state, reason, routed } = ended.payload;
+      if (state !== "failed" && state !== "needs_person") throw new Error(`run "${runId}" ${state}; only a failed or needs_person run can be retried`);
+      const records = finals(events);
+      let keep: number;
+      if (options.from) {
+        keep = records.findIndex((r) => r.step === options.from);
+        if (keep < 0) throw new Error(`step "${options.from}" has not finished in run "${runId}"; it ran: ${[...new Set(records.map((r) => r.step))].join(", ") || "nothing"}`);
+      } else if (!routed) {
+        // An engine error, such as a workspace that could not be made: every finished step stands.
+        keep = records.length;
+      } else {
+        const last = records.at(-1);
+        if (!last || last.payload.status === "succeeded") throw new Error(`run "${runId}" did not stop on a failed step; name one with --from`);
+        keep = records.length - 1;
+      }
+      const from = records[keep]?.step ?? null;
+      await this.store.append(runId, {
+        type: "run.retried",
+        payload: { keep, from, was: { state, reason }, ...(options.traceparent && { traceparent: options.traceparent }) },
+      });
+      return { keep, from };
+    } finally {
+      await release();
+    }
+  }
+
+  async #finish(runId: string, state: RunState, reason: string, routed: boolean, errorClass?: ErrorClass): Promise<RunState> {
     // What a person is to look at: the result the run stopped on, such as the failed gates and their output.
     const stopped = state === "needs_person" ? history(await this.store.events(runId)).at(-1) : undefined;
     const named = (stopped?.output as { rules?: { blocked?: string[] } } | null)?.rules?.blocked ?? [];
     if (named.length) reason = `${reason} (rule: ${named.join(", ")})`;
     await this.store.append(runId, {
       type: "run.finished",
-      payload: { state, reason, routed, ...(stopped && { stopped: { step: stopped.step, output: stopped.output } }) },
+      payload: { state, reason, routed, ...(errorClass && { errorClass }), ...(stopped && { stopped: { step: stopped.step, output: stopped.output } }) },
     });
     if (this.#otlp) {
       try {
@@ -371,7 +450,7 @@ export class Engine {
   }
 
   #lastRef(events: Event[]): string | undefined {
-    return events.findLast((e) => e.type === "step.finished" && e.payload.final)?.payload.ref;
+    return finals(events).at(-1)?.payload.ref;
   }
 
   /** A step that was running when the engine stopped is recorded as such; it runs again. */
@@ -387,15 +466,19 @@ export class Engine {
 
   async #execute(
     runId: string, manifest: Manifest, bundle: Bundle, workspace: Workspace, events: Event[], decision: Decision & { type: "run" },
-  ): Promise<"done" | "waiting" | "stopped"> {
+  ): Promise<"done" | "waiting" | "stopped" | "parked"> {
     const id = decision.step;
     const step = bundle.workflow.steps[id]!;
     const past = history(events);
     const visit = past.filter((r) => r.step === id).length + 1;
-    const mine = events.filter((e) => e.step === id && e.payload.visit === visit);
+    // Events of an earlier try of this visit, before a retry, are history: they count as attempts but not as failures.
+    const retriedAt = events.findLast((e) => e.type === "run.retried")?.seq ?? 0;
+    const before = events.filter((e) => e.step === id && e.payload.visit === visit);
+    const mine = before.filter((e) => e.seq > retriedAt);
     const startRef = this.#lastRef(events) ?? manifest.baseCommit;
-    let attempt = mine.filter((e) => e.type === "step.started").length;
-    let failures = mine.filter((e) => e.type === "step.finished").length;
+    let attempt = before.filter((e) => e.type === "step.started").length;
+    // A try stopped by a usage limit is not a failure of the step.
+    let failures = mine.filter((e) => e.type === "step.finished" && !e.payload.parked).length;
     const append = (type: Event["type"], payload: { [k: string]: unknown }) =>
       this.store.append(runId, { type, step: id, attempt, payload: { visit, ...payload } });
     const started = async (input: { [k: string]: Json }) => {
@@ -406,7 +489,7 @@ export class Engine {
         baseline: step.kind === "gate" && step.record === "baseline" ? true : undefined,
       });
     };
-    const finished = async (result: Result, final: boolean) => {
+    const finished = async (result: Result, final: boolean, parked = false) => {
       let ref = await workspace.checkpoint(past.length + 1);
       let stop: DependencyStop | undefined;
       if (step.kind === "agent" || step.kind === "command") {
@@ -418,7 +501,7 @@ export class Engine {
           stop = error;
         }
       }
-      await append("step.finished", { kind: step.kind, ...result, ref, final });
+      await append("step.finished", { kind: step.kind, ...result, ref, final, ...(parked && { parked: true }) });
       if (stop) throw stop;
     };
 
@@ -451,17 +534,28 @@ export class Engine {
         input = stepInput(bundle.workflow, bundle.project, manifest.ticket, past, id, diff);
       } catch (error) {
         await started({ definition: step as unknown as Json });
-        await finished({ status: "error", output: null, error: (error as Error).message }, true);
+        await finished({ status: "error", output: null, error: (error as Error).message, errorClass: "engine" }, true);
         return "done";
       }
       await started(input);
       const result = await this.#perform(runId, id, visit, step, input, bundle, manifest, workspace, startRef);
       // Abandoned by a stop, not failed: nothing is recorded, and the step runs again from its start.
       if (this.#stopper.signal.aborted) return "stopped";
-      const retryable = result.status === "error" || (result.status === "failed" && step.kind === "command");
+      // Only a passing error is tried again, and a command that exits nonzero.
+      const retryable = (result.status === "error" && result.errorClass === "passing") || (result.status === "failed" && step.kind === "command");
       if (retryable && this.#stopping && failures < (step.retries ?? 0)) return "stopped";
-      const retry = retryable && failures < (step.retries ?? 0) && !(await this.store.cancelRequested(runId));
-      await finished(result, !retry);
+      const stopped = await this.store.cancelRequested(runId);
+      const retry = retryable && failures < (step.retries ?? 0) && !stopped;
+      // A subscription usage limit parks the run until its limit lifts.
+      const park = result.status === "error" && result.errorClass === "limit" && result.resumeAt !== undefined && !stopped;
+      await finished(result, !retry && !park, park);
+      if (park) {
+        await this.store.append(runId, {
+          type: "run.parked", step: id, attempt,
+          payload: { visit, step: id, resumeAt: result.resumeAt, reason: `usage limit at "${id}"; goes on at ${new Date(result.resumeAt!).toISOString()}` },
+        });
+        return "parked";
+      }
       if (!retry) return "done";
       failures++;
       await workspace.reset(startRef);
@@ -519,7 +613,11 @@ export class Engine {
     } catch (error) {
       const { usage, transcript } = error as { usage?: Usage; transcript?: string };
       const artifacts = transcript === undefined ? undefined : { transcript: await this.artifacts.write(runId, transcript) };
-      return { status: "error", output: null, error: (error as Error).message, ...(usage && { usage }), ...(artifacts && { artifacts }) };
+      const { errorClass, resumeAt } = classify(error);
+      return {
+        status: "error", output: null, error: (error as Error).message, errorClass, ...(resumeAt !== undefined && { resumeAt }),
+        ...(usage && { usage }), ...(artifacts && { artifacts }),
+      };
     } finally {
       this.#stopper.signal.removeEventListener("abort", onStop);
       clearTimeout(grace);
@@ -542,7 +640,9 @@ export class Engine {
     const checked = (output: Json): Result => {
       const schema = outputSchema(step, bundle.lock);
       const problem = schema ? mismatch(schema, output) : null;
-      return problem ? { status: "error", output, error: `the result does not match its schema: ${problem}` } : { status: "succeeded", output };
+      return problem
+        ? { status: "error", output, error: `the result does not match its schema: ${problem}`, errorClass: "invalid" }
+        : { status: "succeeded", output };
     };
     switch (step.kind) {
       case "command": {

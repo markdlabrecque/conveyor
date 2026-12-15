@@ -7,7 +7,7 @@
 // scheduler's limit holds, run resources, and the trace context in _meta.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { readFileSync, statSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -23,7 +23,7 @@ const CLI = fileURLToPath(new URL("../../cli/src/foundry.ts", import.meta.url));
 const MODERN = "2026-07-28";
 
 const TOOLS = [
-  "run_start", "run_get", "run_list", "run_events", "run_cancel", "run_resume", "gate_list", "gate_answer",
+  "run_start", "run_get", "run_list", "run_events", "run_cancel", "run_resume", "run_retry", "gate_list", "gate_answer",
   "workflow_list", "workflow_describe", "definitions_validate", "project_list", "stats_get",
 ];
 
@@ -157,6 +157,25 @@ test("runs share one limit, a new run starts beside a busy one, and a run can be
   await call(client, "run_cancel", { run_id: held });
   assert.equal((await follow(client, t, held)).state, "cancelled");
   assert.deepEqual((await call(client, "run_list", { state: "cancelled" })).runs.map((r: any) => r.runId), [held]);
+});
+
+// Intent: FOUN-13's run_retry tool and the cap shown in run_list.
+test("run_retry goes on with a failed run from its failed step, and run_list shows the daily cap", { timeout: 60_000 }, async (t) => {
+  const box = sandbox();
+  write(box.data, { "broken": "" });
+  box.scripts("test ! -e ../../../broken");
+  const { client } = await stdio(t, box, ["--daily-cap", "5"]);
+  const runId = await start(client, "greeter", "GR-8");
+  assert.equal((await follow(client, t, runId)).state, "failed");
+  assert.match(await refused(client, "run_retry", { run_id: runId, from: "verify" }), /step "verify" has not finished/);
+  rmSync(join(box.data, "broken"));
+  const retried = await call(client, "run_retry", { run_id: runId });
+  assert.deepEqual([retried.reused_steps, retried.from], [2, "implement"]);
+  assert.equal((await follow(client, t, runId)).state, "delivered");
+  assert.match(await refused(client, "run_retry", { run_id: runId }), /delivered; only a failed or needs_person run can be retried/);
+  const listed = await call(client, "run_list");
+  assert.deepEqual(listed.daily_cap, { cap_usd: 5, spent_last_24h_usd: 0 });
+  assert.equal(listed.runs[0].state, "delivered");
 });
 
 test("with one slot, later runs wait their turn, the most urgent first", { timeout: 60_000 }, async (t) => {

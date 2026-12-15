@@ -1,4 +1,5 @@
 // The measures, computed from the journal's projections.
+import { CAP_REASON } from "./scheduler.ts";
 import type { Event, GateRow, JournalStore, RunRow, StepRow } from "./journal.ts";
 
 export const GROUPS = ["workflow", "step", "project", "model", "commit"] as const;
@@ -12,6 +13,10 @@ export interface RunMeasures {
   needsPerson: number;
   failed: number;
   cancelled: number;
+  /** Runs stopped by a usage limit, which go on by themselves. */
+  parked: number;
+  /** Runs held back by the daily cap. */
+  held: number;
   /** Delivered against needs_person and failed. */
   deliveryRate: number | null;
   /** Delivered change requests a person merged, and ones closed unmerged. Delivered is not accepted. */
@@ -55,7 +60,12 @@ export interface StepMeasures {
 }
 
 export interface Row<T> { group: { [key: string]: string }; measures: T }
-export interface Stats { runs: Row<RunMeasures>[]; steps: Row<StepMeasures>[] }
+export interface Stats {
+  runs: Row<RunMeasures>[];
+  steps: Row<StepMeasures>[];
+  /** List-price dollars spent by every run in the last 24 hours, which the daily cap is held against. */
+  spentLast24hUsd: number;
+}
 
 /** A measure as `foundry stats` and the web page print it. */
 export function formatMeasure(name: string, value: number | null): string {
@@ -98,6 +108,8 @@ function runMeasures(runs: RunRow[], steps: StepRow[], gates: GateRow[], outcome
     needsPerson: count("needs_person"),
     failed: count("failed"),
     cancelled: count("cancelled"),
+    parked: count("parked"),
+    held: runs.filter((r) => r.state === "queued" && r.reason?.startsWith(CAP_REASON)).length,
     deliveryRate: share(ended.filter((r) => r.state !== "cancelled"), (r) => r.state === "delivered"),
     merged: decided.filter((o) => o.state === "merged").length,
     closedUnmerged: decided.filter((o) => o.state === "closed").length,
@@ -189,6 +201,7 @@ export async function stats(store: JournalStore, by: Group[] = ["workflow"], fil
   const stepRows = group(steps, (step) => [Object.fromEntries(stepKeys.map((k) => [k, value(k, byId.get(step.runId)!, step)]))]);
 
   return {
+    spentLast24hUsd: await store.spent(Date.now() - 86_400_000),
     runs: runRows.map(({ group: g, items }) => {
       const ids = new Set(items.map((r) => r.runId));
       return { group: g, measures: runMeasures(items, steps.filter((s) => ids.has(s.runId)), gates.filter((x) => ids.has(x.runId)), outcomes) };

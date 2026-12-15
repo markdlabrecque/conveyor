@@ -52,12 +52,16 @@ const USAGE = `foundry <command> [options]
   gate list
   gate answer <run> <step> --choice <value> [--comment <text>]
   cancel <run>
+  retry <run> [--from <step>]          goes on with a failed or needs_person run from a checkpoint (default: the step that
+                                       failed): finished steps are reused, nothing in the journal is rewritten
 
   --factory <dir>        git repository holding factory/ (default: the current directory)
   --data <dir>           journal, artifacts and workspaces (default: <factory>/.foundry, or FOUNDRY_HOME)
   --executor docker|local  where steps run (default: FOUNDRY_EXECUTOR, or docker); local isolates nothing
   --concurrency <n>      runs at once (default 2)
   --stop-seconds <n>     how long a step may finish after the service is asked to stop (default 60)
+  --daily-cap <usd|none> start no new run once the last 24 hours cost this much at list price (default:
+                         FOUNDRY_DAILY_CAP, or none); runs that have started finish
   --otlp-endpoint <url>  send each finished run's trace (default: OTEL_EXPORTER_OTLP_ENDPOINT; off when unset)`;
 
 const { values: flags, positionals } = parseArgs({
@@ -67,7 +71,7 @@ const { values: flags, positionals } = parseArgs({
     project: { type: "string" }, ticket: { type: "string", multiple: true }, graph: { type: "string" }, resume: { type: "boolean" },
     definitions: { type: "string" }, by: { type: "string" }, since: { type: "string" }, workflow: { type: "string" },
     compare: { type: "string" }, json: { type: "boolean" }, choice: { type: "string" }, comment: { type: "string" },
-    concurrency: { type: "string" }, trials: { type: "string" }, case: { type: "string" }, yes: { type: "boolean" }, run: { type: "string" }, port: { type: "string" }, executor: { type: "string" }, stdio: { type: "boolean" }, "otlp-endpoint": { type: "string" }, name: { type: "string" }, credentials: { type: "string" },
+    concurrency: { type: "string" }, "daily-cap": { type: "string" }, from: { type: "string" }, trials: { type: "string" }, case: { type: "string" }, yes: { type: "boolean" }, run: { type: "string" }, port: { type: "string" }, executor: { type: "string" }, stdio: { type: "boolean" }, "otlp-endpoint": { type: "string" }, name: { type: "string" }, credentials: { type: "string" },
     "stop-seconds": { type: "string" }, workspaces: { type: "string" }, artifacts: { type: "string" }, images: { type: "string" },
     "dry-run": { type: "boolean" }, "no-start": { type: "boolean" }, "purge-credentials": { type: "boolean" }, follow: { type: "boolean" }, lines: { type: "string" }, help: { type: "boolean" },
   },
@@ -176,11 +180,28 @@ function concurrency(): number {
   return value;
 }
 
+/** The cap in list-price dollars, or undefined for none. */
+function dailyCap(): number | undefined {
+  const text = flags["daily-cap"] ?? process.env.FOUNDRY_DAILY_CAP ?? "none";
+  if (text === "none" || text === "") return undefined;
+  const value = Number(text);
+  if (!Number.isFinite(value) || value <= 0) throw new Error('--daily-cap takes a number of dollars above 0, or "none"');
+  return value;
+}
+
+const scheduler = (foundry: Engine) => new Scheduler(foundry, { concurrency: concurrency(), ...(dailyCap() !== undefined && { dailyCapUsd: dailyCap()! }) });
+
 async function drain(foundry: Engine, only?: string[]): Promise<number> {
-  const states = await new Scheduler(foundry, { concurrency: concurrency() }).drain(only);
+  const states = await scheduler(foundry).drain(only);
+  // A run the scheduler did not start, such as one held by the daily cap or parked until its limit lifts, says why.
+  for (const runId of only ?? []) {
+    const run = await foundry.store.run(runId);
+    if (run && !states.has(runId)) console.log(`${runId}  ${run.ticket}  ${run.workflow}  ${run.state}${run.reason ? `  ${run.reason}` : ""}`);
+  }
   for (const [runId, state] of states) {
     const run = (await foundry.store.run(runId))!;
     console.log(`${runId}  ${run.ticket}  ${run.workflow}  ${state}${run.reason ? `  ${run.reason}` : ""}`);
+    if (state === "failed" || state === "needs_person") console.log(`  goes on with: foundry retry ${runId}`);
     if (state === "needs_person") await printStopped(foundry, runId);
     if (state === "delivered") {
       for (const step of await foundry.store.steps(runId)) {
@@ -190,7 +211,7 @@ async function drain(foundry: Engine, only?: string[]): Promise<number> {
       }
     }
   }
-  return [...states.values()].every((s) => s === "delivered" || s === "waiting") ? 0 : 1;
+  return [...states.values()].every((s) => s === "delivered" || s === "waiting" || s === "parked") ? 0 : 1;
 }
 
 
@@ -338,7 +359,7 @@ async function serveCommand(): Promise<void> {
   await backupBeforeUpgrade();
   const foundry = engine();
   const served = server.foundry({
-    engine: foundry, root, concurrency: concurrency(),
+    engine: foundry, root, concurrency: concurrency(), ...(dailyCap() !== undefined && { dailyCapUsd: dailyCap()! }),
     check: (definitions) => mcp.check(Object.values(definitions.mcp), definitions.lock),
   });
   // A server that was killed may have left containers; they go now, not at the first run.
@@ -616,6 +637,13 @@ async function main(): Promise<number> {
         return 0;
       }
       return drain(foundry, [second]);
+    }
+    case "retry": {
+      if (!first) throw new Error("retry takes a run id");
+      const foundry = engine();
+      const { keep, from } = await foundry.retry(first, flags.from ? { from: flags.from } : {});
+      console.log(`retry ${first}: goes on from ${from ? `"${from}"` : "the end"}, reusing ${keep} finished step${keep === 1 ? "" : "s"}`);
+      return drain(foundry, [first]);
     }
     case "cancel": {
       if (!first) throw new Error("cancel takes a run id");

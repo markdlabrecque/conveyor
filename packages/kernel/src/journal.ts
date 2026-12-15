@@ -4,6 +4,12 @@ import type { Json, RunState } from "./types.ts";
 
 export type EventType =
   | "run.manifest" | "run.started" | "run.resumed" | "run.waiting" | "run.cancel_requested" | "run.finished"
+  /** A usage limit stopped it; payload: resumeAt, step, reason. */
+  | "run.parked"
+  /** A finished run goes on from a checkpoint; payload: keep (finished steps reused), from, reason. Nothing before it changes. */
+  | "run.retried"
+  /** The scheduler holds a queued run back; payload: reason, capUsd, spentUsd. */
+  | "run.held"
   | "step.started" | "step.finished" | "step.interrupted"
   | "stage.started" | "stage.finished"
   | "gate.opened" | "gate.answered" | "gate.expired"
@@ -48,6 +54,8 @@ export interface RunRow {
   reason: string | null;
   createdAt: number;
   finishedAt: number | null;
+  /** When a parked run goes on. */
+  resumeAt?: number | null;
 }
 
 /** One row per step execution (a visit); retries of it share the row. */
@@ -88,6 +96,8 @@ export interface JournalStore {
   append(runId: string, event: NewEvent): Promise<Event>;
   events(runId: string): Promise<Event[]>;
   cancelRequested(runId: string): Promise<boolean>;
+  /** List-price dollars the agent steps finished with since this time, over every run. */
+  spent(since: number): Promise<number>;
   runs(): Promise<RunRow[]>;
   run(runId: string): Promise<RunRow | null>;
   steps(runId?: string): Promise<StepRow[]>;

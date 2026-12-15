@@ -94,7 +94,11 @@ export class SqliteJournal implements JournalStore {
 
     switch (type) {
       case "run.started":
-      case "run.resumed": return putRun({ state: "running" });
+      case "run.resumed": return putRun({ state: "running", reason: null, resumeAt: null });
+      case "run.parked": return putRun({ state: "parked", reason: payload.reason, resumeAt: payload.resumeAt });
+      case "run.held": return putRun({ reason: payload.reason });
+      // A finished run that goes on is a queued one again, and stays in the list where it was.
+      case "run.retried": return putRun({ state: "queued", reason: null, resumeAt: null, finishedAt: null });
       case "run.waiting": return putRun({ state: "waiting" });
       case "run.finished": return putRun({ state: payload.state, reason: payload.reason, finishedAt: at });
       case "step.started": {
@@ -146,6 +150,13 @@ export class SqliteJournal implements JournalStore {
 
   async cancelRequested(runId: string) {
     return this.#db.prepare("SELECT 1 FROM events WHERE run_id = ? AND type = 'run.cancel_requested'").get(runId) !== undefined;
+  }
+
+  async spent(since: number) {
+    const row = this.#db.prepare(
+      "SELECT sum(json_extract(payload, '$.usage.costUsd')) AS usd FROM events WHERE type = 'step.finished' AND at >= ?",
+    ).get(since) as { usd: number | null };
+    return row.usd ?? 0;
   }
 
   async runs() { return this.#read<RunRow>("runs"); }

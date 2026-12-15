@@ -225,7 +225,7 @@ function checkStep(id: string, step: StepDef, definitions: Definitions, report: 
   if (RESERVED.includes(id) || id.includes(".")) error(`cannot be named ${RESERVED.map((n) => `"${n}"`).join(", ")} or hold a dot`);
   if (!KINDS.includes(step?.kind)) return error(`has an unknown kind "${step?.kind}"`);
   if (durationMs(step.timeout) === null) error("has no timeout (such as 30s, 10m or 2h)");
-  if (step.retries !== undefined && (!Number.isInteger(step.retries) || step.retries < 0)) error("has a retries value that is not a count");
+  if (step.retries !== undefined && (!Number.isInteger(step.retries) || step.retries < 0 || step.retries > 5)) error("has a retries value that is not a count of 0 to 5");
   if (step.backoff !== undefined && durationMs(step.backoff) === null) error("has a backoff that is not a duration");
 
   const server = (name: string) => {

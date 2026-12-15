@@ -9,6 +9,8 @@ export interface Options {
   root: string;
   /** Runs at once. */
   concurrency?: number;
+  /** List-price dollars the last 24 hours may cost before no new run starts. Unset: no cap. */
+  dailyCapUsd?: number;
   /** Checks that need more than the definitions' data, such as the live MCP servers against their lock. */
   check?: (definitions: Definitions) => Promise<string[]>;
   warn?: (message: string) => void;
@@ -29,6 +31,7 @@ export function foundry(options: Options): Foundry {
     check: options.check ?? (async () => []),
     scheduler: new Scheduler(options.engine, {
       ...(options.concurrency !== undefined && { concurrency: options.concurrency }),
+      ...(options.dailyCapUsd !== undefined && { dailyCapUsd: options.dailyCapUsd }),
       onError: (error) => warn(`a run stopped: ${error.message}`),
     }),
   };

@@ -32,7 +32,7 @@ export async function replay(engine: Engine, runId: string, definitions?: Defini
   /** Compares what the step would be given now with what it was given then. */
   const compare = (past: StepRecord[], step: string, visit: number): Difference | null => {
     const execution = past.length + 1;
-    const started = events.find((e) => e.type === "step.started" && e.step === step && e.payload.visit === visit);
+    const started = events.findLast((e) => e.type === "step.started" && e.step === step && e.payload.visit === visit);
     if (!started) return null;
     let input: { [k: string]: Json };
     try {
@@ -68,7 +68,9 @@ export async function replay(engine: Engine, runId: string, definitions?: Defini
       if (difference) return done(difference);
     }
     if (!record) {
-      const finished = events.find((e) => e.type === "run.finished" && e.payload.routed);
+      // After a retry the earlier end is history; the run counts as ended only by its latest finish.
+      const ended = events.findLast((e) => e.type === "run.finished" || e.type === "run.retried");
+      const finished = ended?.type === "run.finished" && ended.payload.routed ? ended : undefined;
       if (!finished) break;
       if (decision.type === "run") return differs(i + 1, decision.step, `the workflow now goes on to "${decision.step}" after the recorded end`);
       if (decision.state !== finished.payload.state) {

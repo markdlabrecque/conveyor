@@ -52,7 +52,8 @@ export type StepDef = StepBase & (
 export type StepKind = StepDef["kind"];
 
 export type EndState = "delivered" | "needs_person" | "failed" | "cancelled";
-export type RunState = "queued" | "running" | "waiting" | EndState;
+/** parked: a subscription usage limit stopped the run, and it goes on by itself at its recorded resume time. */
+export type RunState = "queued" | "running" | "waiting" | "parked" | EndState;
 
 export type FlowNode =
   | string

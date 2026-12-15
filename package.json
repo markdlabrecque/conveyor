@@ -15,6 +15,7 @@
     "test": "node --test \"packages/*/test/*.test.ts\"",
     "test:collector": "node --test packages/kernel/test/collector.journey.ts",
     "test:workflow": "node --test --test-concurrency=1 packages/trackers/test/workflow.journey.ts",
+    "test:recovery": "node --test --test-concurrency=1 packages/trackers/test/recovery.journey.ts",
     "test:workflow:live": "mkdir -p .foundry && node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=spec --test-reporter-destination=.foundry/live-workflow.log packages/trackers/test/live.journey.ts",
     "test:sandbox": "node --test --test-concurrency=1 \"packages/sandbox/test/*.journey.ts\"",
     "check": "npm run typecheck && npm test",

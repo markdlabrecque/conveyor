@@ -19,25 +19,27 @@ export const Review = object({ blocking: texts, notes: texts });
 export default workflow("ticket-to-merge-request", {
   steps: {
     baseline: gate(projectGates, { record: "baseline", timeout: "10m" }),
-    plan: agent(planner, { out: Plan }),
+    // A model that is briefly overloaded, a network blip or a failed push passes by itself: those errors, and only those,
+    // are tried again, twice, with a fixed wait. A usage limit parks the run instead; see the README.
+    plan: agent(planner, { out: Plan, retries: 2, backoff: "30s" }),
     // A plan that asks a question waits for the answer, then is made again with it.
     clarify: human("{{ticket.id}}, {{ticket.title}}: Foundry needs an answer.\n{{plan.question}}", { choices: ["answer"], timeout: "7d" }),
-    refine: agent(refiner, { in: ["plan", "clarify"], out: Plan, revises: "plan" }),
+    refine: agent(refiner, { in: ["plan", "clarify"], out: Plan, revises: "plan", retries: 2, backoff: "30s" }),
     // The human gate: the plan is approved first, and a person reviews the merge request.
     approve: human(
       "Approve the plan for {{ticket.id}}, {{ticket.title}}?\n{{plan.summary}}\nSteps: {{plan.steps}}\nRisks: {{plan.risks}}\nFailing before this change, with no test report to tell old failures from new ones: {{baseline.unchecked}}",
       { timeout: "7d" },
     ),
     // A rejected plan is made again from the reason; later steps read the newest plan as "plan".
-    replan: agent(replanner, { in: ["plan", "approve"], out: Plan, revises: "plan" }),
-    implement: agent(implementer, { in: ["plan"], out: Change }),
+    replan: agent(replanner, { in: ["plan", "approve"], out: Plan, revises: "plan", retries: 2, backoff: "30s" }),
+    implement: agent(implementer, { in: ["plan"], out: Change, retries: 2, backoff: "30s" }),
     verify: gate(projectGates, { timeout: "10m" }),
-    fix: agent(fixer, { in: ["plan", "verify"], out: Change }),
-    review: agent(reviewer, { in: ["diff"], out: Review }),
+    fix: agent(fixer, { in: ["plan", "verify"], out: Change, retries: 2, backoff: "30s" }),
+    review: agent(reviewer, { in: ["diff"], out: Review, retries: 2, backoff: "30s" }),
     // A blocking finding gets one fix, and the gates run again on what it left.
-    rework: agent(fixer, { in: ["plan", "review"], out: Change }),
+    rework: agent(fixer, { in: ["plan", "review"], out: Change, retries: 2, backoff: "30s" }),
     recheck: gate(projectGates, { timeout: "10m" }),
-    deliver: deliver({ in: ["plan", "implement", "review"], timeout: "5m" }),
+    deliver: deliver({ in: ["plan", "implement", "review"], timeout: "5m", retries: 2, backoff: "30s" }),
   },
   flow: [
     "baseline",

@@ -4,6 +4,24 @@ import type { Engine } from "./engine.ts";
 import type { RunRow } from "./journal.ts";
 import type { RunState } from "./types.ts";
 
+/** What a held run's reason starts with, so that it is said once. */
+export const CAP_REASON = "daily cap";
+
+const DAY_MS = 86_400_000;
+/** How often a held run is looked at again, as the day's spending ages out. */
+const HELD_RECHECK_MS = 60_000;
+
+export interface SchedulerOptions {
+  concurrency?: number;
+  onError?: (error: Error) => void;
+  /**
+   * List-price dollars the agent steps may spend in 24 hours. Once the last 24 hours reach it, no new run
+   * starts; runs that have started finish. Unset: no cap.
+   */
+  dailyCapUsd?: number;
+  now?: () => number;
+}
+
 export class Scheduler {
   #engine: Engine;
   #concurrency: number;
@@ -13,11 +31,20 @@ export class Scheduler {
   #serving = false;
   #driving = new Map<string, Promise<void>>();
   #onError: (error: Error) => void;
+  #cap: number | undefined;
+  #now: () => number;
+  #timer: NodeJS.Timeout | undefined;
 
-  constructor(engine: Engine, options: { concurrency?: number; onError?: (error: Error) => void } = {}) {
+  constructor(engine: Engine, options: SchedulerOptions = {}) {
     this.#engine = engine;
+    this.#cap = options.dailyCapUsd;
+    this.#now = options.now ?? Date.now;
     this.#concurrency = options.concurrency ?? 2;
     this.#onError = options.onError ?? (() => {});
+  }
+
+  get dailyCapUsd(): number | undefined {
+    return this.#cap;
   }
 
   /**
@@ -45,6 +72,7 @@ export class Scheduler {
     this.#serving = true;
     try {
       while (this.#again.size) await this.drain(this.#submitted);
+      await this.#later();
     } catch (error) {
       this.#again.clear();
       this.#onError(error as Error);
@@ -53,8 +81,48 @@ export class Scheduler {
     }
   }
 
-  async #runnable(run: RunRow): Promise<boolean> {
-    if (run.state === "queued" || run.state === "running") return true;
+  /** Looks again when a parked run's limit lifts, and as held runs' spending ages out. */
+  async #later(): Promise<void> {
+    clearTimeout(this.#timer);
+    let at = Infinity;
+    for (const run of await this.#engine.store.runs()) {
+      if (!this.#submitted.has(run.runId)) continue;
+      if (run.state === "parked") at = Math.min(at, run.resumeAt ?? this.#now());
+      else if (run.state === "queued" && run.reason?.startsWith(CAP_REASON)) at = Math.min(at, this.#now() + HELD_RECHECK_MS);
+    }
+    if (at === Infinity) return;
+    // A timer holds at most 2^31 ms; an earlier look just finds the run still parked and sets it again.
+    this.#timer = setTimeout(() => {
+      for (const id of this.#submitted) this.#again.add(id);
+      void this.#serve();
+    }, Math.min(Math.max(at - this.#now(), 1000), 2 ** 31 - 1));
+    this.#timer.unref();
+  }
+
+  /** The spending that holds new runs back, or null while the cap is not reached. */
+  async #capReached(): Promise<{ spent: number; reason: string } | null> {
+    if (this.#cap === undefined) return null;
+    const spent = await this.#engine.store.spent(this.#now() - DAY_MS);
+    if (spent < this.#cap) return null;
+    return {
+      spent,
+      reason: `${CAP_REASON} $${this.#cap} reached: $${spent.toFixed(2)} spent in the last 24 hours at list price; no new run starts until it falls below the cap`,
+    };
+  }
+
+  async #runnable(run: RunRow, cap: { spent: number; reason: string } | null): Promise<boolean> {
+    if (run.state === "queued") {
+      if (!cap) return true;
+      // Said once in the journal, where the run list, the stats and the web page read it.
+      if (!run.reason?.startsWith(CAP_REASON)) {
+        await this.#engine.store.append(run.runId, {
+          type: "run.held", payload: { reason: cap.reason, capUsd: this.#cap, spentUsd: cap.spent },
+        });
+      }
+      return false;
+    }
+    if (run.state === "running") return true;
+    if (run.state === "parked") return (run.resumeAt ?? 0) <= this.#now() || (await this.#engine.store.cancelRequested(run.runId));
     if (run.state !== "waiting") return false;
     const open = (await this.#engine.store.gates(run.runId)).filter((g) => g.answeredAt === null);
     return (await this.#engine.store.cancelRequested(run.runId)) || open.every((g) => g.expiresAt < Date.now());
@@ -76,9 +144,10 @@ export class Scheduler {
         this.#again.delete(runId);
       }
       const waiting: RunRow[] = [];
+      const cap = await this.#capReached();
       for (const run of await this.#engine.store.runs()) {
         if (tried.has(run.runId) || (named && !named.has(run.runId))) continue;
-        if (await this.#runnable(run)) waiting.push(run);
+        if (await this.#runnable(run, cap)) waiting.push(run);
       }
       waiting.sort((a, b) => a.priority - b.priority || a.createdAt - b.createdAt);
       for (const run of waiting) {

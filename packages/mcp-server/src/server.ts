@@ -16,7 +16,7 @@ const object = (properties: Schema, required: string[] = []) => ({ type: "object
 
 const RUN_ID = string("A run id, as run_start and run_list return it.", { pattern: "^r-[a-z0-9]+-[0-9a-f]+$" });
 const COMMIT = string("A commit of the repository holding factory/. Default: HEAD.", { pattern: "^[^-]" });
-const RUN_STATES = ["queued", "running", "waiting", "delivered", "needs_person", "failed", "cancelled"];
+const RUN_STATES = ["queued", "running", "waiting", "parked", "delivered", "needs_person", "failed", "cancelled"];
 const ARTIFACT = /^[0-9a-f]{64}$/;
 
 const resources = (runId: string) => ({ manifest: `foundry://runs/${runId}/manifest`, journal: `foundry://runs/${runId}/journal` });
@@ -136,7 +136,9 @@ export function createServer({ engine, root, scheduler, check }: Foundry): McpSe
       const runs = (await engine.store.runs())
         .filter((r) => (!project || r.project === project) && (!state || r.state === state))
         .reverse();
-      return { runs: runs.slice(0, limit), total: runs.length };
+      // The cap is why a queued run may be held; its reason is on the run.
+      const spent = await engine.store.spent(Date.now() - 86_400_000);
+      return { runs: runs.slice(0, limit), total: runs.length, daily_cap: { cap_usd: scheduler.dailyCapUsd ?? null, spent_last_24h_usd: spent } };
     },
   );
 
@@ -178,6 +180,21 @@ export function createServer({ engine, root, scheduler, check }: Foundry): McpSe
       const run = await existing(run_id);
       if (run.finishedAt === null) scheduler.submit(run_id);
       return { run_id, state: run.state };
+    },
+  );
+
+  tool<{ run_id: string; from?: string }>(
+    "run_retry",
+    "Go on with a failed or needs_person run from a recorded checkpoint, as new journal events: finished steps are reused, so "
+    + "their model calls are not paid for again. By default it goes on at the step that failed; from names an earlier finished "
+    + "step to run again from. Poll run_events afterwards. A run that is parked on a usage limit needs no retry; it goes on by itself.",
+    object({ run_id: RUN_ID, from: string("A finished step of the run to start again from.") }, ["run_id"]),
+    false,
+    async ({ run_id, from }, context) => {
+      await scheduler.settled(run_id);
+      const { keep, from: at } = await engine.retry(run_id, { ...(from && { from }), ...(traceparentOf(context) && { traceparent: traceparentOf(context)! }) });
+      scheduler.submit(run_id);
+      return { run_id, reused_steps: keep, from: at };
     },
   );
 

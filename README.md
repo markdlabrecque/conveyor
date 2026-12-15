@@ -27,6 +27,8 @@ npm run foundry -- run --resume
 npm run foundry -- gate list
 npm run foundry -- gate answer <run> <step> --choice approve
 npm run foundry -- cancel <run>
+npm run foundry -- retry <run> [--from <step>]
+npm run foundry -- serve --daily-cap 40   # no new run once the last 24 hours cost $40 at list price
 npm run foundry -- replay <run> --definitions <commit>
 npm run foundry -- stats --by workflow,step --compare <commit> <commit>
 npm run foundry -- stats --run <run> --by step
@@ -150,7 +152,7 @@ npm run foundry -- status    # holder of the lock, last poll per project, last e
 
 Foundry's tools over MCP (protocol 2026-07-28; older clients are served too):
 
-`run_start`, `run_get`, `run_list`, `run_events`, `run_cancel`, `run_resume`, `gate_list`, `gate_answer`, `workflow_list`, `workflow_describe`, `definitions_validate`, `project_list`, `stats_get`
+`run_start`, `run_get`, `run_list`, `run_events`, `run_cancel`, `run_resume`, `run_retry`, `gate_list`, `gate_answer`, `workflow_list`, `workflow_describe`, `definitions_validate`, `project_list`, `stats_get`
 
 A run's manifest, journal and artifacts are resources under `foundry://runs/<id>/`. No tool edits a definition: that takes a git commit.
 
@@ -167,7 +169,8 @@ claude mcp add --transport http foundry http://127.0.0.1:4680/mcp --header "Auth
 ```
 
 - `run_start` returns at once; the run goes on in the server process. Follow it with `run_events` and `after_seq`.
-- A run left unfinished because the server stopped goes on with `run_resume`.
+- A run left unfinished because the server stopped goes on with `run_resume`. A parked or queued run goes on by itself when the server starts.
+- `run_retry` goes on with a failed or needs_person run from a checkpoint (see Recovery). `run_list` shows `daily_cap`: the cap and the last 24 hours' spending.
 - A `traceparent` in a call's `_meta` is recorded with the run, and the exported trace links to it.
 - Anyone who can call the tools can start runs, and can run code on this computer: `run_start`, `definitions_validate` and the list tools load the definition files of the commit they name, which is TypeScript that runs on this computer.
 
@@ -282,13 +285,35 @@ implement: agent(implementer, { in: ["plan"], out: Change }),
 - The journal keeps each step's cost, tokens (input counts cached input) and turns, and the transcript as an artifact.
 - With `OTEL_EXPORTER_OTLP_ENDPOINT` set, Claude Code's telemetry joins the run's trace. The proxy holds it until the step ends; foundry then sends it on.
 
+## Recovery
+
+Each error that ends a step attempt is recorded in the journal, on its `step.finished` (or `stage.finished`) event, as an `errorClass`:
+
+| class | what it is | what happens |
+| --- | --- | --- |
+| `passing` | the model's service answered 429, 529 or 5xx; the network; a registry; a forge push | tried again after the step's fixed `backoff`, up to its `retries`; for provision and setup, twice, 5 seconds apart |
+| `limit` | the step's own turns, dollars or minutes; or the subscription's usage limit | the step's own limit ends the step. A usage limit carries a resume time and parks the run |
+| `invalid` | the result did not match its schema | ends the step |
+| `refused` | the step did not run as defined: another model, a missing tool, an MCP server down | ends the step |
+| `engine` | anything else | ends the step |
+
+Only `passing` errors are retried, and only for agent, deliver, mcp, provision and setup steps. The standard workflow gives its agent and deliver steps `retries: 2, backoff: "30s"`. Delivery stays idempotent: it looks up the change request by its key before it pushes, so a push that failed and was retried makes one.
+
+**Usage limits.** A subscription limit parks the run: the step's attempt is recorded as `limit` with the time the limit lifts (what Claude Code reports, plus a minute), the run's state becomes `parked` with that `resumeAt`, and its container is removed. A server started with `foundry serve` looks again at that time and goes on by itself, also after a restart; `foundry run --resume` goes on with parked runs that are due. The parked try's cost is kept, and does not count against the step's `retries`.
+
+Claude Code has its own watchdog for waiting out limits (`CLAUDE_CODE_RETRY_WATCHDOG_*`) and retries 429 and 529 itself, with waits that grow to 40 seconds over ten tries. Foundry leaves the watchdog at its default, which in this headless mode returns a usage limit at once (checked against Claude Code 2.1.347 with a played model), because waiting inside the step would hold a container for hours against a step limit of minutes. It sets `CLAUDE_CODE_MAX_RETRIES=1`: left at ten, a played 529 spent the whole three-minute step limit and was recorded as a limit reached, not as a passing error.
+
+**Retry.** `foundry retry <run> [--from <step>]`, or the MCP tool `run_retry`, goes on with a `failed` or `needs_person` run. A `run.retried` event records which finished steps are kept; the steps after them run again. By default that is the step that failed (an engine error before any step failed keeps all of them); `--from` names an earlier finished step. Nothing in the journal is rewritten, and replay follows the retry: it reads only the steps that count. Finished steps are not run or paid for again.
+
+**Daily cap.** `--daily-cap <usd>` (or `FOUNDRY_DAILY_CAP`; default `none`) starts no new run once the agent steps of the last 24 hours have cost that much at list price. Runs that have started finish, parked and waiting ones included. A held run stays `queued`, its `reason` says why (`daily cap $40 reached: ...`), and it appears in `run_list`, in `foundry stats` as `held` and in the web page. It starts when the spending ages out of the 24 hours or the cap is raised.
+
 ## Rules of a run
 
 - Routing reads only finished steps' results.
 - An agent or deliver step may list `diff` in `in`: the patch from the base commit to the run's tree, cut at 200,000 characters. A prompt may use `{{inputs}}` for everything its step is given.
 - A run ends `delivered` (the flow finished), `needs_person` (a loop ran out, or a gate failed or went unanswered), `failed` or `cancelled`.
 - The tree is committed to `refs/foundry/steps/<n>` after each step. A retry or resume starts from that commit; ignored files stay.
-- `retries` repeat a failed command, or a step that timed out or crashed, after a fixed `backoff`.
+- `retries` (at most 5) repeat a command that exits nonzero, or a step that ended in a passing error, after a fixed `backoff`. See Recovery.
 - **Gates are judged test by test when they can be.** A gate command may declare a JUnit XML report, at a relative path inside the working tree that git does not track (for example `.git/report.xml`): `{ name: "test", run: "node --test --test-reporter=junit --test-reporter-destination=.git/report.xml", report: { format: "junit", path: ".git/report.xml" } }`. `node --test`, vitest and cargo nextest can write one. The baseline gate records every test's result. Later, a test that passed at baseline and now fails, or is new and fails, is charged to the run; a test that failed at baseline and still fails is listed under `preexisting` and not charged. Removed and newly skipped tests are reported, not charged. The report is read as data the run wrote: it is cut to 20,000 tests, with names and messages kept short, and a message reaches the fixer as text, never as an instruction.
 - **A gate with no report cannot tell an old failure from a new one.** The rule is the strictest that still lets a run proceed: a gate that failed at baseline with no report (or with one the baseline could not read) is excused by its name alone, and it is named as `unchecked` in the baseline result, in the question a person answers when approving the plan, and in the change request. A gate whose report is missing or unreadable now, where the baseline had one, is charged. Add a report to any gate that fails at baseline.
 - **A failed gate runs once more on the same tree.** What fails both times is charged. What fails in only one run is recorded as `unstable` on the step, shown in the change request, counted in `foundry stats` (`unstableGates`) and on the web page, and costs no fix round.

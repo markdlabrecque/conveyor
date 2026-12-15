@@ -6,7 +6,7 @@
 import { randomBytes } from "node:crypto";
 import { createInterface } from "node:readline";
 import {
-  mismatch, type AgentBackend, type Json, type McpCaller, type McpSession, type Schema, type Usage,
+  classify, mismatch, StepError, type AgentBackend, type ErrorClass, type Json, type McpCaller, type McpSession, type Schema, type Usage,
 } from "@foundry/kernel";
 import type { ModelRoute, SandboxWorkspace } from "@foundry/sandbox";
 import { instructions, renderPrompt } from "./prompt.ts";
@@ -17,6 +17,8 @@ export interface ClaudeCodeOptions {
   /** Where Claude Code's own telemetry is sent on to; it is off without one. */
   otlpEndpoint?: string;
   warn?: (message: string) => void;
+  /** Waited past a usage limit's reset time before a parked run goes on. Default one minute. */
+  resumeMarginMs?: number;
 }
 
 type Request = Parameters<AgentBackend["run"]>[0];
@@ -41,7 +43,11 @@ const FIXED_ENV = {
   CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK: "1",
   CLAUDE_CODE_DISABLE_LEGACY_MODEL_REMAP: "1",
   DISABLE_AUTOUPDATER: "1",
+  // Claude Code's own retries of a 429 or 529 back off to 40 seconds each and, left alone, spend the step's minutes
+  // before any result is reported. One quick retry here; the engine's retries are journaled and fixed.
+  CLAUDE_CODE_MAX_RETRIES: "1",
 };
+
 
 /** What one invocation of `claude` left. */
 interface Invocation {
@@ -63,6 +69,8 @@ class Step {
    * is the step's one repair.
    */
   reminded = false;
+  /** When the subscription's limit lifts, in seconds, as Claude Code reported it with the limit. */
+  limitResetsAt: number | null = null;
   costUsd = 0;
   inputTokens = 0;
   outputTokens = 0;
@@ -73,8 +81,11 @@ class Step {
   readonly env: { [name: string]: string };
   readonly mcp: Map<string, McpSession>;
   readonly dir: string;
+  /** Waited past a usage limit's reset time, so that the first request after it is not the one that sees it lift. */
+  readonly margin: number;
 
-  constructor(request: Request, route: ModelRoute, env: { [name: string]: string }, mcp: Map<string, McpSession>, dir: string) {
+  constructor(request: Request, route: ModelRoute, env: { [name: string]: string }, mcp: Map<string, McpSession>, dir: string, margin: number) {
+    this.margin = margin;
     this.request = request;
     this.workspace = request.workspace as SandboxWorkspace;
     this.route = route;
@@ -97,8 +108,12 @@ class Step {
     return text;
   }
 
-  fail(reason: string): Error {
-    return Object.assign(new Error(reason), { usage: this.usage, transcript: this.text });
+  /** An error that says which kind it is, so that the engine retries, parks or ends the run by it. */
+  fail(reason: string, errorClass?: ErrorClass, resumeAt?: number): Error {
+    const found = errorClass ? { errorClass, ...(resumeAt !== undefined && { resumeAt }) } : classify(reason);
+    return new StepError(reason, found.errorClass, {
+      ...(found.resumeAt !== undefined && { resumeAt: found.resumeAt }), usage: this.usage, transcript: this.text,
+    });
   }
 
   /** The limit that leaves no room for another try, or null. */
@@ -176,6 +191,8 @@ class Step {
       if (message.type === "control_request") return void calls.push(this.#answer(message, send));
       if (message.type === "control_response" || message.type === "keep_alive") return;
       this.transcript.push(line);
+      const info = message.rate_limit_info ?? message.api_error_params?.rate_limit_info;
+      if (info?.status === "rejected" && Number.isFinite(Number(info.resetsAt))) this.limitResetsAt = Number(info.resetsAt);
       if (message.type === "system" && message.subtype === "init") {
         this.session = message.session_id;
         const missing = agent.tools.filter((tool) => !message.tools.includes(tool));
@@ -290,7 +307,7 @@ export class ClaudeCode implements AgentBackend {
 
       route = await workspace.openModelRoute();
       const env = { ...FIXED_ENV, ...route.env, CLAUDE_CONFIG_DIR: dir, ...this.#telemetry(route, traceparent, runId) };
-      const step = new Step(request, route, env, mcp, dir);
+      const step = new Step(request, route, env, mcp, dir, this.#options.resumeMarginMs ?? 60_000);
       step.transcript.push(JSON.stringify({
         type: "foundry.step", model: agent.model, tools: agent.tools, mcp: agent.mcp, limits: agent.limits,
         traceparent, instructions: told.files, prompt, schema,
@@ -317,17 +334,26 @@ export class ClaudeCode implements AgentBackend {
       // Stopped by the step's timeout or a cancel: what was used is still recorded.
       if (signal.aborted) throw step.fail((signal.reason as Error).message);
       const { result } = run;
-      if (run.refused) throw step.fail(run.refused);
-      if (run.timedOut) throw step.fail(`the agent reached its limit of ${limits.minutes} minutes`);
+      if (run.refused) throw step.fail(run.refused, "refused");
+      if (run.timedOut) throw step.fail(`the agent reached its limit of ${limits.minutes} minutes`, "limit");
       if (!result) throw step.fail(`Claude Code ended without a result: ${run.stderr.trim()}`);
-      if (result.subtype === "error_max_turns") throw step.fail(`the agent reached its limit of ${limits.turns} turns`);
-      if (result.subtype === "error_max_budget_usd") throw step.fail(`the agent reached its limit of $${limits.usd}`);
+      if (result.subtype === "error_max_turns") throw step.fail(`the agent reached its limit of ${limits.turns} turns`, "limit");
+      if (result.subtype === "error_max_budget_usd") throw step.fail(`the agent reached its limit of $${limits.usd}`, "limit");
 
       let problem: string;
       if (result.subtype === "error_max_structured_output_retries") {
         problem = String(result.errors?.[0] ?? "it did not match the schema").replace(/^.*?last StructuredOutput error: /, "");
       } else if (result.subtype !== "success" || result.is_error) {
-        throw step.fail(`Claude Code failed: ${result.result ?? result.errors?.join("; ") ?? result.subtype}`);
+        const reason = `Claude Code failed: ${result.result ?? result.errors?.join("; ") ?? result.subtype}`;
+        // Claude Code names an API error by its status, and a subscription's limit by its kind and reset time.
+        if (result.api_error === "usage_limit_reached") {
+          const at = Number(step.limitResetsAt ?? result.api_error_params?.rate_limit_info?.resetsAt);
+          const resumeAt = Number.isFinite(at) && at > 0 ? at * 1000 + step.margin : undefined;
+          throw step.fail(reason, "limit", resumeAt ?? classify(reason).resumeAt ?? Date.now() + 3_600_000);
+        }
+        const status = Number(result.api_error_status);
+        if (status === 429 || status === 529 || status >= 500) throw step.fail(reason, "passing");
+        throw step.fail(reason);
       } else if (result.structured_output === undefined) {
         problem = "no result was returned through StructuredOutput";
       } else {
@@ -335,9 +361,9 @@ export class ClaudeCode implements AgentBackend {
         if (!found) return result.structured_output;
         problem = found;
       }
-      if (repair || step.reminded) throw step.fail(`the result is still invalid after one repair: ${problem}`);
+      if (repair || step.reminded) throw step.fail(`the result is still invalid after one repair: ${problem}`, "invalid");
       const spent = step.spent();
-      if (spent) throw step.fail(`the result is invalid and the agent reached ${spent} before a repair: ${problem}`);
+      if (spent) throw step.fail(`the result is invalid and the agent reached ${spent} before a repair: ${problem}`, "invalid");
       message = `Your result was not valid: ${problem}\nReturn a result that matches the required schema, by calling StructuredOutput.`;
     }
   }

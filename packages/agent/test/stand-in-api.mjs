@@ -17,6 +17,11 @@ createServer(async (request, response) => {
   seen.push({ authorization: request.headers.authorization ?? null, body: asked });
   const turn = script[Math.min(n++, script.length - 1)];
   if (turn.hang) return;
+  // An error the way the model API answers one: a status, its headers and the error body.
+  if (turn.status) {
+    response.writeHead(turn.status, { "content-type": "application/json", ...turn.headers });
+    return response.end(JSON.stringify({ type: "error", error: { type: turn.type ?? "api_error", message: turn.message ?? "stand-in error" } }));
+  }
   const content = [turn.tool ? { type: "tool_use", id: `toolu_${n}`, name: turn.tool, input: turn.input } : { type: "text", text: turn.text }];
   const usage = { input_tokens: 1000, output_tokens: 100 };
   const stop = turn.tool ? "tool_use" : "end_turn";

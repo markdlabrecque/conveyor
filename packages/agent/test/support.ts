@@ -16,7 +16,11 @@ const STAND_IN = fileURLToPath(new URL("stand-in-api.mjs", import.meta.url));
 export const CREDENTIAL = "sk-stand-in-7c3e91";
 const docker = (...args: string[]) => execFileSync("docker", args, { encoding: "utf8" }).trim();
 
-export interface Turn { tool?: string; input?: object; text?: string; hang?: boolean }
+export interface Turn {
+  tool?: string; input?: object; text?: string; hang?: boolean;
+  /** Answers with this error status instead of a message. */
+  status?: number; type?: string; message?: string; headers?: { [name: string]: string };
+}
 export interface Asked { authorization: string; body: { model: string; messages: unknown[]; system: unknown } }
 
 export interface AgentRun {

@@ -21,7 +21,7 @@ th { font-weight: 500; color: var(--muted); }
 .scroll { overflow-x: auto; }
 .succeeded, .delivered { color: var(--ok); }
 .failed, .error, .needs_person { color: var(--bad); }
-.waiting { color: var(--wait); } .running { color: var(--live); font-weight: 600; }
+.waiting, .parked { color: var(--wait); } .running { color: var(--live); font-weight: 600; }
 
 svg.graph { display: block; }
 svg.graph rect { fill: var(--raised); stroke: var(--line); stroke-width: 1.5; }
