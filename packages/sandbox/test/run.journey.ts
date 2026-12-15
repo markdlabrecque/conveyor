@@ -61,6 +61,20 @@ test("a command step runs in a hardened container that sees no credential, host 
   assert.deepEqual(objects(run.id), []);
 });
 
+// Defect found by the Affinity Client Registry's first project check: its tests commit with `git -c user.name=...` and
+// got Foundry's name, because the container set GIT_AUTHOR_NAME, which outranks -c.
+test("a step's commits are Foundry's by default and the author a command names wins", async () => {
+  const box = sandbox();
+  const run = runGraph(box, {
+    plain: step("git commit --allow-empty -qm a && git log -1 --format=%an'|'%ae"),
+    named: step("git -c user.name=Ada -c user.email=ada@example.com commit --allow-empty -qm b && git log -1 --format=%an'|'%ae"),
+  });
+  assert.equal(run.state, "delivered", run.err);
+  const out = await outputs(box, run.id);
+  assert.equal(out.plain!.output, "Foundry|foundry@localhost");
+  assert.equal(out.named!.output, "Ada|ada@example.com");
+});
+
 test("a step over its timeout and a failed setup both end the run and leave nothing", async () => {
   const box = sandbox();
   const slow = runGraph(box, { build: command("sleep 600", { timeout: "2s" }) });

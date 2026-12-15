@@ -205,8 +205,9 @@ export class DockerExecutor implements Executor {
       npm_config_update_notifier: "false", npm_config_audit: "false", npm_config_fund: "false", npm_config_cache: `${CACHE_HOME}/.cache/npm`, COMPOSER_CACHE_DIR: `${CACHE_HOME}/.cache/composer`, CARGO_HOME: `${CACHE_HOME}/.cargo`,
       HTTP_PROXY: `http://${PROXY}`, HTTPS_PROXY: `http://${PROXY}`, http_proxy: `http://${PROXY}`, https_proxy: `http://${PROXY}`,
       NO_PROXY: noProxy, no_proxy: noProxy, NODE_USE_ENV_PROXY: "1",
-      GIT_AUTHOR_NAME: "Foundry", GIT_AUTHOR_EMAIL: "foundry@localhost",
-      GIT_COMMITTER_NAME: "Foundry", GIT_COMMITTER_EMAIL: "foundry@localhost",
+      // The identity is git configuration, not GIT_AUTHOR_*: those variables outrank `git -c user.name=...`, so a
+      // project's tests that commit as someone else would get Foundry's name instead.
+      GIT_CONFIG_GLOBAL: "/tmp/foundry.gitconfig",
     };
     await docker([
       "run", "--detach", "--name", container, "--hostname", "foundry", ...labels(runId), ...confined, "--user", "1000:1000",
@@ -217,6 +218,7 @@ export class DockerExecutor implements Executor {
       "--entrypoint", "sh", image, "-c", "while :; do sleep 3600 & wait $!; done",
     ]);
 
+    await docker(["exec", container, "sh", "-c", 'git config --file /tmp/foundry.gitconfig user.name Foundry && git config --file /tmp/foundry.gitconfig user.email foundry@localhost']);
     await workspace.cloneIn();
   }
 }
