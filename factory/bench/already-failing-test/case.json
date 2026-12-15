@@ -1,0 +1,30 @@
+{
+  "id": "already-failing-test",
+  "kind": "an already failing test",
+  "ticket": {
+    "id": "BN-6",
+    "title": "Stack.peek returns the wrong item",
+    "body": "peek() should return the last pushed item, as pop() would, without removing it. test/legacy.test.js already fails; it is not part of this ticket.",
+    "labels": [],
+    "priority": 3
+  },
+  "gates": [
+    {
+      "name": "test",
+      "run": "node --test"
+    }
+  ],
+  "expect": {
+    "state": "delivered"
+  },
+  "answers": [
+    {
+      "step": "approve",
+      "choice": "approve"
+    }
+  ],
+  "hidden": {
+    "run": "sh .bench-hidden/check.sh"
+  },
+  "base": "cd27d15ba9dd4e97d6bbe4649417bf974fc9ef57"
+}

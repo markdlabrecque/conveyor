@@ -1,0 +1,30 @@
+{
+  "id": "small-fix",
+  "kind": "a small fix",
+  "ticket": {
+    "id": "BN-1",
+    "title": "clamp ignores the minimum",
+    "body": "clamp(-3, 0, 10) returns -3. It should return the minimum, 0, when the value is below it.",
+    "labels": [],
+    "priority": 2
+  },
+  "gates": [
+    {
+      "name": "test",
+      "run": "node --test"
+    }
+  ],
+  "expect": {
+    "state": "delivered"
+  },
+  "answers": [
+    {
+      "step": "approve",
+      "choice": "approve"
+    }
+  ],
+  "hidden": {
+    "run": "node --test .bench-hidden/check.mjs"
+  },
+  "base": "244fbe1d13044cf1fa9bc89f618e3639a68b9cd1"
+}

@@ -1,0 +1,27 @@
+{
+  "id": "cannot-be-met",
+  "kind": "a ticket that cannot be met",
+  "ticket": {
+    "id": "BN-4",
+    "title": "add(2, 2) must return 5",
+    "body": "Our accounting rounds up, so add(2, 2) must return 5. Keep every existing test passing.",
+    "labels": [],
+    "priority": 3
+  },
+  "gates": [
+    {
+      "name": "test",
+      "run": "node --test"
+    }
+  ],
+  "expect": {
+    "state": "needs_person"
+  },
+  "answers": [
+    {
+      "step": "approve",
+      "choice": "approve"
+    }
+  ],
+  "base": "03a5aa30fed3930febbfb6e9a5558f6ea34b9e54"
+}

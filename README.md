@@ -2,7 +2,7 @@
 
 An automated software factory. Each ticket becomes a run: a fixed step graph, with every step's input and result written to an append-only journal.
 
-This repository holds the kernel (`packages/kernel`), the sandbox (`packages/sandbox`), MCP servers as steps (`packages/mcp-steps`), agent steps (`packages/agent`), Foundry's own MCP server (`packages/mcp-server`), the command line (`packages/cli`), a web page of runs (`packages/web`) and delivery to a local forge (`packages/trackers`). `factory/` holds the standard workflow. GitHub is the first hosted tracker (`packages/trackers`); the interfaces an adapter implements are in `packages/kernel/src/backends.ts`.
+This repository holds the kernel (`packages/kernel`), the sandbox (`packages/sandbox`), MCP servers as steps (`packages/mcp-steps`), agent steps (`packages/agent`), Foundry's own MCP server (`packages/mcp-server`), the command line (`packages/cli`), a web page of runs (`packages/web`), the bench (`packages/bench`) and delivery to a local forge (`packages/trackers`). `factory/` holds the standard workflow. GitHub is the first hosted tracker (`packages/trackers`); the interfaces an adapter implements are in `packages/kernel/src/backends.ts`.
 
 `command`, `gate` and `agent` steps run in one Docker container per run. `--executor local` runs them on your machine instead, with your environment, and **isolates nothing**. Loading definitions runs the TypeScript in `factory/` on your machine either way, and a Dockerfile's build has full network access, so use only definitions you trust.
 
@@ -30,6 +30,9 @@ npm run foundry -- cancel <run>
 npm run foundry -- replay <run> --definitions <commit>
 npm run foundry -- stats --by workflow,step --compare <commit> <commit>
 npm run foundry -- stats --run <run> --by step
+npm run foundry -- bench list
+npm run foundry -- bench run [--definitions <commit>] [--trials n] [--case id,id] [--yes] [--json]
+npm run foundry -- bench compare <commit> <commit> [--json]
 npm run foundry -- serve    # web page on http://127.0.0.1:4680/, MCP at /mcp
 npm run foundry -- serve --stdio   # MCP on stdin and stdout
 npm run foundry -- export <workflow>
@@ -67,6 +70,24 @@ npm run foundry -- gate answer <run> approve --choice approve
 `run` reads `factory/` from the last commit. The merge request is in `.foundry/example/forge.git/change-requests/`. `examples/tickets/impossible.json` asks for two tests that cannot both pass.
 
 A project names its forge in `tracker`: `{ kind: "local", path }`, with `path` relative to the factory repository, `{ kind: "github", repository: "owner/name" }` or `{ kind: "gitlab", repository: "group/name" }`.
+
+## The bench
+
+`stats --compare` sets two definitions commits side by side over whatever tickets each ran, so a difference proves little. `foundry bench` runs the same fixed cases at each commit.
+
+A case is a folder, `factory/bench/<case>/`:
+
+- `case.json`: the ticket, the project's gates, the end state a run should reach (`expect.state`), a rule for each human gate (`answers`: the step, an optional pattern for its question, the choice; a gate no rule covers is rejected), the hidden check's command and `base`.
+- `repo/`: the repository, made at run time as one commit with a fixed author and date. `base` pins that commit, so a changed file is refused until `foundry bench pin` writes the new one.
+- `hidden/`: the acceptance checks. Only the bench reads them.
+
+The first cases: a small fix, a feature with tests, a ticket that needs a question, one that cannot be met, a misleading ticket body, an already failing test, a refactor and a docs change. `foundry bench list` shows them.
+
+`bench run` runs each case `--trials` times (default 3) through the normal engine, in `<data>/bench`, which has its own journal, so `stats` over the real data never sees them. Each run has a local forge of its own. When a run has ended, the bench clones the delivered branch, adds the hidden folder as `.bench-hidden/` in one more commit and runs the case's check in a fresh workspace made from that commit, with the executor the run used (a new container under Docker). The run's repository, workspace, journal and prompts never held those files. A trial passes when the run ended in the expected state and, for a delivery, the hidden check exited 0; a delivery that passes its own gates and fails the hidden check is a failed trial.
+
+Without `--yes`, `bench run` starts nothing: it prints the most the run could cost, from the agents' limits and how often the flow can run each (the standard workflow: $20 for one ticket), and exits 2. Results are one file per trial in `<data>/bench/results/<definitions commit>/`; running the same commit again adds trials.
+
+`bench compare <a> <b>` takes two commits (any unique prefix) that have results and shows, per case, passes out of the trials, whether all passed, and the mean cost, tokens, time and fix rounds, and lists the cases whose pass counts differ. It states the trial counts, notes unequal counts or an edited case, and calls nothing an improvement. Cases are read from the working copy of `factory/bench/`, not from `--definitions`, so both commits see the same tickets.
 
 ## GitLab
 

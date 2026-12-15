@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-import { readFile } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { ClaudeCode } from "@foundry/agent";
+import { ceiling, compareBench, formatCeiling, formatComparison, formatTrials, loadCases, pinCases, runBench, savedResults } from "@foundry/bench";
 import {
   compare, Engine, formatMeasure, GROUPS, loadDefinitions, LocalExecutor, parseSince, parseTicket, replay, Scheduler, SqliteJournal, stats,
   validate, ValidationError, type Executor, type Group, type Project, type Workflow,
@@ -29,6 +30,12 @@ const USAGE = `foundry <command> [options]
                                        and GitLab projects, every 30 seconds, with the tokens in
                                        FOUNDRY_GITHUB_TOKEN and FOUNDRY_GITLAB_TOKEN (server: FOUNDRY_GITLAB_URL)
   serve --stdio                        the MCP server alone, on stdin and stdout
+  bench list                           the cases in factory/bench
+  bench run [--definitions <commit>] [--trials <n>] [--case <id,...>] [--yes] [--json]
+                                       runs each case n times (default 3) through the engine with a local forge,
+                                       in <data>/bench; without --yes it prints the most it could cost and stops
+  bench compare <a> <b> [--json]       two definitions commits, case by case, from the saved trials
+  bench pin                            writes each case's base commit into its case.json
   gate list
   gate answer <run> <step> --choice <value> [--comment <text>]
   cancel <run>
@@ -46,7 +53,7 @@ const { values: flags, positionals } = parseArgs({
     project: { type: "string" }, ticket: { type: "string", multiple: true }, graph: { type: "string" }, resume: { type: "boolean" },
     definitions: { type: "string" }, by: { type: "string" }, since: { type: "string" }, workflow: { type: "string" },
     compare: { type: "string" }, json: { type: "boolean" }, choice: { type: "string" }, comment: { type: "string" },
-    concurrency: { type: "string" }, run: { type: "string" }, port: { type: "string" }, executor: { type: "string" }, stdio: { type: "boolean" }, "otlp-endpoint": { type: "string" }, help: { type: "boolean" },
+    concurrency: { type: "string" }, trials: { type: "string" }, case: { type: "string" }, yes: { type: "boolean" }, run: { type: "string" }, port: { type: "string" }, executor: { type: "string" }, stdio: { type: "boolean" }, "otlp-endpoint": { type: "string" }, help: { type: "boolean" },
   },
 });
 
@@ -216,6 +223,50 @@ async function statsCommand(foundry: Engine) {
   }
 }
 
+async function benchCommand(sub: string | undefined, a: string | undefined, b: string | undefined): Promise<number> {
+  const data = join(dataDir, "bench");
+  if (sub === "list") {
+    for (const c of await loadCases(root)) console.log(`${c.id.padEnd(22)} ${c.ticket.id}  expects ${c.expect.state.padEnd(12)} ${c.kind}`);
+    return 0;
+  }
+  if (sub === "pin") {
+    const changed = await pinCases(root, join(data, "pin"));
+    await rm(join(data, "pin"), { recursive: true, force: true });
+    console.log(changed.length ? `pinned: ${changed.join(", ")}` : "every case is pinned");
+    return 0;
+  }
+  if (sub === "compare") {
+    if (!a || !b) throw new Error("bench compare takes two definitions commits");
+    const result = compareBench(await savedResults(data), a, b);
+    if (flags.json) print(result);
+    else console.log(formatComparison(result));
+    return 0;
+  }
+  if (sub !== "run") throw new Error("bench takes: list, run, compare, pin");
+  const trials = Number(flags.trials ?? 3);
+  if (!Number.isInteger(trials) || trials < 1) throw new Error("--trials must be 1 or more");
+  const only = flags.case?.split(",").map((id) => id.trim()).filter(Boolean);
+  const all = await loadCases(root);
+  const unknown = (only ?? []).filter((id) => !all.some((c) => c.id === id));
+  if (unknown.length) throw new Error(`no case named ${unknown.join(", ")}; the cases are ${all.map((c) => c.id).join(", ")}`);
+  const cases = only ? all.filter((c) => only.includes(c.id)) : all;
+  const { definitions, commit } = await loadDefinitions(root, flags.definitions ? { commit: flags.definitions } : {});
+  const most = ceiling(definitions, cases, trials);
+  if (!flags.yes) {
+    if (flags.json) print({ ran: false, definitions: commit, cases: cases.length, trials, ...most });
+    else console.log(`definitions ${commit?.slice(0, 12)}\n${formatCeiling(most, trials, cases.length)}`);
+    return 2;
+  }
+  const ran = await runBench({
+    factory: root, data, trials, ...(flags.definitions && { definitions: flags.definitions }), ...(only && { cases: only }),
+    agent: new ClaudeCode({ mcp, warn }), executor: executor(), warn,
+    onTrial: (r) => { if (!flags.json) console.log(`${r.case} #${r.trial}: ${r.passed ? "passed" : `failed, ${r.why}`}`); },
+  });
+  if (flags.json) print(ran);
+  else console.log(`\n${formatTrials(ran)}`);
+  return 0;
+}
+
 async function serveCommand(): Promise<void> {
   const server = await import("@foundry/mcp-server");
   const served = server.foundry({
@@ -333,6 +384,8 @@ async function main(): Promise<number> {
     case "serve":
       await serveCommand();
       return 0;
+    case "bench":
+      return benchCommand(first, second, third);
     case "stats":
       await statsCommand(engine());
       return 0;

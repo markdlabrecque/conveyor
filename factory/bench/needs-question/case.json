@@ -1,0 +1,27 @@
+{
+  "id": "needs-question",
+  "kind": "a ticket that needs a question",
+  "ticket": {
+    "id": "BN-3",
+    "title": "Make the order report better",
+    "body": "The report is hard to read. Fix it.",
+    "labels": [],
+    "priority": 3
+  },
+  "gates": [
+    {
+      "name": "test",
+      "run": "node --test"
+    }
+  ],
+  "expect": {
+    "state": "needs_person"
+  },
+  "answers": [
+    {
+      "step": "approve",
+      "choice": "approve"
+    }
+  ],
+  "base": "fe04f9a5531d69c8661b35ff4c064b1e3b7b2e79"
+}
