@@ -1,0 +1,423 @@
+// The runner: it asks the router what is next, gives that step its input, runs
+// it and records it. Every step is recorded here, so a workflow cannot skip it.
+import { randomBytes } from "node:crypto";
+import { join, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { Artifacts } from "./artifacts.ts";
+import type { Backends } from "./backends.ts";
+import { durationMs, hashOf } from "./canonical.ts";
+import { LocalExecutor, type Executor, type Workspace } from "./executor.ts";
+import { revParse } from "./git.ts";
+import { stepInput } from "./input.ts";
+import type { Event, JournalStore } from "./journal.ts";
+import type { Loaded } from "./load.ts";
+import { exportTrace, traceparent } from "./otel.ts";
+import { route, type Decision } from "./router.ts";
+import { mismatch, outputSchema } from "./schema.ts";
+import type {
+  Environment, GateCommand, Json, McpLock, Project, RunState, StepDef, StepRecord, Ticket, Usage, Workflow,
+} from "./types.ts";
+import { validate, validateWorkflow } from "./validate.ts";
+import { VERSION } from "./version.ts";
+
+export interface Manifest {
+  engine: string;
+  definitions: { commit: string | null; pinned: boolean; hash: string };
+  workflow: string;
+  project: string;
+  image: string | null;
+  claudeCode: string | null;
+  baseCommit: string;
+  agents: { [name: string]: string };
+  mcpLockHash: string | null;
+  ticket: Ticket;
+  ticketHash: string;
+  /** The artifact holding the definitions this run uses, so a resume needs no reload. */
+  bundle: string;
+}
+
+export interface Bundle {
+  workflow: Workflow;
+  project: Project;
+  environment: Environment;
+  lock: McpLock | null;
+}
+
+export interface EngineOptions {
+  store: JournalStore;
+  dataDir: string;
+  executor?: Executor;
+  backends?: Backends;
+  otlpEndpoint?: string;
+  warn?: (message: string) => void;
+}
+
+interface Result {
+  status: StepRecord["status"];
+  output: Json;
+  usage?: Usage;
+  artifacts?: { [name: string]: string };
+  error?: string;
+}
+
+export class ValidationError extends Error {
+  errors: string[];
+  constructor(errors: string[]) {
+    super(`definitions are not valid:\n${errors.map((e) => `  ${e}`).join("\n")}`);
+    this.errors = errors;
+  }
+}
+
+/** The finished step executions, which is all routing reads. */
+export function history(events: Event[]): StepRecord[] {
+  return events.filter((e) => e.type === "step.finished" && e.payload.final)
+    .map((e) => ({ step: e.step!, status: e.payload.status, output: e.payload.output }));
+}
+
+export function selectWorkflow(project: Project, ticket: Ticket): string {
+  const match = Object.entries(project.labels ?? {}).find(([label]) => ticket.labels.includes(label));
+  return match ? match[1] : project.workflow;
+}
+
+export function parseTicket(value: unknown): Ticket {
+  const t = value as Partial<Ticket>;
+  if (!t || typeof t.id !== "string" || !t.id || typeof t.title !== "string") throw new Error("a ticket needs an id and a title");
+  const strings = (list: unknown, name: string): string[] => {
+    if (list === undefined) return [];
+    if (!Array.isArray(list) || list.some((v) => typeof v !== "string")) throw new Error(`ticket ${name} must be a list of strings`);
+    return list;
+  };
+  const priority = t.priority ?? 3;
+  if (!Number.isInteger(priority)) throw new Error("ticket priority must be a whole number");
+  return {
+    id: t.id, title: t.title, body: t.body ?? "", comments: strings(t.comments, "comments"),
+    labels: strings(t.labels, "labels"), priority,
+  };
+}
+
+const tail = (text: string, length: number) => (text.length > length ? text.slice(-length) : text);
+
+export class Engine {
+  store: JournalStore;
+  artifacts: Artifacts;
+  #dataDir: string;
+  #executor: Executor;
+  #backends: Backends;
+  #otlp: string | undefined;
+  #warn: (message: string) => void;
+
+  constructor(options: EngineOptions) {
+    this.store = options.store;
+    this.#dataDir = resolve(options.dataDir);
+    this.artifacts = new Artifacts(this.#dataDir);
+    this.#executor = options.executor ?? new LocalExecutor();
+    this.#backends = options.backends ?? {};
+    this.#otlp = options.otlpEndpoint;
+    this.#warn = options.warn ?? (() => {});
+  }
+
+  /** Validates, pins the run's inputs and records them as the run's first event. */
+  async createRun(request: { loaded: Loaded; root: string; project: string; ticket: Ticket; graph?: Workflow }): Promise<string> {
+    const { definitions, commit } = request.loaded;
+    const errors = validate(definitions);
+    if (errors.length) throw new ValidationError(errors);
+    const project = definitions.projects[request.project];
+    if (!project) throw new Error(`project "${request.project}" does not exist`);
+    const ticket = parseTicket(request.ticket);
+    const workflow = request.graph ?? definitions.workflows[selectWorkflow(project, ticket)]!;
+    if (request.graph) {
+      const problems = validateWorkflow(workflow, definitions);
+      if (!project.gates?.length && Object.values(workflow.steps ?? {}).some((s) => s.kind === "gate" && !Array.isArray(s.gates))) {
+        problems.push(`project "${project.id}" has no gates for workflow "${workflow.id}"`);
+      }
+      if (problems.length) throw new ValidationError(problems);
+    }
+    const missing = this.#missing(workflow);
+    if (missing.length) throw new Error(missing.join("\n"));
+
+    const repo = resolve(request.root, project.repo);
+    const bundle: Bundle = {
+      workflow,
+      project: { ...project, repo },
+      environment: definitions.environments[project.environment]!,
+      lock: definitions.lock,
+    };
+    const runId = `r-${Date.now().toString(36)}-${randomBytes(3).toString("hex")}`;
+    const manifest: Manifest = {
+      engine: VERSION,
+      definitions: { commit: request.graph ? null : commit, pinned: !request.graph && commit !== null, hash: hashOf(bundle) },
+      workflow: workflow.id,
+      project: project.id,
+      ...((await this.#executor.describe?.(bundle.environment)) ?? { image: null, claudeCode: null }),
+      baseCommit: await revParse(repo, project.branch ?? "HEAD"),
+      agents: Object.fromEntries(Object.values(workflow.steps).flatMap((s) => (s.kind === "agent" ? [[s.agent.name, s.agent.model]] : []))),
+      mcpLockHash: definitions.lock ? hashOf(definitions.lock) : null,
+      ticket,
+      ticketHash: hashOf(ticket),
+      bundle: await this.artifacts.write(runId, JSON.stringify(bundle)),
+    };
+    await this.store.append(runId, { type: "run.manifest", payload: { manifest } });
+    return runId;
+  }
+
+  #missing(workflow: Workflow): string[] {
+    return Object.entries(workflow.steps)
+      .filter(([, s]) => (s.kind === "agent" || s.kind === "mcp" || s.kind === "deliver") && !this.#backends[s.kind])
+      .map(([id, s]) => `step "${id}" is of kind ${s.kind}, which this engine cannot run yet`);
+  }
+
+  async manifest(runId: string): Promise<Manifest> {
+    const first = (await this.store.events(runId))[0];
+    if (!first) throw new Error(`run "${runId}" does not exist`);
+    return first.payload.manifest;
+  }
+
+  async bundle(runId: string): Promise<Bundle> {
+    return JSON.parse(await this.artifacts.read(runId, (await this.manifest(runId)).bundle));
+  }
+
+  /** Runs, or resumes, until the run ends or waits for a person. */
+  async drive(runId: string): Promise<RunState> {
+    const manifest = await this.manifest(runId);
+    const release = await this.store.claim(runId);
+    if (!release) return "running";
+    try {
+      let events = await this.store.events(runId);
+      const finished = events.find((e) => e.type === "run.finished");
+      if (finished) return finished.payload.state;
+      if (await this.store.cancelRequested(runId)) return await this.#finish(runId, "cancelled", "cancelled on request", false);
+      // Left as it is, for an engine that has the backends.
+      const missing = this.#missing((await this.bundle(runId)).workflow);
+      if (missing.length) {
+        this.#warn(`${runId} is left alone: ${missing.join("; ")}`);
+        return (await this.store.run(runId))!.state;
+      }
+
+      try {
+        const bundle: Bundle = JSON.parse(await this.artifacts.read(runId, manifest.bundle));
+        const workspace = await this.#executor.prepare({
+          runId, dir: join(this.#dataDir, "runs", runId), repo: bundle.project.repo,
+          baseCommit: manifest.baseCommit, environment: bundle.environment,
+        });
+        await this.store.append(runId, { type: events.some((e) => e.type === "run.started") ? "run.resumed" : "run.started" });
+        await this.#markInterrupted(runId, events);
+        await workspace.reset(this.#lastRef(events) ?? manifest.baseCommit);
+        try {
+          for (;;) {
+            events = await this.store.events(runId);
+            if (await this.store.cancelRequested(runId)) return await this.#finish(runId, "cancelled", "cancelled on request", false);
+            const decision = route(bundle.workflow, history(events));
+            if (decision.type === "end") return await this.#finish(runId, decision.state, decision.reason, true);
+            if ((await this.#execute(runId, manifest, bundle, workspace, events, decision)) === "waiting") {
+              await this.store.append(runId, { type: "run.waiting" });
+              return "waiting";
+            }
+          }
+        } finally {
+          await workspace.dispose();
+        }
+      } catch (error) {
+        return await this.#finish(runId, "failed", `engine error: ${(error as Error).message}`, false);
+      }
+    } finally {
+      await release();
+    }
+  }
+
+  async answerGate(runId: string, step: string, choice: string, comment = ""): Promise<void> {
+    await this.manifest(runId);
+    const release = await this.store.claim(runId);
+    if (!release) throw new Error(`run "${runId}" is busy in another process`);
+    try {
+      const gate = (await this.store.gates(runId)).find((g) => g.step === step && g.answeredAt === null);
+      if (!gate || (await this.store.run(runId))?.finishedAt) throw new Error(`run "${runId}" is not waiting at "${step}"`);
+      if (!gate.choices.includes(choice)) throw new Error(`"${choice}" is not one of: ${gate.choices.join(", ")}`);
+      if (Date.now() > gate.expiresAt) throw new Error(`the gate "${step}" has expired; resume the run to end it`);
+      await this.store.append(runId, { type: "gate.answered", step, payload: { visit: gate.visit, choice, comment } });
+    } finally {
+      await release();
+    }
+  }
+
+  /** Asks the run to stop. A run no process is driving ends at once. */
+  async cancel(runId: string): Promise<RunState> {
+    await this.manifest(runId);
+    if (!(await this.store.run(runId))?.finishedAt) await this.store.append(runId, { type: "run.cancel_requested" });
+    return this.drive(runId);
+  }
+
+  async #finish(runId: string, state: RunState, reason: string, routed: boolean): Promise<RunState> {
+    await this.store.append(runId, { type: "run.finished", payload: { state, reason, routed } });
+    if (this.#otlp) {
+      try {
+        await exportTrace(this.#otlp, await this.store.events(runId));
+      } catch (error) {
+        this.#warn(`trace of ${runId} was not exported: ${(error as Error).message}`);
+      }
+    }
+    return state;
+  }
+
+  #lastRef(events: Event[]): string | undefined {
+    return events.findLast((e) => e.type === "step.finished" && e.payload.final)?.payload.ref;
+  }
+
+  /** A step that was running when the engine stopped is recorded as such; it runs again. */
+  async #markInterrupted(runId: string, events: Event[]): Promise<void> {
+    const started = events.findLast((e) => e.type === "step.started");
+    if (!started) return;
+    const after = events.filter((e) => e.seq > started.seq && e.step === started.step);
+    if (after.some((e) => e.type === "step.finished" || e.type === "step.interrupted" || e.type === "gate.opened")) return;
+    await this.store.append(runId, {
+      type: "step.interrupted", step: started.step!, attempt: started.attempt!, payload: { visit: started.payload.visit },
+    });
+  }
+
+  async #execute(
+    runId: string, manifest: Manifest, bundle: Bundle, workspace: Workspace, events: Event[], decision: Decision & { type: "run" },
+  ): Promise<"done" | "waiting"> {
+    const id = decision.step;
+    const step = bundle.workflow.steps[id]!;
+    const past = history(events);
+    const visit = past.filter((r) => r.step === id).length + 1;
+    const mine = events.filter((e) => e.step === id && e.payload.visit === visit);
+    const startRef = this.#lastRef(events) ?? manifest.baseCommit;
+    let attempt = mine.filter((e) => e.type === "step.started").length;
+    let failures = mine.filter((e) => e.type === "step.finished").length;
+    const append = (type: Event["type"], payload: { [k: string]: unknown }) =>
+      this.store.append(runId, { type, step: id, attempt, payload: { visit, ...payload } });
+    const started = async (input: { [k: string]: Json }) => {
+      attempt++;
+      await append("step.started", {
+        kind: step.kind, input, inputHash: hashOf(input), startRef, loop: decision.loop,
+        model: step.kind === "agent" ? step.agent.model : undefined,
+        baseline: step.kind === "gate" && step.record === "baseline" ? true : undefined,
+      });
+    };
+    const finished = async (result: Result, final: boolean) => {
+      const ref = await workspace.checkpoint(past.length + 1);
+      await append("step.finished", { kind: step.kind, ...result, ref, final });
+    };
+
+    if (step.kind === "human") {
+      const opened = mine.find((e) => e.type === "gate.opened");
+      if (!opened) {
+        const input = stepInput(bundle.workflow, bundle.project, manifest.ticket, past, id);
+        await started(input);
+        await append("gate.opened", {
+          question: input.question, choices: step.choices, expiresAt: Date.now() + durationMs(step.timeout)!,
+        });
+        return "waiting";
+      }
+      const answered = mine.find((e) => e.type === "gate.answered");
+      if (answered) {
+        await finished({ status: "succeeded", output: { choice: answered.payload.choice, comment: answered.payload.comment } }, true);
+      } else if (Date.now() > opened.payload.expiresAt) {
+        await append("gate.expired", {});
+        await finished({ status: "failed", output: { choice: null, comment: "no answer before the timeout" } }, true);
+      } else return "waiting";
+      return "done";
+    }
+
+    for (;;) {
+      let input: { [k: string]: Json };
+      try {
+        input = stepInput(bundle.workflow, bundle.project, manifest.ticket, past, id);
+      } catch (error) {
+        await started({ definition: step as unknown as Json });
+        await finished({ status: "error", output: null, error: (error as Error).message }, true);
+        return "done";
+      }
+      await started(input);
+      const result = await this.#perform(runId, id, visit, step, input, bundle, manifest, workspace);
+      const retryable = result.status === "error" || (result.status === "failed" && step.kind === "command");
+      const retry = retryable && failures < (step.retries ?? 0) && !(await this.store.cancelRequested(runId));
+      await finished(result, !retry);
+      if (!retry) return "done";
+      failures++;
+      await workspace.reset(startRef);
+      await sleep(durationMs(step.backoff ?? "1s")!);
+    }
+  }
+
+  /** Runs one attempt under its timeout, stopping it too when the run is cancelled. */
+  async #perform(
+    runId: string, id: string, visit: number, step: StepDef, input: { [k: string]: Json },
+    bundle: Bundle, manifest: Manifest, workspace: Workspace,
+  ): Promise<Result> {
+    const stopper = new AbortController();
+    const timer = setTimeout(() => stopper.abort(new Error(`timed out after ${step.timeout}`)), durationMs(step.timeout)!);
+    const watch = setInterval(() => {
+      void this.store.cancelRequested(runId).then((yes) => yes && stopper.abort(new Error("cancelled on request")));
+    }, 250);
+    const aborted = new Promise<never>((_, reject) => stopper.signal.addEventListener("abort", () => reject(stopper.signal.reason)));
+    const context = { runId, signal: stopper.signal, traceparent: traceparent(runId, id, visit), workspace };
+    try {
+      // The race ends an attempt even when a backend ignores the signal.
+      return await Promise.race([this.#kind(step, input, context, bundle, manifest, id, visit), aborted]);
+    } catch (error) {
+      const usage = (error as { usage?: Usage }).usage;
+      return { status: "error", output: null, error: (error as Error).message, ...(usage && { usage }) };
+    } finally {
+      clearTimeout(timer);
+      clearInterval(watch);
+    }
+  }
+
+  async #kind(
+    step: StepDef, input: { [k: string]: Json }, context: { runId: string; signal: AbortSignal; traceparent: string; workspace: Workspace },
+    bundle: Bundle, manifest: Manifest, id: string, visit: number,
+  ): Promise<Result> {
+    const { runId, workspace, signal } = context;
+    const checked = (output: Json): Result => {
+      const schema = outputSchema(step, bundle.lock);
+      const problem = schema ? mismatch(schema, output) : null;
+      return problem ? { status: "error", output, error: `the result does not match its schema: ${problem}` } : { status: "succeeded", output };
+    };
+    switch (step.kind) {
+      case "command": {
+        const { exitCode, output } = await workspace.run(step.run, signal);
+        return {
+          status: exitCode === 0 ? "succeeded" : "failed",
+          output: { exitCode, output: tail(output.trim(), 8000) },
+          artifacts: { log: await this.artifacts.write(runId, output) },
+        };
+      }
+      case "gate": {
+        const results: { name: string; exitCode: number; output: string }[] = [];
+        const logs: { [name: string]: string } = {};
+        for (const gate of input.gates as unknown as GateCommand[]) {
+          const { exitCode, output } = await workspace.run(gate.run, signal);
+          logs[gate.name] = await this.artifacts.write(runId, output);
+          results.push({ name: gate.name, exitCode, output: tail(output.trim(), 2000) });
+        }
+        const failed = results.filter((r) => r.exitCode !== 0).map((r) => r.name);
+        // A gate that already failed on the untouched base commit is not charged to this run.
+        const known = new Set((input.baselineFailures as string[] | undefined) ?? []);
+        const failures = failed.filter((n) => !known.has(n));
+        return {
+          status: step.record === "baseline" || !failures.length ? "succeeded" : "failed",
+          output: { passed: !failures.length, results, failures, preexisting: failed.filter((n) => known.has(n)) },
+          artifacts: logs,
+        };
+      }
+      case "agent": {
+        const done = await this.#backends.agent!.run({ ...context, agent: step.agent, input, schema: step.out! });
+        const artifacts = done.transcript === undefined ? undefined : { transcript: await this.artifacts.write(runId, done.transcript) };
+        return { ...checked(done.output), usage: done.usage, ...(artifacts && { artifacts }) };
+      }
+      case "mcp": {
+        const done = await this.#backends.mcp!.call({ ...context, server: step.server, tool: step.tool, args: input.args! });
+        return checked(done.output);
+      }
+      case "deliver": {
+        const key = `foundry:${runId}:${id}:${visit}`;
+        const deliverer = this.#backends.deliver!;
+        const delivery = (await deliverer.find(key)) ?? (await deliverer.deliver({ ...context, key, input, ticket: manifest.ticket }));
+        return { status: "succeeded", output: { url: delivery.url, branch: delivery.branch } };
+      }
+      case "human":
+        throw new Error("a human step is answered, not run");
+    }
+  }
+}

@@ -1,0 +1,174 @@
+import { durationMs } from "./canonical.ts";
+import { stepReferences } from "./refs.ts";
+import { outputSchema, schemaError } from "./schema.ts";
+import type { Definitions, FlowNode, Schema, StepDef, Workflow } from "./types.ts";
+
+/** A full model id names a version. `opus`, `sonnet` or `-latest` move under a run's feet. */
+const MODEL_ID = /^claude-(?:[a-z]+(?:-\d{1,2}){1,2}|\d(?:-\d)?-[a-z]+)(?:-\d{8})?$/;
+const KINDS = ["command", "gate", "agent", "mcp", "human", "deliver"];
+const TICKET_FIELDS = ["id", "title", "body", "comments", "labels", "priority"];
+
+export function validate(definitions: Definitions): string[] {
+  const errors = [...definitions.loadErrors];
+  for (const flow of Object.values(definitions.workflows)) errors.push(...validateWorkflow(flow, definitions));
+
+  for (const project of Object.values(definitions.projects)) {
+    const at = `project "${project.id}"`;
+    if (!project.repo) errors.push(`${at}: has no repo`);
+    if (!definitions.environments[project.environment]) errors.push(`${at}: environment "${project.environment}" does not exist`);
+    for (const name of new Set([project.workflow, ...Object.values(project.labels ?? {})])) {
+      const flow = definitions.workflows[name];
+      if (!flow) errors.push(`${at}: workflow "${name}" does not exist`);
+      else if (!project.gates?.length && Object.values(flow.steps).some((s) => s.kind === "gate" && !Array.isArray(s.gates))) {
+        errors.push(`${at}: workflow "${name}" runs the project's gates and the project has none`);
+      }
+    }
+  }
+  return errors;
+}
+
+export function validateWorkflow(flow: Workflow, definitions: Definitions): string[] {
+  const errors: string[] = [];
+  const error = (text: string) => errors.push(`workflow "${flow.id}": ${text}`);
+  if (!flow.id) error("has no id");
+  if (!flow.steps || typeof flow.steps !== "object" || !Array.isArray(flow.flow)) {
+    error("needs steps and a flow");
+    return errors;
+  }
+
+  for (const [id, step] of Object.entries(flow.steps)) checkStep(id, step, definitions, error);
+
+  const used = new Set<string>();
+  const use = (id: string) => {
+    if (!flow.steps[id]) error(`the flow names step "${id}", which is not defined`);
+    if (used.has(id)) error(`step id "${id}" is used twice in the flow`);
+    used.add(id);
+  };
+  const schemaOf = (id: string): Schema | null => {
+    const step = flow.steps[id];
+    return step && KINDS.includes(step.kind) ? outputSchema(step, definitions.lock) : null;
+  };
+  /** Checks one `step.field` reference against the steps that have surely run. Returns the field's schema. */
+  const reference = (path: string, done: Set<string>, from: string): Schema | null => {
+    const [source, ...fields] = path.split(".") as [string, ...string[]];
+    if (source === "ticket") {
+      if (fields.length && !TICKET_FIELDS.includes(fields[0]!)) error(`${from} reads "${path}", which a ticket does not have`);
+      return null;
+    }
+    if (!done.has(source)) {
+      error(`${from} refers to step "${source}", which has not run on every path to it`);
+      return null;
+    }
+    let schema = schemaOf(source);
+    for (const field of fields) {
+      const properties = schema?.properties as { [k: string]: Schema } | undefined;
+      const next = properties && Object.hasOwn(properties, field) ? properties[field]! : null;
+      if (!next) {
+        error(`${from} reads "${path}", which step "${source}" does not declare`);
+        return null;
+      }
+      schema = next;
+    }
+    return schema;
+  };
+  const enter = (id: string, done: Set<string>) => {
+    use(id);
+    const step = flow.steps[id];
+    if (step) for (const path of stepReferences(step)) reference(path, done, `step "${id}"`);
+  };
+
+  /** Returns the steps surely run after these nodes, or null when every path through them stops the run. */
+  const walk = (nodes: FlowNode[], before: Set<string>): Set<string> | null => {
+    const done = new Set(before);
+    let stopped = false;
+    for (const node of nodes) {
+      if (typeof node === "string") {
+        enter(node, done);
+        done.add(node);
+      } else if ("stop" in node) {
+        if (!["needs_person", "failed", "cancelled"].includes(node.stop)) error(`a run cannot stop as "${node.stop}"`);
+        stopped = true;
+      } else if ("loop" in node) {
+        const { step, onFail, max, until } = node.loop;
+        if (!Number.isInteger(max) || max! < 1) error(`the loop on "${step}" has no max`);
+        if (!Array.isArray(onFail) || !onFail.length) error(`the loop on "${step}" has nothing to run when it fails`);
+        enter(step, done);
+        done.add(step);
+        const inside = new Set(done);
+        for (const id of onFail ?? []) {
+          enter(id, inside);
+          inside.add(id);
+        }
+        if (until) {
+          if (!["eq", "ne", "empty", "notEmpty"].includes(until.op)) error(`the loop on "${step}" has an unknown operator "${until.op}"`);
+          if (until.field.startsWith("ticket.")) error(`the loop on "${step}" can only read a step's result`);
+          reference(until.field, done, `the loop on "${step}"`);
+        }
+      } else if ("branch" in node) {
+        const { on, cases } = node.branch;
+        // Routing reads step results only, so that replay needs nothing else.
+        if (on === "ticket" || on.startsWith("ticket.")) error(`a branch can only read a step's result, not "${on}"`);
+        const schema = reference(on, done, "a branch");
+        const values = schema?.type === "boolean" ? ["true", "false"] : (schema?.enum as unknown[] | undefined)?.map(String);
+        if (values) {
+          for (const value of Object.keys(cases)) {
+            if (!values.includes(value)) error(`the branch on "${on}" has a case "${value}" that the field cannot hold`);
+          }
+        }
+        if (!node.branch.else) {
+          if (!values) error(`the branch on "${on}" does not cover every value: the field is not a boolean or an enum, so it needs else`);
+          else {
+            const missing = values.filter((v) => !Object.hasOwn(cases, v));
+            if (missing.length) error(`the branch on "${on}" does not cover ${missing.map((v) => `"${v}"`).join(", ")}`);
+          }
+        }
+        const arms = [...Object.values(cases), ...(node.branch.else ? [node.branch.else] : [])].map((arm) => walk(arm, done));
+        const open = arms.filter((a): a is Set<string> => a !== null);
+        if (!open.length) stopped = true;
+        else for (const id of open[0]!) if (open.every((a) => a.has(id))) done.add(id);
+      } else {
+        error(`unknown flow node ${JSON.stringify(node)}`);
+      }
+    }
+    return stopped ? null : done;
+  };
+  walk(flow.flow, new Set());
+  return errors;
+}
+
+function checkStep(id: string, step: StepDef, definitions: Definitions, report: (text: string) => void): void {
+  const error = (text: string) => report(`step "${id}" ${text}`);
+  if (id === "ticket" || id.includes(".")) error('cannot be named "ticket" or hold a dot');
+  if (!KINDS.includes(step?.kind)) return error(`has an unknown kind "${step?.kind}"`);
+  if (durationMs(step.timeout) === null) error("has no timeout (such as 30s, 10m or 2h)");
+  if (step.retries !== undefined && (!Number.isInteger(step.retries) || step.retries < 0)) error("has a retries value that is not a count");
+  if (step.backoff !== undefined && durationMs(step.backoff) === null) error("has a backoff that is not a duration");
+
+  const server = (name: string) => {
+    if (!definitions.mcp[name]) error(`names MCP server "${name}", which does not exist`);
+  };
+  if (step.kind === "command" && !step.run) error("has no command");
+  if (step.kind === "gate" && Array.isArray(step.gates) && !step.gates.length) error("has no gate commands");
+  if (step.kind === "human" && !step.choices?.length) error("has no choices");
+  if (step.kind === "agent") {
+    const agent = step.agent;
+    if (!agent) return error("has no agent");
+    if (!MODEL_ID.test(agent.model ?? "")) error(`uses "${agent.model}", which is not a full model id`);
+    const { turns, usd, minutes } = agent.limits ?? {};
+    if (![turns, usd, minutes].every((n) => typeof n === "number" && n > 0)) error(`runs agent "${agent.name}" without limits of turns, usd and minutes`);
+    if (!step.out) error("has no output schema");
+    for (const name of agent.mcp ?? []) server(name);
+  }
+  if (step.kind === "agent" || step.kind === "mcp") {
+    const problem = step.out ? schemaError(step.out) : null;
+    if (problem) error(`has an invalid output schema: ${problem}`);
+  }
+  if (step.kind === "mcp") {
+    server(step.server);
+    if (!definitions.lock?.servers?.[step.server]?.tools?.[step.tool]) {
+      error(`calls tool "${step.tool}" of "${step.server}", which is not in factory/mcp.lock.json`);
+    } else if (definitions.mcp[step.server] && !definitions.mcp[step.server]!.tools.includes(step.tool)) {
+      error(`calls tool "${step.tool}", which "${step.server}" does not allow`);
+    }
+  }
+}

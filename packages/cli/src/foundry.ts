@@ -1,0 +1,207 @@
+#!/usr/bin/env node
+import { readFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import {
+  compare, Engine, GROUPS, loadDefinitions, parseTicket, replay, Scheduler, SqliteJournal, stats, validate, ValidationError,
+  type Group, type Workflow,
+} from "@foundry/kernel";
+
+const USAGE = `foundry <command> [options]
+
+  validate [--commit <c> | --dirty]
+  run --project <id> --ticket <file.json>... [--commit <c> | --dirty] [--graph <export.json>]
+  run --resume
+  replay <run> [--definitions <commit> | --dirty]
+  stats [--by workflow,step,project,model,commit] [--since 7d] [--project <id>] [--workflow <id>]
+        [--compare <commit> <commit>] [--json]
+  export [<workflow>] [--commit <c> | --dirty]
+  gate list
+  gate answer <run> <step> --choice <value> [--comment <text>]
+  cancel <run>
+
+  --factory <dir>        git repository holding factory/ (default: the current directory)
+  --data <dir>           journal, artifacts and workspaces (default: <factory>/.foundry, or FOUNDRY_HOME)
+  --concurrency <n>      runs at once (default 2)
+  --otlp-endpoint <url>  send each finished run's trace (default: OTEL_EXPORTER_OTLP_ENDPOINT; off when unset)`;
+
+const { values: flags, positionals } = parseArgs({
+  allowPositionals: true,
+  options: {
+    factory: { type: "string" }, data: { type: "string" }, commit: { type: "string" }, dirty: { type: "boolean" },
+    project: { type: "string" }, ticket: { type: "string", multiple: true }, graph: { type: "string" }, resume: { type: "boolean" },
+    definitions: { type: "string" }, by: { type: "string" }, since: { type: "string" }, workflow: { type: "string" },
+    compare: { type: "string" }, json: { type: "boolean" }, choice: { type: "string" }, comment: { type: "string" },
+    concurrency: { type: "string" }, "otlp-endpoint": { type: "string" }, help: { type: "boolean" },
+  },
+});
+
+const root = resolve(flags.factory ?? ".");
+const dataDir = resolve(flags.data ?? process.env.FOUNDRY_HOME ?? join(root, ".foundry"));
+const source = { ...(flags.commit && { commit: flags.commit }), ...(flags.dirty && { dirty: true }) };
+const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
+
+function engine() {
+  const otlpEndpoint = flags["otlp-endpoint"] ?? process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
+  return new Engine({
+    store: new SqliteJournal(join(dataDir, "journal.sqlite")),
+    dataDir,
+    ...(otlpEndpoint && { otlpEndpoint }),
+    warn: (message) => console.error(`warning: ${message}`),
+  });
+}
+
+async function drain(foundry: Engine, only?: string[]): Promise<number> {
+  const concurrency = Number(flags.concurrency ?? 2);
+  if (!Number.isInteger(concurrency) || concurrency < 1) throw new Error("--concurrency must be 1 or more");
+  const states = await new Scheduler(foundry, { concurrency }).drain(only);
+  for (const [runId, state] of states) {
+    const run = (await foundry.store.run(runId))!;
+    console.log(`${runId}  ${run.ticket}  ${run.workflow}  ${state}${run.reason ? `  ${run.reason}` : ""}`);
+  }
+  return [...states.values()].every((s) => s === "delivered" || s === "waiting") ? 0 : 1;
+}
+
+function since(text: string): number {
+  const relative = /^(\d+)([hd])$/.exec(text);
+  const at = relative ? Date.now() - Number(relative[1]) * (relative[2] === "h" ? 3_600_000 : 86_400_000) : Date.parse(text);
+  if (Number.isNaN(at)) throw new Error(`--since "${text}" is neither a date nor a span such as 24h or 7d`);
+  return at;
+}
+
+const show = (name: string, value: number | null): string => {
+  if (value === null) return "-";
+  if (name.endsWith("Rate")) return `${(value * 100).toFixed(0)}%`;
+  if (name.endsWith("Ms")) return value < 1000 ? `${value.toFixed(0)}ms` : `${(value / 1000).toFixed(1)}s`;
+  if (name === "costUsd") return `$${value.toFixed(4)}`;
+  return Number.isInteger(value) ? String(value) : value.toFixed(2);
+};
+
+const heading = (group: { [k: string]: string }) =>
+  Object.entries(group).map(([k, v]) => `${k}=${k === "commit" ? v.slice(0, 12) : v}`).join(" ") || "all";
+
+async function statsCommand(foundry: Engine) {
+  const by = (flags.by ?? "workflow").split(",") as Group[];
+  const unknown = by.filter((k) => !GROUPS.includes(k));
+  if (unknown.length) throw new Error(`--by takes ${GROUPS.join(", ")}; not ${unknown.join(", ")}`);
+  const filter = {
+    ...(flags.since && { since: since(flags.since) }),
+    ...(flags.project && { project: flags.project }),
+    ...(flags.workflow && { workflow: flags.workflow }),
+  };
+  if (flags.compare) {
+    const [second] = positionals.slice(1);
+    if (!second) throw new Error("--compare takes two commits");
+    const result = await compare(foundry.store, flags.compare, second, by, filter);
+    if (flags.json) return print(result);
+    console.log(`A = ${result.a.slice(0, 12)}  B = ${result.b.slice(0, 12)}`);
+    for (const [title, rows] of [["runs", result.runs], ["steps", result.steps]] as const) {
+      console.log(`\n${title}`);
+      for (const row of rows) {
+        console.log(`  ${heading(row.group)}`);
+        const a = row.a as Record<string, number | null> | null;
+        const b = row.b as Record<string, number | null> | null;
+        for (const name of Object.keys((a ?? b)!)) {
+          console.log(`    ${name.padEnd(20)} ${show(name, a?.[name] ?? null).padStart(10)} ${show(name, b?.[name] ?? null).padStart(10)}`);
+        }
+      }
+    }
+    return;
+  }
+  const result = await stats(foundry.store, by, filter);
+  if (flags.json) return print(result);
+  for (const [title, rows] of [["runs", result.runs], ["steps", result.steps]] as const) {
+    console.log(title);
+    for (const row of rows) {
+      console.log(`  ${heading(row.group)}`);
+      for (const [name, value] of Object.entries(row.measures)) console.log(`    ${name.padEnd(20)} ${show(name, value)}`);
+    }
+  }
+}
+
+async function main(): Promise<number> {
+  const [command, first, second, third] = positionals;
+  if (flags.help || !command) {
+    console.log(USAGE);
+    return command ? 0 : 1;
+  }
+  switch (command) {
+    case "validate": {
+      const { definitions, commit } = await loadDefinitions(root, source);
+      const errors = validate(definitions);
+      if (errors.length) throw new ValidationError(errors);
+      console.log(`valid: ${Object.keys(definitions.workflows).length} workflows, ${Object.keys(definitions.projects).length} projects at ${commit?.slice(0, 12) ?? "the working files"}`);
+      return 0;
+    }
+    case "export": {
+      const { definitions } = await loadDefinitions(root, source);
+      const errors = validate(definitions);
+      if (errors.length) throw new ValidationError(errors);
+      if (!first) return print(definitions), 0;
+      if (!definitions.workflows[first]) throw new Error(`workflow "${first}" does not exist`);
+      return print(definitions.workflows[first]), 0;
+    }
+    case "run": {
+      const foundry = engine();
+      if (flags.resume) return drain(foundry);
+      if (!flags.project || !flags.ticket) throw new Error("run takes --project and --ticket, or --resume");
+      const tickets = await Promise.all(flags.ticket.map(async (path) => parseTicket(JSON.parse(await readFile(path, "utf8")))));
+      const loaded = await loadDefinitions(root, source);
+      const graph = flags.graph ? (JSON.parse(await readFile(flags.graph, "utf8")) as Workflow) : undefined;
+      const runs: string[] = [];
+      for (const ticket of tickets) {
+        runs.push(await foundry.createRun({ loaded, root, project: flags.project, ticket, ...(graph && { graph }) }));
+      }
+      return drain(foundry, runs);
+    }
+    case "replay": {
+      if (!first) throw new Error("replay takes a run id");
+      let definitions;
+      if (flags.definitions || flags.dirty) {
+        const commit = flags.definitions;
+        definitions = (await loadDefinitions(root, commit ? { commit } : { dirty: true })).definitions;
+        const errors = validate(definitions);
+        if (errors.length) throw new ValidationError(errors);
+      }
+      const result = await replay(engine(), first, definitions);
+      if (!result.difference) {
+        console.log(`${first}: the same, ${result.executions} step executions, none executed`);
+        return 0;
+      }
+      const { execution, reason, changed } = result.difference;
+      console.log(`${first}: differs at execution ${execution}: ${reason}${changed.length ? ` (${changed.join(", ")})` : ""}`);
+      return 1;
+    }
+    case "stats":
+      await statsCommand(engine());
+      return 0;
+    case "gate": {
+      const foundry = engine();
+      if (first === "list") {
+        for (const gate of await foundry.store.gates()) {
+          if (gate.answeredAt !== null || (await foundry.store.run(gate.runId))?.finishedAt) continue;
+          console.log(`${gate.runId}  ${gate.step}  [${gate.choices.join("|")}]  ${gate.question}`);
+        }
+        return 0;
+      }
+      if (first !== "answer" || !second || !third || !flags.choice) throw new Error("gate answer <run> <step> --choice <value>");
+      await foundry.answerGate(second, third, flags.choice, flags.comment);
+      return drain(foundry, [second]);
+    }
+    case "cancel": {
+      if (!first) throw new Error("cancel takes a run id");
+      const state = await engine().cancel(first);
+      console.log(state === "running" ? `${first}: asked to stop` : `${first}: ${state}`);
+      return 0;
+    }
+    default:
+      throw new Error(`unknown command "${command}"\n${USAGE}`);
+  }
+}
+
+try {
+  process.exitCode = await main();
+} catch (error) {
+  console.error((error as Error).message);
+  process.exitCode = 1;
+}

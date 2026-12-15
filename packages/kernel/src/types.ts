@@ -1,0 +1,111 @@
+// The plain-data form of every definition. The TypeScript helpers in define.ts
+// write these shapes; the validator, runner, journal and measures read only them.
+
+export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+export type Schema = { [key: string]: Json };
+
+export interface Condition { field: string; op: "eq" | "ne" | "empty" | "notEmpty"; value?: Json }
+export interface GateCommand { name: string; run: string }
+export interface Limits { turns: number; usd: number; minutes: number }
+
+export interface AgentDef {
+  type: "agent";
+  name: string;
+  model: string;
+  prompt: { file: string; text?: string };
+  tools: string[];
+  mcp: string[];
+  limits?: Limits;
+}
+
+interface StepBase { timeout?: string; retries?: number; backoff?: string }
+export type StepDef = StepBase & (
+  | { kind: "command"; run: string }
+  | { kind: "gate"; gates: GateCommand[] | { from: "project" }; record?: "baseline" }
+  | { kind: "agent"; agent: AgentDef; in: string[]; out?: Schema }
+  | { kind: "mcp"; server: string; tool: string; args: { [key: string]: Json }; out?: Schema }
+  | { kind: "human"; question: string; choices: string[] }
+  | { kind: "deliver"; in: string[] }
+);
+export type StepKind = StepDef["kind"];
+
+export type EndState = "delivered" | "needs_person" | "failed" | "cancelled";
+export type RunState = "queued" | "running" | "waiting" | EndState;
+
+export type FlowNode =
+  | string
+  | { loop: { step: string; onFail: string[]; max?: number; until?: Condition } }
+  | { branch: { on: string; cases: { [value: string]: FlowNode[] }; else?: FlowNode[] } }
+  | { stop: Exclude<EndState, "delivered"> };
+
+export interface Workflow {
+  type: "workflow";
+  id: string;
+  steps: { [id: string]: StepDef };
+  flow: FlowNode[];
+}
+
+export interface Project {
+  type: "project";
+  id: string;
+  repo: string;
+  branch?: string;
+  tracker?: { [key: string]: Json };
+  environment: string;
+  gates: GateCommand[];
+  workflow: string;
+  /** Ticket label to workflow id. The first entry whose label the ticket has wins. */
+  labels?: { [label: string]: string };
+  limits?: { concurrent?: number };
+  egress?: string[];
+}
+
+export interface Environment {
+  type: "environment";
+  id: string;
+  image?: string;
+  dockerfile?: string;
+  services?: { [key: string]: Json }[];
+  setup?: string[];
+  egress?: string[];
+  limits?: { cpus?: number; memoryMb?: number; pids?: number };
+}
+
+export interface McpServer {
+  type: "mcp";
+  name: string;
+  command?: string[];
+  url?: string;
+  version: string;
+  tools: string[];
+}
+
+export interface McpLock {
+  servers: { [server: string]: { tools: { [tool: string]: { schemaHash: string; outputSchema?: Schema } } } };
+}
+
+export interface Definitions {
+  workflows: { [id: string]: Workflow };
+  agents: { [name: string]: AgentDef };
+  projects: { [id: string]: Project };
+  environments: { [id: string]: Environment };
+  mcp: { [name: string]: McpServer };
+  lock: McpLock | null;
+  /** Problems found while loading, such as two files defining one id. */
+  loadErrors: string[];
+}
+
+export interface Ticket {
+  id: string;
+  title: string;
+  body: string;
+  comments: string[];
+  labels: string[];
+  /** 1 is the most urgent. */
+  priority: number;
+}
+
+export interface Usage { inputTokens: number; outputTokens: number; costUsd: number; turns: number }
+
+/** A finished step execution. Routing reads nothing else. */
+export interface StepRecord { step: string; status: "succeeded" | "failed" | "error"; output: Json }

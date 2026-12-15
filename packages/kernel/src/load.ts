@@ -1,0 +1,132 @@
+// Loads factory/ at one git commit into plain data. The files are TypeScript and
+// run once, here; nothing they export keeps a function.
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { registerHooks } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve, sep } from "node:path";
+import { pathToFileURL } from "node:url";
+import { assertPlain, canonical } from "./canonical.ts";
+import { git, revParse } from "./git.ts";
+import type { AgentDef, Definitions, McpLock, Workflow } from "./types.ts";
+
+export interface Loaded {
+  definitions: Definitions;
+  /** Null when loaded from the working files (`dirty`). */
+  commit: string | null;
+}
+
+let hooked = false;
+function hookKernelImport(): void {
+  if (hooked) return;
+  hooked = true;
+  const url = new URL("./index.ts", import.meta.url).href;
+  registerHooks({
+    resolve: (specifier, context, next) =>
+      specifier === "@foundry/kernel" ? { url, shortCircuit: true } : next(specifier, context),
+  });
+}
+
+export async function loadDefinitions(root: string, options: { commit?: string; dirty?: boolean } = {}): Promise<Loaded> {
+  const temp = await mkdtemp(join(tmpdir(), "foundry-defs-"));
+  try {
+    let commit: string | null = null;
+    if (options.dirty) {
+      if (!existsSync(join(root, "factory"))) throw new Error(`no factory/ folder in ${root}`);
+      await cp(join(root, "factory"), join(temp, "factory"), { recursive: true });
+    } else {
+      commit = await revParse(root, options.commit ?? "HEAD");
+      const listed = await git(root, "ls-tree", "-r", "-z", "--full-tree", commit, "--", "factory");
+      const entries = listed.split("\0").filter(Boolean);
+      if (!entries.length) throw new Error(`no factory/ folder at commit ${commit.slice(0, 12)} of ${root}`);
+      for (const entry of entries) {
+        const [meta, path] = entry.split("\t") as [string, string];
+        const [mode, type, object] = meta.split(" ") as [string, string, string];
+        if (type !== "blob" || mode === "120000") throw new Error(`${path}: links and submodules are not allowed in factory/`);
+        const target = resolve(temp, path);
+        if (!target.startsWith(temp + sep)) throw new Error(`${path}: outside factory/`);
+        await mkdir(dirname(target), { recursive: true });
+        await writeFile(target, await git(root, "cat-file", "blob", object));
+      }
+    }
+    await writeFile(join(temp, "package.json"), '{"type":"module"}');
+    return { definitions: await readFactory(join(temp, "factory")), commit };
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
+}
+
+async function readFactory(factory: string): Promise<Definitions> {
+  hookKernelImport();
+  const defs: Definitions = { workflows: {}, agents: {}, projects: {}, environments: {}, mcp: {}, lock: null, loadErrors: [] };
+  const tables = { workflow: defs.workflows, agent: defs.agents, project: defs.projects, environment: defs.environments, mcp: defs.mcp } as
+    Record<string, Record<string, unknown>>;
+
+  const files: string[] = [];
+  for (const folder of ["agents", "environments", "projects", "workflows"]) {
+    if (!existsSync(join(factory, folder))) continue;
+    const names = (await readdir(join(factory, folder))).filter((n) => /\.(ts|js|mjs)$/.test(n)).sort();
+    files.push(...names.map((n) => join(folder, n)));
+  }
+  if (existsSync(join(factory, "mcp.ts"))) files.push("mcp.ts");
+
+  const add = (value: unknown, from: string) => {
+    if (Array.isArray(value)) return value.forEach((v) => add(v, from));
+    const type = (value as { type?: unknown })?.type;
+    if (typeof type !== "string" || !Object.hasOwn(tables, type)) return;
+    try {
+      assertPlain(value, from);
+    } catch (error) {
+      return void defs.loadErrors.push((error as Error).message);
+    }
+    const data = JSON.parse(JSON.stringify(value));
+    const id: string = data.id ?? data.name;
+    const known = tables[type]![id];
+    if (known === undefined) tables[type]![id] = data;
+    else if (canonical(known) !== canonical(data)) defs.loadErrors.push(`${from}: ${type} "${id}" is defined twice`);
+  };
+
+  for (const file of files) {
+    try {
+      const module = await import(pathToFileURL(join(factory, file)).href);
+      for (const value of Object.values(module)) add(value, `factory/${file}`);
+    } catch (error) {
+      defs.loadErrors.push(`factory/${file}: ${(error as Error).message}`);
+    }
+  }
+
+  const prompts = async (agentDef: AgentDef) => {
+    const path = resolve(factory, "agents", agentDef.prompt?.file ?? "");
+    if (!agentDef.prompt?.file || agentDef.prompt.text !== undefined) return;
+    if (!path.startsWith(factory + sep)) return void defs.loadErrors.push(`agent "${agentDef.name}": prompt file is outside factory/`);
+    try {
+      agentDef.prompt.text = await readFile(path, "utf8");
+    } catch {
+      defs.loadErrors.push(`agent "${agentDef.name}": prompt file factory/agents/${agentDef.prompt.file} does not exist`);
+    }
+  };
+  for (const agentDef of Object.values(defs.agents)) await prompts(agentDef);
+  for (const flow of Object.values(defs.workflows)) await resolveWorkflow(flow);
+
+  async function resolveWorkflow(flow: Workflow) {
+    for (const step of Object.values(flow.steps ?? {})) {
+      if (step?.kind !== "agent" || !step.agent) continue;
+      await prompts(step.agent);
+      const known = defs.agents[step.agent.name];
+      if (!known) defs.agents[step.agent.name] = step.agent;
+      else if (canonical(known) !== canonical(step.agent)) {
+        defs.loadErrors.push(`workflow "${flow.id}": agent "${step.agent.name}" is defined twice`);
+      }
+    }
+  }
+
+  const lock = join(factory, "mcp.lock.json");
+  if (existsSync(lock)) {
+    try {
+      defs.lock = JSON.parse(await readFile(lock, "utf8")) as McpLock;
+    } catch (error) {
+      defs.loadErrors.push(`factory/mcp.lock.json: ${(error as Error).message}`);
+    }
+  }
+  return defs;
+}

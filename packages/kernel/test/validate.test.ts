@@ -1,0 +1,122 @@
+// Intent: the plan's validator list. "Each of these is an error: a step id used
+// twice, or a reference to a step that has not run on every path to it; a loop
+// without max, a step without a timeout, an agent without limits or an output
+// schema; a model alias instead of a full model id; a branch that does not cover
+// every value of the field it reads; a project naming a workflow, environment or
+// MCP server that does not exist; an mcp step naming a tool that is not in
+// factory/mcp.lock.json."
+import assert from "node:assert/strict";
+import { before, test } from "node:test";
+import { branch, human, loadDefinitions, mcpTool, stop, validate, type Definitions, type StepDef } from "@foundry/kernel";
+import { commitAll, sandbox, write } from "./support.ts";
+
+let box: ReturnType<typeof sandbox>;
+let valid: Definitions;
+before(async () => {
+  box = sandbox();
+  valid = (await loadDefinitions(box.factory)).definitions;
+});
+
+function errorsAfter(change: (d: Definitions, steps: { [id: string]: any }) => void): string {
+  const definitions = structuredClone(valid);
+  change(definitions, definitions.workflows["agent-change"]!.steps as { [id: string]: any });
+  return validate(definitions).join("\n");
+}
+const flowOf = (d: Definitions) => d.workflows["agent-change"]!.flow;
+
+test("the fixture factory is valid as it stands", () => {
+  assert.deepEqual(validate(valid), []);
+});
+
+test("a step id used twice is refused", () => {
+  assert.match(errorsAfter((d) => flowOf(d).push("plan")), /step id "plan" is used twice/);
+});
+
+test("a reference to a step that has not run on every path is refused", () => {
+  // "fix" runs only when verify fails, so nothing after the loop may read it.
+  assert.match(errorsAfter((_, steps) => { steps.review.in = ["fix"]; }), /"fix", which has not run on every path/);
+  // Only one arm of the branch runs "review".
+  assert.match(errorsAfter((d, steps) => {
+    steps.approve = human("Ship it?", { timeout: "1h" });
+    steps.deliver.in = ["review"];
+    d.workflows["agent-change"]!.flow = ["plan", "approve", branch("approve.choice", { approve: ["review"], reject: [] }), "deliver"];
+  }), /"review", which has not run on every path/);
+});
+
+test("a step read after a branch whose other arm stops the run is accepted", () => {
+  assert.equal(errorsAfter((d, steps) => {
+    steps.approve = human("Ship it?", { timeout: "1h" });
+    d.workflows["agent-change"]!.flow = ["approve", branch("approve.choice", { approve: ["plan"], reject: [stop("needs_person")] }), "implement"];
+  }), "");
+});
+
+test("a loop without max is refused", () => {
+  assert.match(errorsAfter((d) => { delete (flowOf(d)[2] as { loop: { max?: number } }).loop.max; }), /the loop on "verify" has no max/);
+});
+
+test("a step without a timeout is refused", () => {
+  assert.match(errorsAfter((_, steps) => { delete steps.verify.timeout; }), /step "verify" has no timeout/);
+});
+
+test("an agent without limits or an output schema is refused", () => {
+  assert.match(errorsAfter((_, steps) => { delete steps.plan.agent.limits; }), /step "plan" runs agent "planner" without limits/);
+  assert.match(errorsAfter((_, steps) => { delete steps.plan.agent.limits.usd; }), /without limits/);
+  assert.match(errorsAfter((_, steps) => { delete steps.plan.out; }), /step "plan" has no output schema/);
+});
+
+test("a model alias is refused", () => {
+  for (const alias of ["opus", "sonnet", "claude-opus-latest", "claude-opus"]) {
+    assert.match(errorsAfter((_, steps) => { steps.plan.agent.model = alias; }), /not a full model id/, alias);
+  }
+  for (const id of ["claude-opus-5-5", "claude-haiku-4-5-20251001", "claude-3-5-sonnet-20241022"]) {
+    assert.equal(errorsAfter((_, steps) => { steps.plan.agent.model = id; }), "", id);
+  }
+});
+
+test("a branch that does not cover every value is refused", () => {
+  const withBranch = (on: string, cases: { [value: string]: string[] }) => errorsAfter((d, steps) => {
+    steps.approve = human("Ship it?", { timeout: "1h" });
+    d.workflows["agent-change"]!.flow = ["approve", "plan", branch(on, cases)];
+  });
+  assert.match(withBranch("approve.choice", { approve: [] }), /does not cover "reject"/);
+  // A string can hold anything, so only else covers it.
+  assert.match(withBranch("plan.summary", { small: [] }), /does not cover every value/);
+  assert.match(withBranch("ticket.priority", { "1": [] }), /can only read a step's result/);
+});
+
+test("a project naming a workflow, environment or MCP server that does not exist is refused", () => {
+  assert.match(errorsAfter((d) => { d.projects.greeter!.workflow = "release"; }), /project "greeter": workflow "release" does not exist/);
+  assert.match(errorsAfter((d) => { d.projects.greeter!.labels = { documentation: "handbook" }; }), /workflow "handbook" does not exist/);
+  assert.match(errorsAfter((d) => { d.projects.greeter!.environment = "python"; }), /environment "python" does not exist/);
+  assert.match(errorsAfter((_, steps) => { steps.plan.agent.mcp = ["search"]; }), /MCP server "search", which does not exist/);
+});
+
+test("an mcp step naming a tool that is not in the lock file is refused", () => {
+  const call = (tool: string) => errorsAfter((d, steps) => {
+    d.mcp.tracker = { type: "mcp", name: "tracker", command: ["tracker-mcp"], version: "1.2.0", tools: ["get_issue", "close_issue"] };
+    d.lock = { servers: { tracker: { tools: { get_issue: { schemaHash: "9f2c" } } } } };
+    steps.lookup = mcpTool("tracker", tool, { args: { id: "{{ticket.id}}" }, timeout: "30s" }) as StepDef;
+    flowOf(d).unshift("lookup");
+  });
+  assert.equal(call("get_issue"), "");
+  assert.match(call("close_issue"), /"close_issue" of "tracker", which is not in factory\/mcp.lock.json/);
+});
+
+test("a definition holding a function, or one id defined twice, is refused at load", async () => {
+  const own = sandbox();
+  write(own.factory, {
+    "factory/workflows/bad.ts": `export default { type: "workflow", id: "bad", steps: {}, flow: [], when: () => true };\n`,
+    "factory/workflows/copy.ts": `import { command, workflow } from "@foundry/kernel";\nexport default workflow("fix-and-test", { steps: { a: command("true", { timeout: "1s" }) }, flow: ["a"] });\n`,
+  });
+  write(own.factory, {
+    "factory/workflows/twice.ts": `import { command, extend } from "@foundry/kernel";\nimport base from "./fix-and-test.ts";\nexport default extend("twice", base, { insert: [{ id: "setup", after: "verify", step: command("true", { timeout: "1s" }) }] });\n`,
+  });
+  commitAll(own.factory, "feat: broken definitions");
+  const errors = validate((await loadDefinitions(own.factory)).definitions).join("\n");
+  assert.match(errors, /when is not plain data \(function\)/);
+  assert.match(errors, /workflow "fix-and-test" is defined twice/);
+  assert.match(errors, /extend twice: step id "setup" is used twice/);
+  const run = own.cli(["run", "--project", "greeter", "--ticket", own.ticket("GR-1")]);
+  assert.equal(run.code, 1);
+  assert.match(run.err, /definitions are not valid/);
+});

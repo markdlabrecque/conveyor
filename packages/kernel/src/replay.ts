@@ -1,0 +1,79 @@
+// Walks a workflow feeding each step its recorded output. Nothing is executed:
+// it reads the journal and the definitions, and reports the first difference.
+import { canonical, hashOf } from "./canonical.ts";
+import { history, type Engine } from "./engine.ts";
+import { stepInput } from "./input.ts";
+import { route } from "./router.ts";
+import type { Definitions, Json, StepRecord } from "./types.ts";
+
+export interface Difference {
+  execution: number;
+  step: string | null;
+  reason: string;
+  /** The parts of the step's input that changed. */
+  changed: string[];
+}
+
+export interface Replay { runId: string; executions: number; difference: Difference | null }
+
+export async function replay(engine: Engine, runId: string, definitions?: Definitions): Promise<Replay> {
+  const manifest = await engine.manifest(runId);
+  const events = await engine.store.events(runId);
+  const bundle = await engine.bundle(runId);
+  const records = history(events);
+  const flow = definitions ? definitions.workflows[manifest.workflow] : bundle.workflow;
+  const project = definitions ? definitions.projects[manifest.project] : bundle.project;
+  const done = (difference: Difference | null): Replay => ({ runId, executions: records.length, difference });
+  const differs = (execution: number, step: string | null, reason: string, changed: string[] = []) =>
+    done({ execution, step, reason, changed });
+  if (!flow) return differs(1, null, `workflow "${manifest.workflow}" no longer exists`);
+  if (!project) return differs(1, null, `project "${manifest.project}" no longer exists`);
+
+  /** Compares what the step would be given now with what it was given then. */
+  const compare = (past: StepRecord[], step: string, visit: number): Difference | null => {
+    const execution = past.length + 1;
+    const started = events.find((e) => e.type === "step.started" && e.step === step && e.payload.visit === visit);
+    if (!started) return null;
+    let input: { [k: string]: Json };
+    try {
+      input = stepInput(flow, project, manifest.ticket, past, step);
+    } catch (error) {
+      return { execution, step, reason: (error as Error).message, changed: [] };
+    }
+    if (hashOf(input) === started.payload.inputHash) return null;
+    const recorded = started.payload.input as { [k: string]: Json };
+    const changed = [...new Set([...Object.keys(input), ...Object.keys(recorded)])]
+      .filter((key) => canonical(input[key]) !== canonical(recorded[key]));
+    return { execution, step, reason: `step "${step}" would be given a different input`, changed };
+  };
+
+  for (let i = 0; i <= records.length; i++) {
+    const past = records.slice(0, i);
+    const record = records[i];
+    // The records before this one have already matched, so routing them cannot diverge.
+    let decision;
+    try {
+      decision = route(flow, past);
+    } catch (error) {
+      return differs(i, records[i - 1]!.step, (error as Error).message);
+    }
+    if (record) {
+      if (decision.type !== "run") return differs(i + 1, record.step, `the workflow now ends before step "${record.step}"`);
+      if (decision.step !== record.step) return differs(i + 1, record.step, `the workflow now runs "${decision.step}" where "${record.step}" ran`);
+    }
+    const next = record?.step ?? (decision.type === "run" ? decision.step : null);
+    if (next && flow.steps[next]) {
+      const difference = compare(past, next, past.filter((r) => r.step === next).length + 1);
+      if (difference) return done(difference);
+    }
+    if (!record) {
+      const finished = events.find((e) => e.type === "run.finished" && e.payload.routed);
+      if (!finished) break;
+      if (decision.type === "run") return differs(i + 1, decision.step, `the workflow now goes on to "${decision.step}" after the recorded end`);
+      if (decision.state !== finished.payload.state) {
+        return differs(i + 1, null, `the run would now end as ${decision.state}, not ${finished.payload.state}`);
+      }
+    }
+  }
+  return done(null);
+}

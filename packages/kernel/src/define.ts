@@ -1,0 +1,142 @@
+// Helpers that write definitions as plain data. They never throw for a missing
+// field: `validate` reports it, with the rest of the errors.
+import type {
+  AgentDef, Condition, Environment, FlowNode, GateCommand, Json, Limits, McpServer, Project, Schema, StepDef,
+  Workflow,
+} from "./types.ts";
+
+interface StepOptions { timeout?: string; retries?: number; backoff?: string }
+
+function compact<T>(value: T): T {
+  return Object.fromEntries(Object.entries(value as object).filter(([, v]) => v !== undefined)) as T;
+}
+
+export const projectGates = { from: "project" } as const;
+
+export function command(run: string, options: StepOptions = {}): StepDef {
+  return compact({ kind: "command" as const, run, ...options });
+}
+
+export function gate(gates: GateCommand[] | { from: "project" }, options: StepOptions & { record?: "baseline" } = {}): StepDef {
+  return compact({ kind: "gate" as const, gates, ...options });
+}
+
+export function agent(definition: AgentDef, options: StepOptions & { in?: string[]; out?: Schema } = {}): StepDef {
+  const timeout = options.timeout ?? (definition.limits?.minutes ? `${definition.limits.minutes}m` : undefined);
+  return compact({ kind: "agent" as const, agent: definition, ...options, in: options.in ?? [], timeout });
+}
+
+export function mcpTool(server: string, tool: string, options: StepOptions & { args?: { [k: string]: Json }; out?: Schema } = {}): StepDef {
+  return compact({ kind: "mcp" as const, server, tool, ...options, args: options.args ?? {} });
+}
+
+export function human(question: string, options: StepOptions & { choices?: string[] } = {}): StepDef {
+  return compact({ kind: "human" as const, question, ...options, choices: options.choices ?? ["approve", "reject"] });
+}
+
+export function deliver(options: StepOptions & { in?: string[] } = {}): StepDef {
+  return compact({ kind: "deliver" as const, ...options, in: options.in ?? [] });
+}
+export const openChangeRequest = deliver;
+
+export function loop(step: string, options: { onFail: string | string[]; max?: number; until?: Condition }): FlowNode {
+  const onFail = typeof options.onFail === "string" ? [options.onFail] : [...options.onFail];
+  return { loop: compact({ step, onFail, max: options.max, until: options.until }) };
+}
+
+export function branch(on: string, cases: { [value: string]: FlowNode[] }, options: { else?: FlowNode[] } = {}): FlowNode {
+  return { branch: compact({ on, cases, else: options.else }) };
+}
+
+export function stop(state: "needs_person" | "failed" | "cancelled"): FlowNode {
+  return { stop: state };
+}
+
+export function workflow(id: string, body: { steps: { [id: string]: StepDef }; flow: FlowNode[] }): Workflow {
+  return { type: "workflow", id, steps: body.steps, flow: body.flow };
+}
+
+export interface Changes {
+  replace?: { [id: string]: StepDef };
+  insert?: ({ id: string; step: StepDef } & ({ after: string } | { before: string }))[];
+  remove?: string[];
+}
+
+/** Builds a variant of a workflow. Steps that keep their id compare across both in the measures. */
+export function extend(id: string, base: Workflow, changes: Changes): Workflow {
+  const steps = { ...base.steps };
+  let flow = structuredClone(base.flow);
+  const need = (step: string) => {
+    if (!(step in steps)) throw new Error(`extend ${id}: ${base.id} has no step "${step}"`);
+  };
+  for (const [step, def] of Object.entries(changes.replace ?? {})) {
+    need(step);
+    steps[step] = def;
+  }
+  for (const step of changes.remove ?? []) {
+    need(step);
+    delete steps[step];
+    flow = rewrite(flow, (node) => {
+      if (node === step) return [];
+      if (typeof node === "object" && "loop" in node) {
+        if (node.loop.step === step) return [];
+        const onFail = node.loop.onFail.filter((s) => s !== step);
+        if (onFail.length !== node.loop.onFail.length) {
+          return onFail.length ? [{ loop: { ...node.loop, onFail } }] : [node.loop.step];
+        }
+      }
+      return [node];
+    });
+  }
+  for (const change of changes.insert ?? []) {
+    if (change.id in steps) throw new Error(`extend ${id}: step id "${change.id}" is used twice`);
+    const anchor = "after" in change ? change.after : change.before;
+    need(anchor);
+    steps[change.id] = change.step;
+    let placed = false;
+    flow = rewrite(flow, (node) => {
+      const isAnchor = node === anchor || (typeof node === "object" && "loop" in node && node.loop.step === anchor);
+      if (!isAnchor) return [node];
+      placed = true;
+      return "after" in change ? [node, change.id] : [change.id, node];
+    });
+    if (!placed) throw new Error(`extend ${id}: "${anchor}" is not a place in the flow of ${base.id}`);
+  }
+  return { type: "workflow", id, steps, flow };
+}
+
+function rewrite(flow: FlowNode[], change: (node: FlowNode) => FlowNode[]): FlowNode[] {
+  return flow.flatMap((node) => {
+    if (typeof node === "object" && "branch" in node) {
+      const cases = Object.fromEntries(Object.entries(node.branch.cases).map(([v, arm]) => [v, rewrite(arm, change)]));
+      const next = { ...node.branch, cases };
+      if (next.else) next.else = rewrite(next.else, change);
+      return change({ branch: next });
+    }
+    return change(node);
+  });
+}
+
+export function defineAgent(
+  name: string,
+  spec: { model: string; prompt: { file: string; text?: string }; tools?: string[]; mcp?: string[]; limits?: Limits },
+): AgentDef {
+  return compact({ type: "agent" as const, name, ...spec, tools: spec.tools ?? [], mcp: spec.mcp ?? [] });
+}
+
+/** A prompt file, relative to factory/agents/. The loader puts its text into the data. */
+export function file(path: string): { file: string } {
+  return { file: path };
+}
+
+export function project(id: string, spec: Omit<Project, "type" | "id">): Project {
+  return compact({ type: "project" as const, id, ...spec });
+}
+
+export function environment(id: string, spec: Omit<Environment, "type" | "id">): Environment {
+  return compact({ type: "environment" as const, id, ...spec });
+}
+
+export function mcpServer(name: string, spec: Omit<McpServer, "type" | "name">): McpServer {
+  return compact({ type: "mcp" as const, name, ...spec });
+}

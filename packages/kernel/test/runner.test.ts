@@ -1,0 +1,189 @@
+// Intent: the plan's runner rules - fixed backoff and retry from the start ref, a
+// step timeout, the four end states, a human step that expires, a typed result
+// that must match its schema, "deliver first looks up its idempotency key", and
+// a scheduler with a global and a per-project limit, ordered by priority then age.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { existsSync, readFileSync, watch, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { command, human, Scheduler, workflow, type AgentBackend, type Workflow } from "@foundry/kernel";
+import { agentStandIn, forgeStandIn, library } from "./stand-ins.ts";
+import { clean, commitAll, git, runsIn, sandbox, write, type Sandbox } from "./support.ts";
+
+const CLI = fileURLToPath(new URL("../../cli/src/foundry.ts", import.meta.url));
+
+function graph(box: Sandbox, flow: Workflow): string {
+  const path = join(box.base, `${flow.id}.json`);
+  writeFileSync(path, JSON.stringify(flow));
+  return path;
+}
+const runGraph = (box: Sandbox, flow: Workflow) =>
+  box.cli(["run", "--project", "greeter", "--ticket", box.ticket("GR-30"), "--graph", graph(box, flow)]);
+
+test("a failed command is retried from the step's start tree, and no more often than asked", async () => {
+  const box = sandbox();
+  const flaky = "echo try >> ../../../tries; test ! -e left-over || exit 9; touch left-over; test $(wc -l < ../../../tries) -ge 2";
+  const passed = runGraph(box, workflow("retries", { steps: { fetch: command(flaky, { timeout: "1m", retries: 1, backoff: "10ms" }) }, flow: ["fetch"] }));
+  assert.equal(runsIn(passed.out)[0]?.state, "delivered", passed.err + passed.out);
+  const failed = runGraph(box, workflow("gives-up", { steps: { fetch: command("echo x >> ../../../count; false", { timeout: "1m", retries: 2, backoff: "10ms" }) }, flow: ["fetch"] }));
+  assert.equal(runsIn(failed.out)[0]?.state, "failed");
+  assert.equal(readFileSync(join(box.data, "count"), "utf8"), "x\nx\nx\n");
+});
+
+test("a step over its timeout is stopped with everything it started, and the run fails", () => {
+  const box = sandbox();
+  const result = runGraph(box, workflow("slow", { steps: { build: command("(sleep 3; touch ../../../survived) & sleep 30", { timeout: "300ms" }) }, flow: ["build"] }));
+  assert.match(result.out, /slow {2}failed {2}step "build" could not run/);
+  // The background child held the output open: had it lived, the step would have waited for it and it would have written.
+  assert.equal(existsSync(join(box.data, "survived")), false);
+});
+
+test("another process can cancel a run in the middle of a step", { timeout: 60_000 }, async () => {
+  const box = sandbox();
+  const flow = graph(box, workflow("long", { steps: { build: command("touch ../../../started; sleep 50", { timeout: "1m" }) }, flow: ["build"] }));
+  const engine = spawn(process.execPath, [CLI, "run", "--project", "greeter", "--ticket", box.ticket("GR-31"), "--graph", flow, "--factory", box.factory, "--data", box.data], { env: clean() });
+  let out = "";
+  engine.stdout.on("data", (chunk) => (out += chunk));
+  const exited = new Promise((resolve) => engine.on("close", resolve));
+  await new Promise<void>((resolve) => {
+    const watcher = watch(box.data, () => check());
+    const check = () => {
+      if (!existsSync(join(box.data, "started"))) return;
+      watcher.close();
+      resolve();
+    };
+    check();
+  });
+  const { store } = library(box);
+  const [run] = await store.runs();
+  await store.close();
+  assert.match(box.cli(["cancel", run!.runId]).out, /asked to stop/);
+  await exited;
+  assert.match(out, /long {2}cancelled/);
+});
+
+test("a gate nobody answers in time ends the run as needs_person", () => {
+  const box = sandbox();
+  const waiting = runGraph(box, workflow("ask", { steps: { approve: human("Ship it?", { timeout: "1ms" }) }, flow: ["approve"] }));
+  const [run] = runsIn(waiting.out);
+  assert.equal(run?.state, "waiting");
+  assert.match(box.cli(["gate", "answer", run!.id, "approve", "--choice", "approve"]).err, /has expired/);
+  assert.match(box.cli(["run", "--resume"]).out, /ask {2}needs_person/);
+});
+
+async function agentProject(box: Sandbox) {
+  const path = join(box.factory, "factory/projects/greeter.ts");
+  write(box.factory, { "factory/projects/greeter.ts": readFileSync(path, "utf8").replace('workflow: "fix-and-test"', 'workflow: "agent-change"') });
+  commitAll(box.factory, "feat: use agents for greeter");
+}
+
+test("an agent result that does not match its schema fails the run and keeps its cost", async () => {
+  const box = sandbox();
+  await agentProject(box);
+  const wrong: AgentBackend = {
+    run: async () => ({ output: { plan: "no summary field" }, usage: { inputTokens: 900, outputTokens: 40, costUsd: 0.01, turns: 2 } }),
+  };
+  const { engine, store, create } = library(box, { backends: { agent: wrong, deliver: forgeStandIn() } });
+  const runId = await create("greeter", { id: "GR-32" });
+  assert.equal(await engine.drive(runId), "failed");
+  const [plan] = await store.steps(runId);
+  assert.deepEqual([plan!.status, plan!.costUsd], ["error", 0.01]);
+  assert.match((await store.events(runId)).find((e) => e.type === "step.finished")!.payload.error, /does not match its schema: .*summary/);
+  await store.close();
+});
+
+test("a retried delivery finds the earlier one instead of delivering twice", async () => {
+  const box = sandbox();
+  write(box.factory, {
+    "factory/workflows/ship.ts": `import { deliver, workflow } from "@foundry/kernel";\nexport default workflow("ship", { steps: { deliver: deliver({ timeout: "1m", retries: 1, backoff: "10ms" }) }, flow: ["deliver"] });\n`,
+    "factory/projects/greeter.ts": readFileSync(join(box.factory, "factory/projects/greeter.ts"), "utf8").replace('workflow: "fix-and-test"', 'workflow: "ship"'),
+  });
+  commitAll(box.factory, "feat: ship");
+  const forge = forgeStandIn();
+  let calls = 0;
+  const losesAnswer = {
+    find: forge.find,
+    // The change request is opened and the connection drops before the answer arrives.
+    deliver: async (request: Parameters<typeof forge.deliver>[0]) => {
+      calls++;
+      await forge.deliver(request);
+      throw new Error("socket hang up");
+    },
+  };
+  const { engine, store, create } = library(box, { backends: { deliver: losesAnswer } });
+  const runId = await create("greeter", { id: "GR-33" });
+  assert.equal(await engine.drive(runId), "delivered");
+  assert.deepEqual([calls, forge.delivered.size], [1, 1]);
+  await store.close();
+});
+
+test("a workflow with a step kind this engine cannot run is refused before the run starts", async () => {
+  const box = sandbox();
+  await agentProject(box);
+  const result = box.cli(["run", "--project", "greeter", "--ticket", box.ticket("GR-34")]);
+  assert.match(result.err, /step "plan" is of kind agent, which this engine cannot run yet/);
+  // A queued run that needs a backend stays queued for an engine that has it.
+  const { store, create } = library(box);
+  const runId = await create("greeter", { id: "GR-35" });
+  assert.match(box.cli(["run", "--resume"]).err, /is left alone: step "plan"/);
+  assert.equal((await store.run(runId))!.state, "queued");
+  await store.close();
+});
+
+/** Plans are held open until the expected number are running at once. */
+function held(expected: number) {
+  const inside: { ticket: string; release: () => void }[] = [];
+  const batches: string[][] = [];
+  const inner = agentStandIn();
+  const backend: AgentBackend = {
+    async run(request) {
+      if (request.agent.name !== "planner") return inner.run(request);
+      await new Promise<void>((release) => {
+        inside.push({ ticket: (request.input.ticket as { id: string }).id, release });
+        if (inside.length >= expected) {
+          batches.push(inside.map((i) => i.ticket).sort());
+          for (const call of inside.splice(0)) call.release();
+          expected = 1;
+        }
+      });
+      return inner.run(request);
+    },
+  };
+  return { backend, batches };
+}
+
+test("the scheduler starts the most urgent ticket first, then the oldest", async () => {
+  const box = sandbox();
+  await agentProject(box);
+  const { backend, batches } = held(1);
+  const { engine, store, create } = library(box, { backends: { agent: backend, deliver: forgeStandIn() } });
+  await create("greeter", { id: "older", priority: 3 });
+  await create("greeter", { id: "newer", priority: 3 });
+  await create("greeter", { id: "urgent", priority: 1 });
+  await new Scheduler(engine, { concurrency: 1 }).drain();
+  assert.deepEqual(batches, [["urgent"], ["older"], ["newer"]]);
+  await store.close();
+});
+
+test("a project's limit leaves room for another project's run", async () => {
+  const box = sandbox();
+  await agentProject(box);
+  const greeter = join(box.factory, "factory/projects/greeter.ts");
+  write(box.factory, {
+    "factory/projects/greeter.ts": readFileSync(greeter, "utf8").replace("labels:", "limits: { concurrent: 1 },\n  labels:"),
+    "factory/projects/slugs.ts": `import { project } from "@foundry/kernel";\nexport default project("slugs", { repo: "../greeter", environment: "node-24", gates: [{ name: "test", run: "node --test" }], workflow: "agent-change" });\n`,
+  });
+  commitAll(box.factory, "feat: a second project, and one run at a time for greeter");
+  const { backend, batches } = held(2);
+  const { engine, store, create } = library(box, { backends: { agent: backend, deliver: forgeStandIn() } });
+  await create("greeter", { id: "greeter-1", priority: 1 });
+  await create("greeter", { id: "greeter-2", priority: 1 });
+  await create("slugs", { id: "slugs-1", priority: 3 });
+  const states = await new Scheduler(engine, { concurrency: 2 }).drain();
+  assert.deepEqual(batches[0], ["greeter-1", "slugs-1"]);
+  assert.deepEqual([...states.values()], ["delivered", "delivered", "delivered"]);
+  assert.equal(git(join(box.base, "greeter"), "status", "--porcelain"), "", "runs never touch the target repository");
+  await store.close();
+});

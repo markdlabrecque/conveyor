@@ -1,0 +1,119 @@
+// One trace per run and one span per step, built from the journal and sent as
+// OTLP over HTTP. The ids come from the run id, so a later piece can hand the
+// same trace context to the agent's own telemetry.
+import { sha256 } from "./canonical.ts";
+import type { Event } from "./journal.ts";
+
+export const traceId = (runId: string) => sha256(runId).slice(0, 32);
+export const spanId = (runId: string, step: string, visit: number) => sha256(`${runId}:${step}:${visit}`).slice(0, 16);
+const rootId = (runId: string) => sha256(`${runId}:run`).slice(0, 16);
+export const traceparent = (runId: string, step: string, visit: number) => `00-${traceId(runId)}-${spanId(runId, step, visit)}-01`;
+
+type Value = string | number | boolean | null | undefined;
+
+function attributes(values: { [key: string]: Value }) {
+  return Object.entries(values).filter(([, v]) => v !== null && v !== undefined).map(([key, v]) => ({
+    key,
+    value: typeof v === "string" ? { stringValue: v } : typeof v === "boolean" ? { boolValue: v }
+      : Number.isInteger(v) ? { intValue: String(v) } : { doubleValue: v },
+  }));
+}
+
+const nanos = (ms: number) => `${BigInt(ms) * 1_000_000n}`;
+
+export function tracePayload(events: Event[]) {
+  const first = events[0]!;
+  const manifest = first.payload.manifest;
+  const runId = first.runId;
+  const end = events.at(-1)!;
+  const finished = events.findLast((e) => e.type === "run.finished");
+  const spans = new Map<string, { started: Event; last: Event; attempts: number; usage: { [k: string]: number }; events: object[] }>();
+
+  for (const event of events) {
+    if (!event.step) continue;
+    const key = spanId(runId, event.step, event.payload.visit);
+    let span = spans.get(key);
+    if (!span) {
+      if (event.type !== "step.started") continue;
+      spans.set(key, (span = { started: event, last: event, attempts: 0, usage: {}, events: [] }));
+    }
+    span.last = event;
+    if (event.type === "step.started") span.attempts = event.attempt!;
+    else span.events.push({ name: event.type, timeUnixNano: nanos(event.at), attributes: attributes({ "foundry.attempt": event.attempt, "foundry.status": event.payload.status }) });
+    for (const [name, value] of Object.entries((event.payload.usage ?? {}) as { [k: string]: number })) {
+      span.usage[name] = (span.usage[name] ?? 0) + value;
+    }
+  }
+
+  const base = { traceId: traceId(runId), kind: 1 };
+  const root = {
+    ...base,
+    spanId: rootId(runId),
+    name: `run ${manifest.workflow}`,
+    startTimeUnixNano: nanos(first.at),
+    endTimeUnixNano: nanos(end.at),
+    attributes: attributes({
+      "foundry.run.id": runId,
+      "foundry.project": manifest.project,
+      "foundry.workflow": manifest.workflow,
+      "foundry.definitions.commit": manifest.definitions.commit,
+      "foundry.definitions.hash": manifest.definitions.hash,
+      "foundry.definitions.pinned": manifest.definitions.pinned,
+      "foundry.base.commit": manifest.baseCommit,
+      "foundry.image.digest": manifest.image,
+      "foundry.mcp.lock.hash": manifest.mcpLockHash,
+      "foundry.ticket.id": manifest.ticket.id,
+      "foundry.ticket.hash": manifest.ticketHash,
+      "foundry.engine.version": manifest.engine,
+      "foundry.run.state": finished?.payload.state,
+    }),
+    status: { code: finished?.payload.state === "delivered" ? 1 : finished?.payload.state === "failed" ? 2 : 0 },
+  };
+  const steps = [...spans].map(([id, span]) => {
+    const { started, last } = span;
+    const done = last.type === "step.finished" ? last.payload : undefined;
+    const exitCode = done?.output?.exitCode;
+    const results = done?.output?.results as { name: string; exitCode: number }[] | undefined;
+    return {
+      ...base,
+      spanId: id,
+      parentSpanId: root.spanId,
+      name: started.step!,
+      startTimeUnixNano: nanos(started.at),
+      endTimeUnixNano: nanos(last.at),
+      attributes: attributes({
+        "foundry.step.id": started.step,
+        "foundry.step.kind": started.payload.kind,
+        "foundry.step.visit": started.payload.visit,
+        "foundry.step.attempts": span.attempts,
+        "foundry.step.status": done?.status,
+        "foundry.step.exit_code": exitCode,
+        "foundry.gate.exit_codes": results?.map((r) => `${r.name}=${r.exitCode}`).join(","),
+        "gen_ai.request.model": started.payload.model,
+        "gen_ai.usage.input_tokens": span.usage.inputTokens,
+        "gen_ai.usage.output_tokens": span.usage.outputTokens,
+        "foundry.cost.usd": span.usage.costUsd,
+        "foundry.turns": span.usage.turns,
+      }),
+      events: span.events,
+      status: { code: done?.status === "succeeded" ? 1 : done?.status === "error" ? 2 : 0 },
+    };
+  });
+
+  return {
+    resourceSpans: [{
+      resource: { attributes: attributes({ "service.name": "foundry", "service.version": manifest.engine }) },
+      scopeSpans: [{ scope: { name: "@foundry/kernel" }, spans: [root, ...steps] }],
+    }],
+  };
+}
+
+export async function exportTrace(endpoint: string, events: Event[]): Promise<void> {
+  const response = await fetch(`${endpoint.replace(/\/+$/, "")}/v1/traces`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(tracePayload(events)),
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) throw new Error(`the collector answered ${response.status}: ${(await response.text()).slice(0, 500)}`);
+}

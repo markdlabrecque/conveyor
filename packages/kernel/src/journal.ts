@@ -1,0 +1,86 @@
+// The journal is append-only. Every other table is rebuilt from its events.
+// The interface is asynchronous so that a server database can replace SQLite.
+import type { Json, RunState } from "./types.ts";
+
+export type EventType =
+  | "run.manifest" | "run.started" | "run.resumed" | "run.waiting" | "run.cancel_requested" | "run.finished"
+  | "step.started" | "step.finished" | "step.interrupted"
+  | "gate.opened" | "gate.answered" | "gate.expired";
+
+export interface NewEvent {
+  type: EventType;
+  step?: string;
+  attempt?: number;
+  payload?: { [key: string]: unknown };
+}
+
+export interface Event {
+  runId: string;
+  seq: number;
+  at: number;
+  type: EventType;
+  step: string | null;
+  attempt: number | null;
+  payload: { [key: string]: any };
+}
+
+export interface RunRow {
+  runId: string;
+  project: string;
+  workflow: string;
+  definitions: string | null;
+  ticket: string;
+  priority: number;
+  state: RunState;
+  reason: string | null;
+  createdAt: number;
+  finishedAt: number | null;
+}
+
+/** One row per step execution (a visit); retries of it share the row. */
+export interface StepRow {
+  runId: string;
+  step: string;
+  visit: number;
+  kind: string;
+  model: string | null;
+  attempts: number;
+  status: "running" | "succeeded" | "failed" | "error" | "waiting";
+  startedAt: number;
+  finishedAt: number | null;
+  loop: string | null;
+  round: number;
+  /** A gate that records the baseline judges nothing. */
+  baseline: boolean;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+  turns: number;
+  output: Json;
+}
+
+export interface GateRow {
+  runId: string;
+  step: string;
+  visit: number;
+  question: string;
+  choices: string[];
+  openedAt: number;
+  expiresAt: number;
+  answeredAt: number | null;
+  choice: string | null;
+}
+
+export interface JournalStore {
+  append(runId: string, event: NewEvent): Promise<Event>;
+  events(runId: string): Promise<Event[]>;
+  cancelRequested(runId: string): Promise<boolean>;
+  runs(): Promise<RunRow[]>;
+  run(runId: string): Promise<RunRow | null>;
+  steps(runId?: string): Promise<StepRow[]>;
+  gates(runId?: string): Promise<GateRow[]>;
+  /** Makes this process the run's one writer. Null when another live process is. */
+  claim(runId: string): Promise<(() => Promise<void>) | null>;
+  rebuild(): Promise<void>;
+  close(): Promise<void>;
+}
