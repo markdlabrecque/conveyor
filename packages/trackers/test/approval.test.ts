@@ -24,6 +24,18 @@ test("plain approval phrases are whole comments, matched in code", () => {
 
 for (const kind of ["github", "gitlab"] as const) {
   describe(`on ${kind}`, () => {
+    // Found on the real server (Registry issue 211): the approval's `allow:` line was dropped, so a plan that edits
+    // a protected file stopped at the gate on every run.
+    test("the lines after /foundry approve go with the approval, so its allow line can allow a protected path", async () => {
+      const t = await played(kind, {}, ["alice"]);
+      const run = t.start();
+      await run.tick();
+      t.say("alice", `/foundry approve ${t.plan()}\nallow: LICENSE`);
+      await run.tick();
+      const approved = (await run.events()).find((e) => e.type === "step.finished" && e.step === "approve");
+      assert.equal((approved!.payload as any).output.comment, "allow: LICENSE");
+    });
+
     test("an approver's thumbs-up on the open plan's comment approves it, once, and replay calls no model", async () => {
       const t = await played(kind, {}, ["alice"], "thumbs-up");
       const run = t.start();

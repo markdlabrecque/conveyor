@@ -294,7 +294,8 @@ export class Intake {
         await note(one, "ignored", `the gate takes: ${gate.choices.join(", ")}`);
         continue;
       }
-      const words = command.name === "reject" ? command.reason : command.name === "answer" ? command.text : "";
+      // An approval's other lines go with it: an `allow: path` line there is what allows a protected path.
+      const words = command.name === "reject" ? command.reason : command.name === "answer" ? command.text : command.name === "approve" ? command.note ?? "" : "";
       try {
         await engine.answerGate(run.runId, gate.step, command.name, words);
       } catch (error) {

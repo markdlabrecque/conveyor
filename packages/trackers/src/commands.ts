@@ -6,7 +6,7 @@
 import type { TicketComment } from "@foundry/kernel";
 
 export type Command =
-  | { name: "approve"; plan: string }
+  | { name: "approve"; plan: string; /** The lines after the first: they may carry `allow: path` lines. */ note?: string }
   | { name: "reject"; reason: string }
   | { name: "answer"; text: string }
   | { name: "cancel" }
@@ -30,7 +30,11 @@ export function parseCommand(body: string): Command | null {
   // Reasons and answers may go on over several lines.
   const all = text.slice(found[0].length - rest.length).trim();
   switch (name) {
-    case "approve": return /^[0-9a-f]{6,64}$/.test(rest.trim()) ? { name, plan: rest.trim() } : null;
+    case "approve": {
+      if (!/^[0-9a-f]{6,64}$/.test(rest.trim())) return null;
+      const note = text.slice(found[0].length).trim();
+      return note ? { name, plan: rest.trim(), note } : { name, plan: rest.trim() };
+    }
     case "reject": return all ? { name, reason: all } : null;
     case "answer": return all ? { name, text: all } : null;
     case "revise": return { name, text: all };
