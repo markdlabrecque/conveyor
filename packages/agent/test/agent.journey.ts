@@ -122,7 +122,7 @@ test("the minute limit stops a step, keeping what it used", async () => {
   assert.ok(ran.transcript.includes('"tool_use"'));
 });
 
-test("a model that is not the pinned one, or a tool Claude Code lacks, runs nothing", async () => {
+test("a tool Claude Code does not have stops the step", async () => {
   const ran = await run({ turns: [{ text: "no" }], spec: { tools: ["Read", "Imagined"] } });
   assert.match(ran.finished.error, /Claude Code has no tool "Imagined"/);
 });
