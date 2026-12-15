@@ -117,8 +117,9 @@ test("a workflow with a step kind this engine cannot run is refused before the r
   await agentProject(box);
   const result = box.cli(["run", "--project", "greeter", "--ticket", box.ticket("GR-34")]);
   assert.match(result.err, /step "plan" is of kind agent, which this engine cannot run yet/);
-  // A queued run that needs a backend stays queued for an engine that has it.
   const { store, create } = library(box);
+  assert.deepEqual(await store.runs(), [], "no run was recorded");
+  // A queued run that needs a backend stays queued for an engine that has it.
   const runId = await create("greeter", { id: "GR-35" });
   assert.match(box.cli(["run", "--resume"]).err, /is left alone: step "plan"/);
   assert.equal((await store.run(runId))!.state, "queued");
