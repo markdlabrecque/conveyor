@@ -3,7 +3,8 @@ import { project } from "@foundry/kernel";
 export default project("greeter", {
   repo: "../greeter",
   environment: "node-24",
-  gates: [{ name: "test", run: "node --test" }],
+  // Unset so that the target's tests also fail inside `node --test`, where Foundry's own tests run them.
+  gates: [{ name: "test", run: "env -u NODE_TEST_CONTEXT node --test" }],
   workflow: "fix-and-test",
   labels: { documentation: "docs-change" },
 });

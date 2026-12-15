@@ -137,7 +137,7 @@ test("replay executes no step and reports the first differing step after a workf
 test("a run loads factory/ from a commit; uncommitted files need --dirty and mark the run unpinned", async () => {
   const box = sandbox();
   write(box.factory, {
-    "factory/projects/greeter.ts": readFileSync(join(box.factory, "factory/projects/greeter.ts"), "utf8").replace('run: "node --test"', 'run: "false"'),
+    "factory/projects/greeter.ts": readFileSync(join(box.factory, "factory/projects/greeter.ts"), "utf8").replace('run: "env -u NODE_TEST_CONTEXT node --test"', 'run: "false"'),
   });
   const pinned = start(box, "greeter", box.ticket("GR-9"));
   const dirty = start(box, "greeter", box.ticket("GR-10"), "--dirty");

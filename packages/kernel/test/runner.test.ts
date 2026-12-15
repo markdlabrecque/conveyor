@@ -4,13 +4,13 @@
 // a scheduler with a global and a per-project limit, ordered by priority then age.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, watch, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { command, human, Scheduler, workflow, type AgentBackend, type Workflow } from "@foundry/kernel";
 import { agentStandIn, forgeStandIn, library } from "./stand-ins.ts";
-import { clean, commitAll, git, runsIn, sandbox, write, type Sandbox } from "./support.ts";
+import { appears, clean, commitAll, git, runsIn, sandbox, write, type Sandbox } from "./support.ts";
 
 const CLI = fileURLToPath(new URL("../../cli/src/foundry.ts", import.meta.url));
 
@@ -40,22 +40,15 @@ test("a step over its timeout is stopped with everything it started, and the run
   assert.equal(existsSync(join(box.data, "survived")), false);
 });
 
-test("another process can cancel a run in the middle of a step", { timeout: 60_000 }, async () => {
+test("another process can cancel a run in the middle of a step", { timeout: 30_000 }, async (t) => {
   const box = sandbox();
   const flow = graph(box, workflow("long", { steps: { build: command("touch ../../../started; sleep 50", { timeout: "1m" }) }, flow: ["build"] }));
   const engine = spawn(process.execPath, [CLI, "run", "--project", "greeter", "--ticket", box.ticket("GR-31"), "--graph", flow, "--factory", box.factory, "--data", box.data], { env: clean() });
   let out = "";
   engine.stdout.on("data", (chunk) => (out += chunk));
   const exited = new Promise((resolve) => engine.on("close", resolve));
-  await new Promise<void>((resolve) => {
-    const watcher = watch(box.data, () => check());
-    const check = () => {
-      if (!existsSync(join(box.data, "started"))) return;
-      watcher.close();
-      resolve();
-    };
-    check();
-  });
+  t.after(() => void engine.kill("SIGKILL"));
+  await appears(box.data, "started", t.signal);
   const { store } = library(box);
   const [run] = await store.runs();
   await store.close();
@@ -173,7 +166,7 @@ test("a project's limit leaves room for another project's run", async () => {
   const greeter = join(box.factory, "factory/projects/greeter.ts");
   write(box.factory, {
     "factory/projects/greeter.ts": readFileSync(greeter, "utf8").replace("labels:", "limits: { concurrent: 1 },\n  labels:"),
-    "factory/projects/slugs.ts": `import { project } from "@foundry/kernel";\nexport default project("slugs", { repo: "../greeter", environment: "node-24", gates: [{ name: "test", run: "node --test" }], workflow: "agent-change" });\n`,
+    "factory/projects/slugs.ts": `import { project } from "@foundry/kernel";\nexport default project("slugs", { repo: "../greeter", environment: "node-24", gates: [{ name: "test", run: "env -u NODE_TEST_CONTEXT node --test" }], workflow: "agent-change" });\n`,
   });
   commitAll(box.factory, "feat: a second project, and one run at a time for greeter");
   const { backend, batches } = held(2);

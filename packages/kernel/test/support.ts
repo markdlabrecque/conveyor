@@ -1,6 +1,6 @@
 // A factory repository and its two target repositories, made on disk with real git.
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -36,10 +36,7 @@ import { slug } from "./slug.js";
 test("a title becomes a slug", () => assert.equal(slug("Release Notes"), "release-notes"));
 `;
 
-// Under `node --test`, a target repository's own tests would report to this
-// runner and exit 0 whatever they found.
-delete process.env.NODE_TEST_CONTEXT;
-
+/** The environment for a foundry process. */
 export const clean = (): NodeJS.ProcessEnv => ({ ...process.env, OTEL_EXPORTER_OTLP_ENDPOINT: "" });
 
 export interface Sandbox {
@@ -100,6 +97,20 @@ export function runsIn(out: string): { id: string; state: string }[] {
 }
 
 /** A clock that moves one second per journal event, so that durations are exact. */
+/** Resolves when a file appears; gives up with the test. */
+export function appears(dir: string, name: string, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const watcher = watch(dir, { signal }, () => check());
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    const check = () => {
+      if (!existsSync(join(dir, name))) return;
+      watcher.close();
+      resolve();
+    };
+    check();
+  });
+}
+
 export function steppingClock(): () => number {
   let at = Date.parse("2026-12-01T09:00:00Z");
   return () => (at += 1000);

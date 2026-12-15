@@ -3,24 +3,14 @@
 // ref and run again".
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, rmSync, watch } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { SqliteJournal } from "@foundry/kernel";
-import { clean, git, runsIn, sandbox, write } from "./support.ts";
+import { appears, clean, git, runsIn, sandbox, write } from "./support.ts";
 
 const CLI = fileURLToPath(new URL("../../cli/src/foundry.ts", import.meta.url));
-
-const appears = (dir: string, name: string) => new Promise<void>((resolve) => {
-  const watcher = watch(dir, () => check());
-  const check = () => {
-    if (!existsSync(join(dir, name))) return;
-    watcher.close();
-    resolve();
-  };
-  check();
-});
 
 const running = (pid: number) => {
   try {
@@ -31,7 +21,7 @@ const running = (pid: number) => {
   }
 };
 
-test("a run killed mid-step resumes from its last finished step", { timeout: 60_000 }, async () => {
+test("a run killed mid-step resumes from its last finished step", { timeout: 30_000 }, async (t) => {
   const box = sandbox();
   write(box.data, { hold: "" });
   box.scripts([
@@ -44,7 +34,8 @@ test("a run killed mid-step resumes from its last finished step", { timeout: 60_
     "echo 'Titles are trimmed.' >> CHANGES.md",
   ].join("\n"));
   const engine = spawn(process.execPath, [CLI, "run", "--project", "greeter", "--ticket", box.ticket("GR-20"), "--factory", box.factory, "--data", box.data], { env: clean(), stdio: "ignore" });
-  await appears(box.data, "pid");
+  t.after(() => void engine.kill("SIGKILL"));
+  await appears(box.data, "pid", t.signal);
   const exited = new Promise((resolve) => engine.on("exit", resolve));
   engine.kill("SIGKILL");
   await exited;
