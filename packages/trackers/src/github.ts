@@ -6,12 +6,16 @@ import {
   type ChangeCommit, type ChangeRequest, type FailedCheck, type Forge, type ReviewForge, type ReviewThread, type TicketComment,
   type TicketSource, type TrackedTicket,
 } from "@foundry/kernel";
+import { FOUNDRY_EMAIL } from "./deliver.ts";
+import { type GitHubApp } from "./github-app.ts";
 import { updateMirror } from "./mirror.ts";
 
 export interface GitHubOptions {
   /** `owner/name`, the one repository the token is used on. */
   repository: string;
   token?: string;
+  /** A GitHub App to sign in with instead of a personal token: its installation tokens are made and renewed here. */
+  app?: GitHubApp;
   /** Where GitHub's API and git are. Not read from factory/, so that no definition can send the token elsewhere. */
   api?: string;
   remote?: string;
@@ -46,6 +50,7 @@ interface Pull { number: number; html_url: string; title: string; body: string |
 class Client {
   repository: string;
   #token: string;
+  #app: GitHubApp | undefined;
   #api: string;
   #remote: string;
 
@@ -53,6 +58,7 @@ class Client {
     this.repository = options.repository;
     // Without the line breaks a pasted token may carry.
     this.#token = (options.token ?? "").replace(/\s/g, "");
+    this.#app = options.app;
     this.#api = options.api ?? "https://api.github.com";
     this.#remote = options.remote ?? `https://github.com/${options.repository}.git`;
   }
@@ -60,7 +66,7 @@ class Client {
   /** Why the repository cannot be used, or null. */
   async problem(): Promise<string | null> {
     if (!REPOSITORY.test(this.repository)) return `"${this.repository}" is not a GitHub repository as owner/name`;
-    if (!this.#token) return "FOUNDRY_GITHUB_TOKEN is not set";
+    if (!this.#token && !this.#app) return "FOUNDRY_GITHUB_TOKEN is not set";
     try {
       await this.repo();
       return null;
@@ -69,21 +75,35 @@ class Client {
     }
   }
 
+  /** The token to send now: the personal one, or the app's installation token for this repository, renewed when it is near its end. */
+  async bearer(): Promise<string> {
+    if (!this.#app) return this.#token;
+    const token = await this.#app.token(this.repository);
+    if (!token) throw new GitHubError(`the GitHub App is not installed on ${this.repository}`, 404);
+    return token;
+  }
+
+  /** Who Foundry writes as, when it is an app: its bot user's id. */
+  async selfId(): Promise<string | null> {
+    return this.#app ? (await this.#app.identity()).botId : null;
+  }
+
   repo(): Promise<{ default_branch: string }> {
     return this.request("GET", "");
   }
 
   /** `path` is below the repository. */
-  async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  async request<T>(method: string, path: string, body?: unknown, retried = false): Promise<T> {
     // A user is not below the repository.
     const where = path.startsWith("/users/") ? path : `/repos/${this.repository}${path}`;
+    const bearer = await this.bearer();
     const response = await fetch(`${this.#api}${where}`, {
       method,
       redirect: "error",
       signal: AbortSignal.timeout(30_000),
       headers: {
         accept: "application/vnd.github+json",
-        authorization: `Bearer ${this.#token}`,
+        authorization: `Bearer ${bearer}`,
         "user-agent": "foundry",
         "x-github-api-version": "2022-11-28",
         ...(body !== undefined && { "content-type": "application/json" }),
@@ -91,6 +111,11 @@ class Client {
       ...(body !== undefined && { body: JSON.stringify(body) }),
     });
     const text = await response.text();
+    // A token GitHub refuses before its hour is made again at the next request.
+    if (response.status === 401 && this.#app) {
+      this.#app.forget(this.repository);
+      if (!retried) return this.request(method, path, body, true);
+    }
     if (!response.ok) {
       let message = "";
       try { message = (JSON.parse(text) as { message?: string }).message ?? ""; } catch { /* not JSON */ }
@@ -101,9 +126,10 @@ class Client {
 
   /** A GraphQL query, which is how GitHub tells whether a review thread is resolved. */
   async graphql<T>(query: string, variables: { [name: string]: unknown }): Promise<T> {
+    const bearer = await this.bearer();
     const response = await fetch(`${this.#api}/graphql`, {
       method: "POST", redirect: "error", signal: AbortSignal.timeout(30_000),
-      headers: { accept: "application/json", authorization: `Bearer ${this.#token}`, "user-agent": "foundry", "content-type": "application/json" },
+      headers: { accept: "application/json", authorization: `Bearer ${bearer}`, "user-agent": "foundry", "content-type": "application/json" },
       body: JSON.stringify({ query, variables }),
     });
     const text = await response.text();
@@ -118,9 +144,10 @@ class Client {
    * the token goes to GitHub alone.
    */
   async log(jobId: number): Promise<string> {
+    const bearer = await this.bearer();
     const first = await fetch(`${this.#api}/repos/${this.repository}/actions/jobs/${jobId}/logs`, {
       redirect: "manual", signal: AbortSignal.timeout(30_000),
-      headers: { accept: "application/vnd.github+json", authorization: `Bearer ${this.#token}`, "user-agent": "foundry", "x-github-api-version": "2022-11-28" },
+      headers: { accept: "application/vnd.github+json", authorization: `Bearer ${bearer}`, "user-agent": "foundry", "x-github-api-version": "2022-11-28" },
     });
     if (first.status >= 300 && first.status < 400) {
       const where = first.headers.get("location");
@@ -151,13 +178,14 @@ class Client {
    * other sign-in is used. The token goes in through the environment: a command
    * line can be read by others on the computer.
    */
-  git(cwd: string, ...args: string[]): Promise<string> {
+  async git(cwd: string, ...args: string[]): Promise<string> {
+    const bearer = await this.bearer();
     const env: NodeJS.ProcessEnv = {};
     for (const [name, value] of Object.entries(process.env)) if (!name.startsWith("GIT_")) env[name] = value;
     Object.assign(env, {
       GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_COUNT: "1",
       GIT_CONFIG_KEY_0: `http.${new URL(this.#remote, "file:///").href}.extraHeader`,
-      GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`x-access-token:${this.#token}`).toString("base64")}`,
+      GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`x-access-token:${bearer}`).toString("base64")}`,
     });
     return new Promise((resolve, reject) => {
       execFile("git", ["-c", "core.hooksPath=/dev/null", ...args], { cwd, env, timeout: 300_000, maxBuffer: 16 * 1024 * 1024 },
@@ -208,7 +236,8 @@ export class GitHubTickets implements TicketSource {
       return null;
     }
     if (issue.pull_request) return null;
-    const comments = await this.#client.list<Comment>(`/issues/${number}/comments`);
+    const selfId = await this.#client.selfId();
+    const comments = (await this.#client.list<Comment>(`/issues/${number}/comments`)).filter((c) => String(c.user?.id) !== selfId);
     return {
       open: issue.state === "open",
       ticket: {
@@ -227,7 +256,7 @@ export class GitHubTickets implements TicketSource {
   }
 
   async comments(id: string): Promise<TicketComment[]> {
-    return comments(await this.#client.list<Comment>(`/issues/${issueNumber(id)}/comments`));
+    return comments(await this.#client.list<Comment>(`/issues/${issueNumber(id)}/comments`), await this.#client.selfId());
   }
 
   async userId(login: string): Promise<string | null> {
@@ -263,9 +292,10 @@ interface CheckRun { id: number; name: string; conclusion: string | null; output
 const THREADS = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100){nodes{isResolved path line comments(first:50){nodes{body authorAssociation author{login}}}}}}}}`;
 
 /** The comments of people, as the tracker's own ids and times give them. */
-function comments(all: Comment[]): TicketComment[] {
+function comments(all: Comment[], selfId: string | null): TicketComment[] {
   return all
-    .filter((c) => c.id !== undefined && c.user && c.created_at && !c.body?.includes(MARK))
+    // Foundry's own are found by what it signs with and, as an app, by the id GitHub gives what it writes.
+    .filter((c) => c.id !== undefined && c.user && c.created_at && !c.body?.includes(MARK) && String(c.user.id) !== selfId)
     .map((c) => ({
       id: String(c.id), authorId: String(c.user!.id), body: c.body ?? "", createdAt: Date.parse(c.created_at!),
       edited: c.updated_at !== c.created_at,
@@ -340,12 +370,17 @@ export class GitHubForge implements Forge, ReviewForge {
   }
 
   async commits(request: ChangeRequest): Promise<ChangeCommit[]> {
-    const all = await this.#client.list<{ sha: string; commit: { author?: { email?: string } } }>(`/pulls/${request.id}/commits`);
-    return all.map((c) => ({ sha: c.sha, authorEmail: c.commit.author?.email ?? "" }));
+    const all = await this.#client.list<{ sha: string; author?: { id: number } | null; committer?: { id: number } | null; commit: { author?: { email?: string } } }>(`/pulls/${request.id}/commits`);
+    const selfId = await this.#client.selfId();
+    // What the app pushed is Foundry's, by the id GitHub gives it as well as by the email Foundry signs with.
+    return all.map((c) => ({
+      sha: c.sha,
+      authorEmail: selfId && (String(c.author?.id) === selfId || String(c.committer?.id) === selfId) ? FOUNDRY_EMAIL : c.commit.author?.email ?? "",
+    }));
   }
 
   async comments(request: ChangeRequest): Promise<TicketComment[]> {
-    return comments(await this.#client.list<Comment>(`/issues/${request.id}/comments`));
+    return comments(await this.#client.list<Comment>(`/issues/${request.id}/comments`), await this.#client.selfId());
   }
 
   async comment(request: ChangeRequest, body: string, key: string): Promise<void> {

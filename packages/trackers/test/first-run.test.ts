@@ -9,7 +9,7 @@ before(() => void delete process.env.NODE_TEST_CONTEXT);
 
 for (const kind of ["github", "gitlab"] as const) {
   describe(`on ${kind}`, () => {
-    test("a repository the token was not given is asked for once, and says so; a restart asks again", async () => {
+    test("a repository the token was not given is asked for once, and says so; it is asked again after a minute and by a restart", async () => {
       const t = await played(kind, {});
       t.hosted.state.lost = true;
       const run = t.start();
@@ -18,7 +18,7 @@ for (const kind of ["github", "gitlab"] as const) {
       assert.equal(t.hosted.asked.length, 1);
       assert.equal(run.warnings.length, 1);
       assert.match(healthLine({ queued: 0, running: 0, waiting: 0 }, { pid: 1, writtenAt: 0, polls: run.health(), diskBytes: null }, Date.now()),
-        /; pilot: not polled: the token was not given this repository; give it access, then restart the service$/);
+        /; pilot: not polled: the token was not given this repository; give it access \(or install the app on it\) and it is polled again within a minute$/);
 
       t.hosted.state.lost = false;
       const again = t.start();

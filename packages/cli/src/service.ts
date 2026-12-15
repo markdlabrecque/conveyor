@@ -13,6 +13,8 @@ const run = promisify(execFile);
 /** The secrets a service can be given, each as a credential file of this name. */
 export const CREDENTIALS = {
   "github-token": "FOUNDRY_GITHUB_TOKEN",
+  "github-app-id": "FOUNDRY_GITHUB_APP_ID",
+  "github-app-key": "FOUNDRY_GITHUB_APP_KEY",
   "gitlab-token": "FOUNDRY_GITLAB_TOKEN",
   "mcp-token": "FOUNDRY_MCP_TOKEN",
   "claude-oauth-token": "CLAUDE_CODE_OAUTH_TOKEN",

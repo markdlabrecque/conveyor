@@ -21,6 +21,12 @@ export interface Tracker {
 export const LABELS = { running: "foundry:running", review: "foundry:review", needsPerson: "foundry:needs-person", approval: "foundry:approval" };
 export const INTAKE_LABEL = "foundry:ready";
 
+/** How long a repository the token was not given waits before it is asked about again. */
+export const RECHECK_MS = 60_000;
+
+/** The approvers, mentioned once at the foot of a comment that waits for them or tells them an end. */
+export const mention = (project: Project): string => (project.approvers?.length ? `\n\ncc ${project.approvers.map((a) => `@${a}`).join(" ")}` : "");
+
 export interface IntakeOptions {
   engine: Engine;
   scheduler: Scheduler;
@@ -31,6 +37,8 @@ export interface IntakeOptions {
   /** Which run ticket ids came from a tracker. */
   owns: (ticketId: string) => boolean;
   intervalMs?: number;
+  /** How long a repository the token was not given waits before it is asked about again; RECHECK_MS when not set. */
+  recheckMs?: number;
   /** Called after each project's poll, with every project's health so far. */
   onHealth?: (health: PollHealth[]) => void;
   warn?: (message: string) => void;
@@ -53,6 +61,8 @@ export class Intake {
   #health = new Map<string, PollHealth>();
   /** Whether the token was given each project's repository, asked once in this process's life. */
   #reached = new Map<string, boolean>();
+  /** When a repository the token was not given was last asked about, so that one added later is found without a restart. */
+  #askedAt = new Map<string, number>();
 
   /** Each project's last poll, last error and next due time. */
   health(): PollHealth[] {
@@ -91,17 +101,22 @@ export class Intake {
       this.#health.set(project.id, health);
       // One token serves every project of its tracker, and may not have been given them all.
       const where = `${project.id} ${JSON.stringify(project.tracker)}`;
-      if (this.#reached.get(where) === false) continue;
+      if (this.#reached.get(where) === false) {
+        // An installation or a token may have been given the repository since: ask again once a minute.
+        if (Date.now() - (this.#askedAt.get(where) ?? 0) < (this.#options.recheckMs ?? RECHECK_MS)) continue;
+        this.#reached.delete(where);
+      }
       // A project that keeps failing is asked less often, and the failure stays in view.
       if (health.failures >= BACKOFF_FROM && health.nextPollAt !== null && Date.now() < health.nextPollAt) continue;
       health.lastPollAt = Date.now();
       try {
         if (!this.#reached.has(where)) {
+          this.#askedAt.set(where, Date.now());
           const reached = (await tracker.source.reachable?.()) ?? true;
           this.#reached.set(where, reached);
           if (!reached) {
             health.lastPollAt = null;
-            health.lastError = "not polled: the token was not given this repository; give it access, then restart the service";
+            health.lastError = "not polled: the token was not given this repository; give it access (or install the app on it) and it is polled again within a minute";
             health.failures = 0;
             health.nextPollAt = null;
             this.#warn(`project "${project.id}": ${health.lastError}`);
@@ -148,7 +163,7 @@ export class Intake {
     };
     await each((await runs()).filter((r) => r.finishedAt === null), (run: RunRow) => this.#commands(run, project, tracker));
     await each((await runs()).filter((r) => r.finishedAt === null), (run: RunRow) => this.#reconcile(run, project, tracker));
-    await each((await runs()).filter((r) => r.finishedAt !== null), (run: RunRow) => this.#report(run, tracker));
+    await each((await runs()).filter((r) => r.finishedAt !== null), (run: RunRow) => this.#report(run, project, tracker));
     // Delivered change requests that have no outcome yet: what people said, what failed, whether they were merged.
     const watched = (await runs()).filter((r) => r.state === "delivered" && !isRevision(r.workflow));
     const open = [];
@@ -202,7 +217,7 @@ export class Intake {
     if (events.some((e) => e.type === "ticket.asked" && e.step === gate.step && e.payload.visit === gate.visit)) return;
     const commands = !!project.approvers?.length && !!tracker.source.comments;
     // The comment's key is the gate's, so that a restart before the journal heard of it posts nothing twice.
-    await tracker.source.comment(run.ticket, askText(run, gate, commands, await this.#base(project)), `${run.runId}:${gate.step}:${gate.visit}`);
+    await tracker.source.comment(run.ticket, askText(run, gate, commands, await this.#base(project)) + mention(project), `${run.runId}:${gate.step}:${gate.visit}`);
     await engine.store.append(run.runId, { type: "ticket.asked", step: gate.step, payload: { visit: gate.visit } });
   }
 
@@ -321,7 +336,7 @@ export class Intake {
   }
 
   /** Tells the ticket how its run ended, once. */
-  async #report(run: RunRow, tracker: Tracker): Promise<void> {
+  async #report(run: RunRow, project: Project, tracker: Tracker): Promise<void> {
     const { engine } = this.#options;
     const events = await engine.store.events(run.runId);
     if (told(events)) return;
@@ -331,11 +346,11 @@ export class Intake {
     const found = await tracker.source.get(run.ticket);
     if (found) {
       if (isRevision(run.workflow)) {
-        await tracker.source.comment(run.ticket, reviseText(run, events), key);
+        await tracker.source.comment(run.ticket, reviseText(run, events) + mention(project), key);
         await engine.store.append(run.runId, { type: "ticket.reported", payload: { state: run.state } });
         return;
       }
-      await tracker.source.comment(run.ticket, endText(run, events), key);
+      await tracker.source.comment(run.ticket, endText(run, events) + mention(project), key);
       const end = run.state === "delivered" ? LABELS.review : run.state === "cancelled" ? null : LABELS.needsPerson;
       const has = (l: string) => found.ticket.labels.includes(l);
       await tracker.source.setLabels(run.ticket, {

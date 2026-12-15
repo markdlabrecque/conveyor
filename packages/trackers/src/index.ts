@@ -1,9 +1,11 @@
 export { branchName, branchOf, changeText, FOUNDRY_EMAIL, TicketDeliverer } from "./deliver.ts";
+export { AppError, GitHubApp, RENEW_BEFORE_MS } from "./github-app.ts";
+export type { AppOptions } from "./github-app.ts";
 export { GitHubError, GitHubForge, GitHubTickets, issueNumber, REPOSITORY } from "./github.ts";
 export type { GitHubOptions } from "./github.ts";
 export { OWN_MARK, parseCommand, readCommands } from "./commands.ts";
 export type { Command, Given, ReadOptions } from "./commands.ts";
-export { askText, endText, Intake, reviseText, INTAKE_LABEL, LABELS, planId } from "./intake.ts";
+export { askText, endText, Intake, mention, RECHECK_MS, reviseText, INTAKE_LABEL, LABELS, planId } from "./intake.ts";
 export type { IntakeOptions, Tracker } from "./intake.ts";
 export { foreignCopy } from "./mirror.ts";
 export { LocalForge } from "./local-forge.ts";

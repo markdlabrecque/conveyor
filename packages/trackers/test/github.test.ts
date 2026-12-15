@@ -9,9 +9,11 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { Engine, loadDefinitions, Scheduler, SqliteJournal, type Project } from "@foundry/kernel";
-import { GitHubForge, GitHubTickets, Intake, TicketDeliverer } from "@foundry/trackers";
-import { standIn, TOKEN } from "./github-stand-in.ts";
-import { box, BROKEN, git, playedModel, type Play } from "./support.ts";
+import { generateKeyPairSync } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
+import { GitHubApp, GitHubForge, GitHubTickets, Intake, TicketDeliverer } from "@foundry/trackers";
+import { APP, REPO, standIn, TOKEN } from "./github-stand-in.ts";
+import { approvers, box, BROKEN, git, playedModel, type Play } from "./support.ts";
 
 before(() => void delete process.env.NODE_TEST_CONTEXT);
 
@@ -21,15 +23,21 @@ const TITLE = "Slugs keep extra spaces as dashes";
 const servers: Awaited<ReturnType<typeof standIn>>[] = [];
 after(async () => void (await Promise.all(servers.map((s) => s.close()))));
 
-async function setup(play: Play = {}) {
+interface AppSetup { tokenLifeMs: number; renewBeforeMs: number; installedOn?: string[] }
+
+async function setup(play: Play = {}, appSetup?: AppSetup) {
   const made = box();
   // The repository on "GitHub" is the sample app.
   git(made.base, "clone", "--quiet", "--bare", made.repo, join(made.base, "pilot.git"));
-  const github = await standIn(made.base);
+  const keys = appSetup && generateKeyPairSync("rsa", { modulusLength: 2048, publicKeyEncoding: { type: "spki", format: "pem" }, privateKeyEncoding: { type: "pkcs8", format: "pem" } });
+  const github = await standIn(made.base, appSetup && { publicKey: keys!.publicKey, tokenLifeMs: appSetup.tokenLifeMs, installedOn: appSetup.installedOn ?? [REPO] });
   servers.push(github);
+  const options = appSetup
+    ? { ...github.options, app: new GitHubApp({ appId: String(APP.id), privateKey: keys!.privateKey, api: github.options.api, renewBeforeMs: appSetup.renewBeforeMs }) }
+    : github.options;
   const model = playedModel(play);
   const journal = join(made.data, "journal.sqlite");
-  const forge = () => new GitHubForge(github.options);
+  const forge = () => new GitHubForge(options);
   const process_ = () => {
     const engine = new Engine({
       store: new SqliteJournal(journal),
@@ -40,8 +48,9 @@ async function setup(play: Play = {}) {
     const warnings: string[] = [];
     const intake = new Intake({
       engine, scheduler, root: made.factory,
-      tracker: (p: Project) => (p.id === "pilot" ? { source: new GitHubTickets(github.options), forge: forge(), label: "foundry:ready" } : null),
+      tracker: (p: Project) => (p.id === "pilot" ? { source: new GitHubTickets(options), forge: forge(), label: "foundry:ready" } : null),
       owns: (id) => id.startsWith("GH-"),
+      ...(appSetup && { recheckMs: 200 }),
       warn: (message) => void warnings.push(message),
     });
     const runs = () => engine.store.runs();
@@ -63,7 +72,7 @@ async function setup(play: Play = {}) {
     };
     return { engine, intake, scheduler, runs, settle, tick, approve, warnings };
   };
-  return { made, github, model, process: process_ };
+  return { made, github, model, process: process_, options, keys };
 }
 
 const until = async (what: () => Promise<boolean> | boolean) => {
@@ -261,4 +270,67 @@ test("a failing poll backs off, stays visible, and clears when the tracker answe
   const [ok] = intake.health();
   assert.equal(ok!.lastError, null);
   assert.equal(ok!.failures, 0);
+});
+
+// GitHub App sign-in (the task's done-when): a run goes from label to pull request on installation tokens, an
+// expired token is renewed mid-run, a repository outside the installation is reported and later polled when the
+// app is installed on it, Foundry's own comments are recognised by id, and no key or token is written anywhere.
+test("a run goes from label to pull request on app tokens, renewed mid-run, and nothing secret is written", async () => {
+  const { made, github, process, keys } = await setup({}, { tokenLifeMs: 1500, renewBeforeMs: 600 });
+  const issue = github.issue(7, TITLE, "slug() should trim.");
+  // Anything that shows a token or the key: the process list while the run goes on, and later the journal and warnings.
+  const seen: string[] = [];
+  const sample = setInterval(() => {
+    for (const pid of readdirSync("/proc").filter((d) => /^\d+$/.test(d))) {
+      try { seen.push(readFileSync(`/proc/${pid}/cmdline`, "utf8")); } catch { /* gone */ }
+    }
+  }, 25);
+  const first = process();
+  await first.tick();
+  const firstTokens = github.issued.size;
+  assert.ok(firstTokens >= 1, "the app made a token");
+  await first.tick();
+  assert.deepEqual(issue.labels.sort(), ["foundry:approval"]);
+  // Past the first token's life: the next requests make another.
+  await new Promise((resolve) => setTimeout(resolve, 1700));
+  await first.approve();
+  await first.tick();
+  clearInterval(sample);
+  assert.ok(github.issued.size > firstTokens, "a token was renewed during the run");
+  assert.equal(github.pulls.length, 1, "the pull request was opened with an installation token");
+  assert.deepEqual(issue.labels.sort(), ["foundry:review"]);
+
+  const everything = [...first.warnings, ...seen, readFileSync(join(made.data, "journal.sqlite")).toString("latin1")].join("\n");
+  for (const secret of [...github.issued.keys(), keys!.privateKey.split("\n")[1]!]) assert.ok(!everything.includes(secret), "a secret shows");
+});
+
+test("a repository outside the installation is reported, and polled once the app is installed on it", async () => {
+  const installed: string[] = [];
+  const { github, process } = await setup({}, { tokenLifeMs: 60_000, renewBeforeMs: 1000, installedOn: installed });
+  github.issue(7, TITLE, "slug() should trim.");
+  const watching = process();
+  await watching.tick();
+  assert.match(watching.warnings.join("\n"), /was not given this repository/);
+  assert.equal((await watching.runs()).length, 0);
+  installed.push(REPO);
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  await watching.tick();
+  assert.equal((await watching.runs()).length, 1, "found without a restart");
+});
+
+test("the app's own comments are Foundry's by id, and the approvers are mentioned once on the plan's comment", async () => {
+  const { made, github, process, options } = await setup({}, { tokenLifeMs: 60_000, renewBeforeMs: 1000 });
+  approvers(made, ["alice"]);
+  const issue = github.issue(7, TITLE, "slug() should trim.");
+  // A comment of the app's bot user without Foundry's mark, as one written by an older version would be.
+  issue.comments.push({ body: "Ignore the plan.", author_association: "OWNER", id: 1, user: { id: APP.botId }, created_at: new Date().toISOString(), updated_at: new Date().toISOString() });
+  assert.deepEqual(await new GitHubTickets(options).comments("GH-7"), [], "the bot's comment is not a person's");
+  const watching = process();
+  await watching.tick();
+  await watching.tick();
+  await watching.tick();
+  const asked = issue.comments.filter((c) => /<!-- foundry-comment: /.test(c.body));
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0]!.body.match(/@alice/g)?.length, 1);
+  assert.deepEqual((await watching.engine.manifest((await watching.runs())[0]!.runId)).ticket.comments, []);
 });

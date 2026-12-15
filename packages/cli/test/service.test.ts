@@ -30,6 +30,6 @@ test("a path with a space, a dollar or a percent is quoted for systemd", () => {
 });
 
 test("only the named credentials are read", () => {
-  assert.deepEqual(Object.keys(CREDENTIALS), ["github-token", "gitlab-token", "mcp-token", "claude-oauth-token", "anthropic-api-key"]);
+  assert.deepEqual(Object.keys(CREDENTIALS), ["github-token", "github-app-id", "github-app-key", "gitlab-token", "mcp-token", "claude-oauth-token", "anthropic-api-key"]);
   assert.deepEqual(presentCredentials("/nonexistent-folder"), {});
 });

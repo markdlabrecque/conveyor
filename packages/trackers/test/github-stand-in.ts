@@ -3,6 +3,7 @@
 // by git's own HTTP backend. Both refuse a request without the token.
 import { execFileSync, spawn } from "node:child_process";
 import { join } from "node:path";
+import { createPublicKey, createVerify, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 
 export interface StandInIssue {
@@ -21,7 +22,47 @@ export const USERS = { bot: 1, alice: 11, mallory: 12, bob: 13 };
 export const TOKEN = "github_pat_stand_in_1234567890";
 export const REPO = "octo/pilot";
 
-export async function standIn(gitRoot: string) {
+/** The played app: its id, its slug and the bot user GitHub gives what it writes. */
+export const APP = { id: 424242, slug: "foundry-play", botId: 99 };
+
+export interface StandInApp {
+  /** The app's public key, PEM: the played GitHub checks every JWT against it. */
+  publicKey: string;
+  /** Milliseconds an installation token lives; short, to see one renewed. */
+  tokenLifeMs: number;
+  /** The repositories the app is installed on. */
+  installedOn: string[];
+}
+
+export async function standIn(gitRoot: string, app?: StandInApp) {
+  /** Installation tokens made, with when each ends. */
+  const issued = new Map<string, number>();
+  const jwtOk = (header: string | undefined) => {
+    const [head, claims, sig] = (header?.replace(/^Bearer /, "") ?? "").split(".");
+    if (!app || !head || !claims || !sig) return false;
+    const verify = createVerify("RSA-SHA256").update(`${head}.${claims}`);
+    if (!verify.verify(createPublicKey(app.publicKey), Buffer.from(sig, "base64url"))) return false;
+    const c = JSON.parse(Buffer.from(claims, "base64url").toString());
+    return String(c.iss) === String(APP.id) && c.exp * 1000 > Date.now() && c.exp * 1000 - Date.now() <= 10 * 60_000;
+  };
+  const tokenOk = (header: string | undefined) => {
+    if (!app) return header === `Bearer ${TOKEN}`;
+    const ends = issued.get(header?.replace(/^Bearer /, "") ?? "");
+    return ends !== undefined && ends > Date.now();
+  };
+  const appApi = (method: string, path: string): [number, unknown] | null => {
+    const slug = encodeURIComponent(`${APP.slug}[bot]`);
+    if (path === "/app") return [200, { slug: APP.slug, id: APP.id }];
+    if (path === `/users/${slug}`) return [200, { id: APP.botId }];
+    const where = /^\/repos\/([^/]+\/[^/]+)\/installation$/.exec(path);
+    if (where) return app!.installedOn.includes(where[1]!) ? [200, { id: 777 }] : [404, { message: "Not Found" }];
+    if (method === "POST" && path === "/app/installations/777/access_tokens") {
+      const token = `ghs_${randomBytes(12).toString("hex")}`;
+      issued.set(token, Date.now() + app!.tokenLifeMs);
+      return [201, { token, expires_at: new Date(Date.now() + app!.tokenLifeMs).toISOString() }];
+    }
+    return null;
+  };
   const issues = new Map<number, StandInIssue>();
   interface PullRecord {
     number: number; title: string; body: string; head: string; base: string; state: "open" | "closed"; merged: boolean;
@@ -114,7 +155,7 @@ export async function standIn(gitRoot: string) {
     if (one && asPull && one[2] === "/comments") {
       if (method === "GET") return [200, page(asPull.comments)];
       const at = new Date().toISOString();
-      asPull.comments.push({ body: body.body, author_association: "OWNER", id: nextComment++, user: { id: USERS.bot }, created_at: at, updated_at: at });
+      asPull.comments.push({ body: body.body, author_association: "OWNER", id: nextComment++, user: { id: app ? APP.botId : USERS.bot }, created_at: at, updated_at: at });
       return [201, {}];
     }
     if (one) {
@@ -124,7 +165,7 @@ export async function standIn(gitRoot: string) {
       if (one[2] === "/comments") {
         if (method === "GET") return [200, page(found.comments)];
         const at = new Date().toISOString();
-        found.comments.push({ body: body.body, author_association: "OWNER", id: nextComment++, user: { id: USERS.bot }, created_at: at, updated_at: at });
+        found.comments.push({ body: body.body, author_association: "OWNER", id: nextComment++, user: { id: app ? APP.botId : USERS.bot }, created_at: at, updated_at: at });
         return [201, {}];
       }
       if (state.refuseLabels) return [502, { message: "Server Error" }];
@@ -156,8 +197,9 @@ export async function standIn(gitRoot: string) {
   }
 
   function gitHttp(request: IncomingMessage, response: ServerResponse, path: string, query: string) {
-    const expected = `Basic ${Buffer.from(`x-access-token:${TOKEN}`).toString("base64")}`;
-    if (request.headers.authorization !== expected) return void response.writeHead(401, { "www-authenticate": "Basic" }).end();
+    const basic = /^Basic (.*)$/.exec(request.headers.authorization ?? "");
+    const given = basic ? Buffer.from(basic[1]!, "base64").toString().replace(/^x-access-token:/, "") : "";
+    if (!tokenOk(`Bearer ${given}`)) return void response.writeHead(401, { "www-authenticate": "Basic" }).end();
     const child = spawn("git", ["http-backend"], {
       env: {
         ...process.env, GIT_PROJECT_ROOT: gitRoot, GIT_HTTP_EXPORT_ALL: "1", REMOTE_USER: "x-access-token", PATH_INFO: path,
@@ -191,9 +233,10 @@ export async function standIn(gitRoot: string) {
     const chunks: Buffer[] = [];
     request.on("data", (chunk) => chunks.push(chunk));
     request.on("end", () => {
-      const [status, answer] = request.headers.authorization === `Bearer ${TOKEN}`
+      const jwt = app && jwtOk(request.headers.authorization) ? appApi(request.method!, pathname) : null;
+      const [status, answer] = jwt ?? (tokenOk(request.headers.authorization)
         ? api(request.method!, pathname, searchParams, chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined)
-        : [401, { message: "Bad credentials" }];
+        : [401, { message: "Bad credentials" }]);
       if (status === 302) return void response.writeHead(302, { location: (answer as { location: string }).location }).end();
       response.writeHead(status as number, { "content-type": "application/json" }).end(JSON.stringify(answer));
     });
@@ -202,7 +245,8 @@ export async function standIn(gitRoot: string) {
   server.unref();
   url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   return {
-    options: { repository: REPO, token: TOKEN, api: url, remote: `${url}/git/pilot.git` },
+    options: { repository: REPO, ...(app ? {} : { token: TOKEN }), api: url, remote: `${url}/git/pilot.git` },
+    issued,
     issues, issue, say, pulls, writes, labels, asked, state, leaked,
     /** A person's comment on the pull request itself. */
     sayOnChange: (n: number, login: keyof typeof USERS, body: string) => {

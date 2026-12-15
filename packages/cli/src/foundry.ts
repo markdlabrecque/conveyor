@@ -13,9 +13,10 @@ import {
 import { McpSteps, writeLock } from "@foundry/mcp-steps";
 import { DockerExecutor, foundryImages } from "@foundry/sandbox";
 import {
-  DEFAULT_SERVER, foreignCopy, GitHubForge, GitHubTickets, GitLabForge, GitLabTickets, gitlabIssueNumber, Intake, INTAKE_LABEL, issueNumber, LocalForge, TicketDeliverer,
+  DEFAULT_SERVER, foreignCopy, GitHubApp, GitHubForge, GitHubTickets, GitLabForge, GitLabTickets, gitlabIssueNumber, Intake, INTAKE_LABEL, issueNumber, LocalForge, TicketDeliverer,
 } from "@foundry/trackers";
 import { viewHandler } from "@foundry/web";
+import { connect } from "./github-connect.ts";
 import * as service from "./service.ts";
 
 const USAGE = `foundry <command> [options]
@@ -47,6 +48,9 @@ const USAGE = `foundry <command> [options]
                                        removes what Foundry made and no longer needs; never the journal or a run not ended
   service install|uninstall|status|logs [--name foundry]
                                        Foundry as a systemd user unit (Linux): restarts on failure, starts at boot where lingering is on
+  github connect [--app-name <n>] [--organization <org>]
+                                       registers Foundry's GitHub App (manifest flow on a loopback address) and keeps its
+                                       id and key as encrypted credentials; then install the app on the repositories
   service credential <name>            reads the value on stdin, encrypts it with systemd-creds --user for the unit
                                        (github-token, gitlab-token, mcp-token, claude-oauth-token, anthropic-api-key)
   gate list
@@ -71,7 +75,7 @@ const { values: flags, positionals } = parseArgs({
     project: { type: "string" }, ticket: { type: "string", multiple: true }, graph: { type: "string" }, resume: { type: "boolean" },
     definitions: { type: "string" }, by: { type: "string" }, since: { type: "string" }, workflow: { type: "string" },
     compare: { type: "string" }, json: { type: "boolean" }, choice: { type: "string" }, comment: { type: "string" },
-    concurrency: { type: "string" }, "daily-cap": { type: "string" }, from: { type: "string" }, trials: { type: "string" }, case: { type: "string" }, yes: { type: "boolean" }, run: { type: "string" }, port: { type: "string" }, executor: { type: "string" }, stdio: { type: "boolean" }, "otlp-endpoint": { type: "string" }, name: { type: "string" }, credentials: { type: "string" },
+    concurrency: { type: "string" }, "daily-cap": { type: "string" }, from: { type: "string" }, trials: { type: "string" }, case: { type: "string" }, yes: { type: "boolean" }, run: { type: "string" }, port: { type: "string" }, executor: { type: "string" }, stdio: { type: "boolean" }, "otlp-endpoint": { type: "string" }, name: { type: "string" }, "app-name": { type: "string" }, organization: { type: "string" }, credentials: { type: "string" },
     "stop-seconds": { type: "string" }, workspaces: { type: "string" }, artifacts: { type: "string" }, images: { type: "string" },
     "dry-run": { type: "boolean" }, "no-start": { type: "boolean" }, "purge-credentials": { type: "boolean" }, follow: { type: "boolean" }, lines: { type: "string" }, help: { type: "boolean" },
   },
@@ -96,6 +100,12 @@ function secret(name: service.CredentialName, take = false): string | undefined 
   return value;
 }
 const githubToken = secret("github-token", true);
+const githubAppId = secret("github-app-id", true);
+const githubAppKey = secret("github-app-key", true);
+const githubApp = githubAppId && githubAppKey ? new GitHubApp({ appId: githubAppId, privateKey: githubAppKey, ...(process.env.FOUNDRY_GITHUB_API && { api: process.env.FOUNDRY_GITHUB_API }) }) : undefined;
+delete process.env.FOUNDRY_GITHUB_API;
+/** Whether Foundry can sign in to GitHub: as its app, or with a personal token. */
+const githubSignedIn = !!(githubApp || githubToken);
 const gitlabToken = secret("gitlab-token", true);
 const gitlabServer = process.env.FOUNDRY_GITLAB_URL || DEFAULT_SERVER;
 delete process.env.FOUNDRY_GITLAB_URL;
@@ -123,13 +133,14 @@ function executor(): Executor {
 const warn = (message: string) => console.error(`warning: ${message}`);
 
 /** A GitHub project's repository, or null when its tracker is another kind. */
-function github(project: Project): { repository: string; label: string; token?: string } | null {
+function github(project: Project): { repository: string; label: string; token?: string; app?: GitHubApp; api?: string } | null {
   const { kind, repository, label } = project.tracker ?? {};
   if (kind !== "github") return null;
   return {
     repository: typeof repository === "string" ? repository : "",
     label: typeof label === "string" && label ? label : INTAKE_LABEL,
-    ...(githubToken && { token: githubToken }),
+    // The app, when there is one, signs in; a personal token keeps working without it.
+    ...(githubApp ? { app: githubApp } : githubToken ? { token: githubToken } : {}),
   };
 }
 
@@ -167,7 +178,7 @@ async function updateCopy(project: Project): Promise<void> {
   const lab = gitlab(project);
   const where = hosted ?? lab;
   if (!where) return;
-  if (where.token) {
+  if (hosted ? githubSignedIn : lab!.token) {
     console.error(`updating the copy of ${where.repository}`);
     return (hosted ? new GitHubForge(hosted) : new GitLabForge(lab!)).mirror(project.repo);
   }
@@ -459,19 +470,19 @@ async function serveCommand(): Promise<void> {
 async function poll(served: { engine: Engine; scheduler: Scheduler }, onHealth: (health: PollHealth[]) => void): Promise<Intake | null> {
   const loaded = await loadDefinitions(root).catch((error) => void warn(`no intake: ${(error as Error).message}`));
   const projects = Object.values(loaded?.definitions.projects ?? {});
-  const watching = (kind: string, token: string | undefined, variable: string) => {
+  const watching = (kind: string, token: string | boolean | undefined, variable: string) => {
     const found = projects.filter((p) => (kind === "github" ? github(p) : gitlab(p)));
     if (found.length && !token) warn(`no intake for ${found.map((p) => p.id).join(", ")}: ${variable} is not set`);
     return token ? found : [];
   };
-  const watched = [...watching("github", githubToken, "FOUNDRY_GITHUB_TOKEN"), ...watching("gitlab", gitlabToken, "FOUNDRY_GITLAB_TOKEN")];
+  const watched = [...watching("github", githubSignedIn, "FOUNDRY_GITHUB_TOKEN or a GitHub App"), ...watching("gitlab", gitlabToken, "FOUNDRY_GITLAB_TOKEN")];
   if (!watched.length) return null;
   const intake = new Intake({
     engine: served.engine,
     scheduler: served.scheduler,
     root,
     tracker: (project) => {
-      const hosted = githubToken ? github(project) : null;
+      const hosted = githubSignedIn ? github(project) : null;
       if (hosted) return { source: new GitHubTickets(hosted), forge: new GitHubForge(hosted), label: hosted.label };
       const lab = gitlabToken ? gitlab(project) : null;
       return lab && { source: new GitLabTickets(lab), forge: new GitLabForge(lab), label: lab.label };
@@ -547,6 +558,23 @@ async function serviceCommand(action: string | undefined, argument: string | und
     default:
       throw new Error("service takes: install, uninstall, status, logs, credential <name>");
   }
+}
+
+/** `github connect`: registers Foundry's GitHub App and keeps its id and key as the service's encrypted credentials. */
+async function githubCommand(action: string | undefined): Promise<number> {
+  if (action !== "connect") throw new Error("github takes: connect");
+  const name = service.serviceName(flags.name ?? "foundry");
+  const credentials = resolve(flags.credentials ?? service.credentialsDirectory(name));
+  const made = await connect({
+    show: (url) => console.log(`open this address in your browser, signed in to GitHub: ${url}`),
+    store: async (credential, value) => void (await service.storeCredential(credential, value, credentials)),
+    ...(flags["app-name"] && { name: flags["app-name"] }),
+    ...(flags.organization && { organization: flags.organization }),
+  });
+  console.log(`registered ${made.slug}; its id and key are kept as encrypted credentials`);
+  console.log(`install it on the repositories to watch: ${made.install}`);
+  console.log(`then load the credentials: foundry service install, and restart ${name}.service`);
+  return 0;
 }
 
 async function main(): Promise<number> {
@@ -641,6 +669,8 @@ async function main(): Promise<number> {
       return 0;
     case "service":
       return serviceCommand(first, second);
+    case "github":
+      return githubCommand(first);
     case "stats":
       await statsCommand(engine());
       return 0;
@@ -657,7 +687,7 @@ async function main(): Promise<number> {
       await foundry.answerGate(second, third, flags.choice, flags.comment);
       // Without the token this process could not deliver: the one polling goes on with the run.
       const answered = (await foundry.bundle(second)).project;
-      if ((!githubToken && github(answered)) || (!gitlabToken && gitlab(answered))) {
+      if ((!githubSignedIn && github(answered)) || (!gitlabToken && gitlab(answered))) {
         console.log(`${second}: answered; the process polling the tracker goes on with it`);
         return 0;
       }

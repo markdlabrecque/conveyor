@@ -35,6 +35,7 @@ npm run foundry -- stats --run <run> --by step
 npm run foundry -- bench list
 npm run foundry -- bench run [--definitions <commit>] [--trials n] [--case id,id] [--yes] [--json]
 npm run foundry -- bench compare <commit> <commit> [--json]
+npm run foundry -- github connect   # registers Foundry's GitHub App (manifest flow, loopback); id and key go to the service's encrypted credentials; then install the app on the repositories
 npm run foundry -- serve    # web page on http://127.0.0.1:4680/, MCP at /mcp
 npm run foundry -- serve --stdio   # MCP on stdin and stdout
 npm run foundry -- export <workflow>
