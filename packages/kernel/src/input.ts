@@ -1,4 +1,5 @@
 // What a step is given. Replay rebuilds it from recorded outputs and compares.
+import { allowedPaths } from "./rules.ts";
 import { lookup, render, stepReferences } from "./refs.ts";
 import type { Json, Project, StepRecord, Ticket, Workflow } from "./types.ts";
 
@@ -23,6 +24,8 @@ export function stepInput(flow: Workflow, project: Project, ticket: Ticket, hist
     });
     // Only which gates failed: their output text holds timings, which would make
     // two runs of one tree look different.
+    // Only a person's approval can allow a protected path: the ticket and the agents' words cannot.
+    if (step.record !== "baseline") input.rules = ruleInput(flow, project, history);
     if (baseline && step.record !== "baseline") {
       input.baselineFailures = (baseline.output as { failures?: Json }).failures ?? [];
     }
@@ -32,6 +35,7 @@ export function stepInput(flow: Workflow, project: Project, ticket: Ticket, hist
     input.inputs = Object.fromEntries(stepReferences(step).map((path) => [path, lookup(source, path) ?? null]));
   }
   if (step.kind === "deliver") {
+    input.rules = ruleInput(flow, project, history);
     // The last word of every gate, so that the delivery reports the tree it ships.
     const checks: { [step: string]: Json } = {};
     for (const record of history) {
@@ -44,4 +48,12 @@ export function stepInput(flow: Workflow, project: Project, ticket: Ticket, hist
   if (step.kind === "mcp") input.args = render(step.args, source);
   if (step.kind === "human") input.question = render(step.question, source);
   return input;
+}
+
+function ruleInput(flow: Workflow, project: Project, history: readonly StepRecord[]): Json {
+  const comments = history.flatMap((r) => {
+    const output = r.output as { choice?: Json; comment?: Json } | null;
+    return flow.steps[r.step]?.kind === "human" && output?.choice === "approve" && typeof output.comment === "string" ? [output.comment] : [];
+  });
+  return { settings: (project.rules ?? {}) as unknown as Json, allowed: allowedPaths(comments) };
 }

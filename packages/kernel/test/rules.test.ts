@@ -1,0 +1,112 @@
+// Intent: the change rules' done-when - a rename or a symlink cannot get round a protected path; deleted
+// test files, binary or large files, size limits and likely secrets are found from the diff alone; a
+// project sets each rule to block, warn or off, and the validator checks the rule names. Real git.
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { evaluate, redact, validate, type Definitions, type RuleSettings } from "@foundry/kernel";
+import { commitAll, git, write } from "./support.ts";
+
+function repo(files: { [path: string]: string }) {
+  const dir = mkdtempSync(join(tmpdir(), "foundry-rules-"));
+  process.on("exit", () => rmSync(dir, { recursive: true, force: true }));
+  git(dir, "init", "--quiet", "--initial-branch=main");
+  write(dir, files);
+  const base = commitAll(dir, "chore: start");
+  return {
+    dir, base,
+    async check(settings: RuleSettings = {}, allowed: string[] = []) {
+      const head = commitAll(dir, "change");
+      return evaluate(dir, base, head, { settings, allowed });
+    },
+  };
+}
+const summary = (r: Awaited<ReturnType<ReturnType<typeof repo>["check"]>>) => r.findings.map((f) => `${f.rule}:${f.mode}:${f.path}`);
+
+test("a rename moves a file out of or into a protected path only as a deletion and an addition, each held to the rule", async () => {
+  const r = repo({ ".github/ci.yml": "a\n", "docs/x.md": "x\n" });
+  mkdirSync(join(r.dir, "tools"));
+  git(r.dir, "mv", ".github/ci.yml", "tools/ci.yml");
+  git(r.dir, "mv", "docs/x.md", "AGENTS.md");
+  assert.deepEqual(summary(await r.check()), ["protected-path:block:.github/ci.yml", "protected-path:block:AGENTS.md"]);
+});
+
+test("a symlink to a protected file or folder, or out of the repository, is a change to it", async () => {
+  const r = repo({ "AGENTS.md": "rules\n", ".github/workflows/ci.yml": "ci\n", "src/a.js": "a\n" });
+  mkdirSync(join(r.dir, "src/links"));
+  symlinkSync("../../AGENTS.md", join(r.dir, "src/links/notes.md"));
+  symlinkSync("../../.github", join(r.dir, "src/links/gh"));
+  symlinkSync("/etc/passwd", join(r.dir, "src/links/etc"));
+  symlinkSync("../a.js", join(r.dir, "src/links/fine"));
+  assert.deepEqual(summary(await r.check()), [
+    "protected-path:block:src/links/etc", "protected-path:block:src/links/gh", "protected-path:block:src/links/notes.md",
+  ]);
+});
+
+test("a protected path matches in any case and at any depth, and a project adds its own", async () => {
+  const r = repo({ "src/a.js": "a\n" });
+  write(r.dir, { ".GitHub/Workflows/Ci.yml": "x\n", "pkg/claude.MD": "x\n", "pkg/licence.txt": "x\n", "infra/prod.tf": "x\n", "src/b.js": "b\n" });
+  const found = summary(await r.check({ protectedPaths: ["infra/**"] }));
+  assert.deepEqual(found, [
+    "protected-path:block:.GitHub/Workflows/Ci.yml", "protected-path:block:infra/prod.tf",
+    "protected-path:block:pkg/claude.MD", "protected-path:block:pkg/licence.txt",
+  ]);
+});
+
+test("a path the plan approval names is a warning, and only that path", async () => {
+  const r = repo({ "src/a.js": "a\n" });
+  write(r.dir, { "LICENSE": "x\n", "AGENTS.md": "x\n" });
+  const result = await r.check({}, ["license"]);
+  assert.deepEqual(summary(result), ["protected-path:warn:LICENSE", "protected-path:block:AGENTS.md"].sort());
+  assert.deepEqual(result.blocked, ["protected-path"]);
+});
+
+test("a deleted test file, a large change, a binary file and a big file are found", async () => {
+  const r = repo({ "src/a.test.js": "t\n", "test/b.js": "t\n", "src/a.js": "a\n" });
+  git(r.dir, "rm", "--quiet", "src/a.test.js", "test/b.js");
+  write(r.dir, { "many.txt": "line\n".repeat(30), "big.txt": "y".repeat(2000) });
+  plantBinary(r.dir);
+  const result = await r.check({ maxLines: 20, maxFiles: 3, maxFileBytes: 1000 });
+  assert.deepEqual(summary(result).sort(), [
+    "binary-or-large:block:big.txt", "binary-or-large:block:blob.bin", "change-size:block:(whole change)", "change-size:block:(whole change)",
+    "deleted-test:block:src/a.test.js", "deleted-test:block:test/b.js",
+  ]);
+});
+function plantBinary(dir: string) {
+  write(dir, { "blob.bin": "\u0000\u0001\u0002binary" });
+}
+
+test("a likely secret is found by file, line and kind, and its value is in no finding", async () => {
+  const key = ["AKIA", "IOSFODNN7EXAMPLE"].join("");
+  const pem = ["-----BEGIN RSA PRIV", "ATE KEY-----"].join("");
+  const r = repo({ "src/a.js": `const keep = "AKIAxxxxxxxxxxxxxxxx";\n` });
+  write(r.dir, { "src/a.js": `const keep = "AKIAxxxxxxxxxxxxxxxx";\nconst k = "${key}";\n`, "key.pem": `${pem}\nabc\n` });
+  const result = await r.check();
+  assert.deepEqual(result.findings, [
+    { rule: "secret", mode: "block", path: "key.pem", reason: "likely private key", line: 1 },
+    { rule: "secret", mode: "block", path: "src/a.js", reason: "likely AWS access key", line: 2 },
+  ]);
+  assert.equal(JSON.stringify(result).includes(key), false);
+  assert.equal(redact(`x ${key} y`), "x [redacted AWS access key] y");
+});
+
+test("each rule is block, warn or off, and the validator knows the rule names", async () => {
+  const r = repo({ "src/a.test.js": "t\n" });
+  git(r.dir, "rm", "--quiet", "src/a.test.js");
+  write(r.dir, { "AGENTS.md": "x\n" });
+  const result = await r.check({ modes: { "deleted-test": "warn", "protected-path": "off" } });
+  assert.deepEqual([summary(result), result.blocked], [["deleted-test:warn:src/a.test.js"], []]);
+
+  const definitions = (rules: unknown) => ({
+    workflows: {}, agents: {}, environments: { e: { type: "environment", id: "e", image: "x" } }, mcp: {}, lock: null, loadErrors: [],
+    projects: { p: { type: "project", id: "p", repo: "r", environment: "e", gates: [], workflow: "w", rules } },
+  }) as unknown as Definitions;
+  const problems = validate(definitions({ modes: { "protected-file": "block", secret: "loud" }, maxFiles: 0, extra: 1 }));
+  assert.ok(problems.some((p) => /"protected-file", which is not a rule/.test(p)));
+  assert.ok(problems.some((p) => /"secret" to "loud"/.test(p)));
+  assert.ok(problems.some((p) => /maxFiles must be a whole number/.test(p)));
+  assert.ok(problems.some((p) => /unknown setting "extra"/.test(p)));
+  assert.deepEqual(validate(definitions({ modes: { secret: "warn" } })).filter((p) => /rules/.test(p)), []);
+});

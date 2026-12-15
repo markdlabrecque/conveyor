@@ -33,6 +33,10 @@ export function changeText(runId: string, ticket: { id: string }, input: { [k: s
     for (const result of check.results) latest.set(result.name, result.exitCode);
     for (const name of check.preexisting) preexisting.add(name);
   }
+  // A warning names the rule, the file and the reason; a finding never carries the text that raised it.
+  const warnings = ((input.ruleFindings as { findings?: { rule: string; mode: string; path: string; line?: number; reason: string }[] } | undefined)?.findings ?? [])
+    .filter((f) => f.mode === "warn")
+    .map((f) => `${f.rule}: ${f.path}${f.line ? `:${f.line}` : ""}, ${f.reason}`);
   const passed = [...latest].filter(([, code]) => code === 0).map(([name]) => name);
   const stillFailing = [...preexisting].filter((name) => latest.get(name) !== 0);
   return [
@@ -41,6 +45,7 @@ export function changeText(runId: string, ticket: { id: string }, input: { [k: s
     `- Ticket: ${ticket.id}`,
     ...(passed.length ? [`- Gates passed: ${passed.join(", ")}`] : []),
     ...(stillFailing.length ? [`- Already failing before this change: ${stillFailing.join(", ")}`] : []),
+    ...(warnings.length ? ["", "**Rule warnings**", "", ...warnings.map((w) => `- ${w}`)] : []),
     "",
     "<details><summary>For agents</summary>",
     "",

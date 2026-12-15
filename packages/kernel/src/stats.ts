@@ -19,6 +19,8 @@ export interface RunMeasures {
   /** Reviews that named a blocking finding. */
   reviewBlockRate: number | null;
   fixRounds: number | null;
+  /** Gates and deliveries per run that a rule checked by code blocked. */
+  ruleBlocks: number | null;
   costUsd: number | null;
   inputTokens: number | null;
   outputTokens: number | null;
@@ -61,6 +63,7 @@ const firstGates = (steps: StepRow[]) => steps.filter((s) => s.kind === "gate" &
 const blocking = (step: StepRow) => (step.output as { blocking?: unknown } | null)?.blocking;
 const reviews = (steps: StepRow[]) => steps.filter((s) => s.kind === "agent" && Array.isArray(blocking(s)));
 const blocked = (step: StepRow) => (blocking(step) as unknown[]).length > 0;
+const ruleBlocked = (step: StepRow) => ((step.output as { rules?: { blocked?: unknown[] } } | null)?.rules?.blocked?.length ?? 0) > 0;
 const waits = (gates: GateRow[]) => gates.flatMap((g) => (g.answeredAt === null ? [] : [g.answeredAt - g.openedAt]));
 
 function runMeasures(runs: RunRow[], steps: StepRow[], gates: GateRow[]): RunMeasures {
@@ -78,6 +81,7 @@ function runMeasures(runs: RunRow[], steps: StepRow[], gates: GateRow[]): RunMea
     verifyFirstTryRate: share(firstGates(steps), (s) => s.status === "succeeded"),
     reviewBlockRate: share(reviews(steps), blocked),
     fixRounds: mean(ended.map((r) => new Set(stepsOf(r).filter((s) => s.round > 0).map((s) => `${s.loop} ${s.round}`)).size)),
+    ruleBlocks: perRun((s) => (ruleBlocked(s) ? 1 : 0)),
     costUsd: perRun((s) => s.costUsd),
     inputTokens: perRun((s) => s.inputTokens),
     outputTokens: perRun((s) => s.outputTokens),

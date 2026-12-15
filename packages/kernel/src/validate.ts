@@ -1,5 +1,6 @@
 import { canonical, durationMs } from "./canonical.ts";
 import { stepReferences, templatePaths } from "./refs.ts";
+import { MODES, RULES } from "./rules.ts";
 import { outputSchema, schemaError } from "./schema.ts";
 import type { Definitions, FlowNode, Schema, StepDef, Workflow } from "./types.ts";
 
@@ -49,6 +50,7 @@ export function validate(definitions: Definitions): string[] {
     if (project.approvers !== undefined && (!Array.isArray(project.approvers) || project.approvers.some((a) => typeof a !== "string" || !LOGIN.test(a)))) {
       errors.push(`${at}: approvers must be a list of tracker logins`);
     }
+    errors.push(...validateRules(at, project.rules));
     if (!definitions.environments[project.environment]) errors.push(`${at}: environment "${project.environment}" does not exist`);
     for (const name of new Set([project.workflow, ...Object.values(project.labels ?? {})])) {
       const flow = definitions.workflows[name];
@@ -234,4 +236,31 @@ function checkStep(id: string, step: StepDef, definitions: Definitions, report: 
       error(`calls tool "${step.tool}", which "${step.server}" does not allow`);
     }
   }
+}
+
+const RULE_KEYS = ["modes", "protectedPaths", "maxFiles", "maxLines", "maxFileBytes"];
+
+/** A project's rule settings: names and modes are a closed list, so a typo is an error, not an off switch. */
+function validateRules(at: string, rules: unknown): string[] {
+  if (rules === undefined) return [];
+  const errors: string[] = [];
+  const error = (text: string) => errors.push(`${at}: rules ${text}`);
+  if (!rules || typeof rules !== "object" || Array.isArray(rules)) return [`${at}: rules must be an object`];
+  const settings = rules as { [k: string]: unknown };
+  for (const key of Object.keys(settings)) if (!RULE_KEYS.includes(key)) error(`has an unknown setting "${key}"`);
+  const modes = settings.modes ?? {};
+  if (typeof modes !== "object" || modes === null || Array.isArray(modes)) error("modes must be an object");
+  else {
+    for (const [name, mode] of Object.entries(modes)) {
+      if (!(RULES as readonly string[]).includes(name)) error(`names "${name}", which is not a rule (${RULES.join(", ")})`);
+      else if (!(MODES as readonly unknown[]).includes(mode)) error(`sets "${name}" to ${JSON.stringify(mode)}, which is not one of ${MODES.join(", ")}`);
+    }
+  }
+  const paths = settings.protectedPaths;
+  if (paths !== undefined && (!Array.isArray(paths) || paths.some((p) => typeof p !== "string" || !p))) error("protectedPaths must be a list of paths");
+  for (const key of ["maxFiles", "maxLines", "maxFileBytes"]) {
+    const n = settings[key];
+    if (n !== undefined && (!Number.isInteger(n) || (n as number) < 1)) error(`${key} must be a whole number above zero`);
+  }
+  return errors;
 }

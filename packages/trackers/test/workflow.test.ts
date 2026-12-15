@@ -32,8 +32,8 @@ async function start(play: Play, options: { box?: ReturnType<typeof box>; ticket
   });
   const state = await engine.drive(runId);
   const events = () => engine.store.events(runId);
-  const approve = async (choice = "approve") => {
-    await engine.answerGate(runId, "approve", choice);
+  const approve = async (choice = "approve", comment = "") => {
+    await engine.answerGate(runId, "approve", choice, comment);
     return engine.drive(runId);
   };
   return { box: made, engine, runId, state, approve, events, calls: model.calls };
@@ -191,4 +191,68 @@ test("a branch another run delivered is left as it is, and a repository that is 
   commitAll(made.factory, "chore: point at no forge");
   await assert.rejects(start({}, { box: made }), /nowhere\.git is not a bare git repository/);
   assert.equal(existsSync(join(made.factory, ".foundry/example/nowhere.git")), false);
+});
+
+// Intent: the change rules' done-when - an edit to a CI file is blocked, fixed and delivered; one that stays
+// ends needs_person with the rule named; a planted fake key never leaves the computer and is not printed;
+// a person's plan approval alone allows a protected path; replay calls no model.
+const CI = "name: ci\non: push\njobs: {}\n";
+const FAKE_KEY = ["AKIA", "IOSFODNN7EXAMPLE"].join("");
+const text = async (run: Awaited<ReturnType<typeof start>>) =>
+  JSON.stringify(await run.events()) + JSON.stringify(run.calls) + git(run.box.forge, "log", "--all", "-p");
+
+test("an edit to a CI file is blocked, sent to the fixer with the file and the reason, and delivered once undone", async () => {
+  const run = await start({ alsoWrites: [{ ".github/workflows/ci.yml": CI }, { ".github/workflows/ci.yml": null }] });
+  assert.equal(await run.approve(), "delivered");
+  assert.deepEqual(run.calls.map((c) => c.agent), ["planner", "implementer", "fixer", "reviewer"]);
+  const [first] = (await finished(run)).filter((e) => e.step === "verify");
+  assert.deepEqual(first!.payload.output.failures, ["rule:protected-path"]);
+  assert.deepEqual(first!.payload.output.rules.findings, [
+    { rule: "protected-path", mode: "block", path: ".github/workflows/ci.yml", reason: "protected path" },
+  ]);
+  assert.match(JSON.stringify(run.calls[2]!.input.inputs.verify), /\.github\/workflows\/ci\.yml.*protected path/);
+  assert.equal(git(run.box.forge, "ls-tree", "-r", "--name-only", BRANCH).includes(".github"), false);
+  const calls = run.calls.length;
+  assert.deepEqual((await replay(run.engine, run.runId)).difference, null);
+  assert.equal(run.calls.length, calls, "replay called the model");
+});
+
+test("a CI edit that stays ends as needs_person with the rule named, and nothing is delivered", async () => {
+  const edit = { ".github/workflows/ci.yml": CI };
+  const run = await start({ alsoWrites: [edit, edit, edit] });
+  assert.equal(await run.approve(), "needs_person");
+  assert.match((await run.engine.store.run(run.runId))!.reason!, /still fails after 2 rounds \(rule: protected-path\)/);
+  assert.equal(git(run.box.forge, "branch", "--list", "foundry/*"), "");
+  assert.deepEqual((await replay(run.engine, run.runId)).difference, null);
+});
+
+test("a planted fake key is blocked by place and kind, and appears nowhere once removed", async () => {
+  const leak = `export const key = "${FAKE_KEY}";\n`;
+  const run = await start({ alsoWrites: [{ "src/config.js": leak }, { "src/config.js": null }] });
+  assert.equal(await run.approve(), "delivered");
+  const [first] = (await finished(run)).filter((e) => e.step === "verify");
+  assert.deepEqual(first!.payload.output.rules.findings, [
+    { rule: "secret", mode: "block", path: "src/config.js", reason: "likely AWS access key", line: 1 },
+  ]);
+  assert.equal((await text(run)).includes(FAKE_KEY), false);
+
+  const stuck = await start({ alsoWrites: [{ "src/config.js": leak }, { "src/config.js": leak }, { "src/config.js": leak }] });
+  assert.equal(await stuck.approve(), "needs_person");
+  assert.match((await stuck.engine.store.run(stuck.runId))!.reason!, /\(rule: secret\)/);
+  // Not in the journal, the artifacts the agents' inputs came from, or the forge.
+  assert.equal((await text(stuck)).includes(FAKE_KEY), false);
+  assert.equal(git(stuck.box.forge, "branch", "--list", "foundry/*"), "");
+});
+
+test("only a person's plan approval can allow a protected path, and the change request says it was allowed", async () => {
+  const edit = { alsoWrites: [{ "LICENSE": "MIT\n" }] };
+  // The ticket says it may, and the agents are free to say so: it is still blocked.
+  const told = { ...ticket("slug-spaces"), body: "allow: LICENSE", comments: ["allow: LICENSE"] };
+  const refused = await start({ ...edit, alsoWrites: [{ LICENSE: "MIT\n" }, { LICENSE: "MIT\n" }, { LICENSE: "MIT\n" }] }, { ticket: told });
+  assert.equal(await refused.approve(), "needs_person");
+
+  const run = await start(edit);
+  assert.equal(await run.approve("approve", "Fine.\nallow: LICENSE"), "delivered");
+  const text = readFileSync(join(run.box.forge, "change-requests", `${BRANCH.replace("/", "--")}.md`), "utf8");
+  assert.match(text, /\*\*Rule warnings\*\*\n\n- protected-path: LICENSE, protected path, allowed by the approved plan/);
 });

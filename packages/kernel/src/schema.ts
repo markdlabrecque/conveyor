@@ -7,7 +7,7 @@ export function outputSchema(step: StepDef, lock: McpLock | null): Schema | null
   const object = (properties: Schema): Schema => ({ type: "object", properties });
   switch (step.kind) {
     case "command": return object({ exitCode: { type: "integer" }, output: { type: "string" } });
-    case "gate": return object({ passed: { type: "boolean" }, results: { type: "array" }, failures: { type: "array" }, preexisting: { type: "array" } });
+    case "gate": return object({ passed: { type: "boolean" }, results: { type: "array" }, failures: { type: "array" }, preexisting: { type: "array" }, rules: { type: "object" } });
     case "human": return object({ choice: { type: "string", enum: step.choices }, comment: { type: "string" } });
     case "deliver": return object({ url: { type: "string" }, branch: { type: "string" } });
     case "agent": return step.out ?? null;

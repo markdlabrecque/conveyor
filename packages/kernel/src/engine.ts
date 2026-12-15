@@ -13,6 +13,7 @@ import type { Event, JournalStore } from "./journal.ts";
 import type { Loaded } from "./load.ts";
 import { exportTrace, traceparent } from "./otel.ts";
 import { route, type Decision } from "./router.ts";
+import { asJson, evaluate, redact, type RuleInput } from "./rules.ts";
 import { mismatch, outputSchema } from "./schema.ts";
 import type {
   Environment, GateCommand, Json, McpLock, McpServer, Project, RunState, StepDef, StepRecord, Ticket, Usage, Workflow,
@@ -298,6 +299,8 @@ export class Engine {
   async #finish(runId: string, state: RunState, reason: string, routed: boolean): Promise<RunState> {
     // What a person is to look at: the result the run stopped on, such as the failed gates and their output.
     const stopped = state === "needs_person" ? history(await this.store.events(runId)).at(-1) : undefined;
+    const named = (stopped?.output as { rules?: { blocked?: string[] } } | null)?.rules?.blocked ?? [];
+    if (named.length) reason = `${reason} (rule: ${named.join(", ")})`;
     await this.store.append(runId, {
       type: "run.finished",
       payload: { state, reason, routed, ...(stopped && { stopped: { step: stopped.step, output: stopped.output } }) },
@@ -377,7 +380,8 @@ export class Engine {
       let input: { [k: string]: Json };
       try {
         const wantsDiff = (step.kind === "agent" || step.kind === "deliver") && step.in.includes("diff");
-        const diff = wantsDiff ? await workspace.diff(manifest.baseCommit, startRef) : undefined;
+        // A likely secret is never put in front of an agent or into the journal.
+        const diff = wantsDiff ? redact(await workspace.diff(manifest.baseCommit, startRef)) : undefined;
         input = stepInput(bundle.workflow, bundle.project, manifest.ticket, past, id, diff);
       } catch (error) {
         await started({ definition: step as unknown as Json });
@@ -456,10 +460,16 @@ export class Engine {
         const failed = results.filter((r) => r.exitCode !== 0).map((r) => r.name);
         // A gate that already failed on the untouched base commit is not charged to this run.
         const known = new Set((input.baselineFailures as string[] | undefined) ?? []);
-        const failures = failed.filter((n) => !known.has(n));
+        // The rules read the run's own diff, so no workflow can leave them out of a gate.
+        const rules = input.rules && step.record !== "baseline"
+          ? await evaluate(workspace.repository, manifest.baseCommit, head, input.rules as unknown as RuleInput) : undefined;
+        const failures = [...failed.filter((n) => !known.has(n)), ...(rules?.blocked ?? []).map((r) => `rule:${r}`)];
         return {
           status: step.record === "baseline" || !failures.length ? "succeeded" : "failed",
-          output: { passed: !failures.length, results, failures, preexisting: failed.filter((n) => known.has(n)) },
+          output: {
+            passed: !failures.length, results, failures, preexisting: failed.filter((n) => known.has(n)),
+            ...(rules && { rules: asJson(rules) }),
+          },
           artifacts: logs,
         };
       }
@@ -482,8 +492,13 @@ export class Engine {
       case "deliver": {
         const key = `foundry:${runId}:${id}:${visit}`;
         const deliverer = this.#backends.deliver!;
+        // Once more, on exactly what is about to be pushed, so that a later fix cannot skip the rules.
+        const rules = await evaluate(workspace.repository, manifest.baseCommit, head, (input.rules ?? { settings: {}, allowed: [] }) as unknown as RuleInput);
+        if (rules.blocked.length) {
+          return { status: "failed", output: { passed: false, failures: rules.blocked.map((r) => `rule:${r}`), rules: asJson(rules) } };
+        }
         const request = {
-          ...context, key, input, ticket: manifest.ticket, project: bundle.project, baseCommit: manifest.baseCommit, head,
+          ...context, key, input: { ...input, ruleFindings: asJson(rules) }, ticket: manifest.ticket, project: bundle.project, baseCommit: manifest.baseCommit, head,
         };
         const delivery = (await deliverer.find(request)) ?? (await deliverer.deliver(request));
         const artifacts = delivery.text === undefined ? undefined : { request: await this.artifacts.write(runId, delivery.text) };

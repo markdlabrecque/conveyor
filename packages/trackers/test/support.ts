@@ -51,6 +51,8 @@ export interface Play {
   writes?: string[];
   /** The reviewer's findings, call by call. */
   blocking?: string[][];
+  /** Other files the implementer and the fixer leave, call by call: a path and its text, or null to remove it. */
+  alsoWrites?: { [path: string]: string | null }[];
   needsInput?: string;
   /** The implementer goes on until it is stopped. */
   hangs?: boolean;
@@ -87,7 +89,16 @@ export function playedModel(play: Play) {
       }
       if (play.hangs) await new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
       const list = play.writes ?? [FIXED];
+      const call = writes;
       writeFileSync(join(workspace.dir, "src/slug.js"), list[Math.min(writes++, list.length - 1)]!);
+      for (const [path, text] of Object.entries(play.alsoWrites?.[call] ?? {})) {
+        const file = join(workspace.dir, path);
+        if (text === null) rmSync(file, { force: true });
+        else {
+          mkdirSync(join(file, ".."), { recursive: true });
+          writeFileSync(file, text);
+        }
+      }
       return { usage, output: { summary: "Slugs no longer keep extra spaces.", tests_added: [], notes: [] } };
     },
   };

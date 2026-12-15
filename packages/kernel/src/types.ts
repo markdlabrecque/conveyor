@@ -6,6 +6,17 @@ export type Schema = { [key: string]: Json };
 
 export interface Condition { field: string; op: "eq" | "ne" | "empty" | "notEmpty"; value?: Json }
 export interface GateCommand { name: string; run: string }
+export type RuleName = "protected-path" | "change-size" | "deleted-test" | "binary-or-large" | "secret";
+export type RuleMode = "block" | "warn" | "off";
+/** A project's settings for the rules checked by code. A rule left out blocks. */
+export interface RuleSettings {
+  modes?: { [rule in RuleName]?: RuleMode };
+  /** Paths added to the defaults. A name with no slash matches at any depth; ** crosses folders. */
+  protectedPaths?: string[];
+  maxFiles?: number;
+  maxLines?: number;
+  maxFileBytes?: number;
+}
 export interface Limits { turns: number; usd: number; minutes: number }
 
 export interface AgentDef {
@@ -69,6 +80,7 @@ export interface Project {
   egress?: string[];
   /** Tracker logins that may answer a waiting plan in an issue comment. None: only the CLI and MCP can. */
   approvers?: string[];
+  rules?: RuleSettings;
 }
 
 /** A container beside the run's own, such as a database, reached by its name. */

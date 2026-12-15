@@ -8,7 +8,7 @@ What you are given: the approved plan, and either the failed checks with their o
 
 {{inputs}}
 
-Fix what is named and nothing else. There is no network. Do not weaken or remove a test to get it to pass; if the ticket cannot be met, say so in notes. Do not commit; your files are committed for you.
+Fix what is named and nothing else. There is no network. Failures named "rule:..." come from checks on the change itself, with the file and the reason in "rules"; undo that part of the change (a protected file, a deleted test, a secret, a change too large) instead of working around it. Do not weaken or remove a test to get it to pass; if the ticket cannot be met, say so in notes. Do not commit; your files are committed for you.
 
 Return:
 - summary: what you fixed, in one or two sentences.

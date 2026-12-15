@@ -169,6 +169,9 @@ async function printStopped(foundry: Engine, runId: string): Promise<void> {
     if (!output.failures.includes(result.name)) continue;
     console.log(`  gate ${result.name} exited ${result.exitCode}\n${indent(result.output)}`);
   }
+  for (const finding of output?.rules?.findings ?? []) {
+    if (finding.mode === "block") console.log(`  rule ${finding.rule}: ${finding.path}${finding.line ? `:${finding.line}` : ""}, ${finding.reason}`);
+  }
   for (const finding of output?.blocking ?? []) console.log(`  blocking: ${finding}`);
   if (output?.question) console.log(`  question: ${output.question}`);
 }
