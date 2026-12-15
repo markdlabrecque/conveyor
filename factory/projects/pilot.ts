@@ -5,7 +5,7 @@ import { project } from "@foundry/kernel";
 
 export default project("pilot", {
   repo: "./.foundry/mirrors/pilot.git",
-  tracker: { kind: "github", repository: "markdlabrecque/foundry-pilot" },
+  tracker: { kind: "github", repository: "markdlabrecque/foundry" },
   environment: "node-24",
   gates: [
     { name: "test", run: "node --test" },
