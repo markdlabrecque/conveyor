@@ -200,6 +200,9 @@ export async function standIn(gitRoot: string) {
     react: (i: StandInIssue, holds: string, login: keyof typeof USERS, content = "thumbsup", at = Date.now()) => {
       const found = i.notes.findLast((n) => n.body.includes(holds))!;
       (found.awards ??= []).push({ name: content, user: { id: USERS[login] }, created_at: new Date(Math.floor(at / 1000) * 1000).toISOString() });
+      // The real server stamps the note's updated_at just after a reaction.
+      const bumped = Math.max(Math.floor(at / 1000) * 1000, Date.parse(found.created_at!)) + 65;
+      if (!found.updated_at || Date.parse(found.updated_at) < bumped) found.updated_at = new Date(bumped).toISOString();
     },
     /** The note that holds this text is changed afterwards. */
     edit: (i: StandInIssue, holds: string) => {

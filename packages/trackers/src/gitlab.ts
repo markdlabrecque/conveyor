@@ -40,6 +40,7 @@ export class GitLabError extends Error {
 }
 
 interface Issue { iid: number; title: string; description: string | null; state: string; labels: string[]; web_url?: string }
+const REACTION_BUMP_MS = 2000;
 interface Note {
   id?: number; body: string | null; system: boolean; author: { id: number; username?: string }; created_at?: string; updated_at?: string;
   resolvable?: boolean; resolved?: boolean; position?: { new_path?: string; new_line?: number | null };
@@ -223,8 +224,11 @@ export class GitLabTickets implements TicketSource {
     const own = (await this.#client.list<Note>(`/issues/${iid}/notes?sort=asc&order_by=created_at`)).find((n) => n.id !== undefined && n.body?.includes(`${MARK}comment: ${key} -->`));
     if (!own) return null;
     const all = await this.#client.list<{ name: string; user?: { id: number } | null; created_at?: string }>(`/issues/${iid}/notes/${own.id}/award_emoji`);
+    // GitLab sets a note's updated_at when someone reacts to it (seen on git.affinitybridge.com: 65 ms after the reaction),
+    // so a note counts as edited only when it changed later than the last reaction.
+    const reactedAt = Math.max(0, ...all.map((r) => Date.parse(r.created_at ?? "")).filter((t) => Number.isFinite(t)));
     return {
-      commentId: String(own.id), edited: own.updated_at !== own.created_at,
+      commentId: String(own.id), edited: Date.parse(own.updated_at ?? "") > Math.max(Date.parse(own.created_at ?? ""), reactedAt) + REACTION_BUMP_MS,
       thumbsUp: all.filter((r) => r.name === "thumbsup" && r.user && r.created_at).map((r) => ({ userId: String(r.user!.id), createdAt: Date.parse(r.created_at!) })),
     };
   }
