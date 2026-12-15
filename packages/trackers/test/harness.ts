@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { after } from "node:test";
-import { Engine, Scheduler, SqliteJournal, type Project } from "@foundry/kernel";
+import { Engine, Scheduler, SqliteJournal, type Project, type RunRow } from "@foundry/kernel";
 import { GitHubForge, GitHubTickets, GitLabForge, GitLabTickets, Intake, TicketDeliverer } from "@foundry/trackers";
 import { standIn as github } from "./github-stand-in.ts";
 import { standIn as gitlab } from "./gitlab-stand-in.ts";
@@ -66,10 +66,14 @@ export async function played(kind: "github" | "gitlab", play: Play, approving: s
       warn: (message) => void warnings.push(message),
     });
     const runs = () => engine.store.runs();
+    /** An answered run still reads as waiting until the scheduler drives it, so only an open gate keeps one at rest. */
+    const atRest = async (run: RunRow) => run.state === "waiting"
+      ? (await engine.store.gates(run.runId)).some((gate) => gate.answeredAt === null)
+      : run.state !== "queued" && run.state !== "running";
     const once = async () => {
       await intake.tick();
       const deadline = Date.now() + 30_000;
-      while (!(await runs()).every((r) => r.state !== "queued" && r.state !== "running")) {
+      while ((await Promise.all((await runs()).map(atRest))).includes(false)) {
         assert.ok(Date.now() < deadline, "timed out");
         await new Promise((resolve) => setTimeout(resolve, 20));
       }
