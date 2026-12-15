@@ -1,7 +1,7 @@
 // The step kinds later pieces implement. The kernel routes, records and times
 // them; it holds no model, MCP or forge code.
 import type { Workspace } from "./executor.ts";
-import type { AgentDef, Json, Schema, Ticket, Usage } from "./types.ts";
+import type { AgentDef, Json, McpLock, McpServer, Schema, Ticket, Usage } from "./types.ts";
 
 export interface StepContext {
   runId: string;
@@ -17,7 +17,10 @@ export interface AgentBackend {
 }
 
 export interface McpCaller {
-  call(request: StepContext & { server: string; tool: string; args: Json }): Promise<{ output: Json }>;
+  /** How the live servers differ from the lock file, one line each; asked before a run is created. */
+  check(servers: McpServer[], lock: McpLock | null): Promise<string[]>;
+  /** `server` and `lock` are the run's pinned ones, not the working files. */
+  call(request: StepContext & { server: McpServer; lock: McpLock | null; tool: string; args: Json }): Promise<{ output: Json }>;
 }
 
 export interface Delivery { url: string; branch: string }

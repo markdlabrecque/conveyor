@@ -1,0 +1,15 @@
+{
+  "name": "@foundry/mcp-steps",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": {
+    "@foundry/kernel": "0.1.0",
+    "@modelcontextprotocol/client": "^2.5.0"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/server": "^2.5.0",
+    "@modelcontextprotocol/server-everything": "2026.8.31"
+  }
+}

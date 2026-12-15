@@ -1,4 +1,5 @@
 import { Ajv } from "ajv";
+import { Ajv2020 } from "ajv/dist/2020.js";
 import type { Json, Schema, StepDef, McpLock } from "./types.ts";
 
 /** The shape of what a step hands on. Branches and references are checked against it. */
@@ -10,21 +11,28 @@ export function outputSchema(step: StepDef, lock: McpLock | null): Schema | null
     case "human": return object({ choice: { type: "string", enum: step.choices }, comment: { type: "string" } });
     case "deliver": return object({ url: { type: "string" }, branch: { type: "string" } });
     case "agent": return step.out ?? null;
-    case "mcp": return step.out ?? lock?.servers?.[step.server]?.tools?.[step.tool]?.outputSchema ?? null;
+    // A tool with no output schema hands on its text.
+    case "mcp": return step.out ?? lock?.servers?.[step.server]?.tools?.[step.tool]?.outputSchema ?? object({ text: { type: "string" } });
     default: return null;
   }
 }
 
+/** MCP tool schemas are JSON Schema 2020-12 unless they say otherwise. */
+function compiler(schema: Schema) {
+  const options = { allErrors: true, strict: false };
+  return String(schema.$schema ?? "").includes("draft-07") ? new Ajv(options) : new Ajv2020(options);
+}
+
 /** Returns the reason `value` does not match `schema`, or null. */
 export function mismatch(schema: Schema, value: Json): string | null {
-  const ajv = new Ajv({ allErrors: true, strict: false });
+  const ajv = compiler(schema);
   const check = ajv.compile(schema);
   return check(value) ? null : ajv.errorsText(check.errors, { dataVar: "output" });
 }
 
 export function schemaError(schema: Schema): string | null {
   try {
-    new Ajv({ strict: false }).compile(schema);
+    compiler(schema).compile(schema);
     return null;
   } catch (error) {
     return (error as Error).message;

@@ -74,14 +74,18 @@ export interface Environment {
 export interface McpServer {
   type: "mcp";
   name: string;
+  /** Starts a server on stdio, run in the factory repository. */
   command?: string[];
+  /** Reaches a running server over Streamable HTTP. */
   url?: string;
+  /** The version the server must report when it is connected to. */
   version: string;
+  /** The tools steps and agents may call. */
   tools: string[];
 }
 
 export interface McpLock {
-  servers: { [server: string]: { tools: { [tool: string]: { schemaHash: string; outputSchema?: Schema } } } };
+  servers: { [server: string]: { version: string; tools: { [tool: string]: { schemaHash: string; outputSchema?: Schema } } } };
 }
 
 export interface Definitions {

@@ -6,10 +6,12 @@ import {
   compare, Engine, GROUPS, loadDefinitions, parseTicket, replay, Scheduler, SqliteJournal, stats, validate, ValidationError,
   type Group, type Workflow,
 } from "@foundry/kernel";
+import { McpSteps, writeLock } from "@foundry/mcp-steps";
 
 const USAGE = `foundry <command> [options]
 
-  validate [--commit <c> | --dirty]
+  validate [--commit <c> | --dirty]    also lists each MCP server's tools and compares them with the lock file
+  mcp lock                             write factory/mcp.lock.json from the servers in the working factory/mcp.ts
   run --project <id> --ticket <file.json>... [--commit <c> | --dirty] [--graph <export.json>]
   run --resume
   replay <run> [--definitions <commit> | --dirty]
@@ -40,12 +42,14 @@ const root = resolve(flags.factory ?? ".");
 const dataDir = resolve(flags.data ?? process.env.FOUNDRY_HOME ?? join(root, ".foundry"));
 const source = { ...(flags.commit && { commit: flags.commit }), ...(flags.dirty && { dirty: true }) };
 const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
+const mcp = new McpSteps({ cwd: root });
 
 function engine() {
   const otlpEndpoint = flags["otlp-endpoint"] ?? process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
   return new Engine({
     store: new SqliteJournal(join(dataDir, "journal.sqlite")),
     dataDir,
+    backends: { mcp },
     ...(otlpEndpoint && { otlpEndpoint }),
     warn: (message) => console.error(`warning: ${message}`),
   });
@@ -128,9 +132,15 @@ async function main(): Promise<number> {
   switch (command) {
     case "validate": {
       const { definitions, commit } = await loadDefinitions(root, source);
-      const errors = validate(definitions);
+      const errors = [...validate(definitions), ...(await mcp.check(Object.values(definitions.mcp), definitions.lock))];
       if (errors.length) throw new ValidationError(errors);
       console.log(`valid: ${Object.keys(definitions.workflows).length} workflows, ${Object.keys(definitions.projects).length} projects at ${commit?.slice(0, 12) ?? "the working files"}`);
+      return 0;
+    }
+    case "mcp": {
+      if (first !== "lock") throw new Error("mcp takes: lock");
+      const { servers, tools } = await writeLock(root);
+      console.log(`factory/mcp.lock.json: ${tools} tools of ${servers} servers; commit it`);
       return 0;
     }
     case "export": {

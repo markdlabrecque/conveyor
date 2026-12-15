@@ -18,5 +18,6 @@ export { Scheduler } from "./scheduler.ts";
 export { SqliteJournal } from "./sqlite.ts";
 export { compare, stats, GROUPS } from "./stats.ts";
 export type { Compared, Filter, Group, Row, RunMeasures, StepMeasures, Stats } from "./stats.ts";
+export { mismatch } from "./schema.ts";
 export { validate, validateWorkflow } from "./validate.ts";
 export { VERSION } from "./version.ts";

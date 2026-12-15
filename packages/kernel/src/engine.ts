@@ -15,7 +15,7 @@ import { exportTrace, traceparent } from "./otel.ts";
 import { route, type Decision } from "./router.ts";
 import { mismatch, outputSchema } from "./schema.ts";
 import type {
-  Environment, GateCommand, Json, McpLock, Project, RunState, StepDef, StepRecord, Ticket, Usage, Workflow,
+  Environment, GateCommand, Json, McpLock, McpServer, Project, RunState, StepDef, StepRecord, Ticket, Usage, Workflow,
 } from "./types.ts";
 import { validate, validateWorkflow } from "./validate.ts";
 import { VERSION } from "./version.ts";
@@ -41,6 +41,8 @@ export interface Bundle {
   project: Project;
   environment: Environment;
   lock: McpLock | null;
+  /** The MCP servers the workflow's steps and agents name. */
+  mcp: { [name: string]: McpServer };
 }
 
 export interface EngineOptions {
@@ -134,6 +136,10 @@ export class Engine {
     }
     const missing = this.#missing(workflow);
     if (missing.length) throw new Error(missing.join("\n"));
+    const named = Object.values(workflow.steps).flatMap((s) => (s.kind === "mcp" ? [s.server] : s.kind === "agent" ? s.agent.mcp : []));
+    const mcp = Object.fromEntries([...new Set(named)].sort().map((name) => [name, definitions.mcp[name]!]));
+    const stale = named.length ? ((await this.#backends.mcp?.check(Object.values(mcp), definitions.lock)) ?? []) : [];
+    if (stale.length) throw new ValidationError(stale);
 
     const repo = resolve(request.root, project.repo);
     const bundle: Bundle = {
@@ -141,6 +147,7 @@ export class Engine {
       project: { ...project, repo },
       environment: definitions.environments[project.environment]!,
       lock: definitions.lock,
+      mcp,
     };
     const runId = `r-${Date.now().toString(36)}-${randomBytes(3).toString("hex")}`;
     const manifest: Manifest = {
@@ -407,7 +414,9 @@ export class Engine {
         return { ...checked(done.output), usage: done.usage, ...(artifacts && { artifacts }) };
       }
       case "mcp": {
-        const done = await this.#backends.mcp!.call({ ...context, server: step.server, tool: step.tool, args: input.args! });
+        const done = await this.#backends.mcp!.call({
+          ...context, server: bundle.mcp[step.server]!, lock: bundle.lock, tool: step.tool, args: input.args!,
+        });
         return checked(done.output);
       }
       case "deliver": {

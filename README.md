@@ -2,7 +2,7 @@
 
 An automated software factory. Each ticket becomes a run: a fixed step graph, with every step's input and result written to an append-only journal.
 
-This repository holds the kernel (`packages/kernel`) and the command line (`packages/cli`). Running steps in a container, agent steps, MCP and tracker adapters come later; their interfaces are in `packages/kernel/src/backends.ts` and `executor.ts`.
+This repository holds the kernel (`packages/kernel`), MCP servers as steps (`packages/mcp-steps`) and the command line (`packages/cli`). Running steps in a container, agent steps, Foundry's own MCP server and tracker adapters come later; their interfaces are in `packages/kernel/src/backends.ts` and `executor.ts`.
 
 **The local executor isolates nothing.** It runs `command` and `gate` steps on your machine, with your environment. Loading definitions also runs the TypeScript in `factory/`. Use it only with definitions and repositories you trust.
 
@@ -16,6 +16,7 @@ npm run check            # type check and tests
 npm run test:collector   # needs Docker; run when the trace export changes
 
 npm run foundry -- validate
+npm run foundry -- mcp lock
 npm run foundry -- run --project <id> --ticket ticket.json
 npm run foundry -- run --resume
 npm run foundry -- gate list
@@ -64,6 +65,32 @@ export default workflow("fix-and-test", {
   flow: ["setup", "baseline", "implement", loop("verify", { onFail: "repair", max: 2 })],
 });
 ```
+
+## MCP steps
+
+An `mcp` step calls one tool of a registered server with templated arguments. No model takes part.
+
+```ts
+// factory/mcp.ts
+import { mcpServer } from "@foundry/kernel";
+
+export const tracker = mcpServer("tracker", {
+  command: ["node", "tools/tracker-server.js"], // or url: "http://127.0.0.1:3000/mcp"
+  version: "1.2.0",                             // what the server must report
+  tools: ["triage"],                            // what steps and agents may call
+});
+
+// in a workflow
+triage: mcpTool("tracker", "triage", { args: { title: "{{ticket.title}}" }, timeout: "30s" }),
+// later in its flow
+branch("triage.severity", { high: ["urgent"], low: ["later"] })
+```
+
+`foundry mcp lock` writes `factory/mcp.lock.json` from the working `factory/mcp.ts`: each server's version, tool names, schema hashes and output schemas. Commit it. `foundry validate` connects to every registered server and fails when its live tools differ from the lock; a run does the same for the servers it names, and each call checks its tool again.
+
+The result of a step is the tool's structured content, checked against its output schema; a tool without one gives `{ text }`.
+
+Servers run on your machine, not in a run's container. A `command` starts in the factory repository and is given only a minimal environment, with no credentials.
 
 ## Rules of a run
 

@@ -12,6 +12,16 @@ export function validate(definitions: Definitions): string[] {
   const errors = [...definitions.loadErrors];
   for (const flow of Object.values(definitions.workflows)) errors.push(...validateWorkflow(flow, definitions));
 
+  for (const server of Object.values(definitions.mcp)) {
+    const at = `MCP server "${server.name}"`;
+    if (!server.command?.length === !server.url) errors.push(`${at}: needs either a command or a url`);
+    if (!server.version) errors.push(`${at}: has no version pin`);
+    if (!Array.isArray(server.tools)) errors.push(`${at}: has no list of allowed tools`);
+  }
+  for (const name of Object.keys(definitions.lock?.servers ?? {})) {
+    if (!definitions.mcp[name]) errors.push(`factory/mcp.lock.json: server "${name}" is not in factory/mcp.ts; run foundry mcp lock`);
+  }
+
   for (const project of Object.values(definitions.projects)) {
     const at = `project "${project.id}"`;
     if (!project.repo) errors.push(`${at}: has no repo`);
@@ -167,7 +177,7 @@ function checkStep(id: string, step: StepDef, definitions: Definitions, report: 
     server(step.server);
     if (!definitions.lock?.servers?.[step.server]?.tools?.[step.tool]) {
       error(`calls tool "${step.tool}" of "${step.server}", which is not in factory/mcp.lock.json`);
-    } else if (definitions.mcp[step.server] && !definitions.mcp[step.server]!.tools.includes(step.tool)) {
+    } else if (definitions.mcp[step.server] && !definitions.mcp[step.server]!.tools?.includes(step.tool)) {
       error(`calls tool "${step.tool}", which "${step.server}" does not allow`);
     }
   }

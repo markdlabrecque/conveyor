@@ -94,7 +94,7 @@ test("a project naming a workflow, environment or MCP server that does not exist
 test("an mcp step naming a tool that is not in the lock file is refused", () => {
   const call = (tool: string) => errorsAfter((d, steps) => {
     d.mcp.tracker = { type: "mcp", name: "tracker", command: ["tracker-mcp"], version: "1.2.0", tools: ["get_issue", "close_issue"] };
-    d.lock = { servers: { tracker: { tools: { get_issue: { schemaHash: "9f2c" } } } } };
+    d.lock = { servers: { tracker: { version: "1.2.0", tools: { get_issue: { schemaHash: "9f2c" } } } } };
     steps.lookup = mcpTool("tracker", tool, { args: { id: "{{ticket.id}}" }, timeout: "30s" }) as StepDef;
     flowOf(d).unshift("lookup");
   });
