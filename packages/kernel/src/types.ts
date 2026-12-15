@@ -114,6 +114,11 @@ export interface Project {
    * the approve command, allows exactly those files. `typed`: only an `allow:` line in the approve command does.
    */
   protectedOk?: "thumbs-up" | "typed";
+  /**
+   * The ticket label that lets a plan go on without waiting, when an approver added it before the plan was ready.
+   * `foundry:no-plan-review` when not set. It never skips a question, a plan that lists a protected file, or a replan.
+   */
+  noPlanReviewLabel?: string;
   rules?: RuleSettings;
   /** How the project's tickets and change requests are kept: the change request's title, the issue's labels, what a merge does. */
   tracking?: TrackingSettings;

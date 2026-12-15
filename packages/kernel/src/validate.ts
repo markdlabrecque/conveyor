@@ -63,6 +63,7 @@ export function validate(definitions: Definitions): string[] {
       errors.push(`${at}: approval is "command", "thumbs-up" or "plain-words"`);
     }
     errors.push(...validateTracking(at, project.tracking));
+    if (project.noPlanReviewLabel !== undefined && (typeof project.noPlanReviewLabel !== "string" || !/^[^,\s][^,]{0,49}$/.test(project.noPlanReviewLabel))) errors.push(`${at}: noPlanReviewLabel must be one label name`);
     if (project.protectedOk !== undefined && !["thumbs-up", "typed"].includes(project.protectedOk)) errors.push(`${at}: protectedOk is "thumbs-up" or "typed"`);
     errors.push(...validateRules(at, project.rules));
     for (const problem of gateProblems(project.gates ?? [])) errors.push(`${at}: ${problem}`);

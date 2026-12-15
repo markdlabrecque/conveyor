@@ -270,6 +270,13 @@ export class GitHubTickets implements TicketSource {
     };
   }
 
+  async labeledBy(id: string, label: string): Promise<{ userId: string; createdAt: number } | null> {
+    const events = await this.#client.list<{ event: string; label?: { name: string } | null; actor?: { id: number } | null; created_at?: string }>(`/issues/${issueNumber(id)}/events`);
+    const added = events.filter((e) => e.event === "labeled" && e.label?.name === label && e.actor && e.created_at)
+      .map((e) => ({ userId: String(e.actor!.id), createdAt: Date.parse(e.created_at!) })).sort((a, b) => a.createdAt - b.createdAt);
+    return added.at(-1) ?? null;
+  }
+
   async userId(login: string): Promise<string | null> {
     if (!/^[A-Za-z0-9-]+$/.test(login)) return null;
     try {

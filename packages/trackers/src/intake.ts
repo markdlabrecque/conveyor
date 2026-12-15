@@ -20,6 +20,11 @@ export interface Tracker {
 
 export const LABELS = { running: "foundry:running", review: "foundry:review", needsPerson: "foundry:needs-person", approval: "foundry:approval" };
 export const INTAKE_LABEL = "foundry:ready";
+/** The label an approver adds to a ticket so that its plan goes on without waiting; a project may name another. */
+export const NO_PLAN_REVIEW_LABEL = "foundry:no-plan-review";
+
+/** What was decided about the label for one visit of the plan's gate, as the journal holds it. */
+export interface FastDecision { outcome: "given" | "kept"; reason?: string; by?: string; label: string }
 
 /** The plan's gate, and the two gates that ask about a protected file the plan did not list. */
 export const PLAN_STEP = "approve";
@@ -247,7 +252,8 @@ export class Intake {
     const commands = !!project.approvers?.length && !!tracker.source.comments;
     // The comment's key is the gate's, so that a restart before the journal heard of it posts nothing twice.
     const files = gate.step === PLAN_STEP ? plannedProtected(project, events) : [];
-    await tracker.source.comment(run.ticket, askText(run, gate, commands, await this.#base(project), tracker.source.reactions ? project.approval : undefined, { files, typed: project.protectedOk === "typed" }) + mention(project), `${run.runId}:${gate.step}:${gate.visit}`);
+    const fast = events.findLast((e) => e.type === "ticket.fast" && e.payload.visit === gate.visit)?.payload as unknown as FastDecision | undefined;
+    await tracker.source.comment(run.ticket, askText(run, gate, commands, await this.#base(project), tracker.source.reactions ? project.approval : undefined, { files, typed: project.protectedOk === "typed" }, fast) + mention(project), `${run.runId}:${gate.step}:${gate.visit}`);
     await engine.store.append(run.runId, { type: "ticket.asked", step: gate.step, payload: { visit: gate.visit } });
   }
 
@@ -271,6 +277,58 @@ export class Intake {
   }
 
   /**
+   * The label that lets a plan go on without waiting. Decided once for the plan's gate, from what the tracker says
+   * about who added the label and when, and written to the journal before anything is posted, so a restart repeats nothing.
+   * It counts only when an approver, by the tracker's id, added it before the plan was ready, and never for a plan that
+   * follows a question, lists a protected file, or follows a rejection: those ask as usual.
+   */
+  async #fast(run: RunRow, project: Project, tracker: Tracker, approvers: Set<string>): Promise<void> {
+    const { engine, scheduler } = this.#options;
+    const gate = (await engine.store.gates(run.runId)).find((g) => g.answeredAt === null);
+    if (!gate || gate.step !== PLAN_STEP || Date.now() > gate.expiresAt) return;
+    const events = await engine.store.events(run.runId);
+    const label = project.noPlanReviewLabel ?? NO_PLAN_REVIEW_LABEL;
+    const decided = events.find((e) => e.type === "ticket.fast" && e.payload.visit === gate.visit);
+    let decision = decided?.payload as unknown as (FastDecision & { userId?: string; at?: number }) | undefined;
+    if (!decision) {
+      if (!tracker.source.labeledBy) return;
+      const found = await tracker.source.get(run.ticket);
+      if (!found?.ticket.labels.includes(label)) return;
+      const by = await tracker.source.labeledBy(run.ticket, label);
+      const asked = (await engine.store.gates(run.runId)).some((g) => g.step === "clarify");
+      const unlisted = plannedProtected(project, events);
+      const reason =
+        !approvers.size ? "this project names no approvers, so the label has no effect"
+        : !by ? "the tracker does not say who added it, so it has no effect"
+        : !approvers.has(by.userId) ? "it was added by someone who is not an approver, so it has no effect"
+        : by.createdAt + 1000 > gate.openedAt ? "it was added after the plan was ready, so it has no effect on this plan"
+        : gate.visit > 1 ? "this plan follows a rejection, which always asks"
+        : asked ? "the planner asked a question on this ticket, so its plan asks as usual"
+        : unlisted.length ? `this plan lists protected files (${unlisted.join(", ")}), which always ask`
+        : undefined;
+      const login = by ? [...this.#ids].find(([, id]) => id === by.userId)?.[0] : undefined;
+      decision = { outcome: reason ? "kept" : "given", label, ...(reason && { reason }), ...(login && { by: login }), ...(by && { userId: by.userId, at: by.createdAt }) };
+      await engine.store.append(run.runId, { type: "ticket.fast", step: gate.step, payload: { visit: gate.visit, ...decision } as never });
+    }
+    if (decision.outcome !== "given") return;
+    // Foundry's own comment for the plan first, so that the ticket shows the plan and how to stop the run.
+    await this.#ask(run, gate, project, tracker);
+    const comment = `label:${label}:${decision.userId}:${decision.at}`;
+    try {
+      await engine.answerGate(run.runId, gate.step, "approve", "");
+    } catch (error) {
+      const now = (await engine.store.gates(run.runId)).find((g) => g.step === gate.step && g.visit === gate.visit);
+      if (now?.answeredAt === null) throw error;
+      return;
+    }
+    await engine.store.append(run.runId, {
+      type: "ticket.command",
+      payload: { comment, author: decision.userId ?? null, command: "approve", outcome: "applied", via: "label", label },
+    });
+    scheduler.submit(run.runId);
+  }
+
+  /**
    * Applies what approvers wrote on the ticket: /foundry approve, reject, answer and cancel. Each comment is used
    * once, the journal holding which, so a restart or a second process applies nothing twice. A comment that was
    * likely meant as an answer, and is none, gets a reply that says how to answer.
@@ -278,6 +336,7 @@ export class Intake {
   async #commands(run: RunRow, project: Project, tracker: Tracker): Promise<void> {
     const { engine, scheduler } = this.#options;
     const approvers = await this.#approvers(project, tracker);
+    await this.#fast(run, project, tracker, approvers);
     if (!approvers.size) return;
     const events = await engine.store.events(run.runId);
     const used = new Set(events.filter((e) => e.type === "ticket.command").map((e) => String(e.payload.comment)));
@@ -766,17 +825,19 @@ function shortened(line: string, limit: number): string {
 }
 
 /** The comment a waiting gate leaves: a short summary for people, the rest collapsed for agents. */
-export function askText(run: RunRow, gate: GateRow, commands: boolean, base?: string, form?: Project["approval"], protect?: { files: string[]; typed: boolean }): string {
+export function askText(run: RunRow, gate: GateRow, commands: boolean, base?: string, form?: Project["approval"], protect?: { files: string[]; typed: boolean }, fast?: FastDecision): string {
   const lines = gate.question.split("\n");
   const question = gate.choices.includes("answer");
   const id = planId(run, gate);
-  const how = !commands
+  const going = fast?.outcome === "given";
+  const how = going ? ["- Stop it: `/foundry cancel`"] : !commands
     ? ["- Answer with the CLI or MCP: only approvers named in the project file can answer here, and none are."]
     : answers(run, gate, form);
   const unlisted = PROTECT_STEPS.includes(gate.step);
   const files = protect?.files ?? [];
   return [
-    question ? "Foundry has a question." : unlisted ? "Foundry stopped: the change touches protected files the plan did not list." : "Foundry needs the plan approved.",
+    going ? `Foundry's plan goes on without waiting: \`${fast!.label}\` was added${fast!.by ? ` by @${fast!.by}` : ""}, an approver, before the plan was ready.`
+    : question ? "Foundry has a question." : unlisted ? "Foundry stopped: the change touches protected files the plan did not list." : "Foundry needs the plan approved.",
     "",
     ...lines.slice(0, 2).map((l) => shortened(l, 300)),
     ...(files.length ? [
@@ -785,6 +846,7 @@ export function askText(run: RunRow, gate: GateRow, commands: boolean, base?: st
         ? ["Approving allows them only with the allow line. Copy both lines into one new comment:", "", "```", `/foundry approve ${id}`, allowLine(files), "```"]
         : ["Approving the plan allows exactly these files, and no others."]),
     ] : []),
+    ...(fast?.outcome === "kept" ? ["", `\`${fast.label}\` does not apply: ${fast.reason}.`] : []),
     ...(unlisted ? ["", "Yes allows exactly those files and the run goes on. No sends them to the fixer to undo."] : []),
     ...(base && !question && !unlisted ? ["", `The change will be based on \`${base}\` and delivered to it.`] : []),
     "",

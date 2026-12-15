@@ -47,6 +47,8 @@ export async function played(kind: "github" | "gitlab", play: Play, approving: s
     /** A thumbs-up on Foundry's newest comment that holds `holds`, or its newest comment; `edited` changes that comment afterwards. */
     react: (login: Login, options: { at?: number; holds?: string; content?: string } = {}) =>
       (hosted as any).react(issue, options.holds ?? "foundry-comment: ", login, options.content, options.at),
+    /** A person puts a label on the issue; the tracker's events say who. */
+    label: (login: Login, name: string, at?: number) => (hosted as any).addLabel(issue, login, name, at),
     editOurs: (holds = "foundry-comment: ") => (hosted as any).edit(issue, holds),
     /** What Foundry itself wrote on the issue. */
     ours: () => ("comments" in issue ? issue.comments : issue.notes).filter((c: any) => c.body.includes("<!-- foundry-")).map((c: any) => c.body as string),

@@ -2,7 +2,7 @@
 import { CAP_REASON } from "./scheduler.ts";
 import type { Event, GateRow, JournalStore, RunRow, StepRow } from "./journal.ts";
 
-export const GROUPS = ["workflow", "step", "project", "model", "commit"] as const;
+export const GROUPS = ["workflow", "step", "project", "model", "commit", "approval"] as const;
 export type Group = (typeof GROUPS)[number];
 
 export interface Filter { since?: number; project?: string; workflow?: string; run?: string }
@@ -171,8 +171,17 @@ export async function stats(store: JournalStore, by: Group[] = ["workflow"], fil
     if (outcome) outcomes.set(run.runId, outcome);
   }
 
+  // How each run's plan was approved: by a person ("person"), by an approver's label ("label"), or never asked ("none").
+  const approvals = new Map<string, string>();
+  if (by.includes("approval")) {
+    for (const run of runs) {
+      const events = await store.events(run.runId);
+      const label = events.some((e) => e.type === "ticket.command" && e.payload.via === "label" && e.payload.outcome === "applied");
+      approvals.set(run.runId, label ? "label" : gates.some((g) => g.runId === run.runId && g.choice === "approve") ? "person" : "none");
+    }
+  }
   const value = (key: Group, run: RunRow, step?: StepRow): string =>
-    key === "workflow" ? run.workflow : key === "project" ? run.project : key === "commit" ? run.definitions ?? "unpinned"
+    key === "approval" ? approvals.get(run.runId)! : key === "workflow" ? run.workflow : key === "project" ? run.project : key === "commit" ? run.definitions ?? "unpinned"
       : key === "step" ? step!.step : step!.model ?? "none";
 
   const group = <T>(items: T[], keys: (item: T) => { [k: string]: string }[]) => {

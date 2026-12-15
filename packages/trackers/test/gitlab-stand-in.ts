@@ -11,6 +11,8 @@ export interface StandInIssue {
   description: string;
   state: "opened" | "closed";
   labels: string[];
+  /** Who added each label, and when, as the issue's resource label events list them. */
+  labelEvents?: { action: string; label: { name: string }; user: { id: number }; created_at: string }[];
   notes: { body: string; system: boolean; author: { id: number }; id?: number; created_at?: string; updated_at?: string; awards?: { name: string; user: { id: number }; created_at: string }[] }[];
 }
 
@@ -91,6 +93,8 @@ export async function standIn(gitRoot: string) {
       const found = owner?.notes.find((n) => n.id === Number(awarded[3]));
       return found ? [200, page(found.awards ?? [])] : missing;
     }
+    const events = /^\/issues\/(\d+)\/resource_label_events$/.exec(rest);
+    if (events) return issues.has(Number(events[1])) ? [200, page(issues.get(Number(events[1]))!.labelEvents ?? [])] : missing;
     const one = /^\/issues\/(\d+)(\/notes)?$/.exec(rest);
     if (one) {
       const found = issues.get(Number(one[1]));
@@ -202,6 +206,11 @@ export async function standIn(gitRoot: string) {
   return {
     options: { repository: PROJECT, token: TOKEN, server: url },
     issues, issue, say, merges, labels, asked, state,
+    /** A person puts a label on the issue, which the issue's resource label events then say. */
+    addLabel: (i: StandInIssue, login: keyof typeof USERS, name: string, at = Date.now()) => {
+      i.labels = [...new Set([...i.labels, name])];
+      (i.labelEvents ??= []).push({ action: "add", label: { name }, user: { id: USERS[login] }, created_at: new Date(Math.floor(at / 1000) * 1000).toISOString() });
+    },
     /** A person's thumbs-up on the note that holds this text, at `at`. */
     react: (i: StandInIssue, holds: string, login: keyof typeof USERS, content = "thumbsup", at = Date.now()) => {
       const found = i.notes.findLast((n) => n.body.includes(holds))!;

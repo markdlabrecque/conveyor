@@ -12,6 +12,8 @@ export interface StandInIssue {
   body: string;
   state: "open" | "closed";
   labels: string[];
+  /** Who added each label, and when, as the issue's events list them. */
+  events?: { event: string; label: { name: string }; actor: { id: number }; created_at: string }[];
   /** What a person wrote has an id, an author and a time; the first tests' plain ones have none. */
   comments: { body: string; author_association: string; id?: number; user?: { id: number }; created_at?: string; updated_at?: string; reactions?: { content: string; user: { id: number }; created_at: string }[] }[];
 }
@@ -157,6 +159,8 @@ export async function standIn(gitRoot: string, app?: StandInApp) {
     }
     const job = /^\/actions\/jobs\/(\d+)\/logs$/.exec(rest);
     if (job) return [302, { location: `${url}/blob/${job[1]}` }];
+    const events = /^\/issues\/(\d+)\/events$/.exec(rest);
+    if (events) return issues.has(Number(events[1])) ? [200, page(issues.get(Number(events[1]))!.events ?? [])] : missing;
     const one = /^\/issues\/(\d+)(\/comments|\/labels(?:\/(.+))?)?$/.exec(rest);
     const asPull = one && !issues.has(Number(one[1])) ? pulls.find((p) => p.number === Number(one[1])) : undefined;
     if (one && asPull && one[2] === "/comments") {
@@ -261,6 +265,11 @@ export async function standIn(gitRoot: string, app?: StandInApp) {
     options: { repository: REPO, ...(app ? {} : { token: TOKEN }), api: url, remote: `${url}/git/pilot.git` },
     issued,
     issues, issue, say, pulls, writes, labels, asked, state, leaked,
+    /** A person puts a label on the issue, which the issue's events then say. */
+    addLabel: (i: StandInIssue, login: keyof typeof USERS, name: string, at = Date.now()) => {
+      i.labels = [...new Set([...i.labels, name])];
+      (i.events ??= []).push({ event: "labeled", label: { name }, actor: { id: USERS[login] }, created_at: new Date(Math.floor(at / 1000) * 1000).toISOString() });
+    },
     /** A person's reaction to the comment that holds this text, at `at`. */
     react: (i: StandInIssue, holds: string, login: keyof typeof USERS, content = "+1", at = Date.now()) => {
       const found = i.comments.findLast((c) => c.body.includes(holds))!;

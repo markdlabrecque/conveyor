@@ -163,6 +163,8 @@ export interface TicketSource {
   comments?(id: string): Promise<TicketComment[]>;
   /** Foundry's own comment posted with this key, and the thumbs-up on it: who, by tracker id, and when. Null when there is none. */
   reactions?(id: string, key: string): Promise<CommentReactions | null>;
+  /** Who put this label on the ticket last, by tracker id, and when; null when the tracker holds no such event. */
+  labeledBy?(id: string, label: string): Promise<{ userId: string; createdAt: number } | null>;
   /** The tracker's id of a login, or null when it has no such user. */
   userId?(login: string): Promise<string | null>;
   /** Closes the ticket. Nothing happens when it is already closed. */

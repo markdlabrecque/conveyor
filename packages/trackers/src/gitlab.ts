@@ -232,6 +232,13 @@ export class GitLabTickets implements TicketSource {
     };
   }
 
+  async labeledBy(id: string, label: string): Promise<{ userId: string; createdAt: number } | null> {
+    const events = await this.#client.list<{ action: string; label?: { name: string } | null; user?: { id: number } | null; created_at?: string }>(`/issues/${gitlabIssueNumber(id)}/resource_label_events`);
+    const added = events.filter((e) => e.action === "add" && e.label?.name === label && e.user && e.created_at)
+      .map((e) => ({ userId: String(e.user!.id), createdAt: Date.parse(e.created_at!) })).sort((a, b) => a.createdAt - b.createdAt);
+    return added.at(-1) ?? null;
+  }
+
   async userId(login: string): Promise<string | null> {
     const found = await this.#client.request<{ id: number; username: string }[]>("GET", `?username=${encodeURIComponent(login)}`, undefined, "/users");
     const user = found.find((u) => u.username.toLowerCase() === login.toLowerCase());
