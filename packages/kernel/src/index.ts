@@ -16,7 +16,7 @@ export type { Difference, Replay } from "./replay.ts";
 export { route, Divergence } from "./router.ts";
 export { Scheduler } from "./scheduler.ts";
 export { SqliteJournal } from "./sqlite.ts";
-export { compare, stats, GROUPS } from "./stats.ts";
+export { compare, formatMeasure, stats, GROUPS } from "./stats.ts";
 export type { Compared, Filter, Group, Row, RunMeasures, StepMeasures, Stats } from "./stats.ts";
 export { mismatch } from "./schema.ts";
 export { validate, validateWorkflow } from "./validate.ts";

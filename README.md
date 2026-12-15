@@ -2,7 +2,7 @@
 
 An automated software factory. Each ticket becomes a run: a fixed step graph, with every step's input and result written to an append-only journal.
 
-This repository holds the kernel (`packages/kernel`), MCP servers as steps (`packages/mcp-steps`) and the command line (`packages/cli`). Running steps in a container, agent steps, Foundry's own MCP server and tracker adapters come later; their interfaces are in `packages/kernel/src/backends.ts` and `executor.ts`.
+This repository holds the kernel (`packages/kernel`), MCP servers as steps (`packages/mcp-steps`), the command line (`packages/cli`) and a web page of runs (`packages/web`). Running steps in a container, agent steps, Foundry's own MCP server and tracker adapters come later; their interfaces are in `packages/kernel/src/backends.ts` and `executor.ts`.
 
 **The local executor isolates nothing.** It runs `command` and `gate` steps on your machine, with your environment. Loading definitions also runs the TypeScript in `factory/`. Use it only with definitions and repositories you trust.
 
@@ -24,6 +24,8 @@ npm run foundry -- gate answer <run> <step> --choice approve
 npm run foundry -- cancel <run>
 npm run foundry -- replay <run> --definitions <commit>
 npm run foundry -- stats --by workflow,step --compare <commit> <commit>
+npm run foundry -- stats --run <run> --by step
+npm run foundry -- serve    # web page on http://127.0.0.1:4680/
 npm run foundry -- export <workflow>
 ```
 
@@ -36,6 +38,10 @@ A ticket file:
 ```
 
 Priority 1 is the most urgent.
+
+## Web page
+
+`foundry serve` lists the runs, draws a run's step graph with its live position, and charts the measures with two definitions commits side by side. It listens on 127.0.0.1 only, opens the journal read-only and loads nothing from outside. Anyone who can reach that port on this computer can read it.
 
 ## Definitions
 

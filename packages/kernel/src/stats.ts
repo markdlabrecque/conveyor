@@ -4,7 +4,7 @@ import type { GateRow, JournalStore, RunRow, StepRow } from "./journal.ts";
 export const GROUPS = ["workflow", "step", "project", "model", "commit"] as const;
 export type Group = (typeof GROUPS)[number];
 
-export interface Filter { since?: number; project?: string; workflow?: string }
+export interface Filter { since?: number; project?: string; workflow?: string; run?: string }
 
 export interface RunMeasures {
   runs: number;
@@ -43,6 +43,15 @@ export interface StepMeasures {
 
 export interface Row<T> { group: { [key: string]: string }; measures: T }
 export interface Stats { runs: Row<RunMeasures>[]; steps: Row<StepMeasures>[] }
+
+/** A measure as `foundry stats` and the web page print it. */
+export function formatMeasure(name: string, value: number | null): string {
+  if (value === null) return "-";
+  if (name.endsWith("Rate")) return `${(value * 100).toFixed(0)}%`;
+  if (name.endsWith("Ms")) return value < 1000 ? `${value.toFixed(0)}ms` : `${(value / 1000).toFixed(1)}s`;
+  if (name === "costUsd") return `$${value.toFixed(4)}`;
+  return Number.isInteger(value) ? String(value) : value.toFixed(2);
+}
 
 const mean = (values: number[]) => (values.length ? values.reduce((a, b) => a + b, 0) / values.length : null);
 const share = <T>(items: T[], test: (item: T) => boolean) => mean(items.map((i) => (test(i) ? 1 : 0)));
@@ -99,6 +108,7 @@ function stepMeasures(steps: StepRow[], gates: GateRow[]): StepMeasures {
 export async function stats(store: JournalStore, by: Group[] = ["workflow"], filter: Filter = {}): Promise<Stats> {
   const runs = (await store.runs()).filter((r) =>
     (filter.since === undefined || r.createdAt >= filter.since) &&
+    (filter.run === undefined || r.runId === filter.run) &&
     (filter.project === undefined || r.project === filter.project) &&
     (filter.workflow === undefined || r.workflow === filter.workflow));
   const byId = new Map(runs.map((r) => [r.runId, r]));

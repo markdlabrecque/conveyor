@@ -3,10 +3,11 @@ import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
-  compare, Engine, GROUPS, loadDefinitions, parseTicket, replay, Scheduler, SqliteJournal, stats, validate, ValidationError,
+  compare, Engine, formatMeasure, GROUPS, loadDefinitions, parseTicket, replay, Scheduler, SqliteJournal, stats, validate, ValidationError,
   type Group, type Workflow,
 } from "@foundry/kernel";
 import { McpSteps, writeLock } from "@foundry/mcp-steps";
+import { serveView } from "@foundry/web";
 
 const USAGE = `foundry <command> [options]
 
@@ -16,7 +17,8 @@ const USAGE = `foundry <command> [options]
   run --resume
   replay <run> [--definitions <commit> | --dirty]
   stats [--by workflow,step,project,model,commit] [--since 7d] [--project <id>] [--workflow <id>]
-        [--compare <commit> <commit>] [--json]
+        [--run <id>] [--compare <commit> <commit>] [--json]
+  serve [--port <n>]     read-only web page of runs on 127.0.0.1 (default port 4680)
   export [<workflow>] [--commit <c> | --dirty]
   gate list
   gate answer <run> <step> --choice <value> [--comment <text>]
@@ -34,7 +36,7 @@ const { values: flags, positionals } = parseArgs({
     project: { type: "string" }, ticket: { type: "string", multiple: true }, graph: { type: "string" }, resume: { type: "boolean" },
     definitions: { type: "string" }, by: { type: "string" }, since: { type: "string" }, workflow: { type: "string" },
     compare: { type: "string" }, json: { type: "boolean" }, choice: { type: "string" }, comment: { type: "string" },
-    concurrency: { type: "string" }, "otlp-endpoint": { type: "string" }, help: { type: "boolean" },
+    concurrency: { type: "string" }, run: { type: "string" }, port: { type: "string" }, "otlp-endpoint": { type: "string" }, help: { type: "boolean" },
   },
 });
 
@@ -73,14 +75,6 @@ function since(text: string): number {
   return at;
 }
 
-const show = (name: string, value: number | null): string => {
-  if (value === null) return "-";
-  if (name.endsWith("Rate")) return `${(value * 100).toFixed(0)}%`;
-  if (name.endsWith("Ms")) return value < 1000 ? `${value.toFixed(0)}ms` : `${(value / 1000).toFixed(1)}s`;
-  if (name === "costUsd") return `$${value.toFixed(4)}`;
-  return Number.isInteger(value) ? String(value) : value.toFixed(2);
-};
-
 const heading = (group: { [k: string]: string }) =>
   Object.entries(group).map(([k, v]) => `${k}=${k === "commit" ? v.slice(0, 12) : v}`).join(" ") || "all";
 
@@ -92,6 +86,7 @@ async function statsCommand(foundry: Engine) {
     ...(flags.since && { since: since(flags.since) }),
     ...(flags.project && { project: flags.project }),
     ...(flags.workflow && { workflow: flags.workflow }),
+    ...(flags.run && { run: flags.run }),
   };
   if (flags.compare) {
     const [second] = positionals.slice(1);
@@ -106,7 +101,7 @@ async function statsCommand(foundry: Engine) {
         const a = row.a as Record<string, number | null> | null;
         const b = row.b as Record<string, number | null> | null;
         for (const name of Object.keys((a ?? b)!)) {
-          console.log(`    ${name.padEnd(20)} ${show(name, a?.[name] ?? null).padStart(10)} ${show(name, b?.[name] ?? null).padStart(10)}`);
+          console.log(`    ${name.padEnd(20)} ${formatMeasure(name, a?.[name] ?? null).padStart(10)} ${formatMeasure(name, b?.[name] ?? null).padStart(10)}`);
         }
       }
     }
@@ -118,7 +113,7 @@ async function statsCommand(foundry: Engine) {
     console.log(title);
     for (const row of rows) {
       console.log(`  ${heading(row.group)}`);
-      for (const [name, value] of Object.entries(row.measures)) console.log(`    ${name.padEnd(20)} ${show(name, value)}`);
+      for (const [name, value] of Object.entries(row.measures)) console.log(`    ${name.padEnd(20)} ${formatMeasure(name, value)}`);
     }
   }
 }
@@ -185,6 +180,13 @@ async function main(): Promise<number> {
     case "stats":
       await statsCommand(engine());
       return 0;
+    case "serve": {
+      const port = Number(flags.port ?? 4680);
+      if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("--port must be a port number");
+      const { url } = await serveView({ dataDir, port });
+      console.log(`runs: ${url}`);
+      return 0;
+    }
     case "gate": {
       const foundry = engine();
       if (first === "list") {

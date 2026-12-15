@@ -14,11 +14,13 @@ export class SqliteJournal implements JournalStore {
   #db: DatabaseSync;
   #now: () => number;
 
-  constructor(path: string, now: () => number = Date.now) {
-    mkdirSync(dirname(path), { recursive: true });
+  /** `readOnly` opens a journal that exists, for readers: nothing is created and every append fails. */
+  constructor(path: string, now: () => number = Date.now, options: { readOnly?: boolean } = {}) {
     this.#now = now;
-    this.#db = new DatabaseSync(path);
+    if (!options.readOnly) mkdirSync(dirname(path), { recursive: true });
+    this.#db = new DatabaseSync(path, { readOnly: options.readOnly ?? false });
     this.#db.exec("PRAGMA busy_timeout = 10000");
+    if (options.readOnly) return;
     this.#db.exec("PRAGMA journal_mode = WAL");
     this.#db.exec(`
       CREATE TABLE IF NOT EXISTS events (run_id TEXT NOT NULL, seq INTEGER NOT NULL, at INTEGER NOT NULL, type TEXT NOT NULL,
