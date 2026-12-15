@@ -1,0 +1,39 @@
+// Revises a change request that was delivered: the branch as it stands is the base, and the work is one more
+// commit on it. The ticket's body holds what to revise from (the plan, the diff, review threads, failed
+// checks), each marked as data. Delivery is a new commit on the same branch; nothing is overwritten.
+// The second workflow merges the base branch in first, for a change request that conflicts with it.
+import { agent, command, deliver, gate, loop, projectGates, workflow, type Json, type Schema } from "@foundry/kernel";
+import { fixer, reviewer, reviser } from "../agents/agents.ts";
+
+const text = { type: "string" };
+const texts = { type: "array", items: text };
+const object = (properties: { [name: string]: Json }, required = Object.keys(properties)): Schema =>
+  ({ type: "object", required, properties, additionalProperties: false });
+
+const Change = object({ summary: text, tests_added: texts, notes: texts });
+const Review = object({ blocking: texts, notes: texts });
+
+const after = (merge: boolean) => ({
+  // Conflicts are left in the files for the agent: the command succeeds when it merged, or stopped on conflicts.
+  ...(merge ? {
+    merge: command("git merge --no-commit --no-ff {{ticket.revise.merge}} || git ls-files --unmerged | grep -q .", { timeout: "2m" }),
+  } : {}),
+  revise: agent(reviser, { in: merge ? ["merge"] : [], out: Change }),
+  verify: gate(projectGates, { timeout: "10m" }),
+  fix: agent(fixer, { in: ["revise", "verify"], out: Change }),
+  review: agent(reviewer, { in: ["diff"], out: Review }),
+  rework: agent(fixer, { in: ["revise", "review"], out: Change }),
+  recheck: gate(projectGates, { timeout: "10m" }),
+  deliver: deliver({ in: ["revise", "review"], timeout: "5m" }),
+});
+
+const flow = (merge: boolean) => [
+  ...(merge ? ["merge"] : []),
+  "revise",
+  loop("verify", { onFail: "fix", max: 2 }),
+  loop("review", { onFail: ["rework", "recheck"], max: 1, until: { field: "review.blocking", op: "empty" } }),
+  "deliver",
+];
+
+export const reviseMergeRequest = workflow("revise-merge-request", { steps: after(false), flow: flow(false) });
+export const reviseWithMerge = workflow("revise-and-merge-base", { steps: after(true), flow: flow(true) });

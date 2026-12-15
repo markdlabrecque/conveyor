@@ -4,7 +4,7 @@ const main = document.getElementById("main");
 const problem = document.getElementById("problem");
 
 const TITLES = {
-  deliveryRate: "Delivery rate", verifyFirstTryRate: "Verify pass rate, first try", fixRounds: "Fix rounds per run", ruleBlocks: "Rule blocks per run",
+  deliveryRate: "Delivery rate", mergedRate: "Merged rate", peopleCommitRate: "Changed by people", revisions: "Revisions per change request", verifyFirstTryRate: "Verify pass rate, first try", fixRounds: "Fix rounds per run", ruleBlocks: "Rule blocks per run",
   unstableGates: "Unstable gates per run",
   reviewBlockRate: "Review block rate", costUsd: "Cost", inputTokens: "Input tokens", outputTokens: "Output tokens",
   durationMs: "Duration", gateWaitMs: "Wait at human gates",

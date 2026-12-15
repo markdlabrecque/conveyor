@@ -13,6 +13,9 @@ export function branchName(ticket: { id: string; title: string }): string {
   return `foundry/${[slug(ticket.id, 40) || "ticket", slug(ticket.title, 40)].filter(Boolean).join("-")}`;
 }
 
+/** The branch a ticket is delivered to: the one it was given, or the one its id and title name. */
+export const branchOf = (ticket: { id: string; title: string; branch?: string }): string => ticket.branch ?? branchName(ticket);
+
 type Named = { gate: string; test: string };
 interface Check {
   results: { name: string; exitCode: number }[];
@@ -97,26 +100,31 @@ export function changeText(runId: string, ticket: { id: string }, input: { [k: s
   ].join("\n");
 }
 
-/**
- * The tree of `head` as one commit on `base`. Its date is `head`'s, so that a
- * delivery tried again makes the same commit.
- */
-async function squash(repository: string, base: string, head: string, message: string): Promise<string> {
-  const tree = (await git(repository, "rev-parse", `${head}^{tree}`)).trim();
-  if (tree === (await git(repository, "rev-parse", `${base}^{tree}`)).trim()) {
-    throw new Error("the run changed nothing, so there is nothing to deliver");
-  }
-  const date = (await git(repository, "show", "--no-patch", "--format=%cI", head)).trim();
+/** A commit of `tree` on `parents`. Its date is `date`, so that a delivery tried again makes the same commit. */
+async function commitOf(repository: string, tree: string, parents: string[], message: string, date: string): Promise<string> {
   const env = {
     ...process.env,
-    GIT_AUTHOR_NAME: "Foundry", GIT_AUTHOR_EMAIL: "foundry@localhost", GIT_AUTHOR_DATE: date,
-    GIT_COMMITTER_NAME: "Foundry", GIT_COMMITTER_EMAIL: "foundry@localhost", GIT_COMMITTER_DATE: date,
+    GIT_AUTHOR_NAME: "Foundry", GIT_AUTHOR_EMAIL: FOUNDRY_EMAIL, GIT_AUTHOR_DATE: date,
+    GIT_COMMITTER_NAME: "Foundry", GIT_COMMITTER_EMAIL: FOUNDRY_EMAIL, GIT_COMMITTER_DATE: date,
   };
   for (const name of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR"]) delete (env as NodeJS.ProcessEnv)[name];
   return new Promise((resolve, reject) => {
-    execFile("git", ["-c", "commit.gpgsign=false", "commit-tree", tree, "-p", base, "-m", message], { cwd: repository, env },
+    execFile("git", ["-c", "commit.gpgsign=false", "commit-tree", tree, ...parents.flatMap((p) => ["-p", p]), "-m", message], { cwd: repository, env },
       (error, stdout, stderr) => (error ? reject(new Error(`git commit-tree: ${stderr.trim() || error.message}`)) : resolve(stdout.trim())));
   });
+}
+
+/** The author of every commit Foundry makes. A commit by anyone else was added by a person. */
+export const FOUNDRY_EMAIL = "foundry@localhost";
+
+const treeOf = async (repository: string, commit: string) => (await git(repository, "rev-parse", `${commit}^{tree}`)).trim();
+const dateOf = async (repository: string, commit: string) => (await git(repository, "show", "--no-patch", "--format=%cI", commit)).trim();
+
+/** The tree of `head` as one commit on `base`. */
+async function squash(repository: string, base: string, head: string, message: string): Promise<string> {
+  const tree = await treeOf(repository, head);
+  if (tree === (await treeOf(repository, base))) throw new Error("the run changed nothing, so there is nothing to deliver");
+  return commitOf(repository, tree, [base], message, await dateOf(repository, head));
 }
 
 export class TicketDeliverer implements Deliverer {
@@ -137,7 +145,17 @@ export class TicketDeliverer implements Deliverer {
   }
 
   async find(request: DeliveryRequest): Promise<Delivery | null> {
-    const found = await this.#forge(request.project).findChangeRequest(branchName(request.ticket));
+    const forge = this.#forge(request.project);
+    const branch = branchOf(request.ticket);
+    if (request.ticket.revise) {
+      // A revision is a commit that carries its key, so that a resumed run finds it already pushed.
+      const { repository } = request.workspace;
+      if (!(await forge.fetchBranch(repository, branch))) return null;
+      const found = (await git(repository, "log", "--fixed-strings", `--grep=Foundry-Key: ${request.key}`, "--format=%H", "-1", `${request.baseCommit}..refs/foundry/tip`)).trim();
+      const change = found ? await forge.findChangeRequest(branch) : null;
+      return change ? { url: change.url, branch, text: found } : null;
+    }
+    const found = await forge.findChangeRequest(branch);
     if (found?.key !== request.key) return null;
     return { url: found.url, branch: found.branch, text: `# ${found.title}\n\n${found.body}` };
   }
@@ -145,7 +163,8 @@ export class TicketDeliverer implements Deliverer {
   async deliver(request: DeliveryRequest): Promise<Delivery> {
     const { project, ticket, workspace, baseCommit, head, runId, key, input } = request;
     const forge = this.#forge(project);
-    const branch = branchName(ticket);
+    const branch = branchOf(ticket);
+    if (ticket.revise) return this.#revise(request, forge, branch);
     if (await forge.findChangeRequest(branch)) {
       throw new Error(`${branch} already has a change request from another run`);
     }
@@ -156,5 +175,40 @@ export class TicketDeliverer implements Deliverer {
       branch, title, key, body: changeText(runId, ticket, input, await dependencyChanges(workspace.repository, baseCommit, head)), ...(project.branch && { base: project.branch }),
     });
     return { url: made.url, branch: made.branch, text: `# ${made.title}\n\n${made.body}` };
+  }
+
+  /**
+   * One more commit on the change request's branch. It stands on the branch as it is now: a person's commit
+   * made while the run worked is kept, with the run's change replayed on it. Nothing is overwritten.
+   */
+  async #revise(request: DeliveryRequest, forge: Forge, branch: string): Promise<Delivery> {
+    const { ticket, workspace, baseCommit, head, runId, key } = request;
+    const { repository } = workspace;
+    const revise = ticket.revise!;
+    const change = await forge.findChangeRequest(branch);
+    if (!change || (change.state ?? "open") !== "open") throw new Error(`${branch} has no open change request to revise`);
+    const tip = await forge.fetchBranch(repository, branch);
+    if (!tip) throw new Error(`${branch} no longer exists`);
+    let tree: string;
+    if (tip === baseCommit) tree = await treeOf(repository, head);
+    else {
+      try {
+        await git(repository, "merge-base", "--is-ancestor", baseCommit, tip);
+      } catch {
+        throw new Error(`${branch} was rewritten while the run worked; Foundry does not build on that`);
+      }
+      try {
+        tree = (await git(repository, "merge-tree", "--write-tree", `--merge-base=${baseCommit}`, tip, head)).split("\n")[0]!.trim();
+      } catch {
+        throw new Error(`a person pushed to ${branch} while the run worked, and the revision conflicts with it`);
+      }
+    }
+    const parents = [tip, ...(revise.merge ? [revise.merge] : [])];
+    if (tree === (await treeOf(repository, tip)) && !revise.merge) throw new Error("the revision changed nothing, so there is nothing to push");
+    const title = ticket.title.replace(/\s+/g, " ").trim() || ticket.id;
+    const message = `Revise: ${title}\n\nRevision ${revise.round} of ${ticket.id}, run ${runId}.\n\nFoundry-Key: ${key}`;
+    const commit = await commitOf(repository, tree, parents, message, await dateOf(repository, head));
+    await forge.pushBranch({ repository, commit, branch });
+    return { url: change.url, branch, text: message };
   }
 }

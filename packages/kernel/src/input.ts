@@ -1,6 +1,6 @@
 // What a step is given. Replay rebuilds it from recorded outputs and compares.
 import { allowedPaths } from "./rules.ts";
-import { lookup, render, stepReferences } from "./refs.ts";
+import { lookup, render, stepReferences, templatePaths } from "./refs.ts";
 import type { Json, Project, StepRecord, Ticket, Workflow } from "./types.ts";
 
 export function stepInput(flow: Workflow, project: Project, ticket: Ticket, history: readonly StepRecord[], id: string, diff?: string): { [k: string]: Json } {
@@ -53,6 +53,8 @@ export function stepInput(flow: Workflow, project: Project, ticket: Ticket, hist
     }
     input.checks = checks;
   }
+  // A command that names the ticket is filled in; one that does not is run as written, and its input is as it was.
+  if (step.kind === "command" && templatePaths(step.run).length) input.command = render(step.run, source);
   if (step.kind === "mcp") input.args = render(step.args, source);
   if (step.kind === "human") input.question = render(step.question, source);
   return input;

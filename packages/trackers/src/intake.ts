@@ -4,15 +4,16 @@
 // restarted process neither starts nor tells anything twice.
 import { resolve } from "node:path";
 import {
-  BACKOFF_FROM, backoff, hashOf, history, loadDefinitions, type Engine, type Event, type Forge, type GateRow, type PollHealth, type Project, type RunRow,
-  type Scheduler, type TicketSource,
+  BACKOFF_FROM, backoff, git, hashOf, history, loadDefinitions, type ChangeRequest, type Engine, type Event, type Forge, type GateRow,
+  type PollHealth, type Project, type ReviewForge, type RunRow, type Scheduler, type Ticket, type TicketComment, type TicketSource,
 } from "@foundry/kernel";
 import { readCommands, type Given } from "./commands.ts";
-import { branchName } from "./deliver.ts";
+import { branchName, FOUNDRY_EMAIL } from "./deliver.ts";
+import { changeDiff, isRevision, MAX_REVISIONS, mergeConflicts, reviseBody } from "./revise.ts";
 
 export interface Tracker {
   source: TicketSource;
-  forge: Forge & { mirror(dir: string): Promise<void> };
+  forge: Forge & ReviewForge;
   /** The label that asks for a run. */
   label: string;
 }
@@ -114,6 +115,20 @@ export class Intake {
     await each((await runs()).filter((r) => r.finishedAt === null), (run: RunRow) => this.#commands(run, project, tracker));
     await each((await runs()).filter((r) => r.finishedAt === null), (run: RunRow) => this.#reconcile(run, project, tracker));
     await each((await runs()).filter((r) => r.finishedAt !== null), (run: RunRow) => this.#report(run, tracker));
+    // Delivered change requests that have no outcome yet: what people said, what failed, whether they were merged.
+    const watched = (await runs()).filter((r) => r.state === "delivered" && !isRevision(r.workflow));
+    const open = [];
+    for (const run of watched) {
+      if (!(await engine.store.events(run.runId)).some((e) => e.type === "change.outcome")) open.push(run);
+    }
+    if (open.length) {
+      try {
+        await tracker.forge.mirror(resolve(this.#options.root, project.repo));
+      } catch (error) {
+        this.#warn(`project "${project.id}": the copy of the repository was not brought up to date: ${(error as Error).message}`);
+      }
+    }
+    await each(open, (run: RunRow) => this.#follow(run, project, tracker, loaded));
     await each(await tracker.source.listReady(tracker.label), (id: string) => this.#take(id, project, tracker, loaded));
   }
 
@@ -122,6 +137,12 @@ export class Intake {
     const { engine, scheduler } = this.#options;
     const found = await tracker.source.get(run.ticket);
     const labels = found?.ticket.labels ?? [];
+    // A revision runs on a ticket that has been delivered: it ends with the ticket, and its labels are left as they are.
+    if (isRevision(run.workflow)) {
+      if (!found?.open) await engine.cancel(run.runId);
+      else scheduler.submit(run.runId);
+      return;
+    }
     if (!found?.open || ![tracker.label, LABELS.running, LABELS.approval].some((l) => labels.includes(l))) {
       await engine.cancel(run.runId);
       return;
@@ -235,6 +256,11 @@ export class Intake {
     if (events.some((e) => e.type === "ticket.reported")) return;
     const found = await tracker.source.get(run.ticket);
     if (found) {
+      if (isRevision(run.workflow)) {
+        await tracker.source.comment(run.ticket, reviseText(run, events), run.runId);
+        await engine.store.append(run.runId, { type: "ticket.reported", payload: { state: run.state } });
+        return;
+      }
       await tracker.source.comment(run.ticket, endText(run, events), run.runId);
       const end = run.state === "delivered" ? LABELS.review : run.state === "cancelled" ? null : LABELS.needsPerson;
       const has = (l: string) => found.ticket.labels.includes(l);
@@ -244,6 +270,146 @@ export class Intake {
       });
     }
     await engine.store.append(run.runId, { type: "ticket.reported", payload: { state: run.state } });
+  }
+
+  /** How many revisions a change request has had, and whether one is under way. Cancelled ones are not counted. */
+  async #revisions(project: Project, ticket: string, branch: string): Promise<{ used: number; active: boolean }> {
+    const { engine } = this.#options;
+    let used = 0;
+    let active = false;
+    for (const run of await engine.store.runs()) {
+      if (run.project !== project.id || run.ticket !== ticket || !isRevision(run.workflow)) continue;
+      if ((await engine.manifest(run.runId)).ticket.branch !== branch) continue;
+      if (run.finishedAt === null) active = true;
+      if (run.state !== "cancelled") used++;
+    }
+    return { used, active };
+  }
+
+  /**
+   * A delivered change request: a person's /foundry revise starts a revision; a merge or a close is recorded;
+   * failed checks and conflicts are told to the ticket once, offering the command. Nothing is revised unasked.
+   */
+  async #follow(run: RunRow, project: Project, tracker: Tracker, loaded: Awaited<ReturnType<typeof loadDefinitions>>): Promise<void> {
+    const { engine, root } = this.#options;
+    const events = await engine.store.events(run.runId);
+    const delivery = events.findLast((e) => e.type === "step.finished" && e.payload.kind === "deliver" && e.payload.status === "succeeded")
+      ?.payload.output as { branch?: string } | undefined;
+    if (!delivery?.branch) return;
+    const branch = delivery.branch;
+    const forge = tracker.forge;
+    const change = await forge.findChangeRequest(branch);
+    if (!change) return;
+    const { used, active } = await this.#revisions(project, run.ticket, branch);
+
+    if ((change.state ?? "open") !== "open") {
+      const people = (await forge.commits(change)).filter((c) => c.authorEmail !== FOUNDRY_EMAIL).length;
+      const seen = Math.max(0, ...events.filter((e) => e.type === "change.observed").map((e) => Number(e.payload.peopleCommits)));
+      await engine.store.append(run.runId, {
+        type: "change.outcome",
+        payload: { state: change.state, peopleCommits: Math.max(people, seen), revisions: used, url: change.url },
+      });
+      return;
+    }
+
+    const commits = (await forge.commits(change)).filter((c) => c.authorEmail !== FOUNDRY_EMAIL).length;
+    const seen = Math.max(0, ...events.filter((e) => e.type === "change.observed").map((e) => Number(e.payload.peopleCommits)));
+    if (commits > seen) await engine.store.append(run.runId, { type: "change.observed", payload: { peopleCommits: commits } });
+
+    const mirror = resolve(root, project.repo);
+    if (await this.#revise(run, project, tracker, loaded, change, events, { used, active })) return;
+    if (active) return;
+
+    // Failed checks and conflicts are told once for the commit they were found on.
+    const head = (await git(mirror, "rev-parse", "--verify", `refs/heads/${branch}^{commit}`)).trim();
+    const told = (kind: string) => events.some((e) => e.type === "change.reported" && e.payload.kind === kind && e.payload.head === head);
+    const tell = async (kind: string, lines: string[]) => {
+      const key = `${run.runId}:${kind}:${head}`;
+      await tracker.source.comment(run.ticket, [
+        ...lines, "", `Reply \`/foundry revise\` to have Foundry fix it. Foundry does nothing until then.`, "", "<details><summary>For agents</summary>", "",
+        `Run: ${run.runId}`, `Branch: ${branch}`, `Commit: ${head}`, `Change request: ${change.url}`, "", "</details>", "",
+      ].join("\n"), key);
+      await engine.store.append(run.runId, { type: "change.reported", payload: { kind, head } });
+    };
+    if (!told("ci")) {
+      const failed = await forge.failedChecks({ ...change, headSha: head });
+      if (failed.length) await tell("ci", [`Checks failed on ${change.url}: ${failed.map((f) => f.name).join(", ")}.`]);
+    }
+    if (!told("conflict")) {
+      const baseRef = `refs/heads/${change.base}`;
+      const base = (await git(mirror, "rev-parse", "--verify", `${baseRef}^{commit}`)).trim();
+      if (await mergeConflicts(mirror, head, base)) await tell("conflict", [`${change.url} conflicts with ${change.base}.`]);
+    }
+  }
+
+  /** Reads /foundry revise from approvers on the ticket and on the change request; starts a revision for the first one. */
+  async #revise(
+    run: RunRow, project: Project, tracker: Tracker, loaded: Awaited<ReturnType<typeof loadDefinitions>>, change: ChangeRequest,
+    events: Event[], now: { used: number; active: boolean },
+  ): Promise<boolean> {
+    const { engine, scheduler, root } = this.#options;
+    const approvers = await this.#approvers(project, tracker);
+    if (!approvers.size) return false;
+    const onChange: TicketComment[] = (await tracker.forge.comments(change)).map((c) => ({ ...c, id: `cr:${c.id}` }));
+    const comments = [...(await tracker.source.comments!(run.ticket)), ...onChange];
+    const used = new Set(events.filter((e) => e.type === "ticket.command").map((e) => String(e.payload.comment)));
+    const given = readCommands(comments, { approvers, from: run.finishedAt ?? run.createdAt, used })
+      .filter((g) => g.command.name === "revise");
+    if (!given.length) return false;
+    const note = (g: Given, outcome: "applied" | "ignored", reason?: string) =>
+      engine.store.append(run.runId, {
+        type: "ticket.command",
+        payload: { comment: g.comment.id, author: g.comment.authorId, command: "revise", outcome, ...(reason && { reason }) },
+      });
+    let count = now.used;
+    let busy = now.active;
+    for (const one of given) {
+      const text = (one.command as { text: string }).text;
+      if (busy) {
+        await note(one, "ignored", "a revision is already under way");
+        continue;
+      }
+      if (count >= MAX_REVISIONS) {
+        await note(one, "ignored", `${MAX_REVISIONS} revisions are used`);
+        await tracker.source.comment(run.ticket,
+          `Foundry has made ${MAX_REVISIONS} revisions to ${change.url}, the most it makes. Push further changes to the branch yourself, or close it and add \`foundry:ready\` for a new run.`,
+          `${run.runId}:limit`);
+        continue;
+      }
+      // Noted first: a restart in between loses the command, and never starts a revision twice.
+      await note(one, "applied");
+      const runId = await this.#startRevision(run, project, tracker, loaded, change, text, count + 1);
+      scheduler.submit(runId);
+      count++;
+      busy = true;
+    }
+    return busy;
+  }
+
+  async #startRevision(
+    run: RunRow, project: Project, tracker: Tracker, loaded: Awaited<ReturnType<typeof loadDefinitions>>, change: ChangeRequest,
+    said: string, round: number,
+  ): Promise<string> {
+    const { engine, root } = this.#options;
+    const mirror = resolve(root, project.repo);
+    const head = (await git(mirror, "rev-parse", "--verify", `refs/heads/${change.branch}^{commit}`)).trim();
+    const base = (await git(mirror, "rev-parse", "--verify", `refs/heads/${change.base}^{commit}`)).trim();
+    const conflicts = await mergeConflicts(mirror, head, base);
+    const original = (await engine.manifest(run.runId)).ticket;
+    const plan = history(await engine.store.events(run.runId)).findLast((r) => ["plan", "refine", "replan"].includes(r.step) && r.status === "succeeded")?.output;
+    const body = reviseBody({
+      ticket: original, plan: (plan ?? null) as any, diff: await changeDiff(mirror, head, base),
+      threads: await tracker.forge.threads(change), checks: await tracker.forge.failedChecks({ ...change, headSha: head }),
+      said, base: change.base, conflicts, round,
+    });
+    const ticket: Ticket = {
+      id: original.id, title: original.title, body, comments: [], labels: original.labels, priority: original.priority,
+      branch: change.branch, revise: { head, round, ...(conflicts && { merge: base }) },
+    };
+    return engine.createRun({
+      loaded, root, project: project.id, ticket, base: head,
+      workflow: conflicts ? "revise-and-merge-base" : "revise-merge-request",
+    });
   }
 
   async #take(id: string, project: Project, tracker: Tracker, loaded: Awaited<ReturnType<typeof loadDefinitions>>): Promise<void> {
@@ -257,16 +423,24 @@ export class Intake {
     const found = await tracker.source.get(id);
     if (!found?.open || !found.ticket.labels.includes(tracker.label)) return;
 
-    const branch = branchName(found.ticket);
-    const earlier = await tracker.forge.findChangeRequest(branch);
-    if (earlier) {
-      // Another run of it would be refused at delivery, after its model calls were spent.
-      await tracker.source.comment(id, `Not started: branch \`${branch}\` already has a pull request: ${earlier.url}`, branch);
-      await tracker.source.setLabels(id, { add: [LABELS.review], remove: [tracker.label] });
-      return;
-    }
     await tracker.forge.mirror(resolve(root, project.repo));
-    const runId = await engine.createRun({ loaded, root, project: project.id, ticket: found.ticket });
+    // A change request that was closed unmerged is over: the next run takes a branch of its own.
+    const first = branchName(found.ticket);
+    let branch = first;
+    for (let n = 2; ; n++) {
+      const earlier = await tracker.forge.findChangeRequest(branch);
+      if (!earlier && !(await branchExists(resolve(root, project.repo), branch))) break;
+      if (earlier && (earlier.state ?? "open") !== "closed") {
+        // Another run of it would be refused at delivery, after its model calls were spent.
+        const said = earlier.state === "merged" ? "a merged pull request" : "a pull request";
+        await tracker.source.comment(id, `Not started: branch \`${branch}\` already has ${said}: ${earlier.url}`, branch);
+        await tracker.source.setLabels(id, { add: [LABELS.review], remove: [tracker.label] });
+        return;
+      }
+      branch = `${first}-${n}`;
+    }
+    const ticket = branch === first ? found.ticket : { ...found.ticket, branch };
+    const runId = await engine.createRun({ loaded, root, project: project.id, ticket });
     scheduler.submit(runId);
     await this.#markRunning(id, found.ticket.labels, tracker);
   }
@@ -340,5 +514,34 @@ export function askText(run: RunRow, gate: GateRow, commands: boolean): string {
     "",
     "</details>",
     "",
+  ].join("\n");
+}
+
+/** Whether the mirror has a branch of this name, which a delivery would be refused for. */
+async function branchExists(mirror: string, branch: string): Promise<boolean> {
+  return git(mirror, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`).then(() => true, () => false);
+}
+
+/** The short comment a revision's end leaves on its ticket. */
+export function reviseText(run: RunRow, events: Event[]): string {
+  const manifest = events[0]!.payload.manifest as { ticket: Ticket };
+  const steps = history(events);
+  const delivery = events.findLast((e) => e.type === "step.finished" && e.payload.kind === "deliver" && e.payload.status === "succeeded");
+  const finished = events.findLast((e) => e.type === "run.finished")!.payload;
+  const stopped = finished.stopped?.output as { failures?: string[]; blocking?: string[] } | undefined;
+  const summary = (steps.findLast((s) => s.step === "revise")?.output as { summary?: string } | undefined)?.summary ?? "";
+  const round = manifest.ticket.revise?.round ?? 0;
+  const lines =
+    run.state === "delivered" ? [`Foundry pushed revision ${round} of ${MAX_REVISIONS} to ${(delivery?.payload.output as { branch?: string } | undefined)?.branch ?? "the branch"}.`, ...(summary ? [summary.split("\n")[0]!.slice(0, 300)] : [])]
+    : run.state === "cancelled" ? [`Foundry cancelled revision ${round}. Nothing was pushed.`]
+    : run.state === "needs_person" ? [
+      `Foundry could not finish revision ${round} and needs a person. Nothing was pushed.`,
+      ...(stopped?.failures?.length ? [`Failing gates: ${stopped.failures.join(", ")}`] : []),
+      ...(stopped?.blocking ?? []).map((b) => `Blocking: ${b}`),
+    ]
+    : [`Foundry's revision ${round} failed. Nothing was pushed.`];
+  return [
+    ...lines, "", "<details><summary>For agents</summary>", "", `Run: ${run.runId}`, `State: ${run.state}`, `Workflow: ${run.workflow}`, "",
+    ...steps.map((s) => `- ${s.step}: ${s.status}`), "", "</details>", "",
   ].join("\n");
 }

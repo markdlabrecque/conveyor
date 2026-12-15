@@ -3,7 +3,10 @@
 // the journal or a post.
 import { execFile } from "node:child_process";
 import { mkdir, stat } from "node:fs/promises";
-import { type ChangeRequest, type Forge, type TicketComment, type TicketSource, type TrackedTicket } from "@foundry/kernel";
+import {
+  type ChangeCommit, type ChangeRequest, type FailedCheck, type Forge, type ReviewForge, type ReviewThread, type TicketComment,
+  type TicketSource, type TrackedTicket,
+} from "@foundry/kernel";
 
 export interface GitHubOptions {
   /** `owner/name`, the one repository the token is used on. */
@@ -36,7 +39,7 @@ export class GitHubError extends Error {
 
 interface Issue { number: number; title: string; body: string | null; state: string; labels: ({ name: string } | string)[]; author_association: string; pull_request?: unknown }
 interface Comment { id?: number; body: string | null; author_association: string; user?: { id: number } | null; created_at?: string; updated_at?: string }
-interface Pull { html_url: string; title: string; body: string | null; head: { ref: string }; base: { ref: string } }
+interface Pull { number: number; html_url: string; title: string; body: string | null; head: { ref: string; sha?: string }; base: { ref: string }; state?: string; merged_at?: string | null }
 
 class Client {
   repository: string;
@@ -92,6 +95,40 @@ class Client {
       throw new GitHubError(`GitHub ${method} /repos/${this.repository}${path}: ${response.status} ${message}`.trim(), response.status);
     }
     return (text ? JSON.parse(text) : null) as T;
+  }
+
+  /** A GraphQL query, which is how GitHub tells whether a review thread is resolved. */
+  async graphql<T>(query: string, variables: { [name: string]: unknown }): Promise<T> {
+    const response = await fetch(`${this.#api}/graphql`, {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(30_000),
+      headers: { accept: "application/json", authorization: `Bearer ${this.#token}`, "user-agent": "foundry", "content-type": "application/json" },
+      body: JSON.stringify({ query, variables }),
+    });
+    const text = await response.text();
+    if (!response.ok) throw new GitHubError(`GitHub POST /graphql: ${response.status}`, response.status);
+    const answer = JSON.parse(text) as { data?: T; errors?: { message: string }[] };
+    if (answer.errors?.length || !answer.data) throw new GitHubError(`GitHub POST /graphql: ${answer.errors?.[0]?.message ?? "no data"}`, 200);
+    return answer.data;
+  }
+
+  /**
+   * A job's log. GitHub answers with a redirect to a signed address: it is followed without the token, so that
+   * the token goes to GitHub alone.
+   */
+  async log(jobId: number): Promise<string> {
+    const first = await fetch(`${this.#api}/repos/${this.repository}/actions/jobs/${jobId}/logs`, {
+      redirect: "manual", signal: AbortSignal.timeout(30_000),
+      headers: { accept: "application/vnd.github+json", authorization: `Bearer ${this.#token}`, "user-agent": "foundry", "x-github-api-version": "2022-11-28" },
+    });
+    if (first.status >= 300 && first.status < 400) {
+      const where = first.headers.get("location");
+      if (!where) throw new GitHubError("GitHub job log: redirect without a place", first.status);
+      const next = await fetch(new URL(where, this.#api), { redirect: "error", signal: AbortSignal.timeout(30_000) });
+      if (!next.ok) throw new GitHubError(`GitHub job log: ${next.status}`, next.status);
+      return next.text();
+    }
+    if (!first.ok) throw new GitHubError(`GitHub job log: ${first.status}`, first.status);
+    return first.text();
   }
 
   /** Every page of a list, up to ten. */
@@ -165,20 +202,11 @@ export class GitHubTickets implements TicketSource {
   }
 
   async comment(id: string, body: string, key: string): Promise<void> {
-    const path = `/issues/${issueNumber(id)}/comments`;
-    const mark = `${MARK}comment: ${key} -->`;
-    if ((await this.#client.list<Comment>(path)).some((c) => c.body?.includes(mark))) return;
-    await this.#client.request("POST", path, { body: `${body}\n${mark}\n` });
+    await post(this.#client, `/issues/${issueNumber(id)}/comments`, body, key);
   }
 
   async comments(id: string): Promise<TicketComment[]> {
-    const all = await this.#client.list<Comment>(`/issues/${issueNumber(id)}/comments`);
-    return all
-      .filter((c) => c.id !== undefined && c.user && c.created_at && !c.body?.includes(MARK))
-      .map((c) => ({
-        id: String(c.id), authorId: String(c.user!.id), body: c.body ?? "", createdAt: Date.parse(c.created_at!),
-        edited: c.updated_at !== c.created_at,
-      }));
+    return comments(await this.#client.list<Comment>(`/issues/${issueNumber(id)}/comments`));
   }
 
   async userId(login: string): Promise<string | null> {
@@ -205,9 +233,33 @@ export class GitHubTickets implements TicketSource {
   }
 }
 
+interface Thread {
+  isResolved: boolean; path?: string | null; line?: number | null;
+  comments: { nodes: { body: string; authorAssociation: string; author?: { login: string } | null }[] };
+}
+interface CheckRun { id: number; name: string; conclusion: string | null; output?: { title?: string | null; summary?: string | null; text?: string | null } }
+
+const THREADS = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100){nodes{isResolved path line comments(first:50){nodes{body authorAssociation author{login}}}}}}}}`;
+
+/** The comments of people, as the tracker's own ids and times give them. */
+function comments(all: Comment[]): TicketComment[] {
+  return all
+    .filter((c) => c.id !== undefined && c.user && c.created_at && !c.body?.includes(MARK))
+    .map((c) => ({
+      id: String(c.id), authorId: String(c.user!.id), body: c.body ?? "", createdAt: Date.parse(c.created_at!),
+      edited: c.updated_at !== c.created_at,
+    }));
+}
+
+async function post(client: Client, path: string, body: string, key: string): Promise<void> {
+  const mark = `${MARK}comment: ${key} -->`;
+  if ((await client.list<Comment>(path)).some((c) => c.body?.includes(mark))) return;
+  await client.request("POST", path, { body: `${body}\n${mark}\n` });
+}
+
 const KEY = /\n*<!-- foundry-key: (\S+) -->\s*$/;
 
-export class GitHubForge implements Forge {
+export class GitHubForge implements Forge, ReviewForge {
   #client: Client;
   constructor(options: GitHubOptions) { this.#client = new Client(options); }
 
@@ -238,6 +290,53 @@ export class GitHubForge implements Forge {
     await this.#client.git(push.repository, "push", "--quiet", this.#client.remote, `${push.commit}:refs/heads/${push.branch}`);
   }
 
+  async fetchBranch(repository: string, branch: string): Promise<string | null> {
+    const ref = `refs/heads/${branch}`;
+    const listed = await this.#client.git(repository, "ls-remote", this.#client.remote, ref);
+    if (!listed.trim()) return null;
+    await this.#client.git(repository, "fetch", "--quiet", "--no-tags", this.#client.remote, `+${ref}:refs/foundry/tip`);
+    return (await this.#client.git(repository, "rev-parse", "refs/foundry/tip")).trim();
+  }
+
+  async threads(request: ChangeRequest): Promise<ReviewThread[]> {
+    const [owner, name] = this.#client.repository.split("/") as [string, string];
+    const data = await this.#client.graphql<{ repository: { pullRequest: { reviewThreads: { nodes: Thread[] } } } }>(
+      THREADS, { owner, name, number: Number(request.id) });
+    return data.repository.pullRequest.reviewThreads.nodes
+      .filter((t) => !t.isResolved)
+      .map((t) => ({
+        path: t.path ?? null, line: t.line ?? null,
+        comments: t.comments.nodes.filter((c) => TRUSTED.has(c.authorAssociation)).map((c) => ({ author: c.author?.login ?? "unknown", body: c.body })),
+      }))
+      .filter((t) => t.comments.length);
+  }
+
+  async failedChecks(request: ChangeRequest): Promise<FailedCheck[]> {
+    if (!request.headSha) return [];
+    const runs = await this.#client.request<{ check_runs: CheckRun[] }>("GET", `/commits/${request.headSha}/check-runs?per_page=100`);
+    const failed = runs.check_runs.filter((r) => r.conclusion === "failure" || r.conclusion === "timed_out");
+    const out: FailedCheck[] = [];
+    for (const run of failed) {
+      // A check of Actions has the id of its job, and a log. Another app's check has a summary only.
+      const log = await this.#client.log(run.id).catch(() => [run.output?.title, run.output?.summary, run.output?.text].filter(Boolean).join("\n"));
+      out.push({ name: run.name, log });
+    }
+    return out;
+  }
+
+  async commits(request: ChangeRequest): Promise<ChangeCommit[]> {
+    const all = await this.#client.list<{ sha: string; commit: { author?: { email?: string } } }>(`/pulls/${request.id}/commits`);
+    return all.map((c) => ({ sha: c.sha, authorEmail: c.commit.author?.email ?? "" }));
+  }
+
+  async comments(request: ChangeRequest): Promise<TicketComment[]> {
+    return comments(await this.#client.list<Comment>(`/issues/${request.id}/comments`));
+  }
+
+  async comment(request: ChangeRequest, body: string, key: string): Promise<void> {
+    await post(this.#client, `/issues/${request.id}/comments`, body, key);
+  }
+
   async findChangeRequest(branch: string): Promise<ChangeRequest | null> {
     const owner = this.#client.repository.split("/")[0];
     const [pull] = await this.#client.request<Pull[]>("GET", `/pulls?state=all&head=${encodeURIComponent(`${owner}:${branch}`)}&per_page=1`);
@@ -259,6 +358,9 @@ function change(pull: Pull): ChangeRequest {
   const body = (pull.body ?? "").replace(/\r\n/g, "\n");
   return {
     url: pull.html_url,
+    id: String(pull.number),
+    state: pull.merged_at ? "merged" : pull.state === "closed" ? "closed" : "open",
+    ...(pull.head.sha && { headSha: pull.head.sha }),
     branch: pull.head.ref,
     base: pull.base.ref,
     title: pull.title,

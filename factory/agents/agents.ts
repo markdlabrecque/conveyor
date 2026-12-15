@@ -24,3 +24,8 @@ export const fixer = defineAgent("fixer", {
 export const reviewer = defineAgent("reviewer", {
   model: "claude-sonnet-5-5", prompt: file("reviewer.md"), tools: read, limits: { turns: 30, usd: 2, minutes: 10 },
 });
+
+// Revises a change request that was delivered, from what people said about it and what its checks said.
+export const reviser = defineAgent("reviser", {
+  model: "claude-opus-5-5", prompt: file("reviser.md"), tools: write, limits: { turns: 60, usd: 5, minutes: 30 },
+});

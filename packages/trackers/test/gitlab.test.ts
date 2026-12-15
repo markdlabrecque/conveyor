@@ -140,7 +140,7 @@ test("closing an issue mid-run cancels its run; an unreachable project cancels n
 test("an issue whose branch already has a merge request starts no run", async () => {
   const { gitlab, model, process } = await setup();
   const issue = gitlab.issue(7, TITLE, "slug() should trim.");
-  gitlab.merges.push({ iid: 3, title: TITLE, description: "By hand.", source_branch: BRANCH, target_branch: "main" });
+  gitlab.merges.push({ iid: 3, title: TITLE, description: "By hand.", source_branch: BRANCH, target_branch: "main", state: "opened", notes: [], discussions: [] });
   const watching = process();
   await watching.tick();
   await watching.tick();

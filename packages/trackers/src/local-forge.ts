@@ -20,6 +20,12 @@ export class LocalForge implements Forge {
     await git(push.repository, "push", "--quiet", this.dir, `${push.commit}:refs/heads/${push.branch}`);
   }
 
+  async fetchBranch(repository: string, branch: string): Promise<string | null> {
+    if (!(await git(this.dir, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`).catch(() => ""))) return null;
+    await git(repository, "fetch", "--quiet", "--no-tags", this.dir, `+refs/heads/${branch}:refs/foundry/tip`);
+    return (await git(repository, "rev-parse", "refs/foundry/tip")).trim();
+  }
+
   #file(branch: string, extension: "json" | "md"): string {
     return join(this.dir, "change-requests", `${branch.replaceAll("/", "--")}.${extension}`);
   }

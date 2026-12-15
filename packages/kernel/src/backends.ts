@@ -64,13 +64,51 @@ export interface Deliverer {
   deliver(request: DeliveryRequest): Promise<Delivery>;
 }
 
-export interface ChangeRequest { url: string; branch: string; base: string; title: string; body: string; key: string }
+export interface ChangeRequest {
+  url: string; branch: string; base: string; title: string; body: string; key: string;
+  /** The forge's own number, when it has one. */
+  id?: string;
+  /** Absent means open. */
+  state?: "open" | "merged" | "closed";
+  /** The branch's newest commit, as the forge saw it. */
+  headSha?: string;
+}
 
 /** Where a delivery goes: a repository that takes branches and holds change requests. */
 export interface Forge {
   pushBranch(push: { repository: string; commit: string; branch: string }): Promise<void>;
   findChangeRequest(branch: string): Promise<ChangeRequest | null>;
   openChangeRequest(request: Omit<ChangeRequest, "url" | "base"> & { base?: string }): Promise<ChangeRequest>;
+  /** Fetches the branch into `repository` as refs/foundry/tip and returns its commit; null when the forge has no such branch. */
+  fetchBranch(repository: string, branch: string): Promise<string | null>;
+}
+
+/** What a person said about a change, as one thread of a review. Only trusted authors' words are here. */
+export interface ReviewThread {
+  path: string | null;
+  line: number | null;
+  comments: { author: string; body: string }[];
+}
+
+/** A check of the change request that failed, with the end of its log. */
+export interface FailedCheck { name: string; log: string }
+
+/** A commit of a change request. */
+export interface ChangeCommit { sha: string; authorEmail: string }
+
+/** What a forge with review, checks and comments gives beyond branches. */
+export interface ReviewForge {
+  /** Brings `dir`, a bare copy of the repository, up to date. */
+  mirror(dir: string): Promise<void>;
+  /** The threads still open, with only the words of authors who may write in a prompt. */
+  threads(change: ChangeRequest): Promise<ReviewThread[]>;
+  /** The checks of the branch's newest commit that failed. */
+  failedChecks(change: ChangeRequest): Promise<FailedCheck[]>;
+  commits(change: ChangeRequest): Promise<ChangeCommit[]>;
+  /** The comments of people on the change request itself. Foundry's own are left out. */
+  comments(change: ChangeRequest): Promise<TicketComment[]>;
+  /** Posts once: nothing is posted when a comment with this key is already there. */
+  comment(change: ChangeRequest, body: string, key: string): Promise<void>;
 }
 
 /** A ticket as its tracker holds it now. */

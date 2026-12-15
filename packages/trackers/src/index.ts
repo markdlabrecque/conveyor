@@ -1,10 +1,11 @@
-export { branchName, changeText, TicketDeliverer } from "./deliver.ts";
+export { branchName, branchOf, changeText, FOUNDRY_EMAIL, TicketDeliverer } from "./deliver.ts";
 export { GitHubError, GitHubForge, GitHubTickets, issueNumber, REPOSITORY } from "./github.ts";
 export type { GitHubOptions } from "./github.ts";
 export { OWN_MARK, parseCommand, readCommands } from "./commands.ts";
 export type { Command, Given, ReadOptions } from "./commands.ts";
-export { askText, endText, Intake, INTAKE_LABEL, LABELS, planId } from "./intake.ts";
+export { askText, endText, Intake, reviseText, INTAKE_LABEL, LABELS, planId } from "./intake.ts";
 export type { IntakeOptions, Tracker } from "./intake.ts";
 export { LocalForge } from "./local-forge.ts";
 export { DEFAULT_SERVER, GitLabError, GitLabForge, GitLabTickets, gitlabIssueNumber, PROJECT_PATH } from "./gitlab.ts";
 export type { GitLabOptions } from "./gitlab.ts";
+export { MAX_REVISIONS, isRevision, mergeConflicts, reviseBody, untrusted } from "./revise.ts";

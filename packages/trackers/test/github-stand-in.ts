@@ -1,7 +1,8 @@
 // GitHub, played on this computer: the few REST routes Foundry uses, holding
 // issues, labels, comments and pull requests, and the repository itself served
 // by git's own HTTP backend. Both refuse a request without the token.
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { join } from "node:path";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 
 export interface StandInIssue {
@@ -15,14 +16,24 @@ export interface StandInIssue {
 }
 
 /** The people of the played repository, by login. Foundry's own token belongs to the bot. */
-export const USERS = { bot: 1, alice: 11, mallory: 12 };
+export const USERS = { bot: 1, alice: 11, mallory: 12, bob: 13 };
 
 export const TOKEN = "github_pat_stand_in_1234567890";
 export const REPO = "octo/pilot";
 
 export async function standIn(gitRoot: string) {
   const issues = new Map<number, StandInIssue>();
-  const pulls: { number: number; title: string; body: string; head: string; base: string }[] = [];
+  interface PullRecord {
+    number: number; title: string; body: string; head: string; base: string; state: "open" | "closed"; merged: boolean;
+    comments: StandInIssue["comments"];
+    threads: { resolved: boolean; path: string; line: number; association: string; login: string; body: string }[];
+  }
+  const pulls: PullRecord[] = [];
+  /** Checks of Actions by commit; a commit not named has none. */
+  const checks = new Map<string, { id: number; name: string; log: string; conclusion: string }[]>();
+  const leaked: string[] = [];
+  const bare = join(gitRoot, "pilot.git");
+  const sh = (...args: string[]) => execFileSync("git", ["-C", bare, ...args], { encoding: "utf8" }).trim();
   const writes: string[] = [];
   /** Set to lose the repository, as a token without access to it does: every route answers 404. */
   const state = { lost: false, staleList: null as number[] | null, refuseLabels: false };
@@ -45,14 +56,25 @@ export async function standIn(gitRoot: string) {
   const issueJson = (i: StandInIssue) => ({
     number: i.number, title: i.title, body: i.body, state: i.state, labels: i.labels.map((name) => ({ name })), author_association: "OWNER",
   });
-  const pullJson = (p: (typeof pulls)[number]) => ({
-    number: p.number, html_url: `${url}/${REPO}/pull/${p.number}`, title: p.title, body: p.body, head: { ref: p.head }, base: { ref: p.base },
+  const headOf = (p: PullRecord) => { try { return sh("rev-parse", `refs/heads/${p.head}`); } catch { return undefined; } };
+  const pullJson = (p: PullRecord) => ({
+    number: p.number, html_url: `${url}/${REPO}/pull/${p.number}`, title: p.title, body: p.body,
+    head: { ref: p.head, sha: headOf(p) }, base: { ref: p.base }, state: p.state, merged_at: p.merged ? "2026-01-01T00:00:00Z" : null,
   });
 
   function api(method: string, path: string, query: URLSearchParams, body: any): [number, unknown] {
     const missing: [number, unknown] = [404, { message: "Not Found" }];
     const user = /^\/users\/([A-Za-z0-9-]+)$/.exec(path);
     if (user) return Object.hasOwn(USERS, user[1]!) ? [200, { id: USERS[user[1] as keyof typeof USERS] }] : missing;
+    if (path === "/graphql") {
+      const pull = pulls.find((p) => p.number === body.variables.number);
+      if (!pull) return [200, { errors: [{ message: "Could not resolve to a PullRequest" }] }];
+      const nodes = pull.threads.map((t) => ({
+        isResolved: t.resolved, path: t.path, line: t.line,
+        comments: { nodes: [{ body: t.body, authorAssociation: t.association, author: { login: t.login } }] },
+      }));
+      return [200, { data: { repository: { pullRequest: { reviewThreads: { nodes } } } } }];
+    }
     if (state.lost || !path.startsWith(`/repos/${REPO}`)) return missing;
     const rest = path.slice(`/repos/${REPO}`.length);
     if (method !== "GET") writes.push(`${method} ${rest}`);
@@ -65,7 +87,28 @@ export async function standIn(gitRoot: string) {
         : [...issues.values()].filter((i) => i.state === query.get("state") && i.labels.includes(wanted));
       return [200, page(listed.map(issueJson))];
     }
+    const commits = /^\/pulls\/(\d+)\/commits$/.exec(rest);
+    if (commits) {
+      const pull = pulls.find((p) => p.number === Number(commits[1]));
+      if (!pull) return missing;
+      const lines = sh("log", "--reverse", "--format=%H %ae", `${pull.base}..${pull.head}`).split("\n").filter(Boolean);
+      return [200, lines.map((l) => ({ sha: l.split(" ")[0], commit: { author: { email: l.split(" ")[1] } } }))];
+    }
+    const runs = /^\/commits\/([0-9a-f]{40})\/check-runs$/.exec(rest);
+    if (runs) {
+      const found = checks.get(runs[1]!) ?? [];
+      return [200, { check_runs: found.map((c) => ({ id: c.id, name: c.name, conclusion: c.conclusion, output: { title: c.name, summary: "see the log" } })) }];
+    }
+    const job = /^\/actions\/jobs\/(\d+)\/logs$/.exec(rest);
+    if (job) return [302, { location: `${url}/blob/${job[1]}` }];
     const one = /^\/issues\/(\d+)(\/comments|\/labels(?:\/(.+))?)?$/.exec(rest);
+    const asPull = one && !issues.has(Number(one[1])) ? pulls.find((p) => p.number === Number(one[1])) : undefined;
+    if (one && asPull && one[2] === "/comments") {
+      if (method === "GET") return [200, page(asPull.comments)];
+      const at = new Date().toISOString();
+      asPull.comments.push({ body: body.body, author_association: "OWNER", id: nextComment++, user: { id: USERS.bot }, created_at: at, updated_at: at });
+      return [201, {}];
+    }
     if (one) {
       const found = issues.get(Number(one[1]));
       if (!found) return missing;
@@ -92,7 +135,9 @@ export async function standIn(gitRoot: string) {
     }
     if (rest === "/pulls") {
       if (pulls.some((p) => p.head === body.head)) return [422, { message: "A pull request already exists" }];
-      const made = { number: 100 + pulls.length, title: body.title, body: body.body, head: body.head, base: body.base };
+      const made: PullRecord = {
+        number: 100 + pulls.length, title: body.title, body: body.body, head: body.head, base: body.base, state: "open", merged: false, comments: [], threads: [],
+      };
       pulls.push(made);
       return [201, pullJson(made)];
     }
@@ -125,12 +170,20 @@ export async function standIn(gitRoot: string) {
   const server = createServer((request, response) => {
     const { pathname, searchParams, search } = new URL(request.url!, "http://stand-in");
     if (pathname.startsWith("/git/")) return gitHttp(request, response, pathname.slice(4), search.slice(1));
+    // A signed address of a log: it takes no token, and one sent to it is recorded.
+    const blob = /^\/blob\/(\d+)$/.exec(pathname);
+    if (blob) {
+      if (request.headers.authorization) leaked.push(pathname);
+      const log = [...checks.values()].flat().find((c) => c.id === Number(blob[1]))?.log ?? "";
+      return void response.writeHead(200, { "content-type": "text/plain" }).end(log);
+    }
     const chunks: Buffer[] = [];
     request.on("data", (chunk) => chunks.push(chunk));
     request.on("end", () => {
       const [status, answer] = request.headers.authorization === `Bearer ${TOKEN}`
         ? api(request.method!, pathname, searchParams, chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined)
         : [401, { message: "Bad credentials" }];
+      if (status === 302) return void response.writeHead(302, { location: (answer as { location: string }).location }).end();
       response.writeHead(status as number, { "content-type": "application/json" }).end(JSON.stringify(answer));
     });
   });
@@ -139,7 +192,29 @@ export async function standIn(gitRoot: string) {
   url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   return {
     options: { repository: REPO, token: TOKEN, api: url, remote: `${url}/git/pilot.git` },
-    issues, issue, say, pulls, writes, state,
+    issues, issue, say, pulls, writes, state, leaked,
+    /** A person's comment on the pull request itself. */
+    sayOnChange: (n: number, login: keyof typeof USERS, body: string) => {
+      const at = new Date().toISOString();
+      pulls.find((p) => p.number === n)!.comments.push({ body, author_association: "NONE", id: nextComment++, user: { id: USERS[login] }, created_at: at, updated_at: at });
+    },
+    /** A review comment. A reviewer who is a member of the repository is trusted; anyone else is not. */
+    thread: (n: number, thread: { login: "bob" | "mallory"; body: string; path?: string; line?: number; resolved?: boolean }) => {
+      pulls.find((p) => p.number === n)!.threads.push({
+        resolved: thread.resolved ?? false, path: thread.path ?? "src/slug.js", line: thread.line ?? 2, login: thread.login,
+        association: thread.login === "bob" ? "MEMBER" : "NONE", body: thread.body,
+      });
+    },
+    /** Checks that failed on a commit. */
+    failChecks: (sha: string, failed: { name: string; log: string }[]) =>
+      void checks.set(sha, failed.map((f, i) => ({ id: 5000 + checks.size * 10 + i, name: f.name, log: f.log, conclusion: "failure" }))),
+    finish: (n: number, how: "merged" | "closed") => {
+      const pull = pulls.find((p) => p.number === n)!;
+      pull.state = "closed";
+      pull.merged = how === "merged";
+    },
+    /** What is in the played repository. */
+    git: sh,
     close: () => new Promise((resolve) => server.close(resolve)),
   };
 }

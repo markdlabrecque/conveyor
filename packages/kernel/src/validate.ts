@@ -232,6 +232,7 @@ function checkStep(id: string, step: StepDef, definitions: Definitions, report: 
     if (!definitions.mcp[name]) error(`names MCP server "${name}", which does not exist`);
   };
   if (step.kind === "command" && !step.run) error("has no command");
+  if (step.kind === "command" && templatePaths(step.run ?? "").some((p) => !p.startsWith("ticket."))) error("may name only the ticket in its command");
   if (step.kind === "gate" && Array.isArray(step.gates) && !step.gates.length) error("has no gate commands");
   if (step.kind === "gate" && Array.isArray(step.gates)) for (const problem of gateProblems(step.gates)) error(problem);
   if (step.kind === "human" && !step.choices?.length) error("has no choices");

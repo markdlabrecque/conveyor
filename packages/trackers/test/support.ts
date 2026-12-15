@@ -56,17 +56,31 @@ export interface Play {
   needsInput?: string;
   /** The implementer goes on until it is stopped. */
   hangs?: boolean;
+  /** What the reviser leaves in src/slug.js, call by call. The last one stays. */
+  revises?: string[];
+  /** Runs when an agent is called, before it answers. */
+  before?: (agent: string) => void | Promise<void>;
 }
+
+/** What a revision leaves: underscores count as separators too. */
+export const REVISED = FIXED.replace("/\\s+/g", "/[\\s_]+/g");
 
 /** The model, played in the run's own directory: a plan, a change to src/slug.js and a review. */
 export function playedModel(play: Play) {
   const calls: { agent: string; input: { [k: string]: any } }[] = [];
   let writes = 0;
   let reviews = 0;
+  let revisions = 0;
   const usage = { inputTokens: 100, outputTokens: 10, costUsd: 0.01, turns: 1 };
   const backend: AgentBackend = {
     async run({ agent, input, workspace, signal }) {
       calls.push({ agent: agent.name, input });
+      await play.before?.(agent.name);
+      if (agent.name === "reviser") {
+        const list = play.revises ?? [REVISED];
+        writeFileSync(join(workspace.dir, "src/slug.js"), list[Math.min(revisions++, list.length - 1)]!);
+        return { usage, output: { summary: "Handled the review.\nMore words.", tests_added: [], notes: [] } };
+      }
       if (agent.name === "planner") {
         const plan: { [k: string]: Json } = {
           summary: "Trim the title and join words with one dash.", steps: ["Change slug()", "Add a test"], files: ["src/slug.js"],

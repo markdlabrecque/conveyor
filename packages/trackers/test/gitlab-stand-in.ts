@@ -1,7 +1,8 @@
 // GitLab, played on this computer: the few REST v4 routes Foundry uses - issues,
 // notes, project members and merge requests - and the repository itself served
 // by git's own HTTP backend. Both refuse a request without the token.
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { join } from "node:path";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 
 export interface StandInIssue {
@@ -14,16 +15,25 @@ export interface StandInIssue {
 }
 
 /** The people of the played project, by login. Foundry's own token belongs to the bot. */
-export const USERS = { bot: 1, alice: 2, mallory: 3 };
+export const USERS = { bot: 1, alice: 2, mallory: 3, bob: 4 };
 
 export const TOKEN = "glpat-stand-in-1234567890";
 export const PROJECT = "team/sub/pilot";
-/** Member 1 is a maintainer, member 2 a reporter; user 3 is not a member. */
-const LEVELS = new Map([[1, 40], [2, 20]]);
+/** Member 1 is a maintainer, member 2 a reporter and member 4 a developer; user 3 is not a member. */
+const LEVELS = new Map([[1, 40], [2, 20], [4, 30]]);
 
 export async function standIn(gitRoot: string) {
   const issues = new Map<number, StandInIssue>();
-  const merges: { iid: number; title: string; description: string; source_branch: string; target_branch: string }[] = [];
+  interface MergeRecord {
+    iid: number; title: string; description: string; source_branch: string; target_branch: string; state: "opened" | "closed" | "merged";
+    notes: StandInIssue["notes"];
+    discussions: { resolved: boolean; path: string; line: number; author: number; body: string }[];
+  }
+  const merges: MergeRecord[] = [];
+  /** Pipelines by commit: failed jobs with their logs. */
+  const pipelines = new Map<string, { id: number; jobs: { id: number; name: string; log: string }[] }>();
+  const bare = join(gitRoot, "pilot.git");
+  const sh = (...args: string[]) => execFileSync("git", ["-C", bare, ...args], { encoding: "utf8" }).trim();
   const state = { lost: false };
   let url = "";
   let nextNote = 1000;
@@ -41,7 +51,11 @@ export async function standIn(gitRoot: string) {
       updated_at: options.edited ? new Date(Date.parse(at) + 60_000).toISOString() : at,
     });
   };
-  const mergeJson = (m: (typeof merges)[number]) => ({ ...m, web_url: `${url}/${PROJECT}/-/merge_requests/${m.iid}` });
+  const shaOf = (m: MergeRecord) => { try { return sh("rev-parse", `refs/heads/${m.source_branch}`); } catch { return undefined; } };
+  const mergeJson = (m: MergeRecord) => ({
+    iid: m.iid, title: m.title, description: m.description, source_branch: m.source_branch, target_branch: m.target_branch, state: m.state,
+    sha: shaOf(m), web_url: `${url}/${PROJECT}/-/merge_requests/${m.iid}`,
+  });
 
   function api(method: string, path: string, query: URLSearchParams, body: any): [number, unknown] {
     const missing: [number, unknown] = [404, { message: "404 Not found" }];
@@ -79,12 +93,42 @@ export async function standIn(gitRoot: string) {
       }
       return [200, found];
     }
+    const mr = /^\/merge_requests\/(\d+)\/(discussions|notes|pipelines|commits)$/.exec(rest);
+    if (mr) {
+      const found = merges.find((m) => m.iid === Number(mr[1]));
+      if (!found) return missing;
+      if (mr[2] === "notes") {
+        if (method === "GET") return [200, page(found.notes)];
+        const at = new Date().toISOString();
+        found.notes.push({ body: body.body, system: false, author: { id: USERS.bot }, id: nextNote++, created_at: at, updated_at: at });
+        return [201, {}];
+      }
+      if (mr[2] === "discussions") {
+        return [200, found.discussions.map((d) => ({
+          notes: [{ system: false, resolvable: true, resolved: d.resolved, body: d.body, author: { id: d.author, username: Object.keys(USERS).find((k) => USERS[k as keyof typeof USERS] === d.author) }, position: { new_path: d.path, new_line: d.line } }],
+        }))];
+      }
+      if (mr[2] === "commits") {
+        const lines = sh("log", "--reverse", "--format=%H %ae", `${found.target_branch}..${found.source_branch}`).split("\n").filter(Boolean);
+        return [200, lines.map((l) => ({ id: l.split(" ")[0], author_email: l.split(" ")[1] }))];
+      }
+      const sha = shaOf(found)!;
+      const made = pipelines.get(sha);
+      return [200, made ? [{ id: made.id, status: "failed", sha }] : []];
+    }
+    const jobs = /^\/pipelines\/(\d+)\/jobs$/.exec(rest);
+    if (jobs) return [200, [...pipelines.values()].find((p) => p.id === Number(jobs[1]))?.jobs.map(({ id, name }) => ({ id, name })) ?? []];
+    const trace = /^\/jobs\/(\d+)\/trace$/.exec(rest);
+    if (trace) return [200, { __text: [...pipelines.values()].flatMap((p) => p.jobs).find((j) => j.id === Number(trace[1]))?.log ?? "" }];
     if (rest.startsWith("/merge_requests") && method === "GET") {
       return [200, merges.filter((m) => m.source_branch === query.get("source_branch")).reverse().map(mergeJson)];
     }
     if (rest === "/merge_requests") {
       if (merges.some((m) => m.source_branch === body.source_branch)) return [409, { message: ["Another open merge request already exists"] }];
-      const made = { iid: 100 + merges.length, title: body.title, description: body.description, source_branch: body.source_branch, target_branch: body.target_branch };
+      const made: MergeRecord = {
+        iid: 100 + merges.length, title: body.title, description: body.description, source_branch: body.source_branch, target_branch: body.target_branch,
+        state: "opened", notes: [], discussions: [],
+      };
       merges.push(made);
       return [201, mergeJson(made)];
     }
@@ -124,6 +168,7 @@ export async function standIn(gitRoot: string) {
       const [status, answer] = request.headers["private-token"] === TOKEN
         ? api(request.method!, pathname, searchParams, chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined)
         : [401, { message: "401 Unauthorized" }];
+      if (answer && typeof answer === "object" && "__text" in answer) return void response.writeHead(200, { "content-type": "text/plain" }).end((answer as { __text: string }).__text);
       response.writeHead(status as number, { "content-type": "application/json" }).end(JSON.stringify(answer));
     });
   });
@@ -133,6 +178,23 @@ export async function standIn(gitRoot: string) {
   return {
     options: { repository: PROJECT, token: TOKEN, server: url },
     issues, issue, say, merges, state,
+    /** A person's comment on the merge request itself. */
+    sayOnChange: (iid: number, login: keyof typeof USERS, body: string) => {
+      const at = new Date().toISOString();
+      merges.find((m) => m.iid === iid)!.notes.push({ body, system: false, author: { id: USERS[login] }, id: nextNote++, created_at: at, updated_at: at });
+    },
+    /** A review discussion. A reviewer who is a developer of the project is trusted; anyone else is not. */
+    thread: (iid: number, thread: { login: "bob" | "mallory"; body: string; path?: string; line?: number; resolved?: boolean }) => {
+      merges.find((m) => m.iid === iid)!.discussions.push({
+        resolved: thread.resolved ?? false, path: thread.path ?? "src/slug.js", line: thread.line ?? 2, author: USERS[thread.login], body: thread.body,
+      });
+    },
+    /** A pipeline of a commit whose jobs failed. */
+    failChecks: (sha: string, failed: { name: string; log: string }[]) =>
+      void pipelines.set(sha, { id: 900 + pipelines.size, jobs: failed.map((f, i) => ({ id: 7000 + pipelines.size * 10 + i, name: f.name, log: f.log })) }),
+    finish: (iid: number, how: "merged" | "closed") => void (merges.find((m) => m.iid === iid)!.state = how),
+    /** What is in the played repository. */
+    git: sh,
     close: () => new Promise((resolve) => server.close(resolve)),
   };
 }

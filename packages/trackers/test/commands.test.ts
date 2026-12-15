@@ -5,75 +5,12 @@
 // applies nothing twice; replay calls no model. The factory, the engine and git are
 // the real ones; the tracker and the model are played. Parsing has its own cases.
 import assert from "node:assert/strict";
-import { join } from "node:path";
-import { after, before, describe, test } from "node:test";
-import { Engine, loadDefinitions, replay, Scheduler, SqliteJournal, type Project } from "@foundry/kernel";
-import { GitHubForge, GitHubTickets, GitLabForge, GitLabTickets, Intake, parseCommand, TicketDeliverer } from "@foundry/trackers";
-import { standIn as github } from "./github-stand-in.ts";
-import { standIn as gitlab } from "./gitlab-stand-in.ts";
-import { approvers, box, git, playedModel, type Play } from "./support.ts";
+import { before, describe, test } from "node:test";
+import { replay } from "@foundry/kernel";
+import { parseCommand } from "@foundry/trackers";
+import { played } from "./harness.ts";
 
 before(() => void delete process.env.NODE_TEST_CONTEXT);
-
-type Login = "alice" | "mallory";
-const closers: (() => Promise<unknown>)[] = [];
-after(async () => void (await Promise.all(closers.map((close) => close()))));
-
-/** One played tracker, in the same terms for both. */
-async function played(kind: "github" | "gitlab", play: Play, approving: string[] | null = ["alice"]) {
-  const made = box();
-  if (approving) approvers(made, approving);
-  git(made.base, "clone", "--quiet", "--bare", made.repo, join(made.base, "pilot.git"));
-  const hosted = kind === "github" ? await github(made.base) : await gitlab(made.base);
-  closers.push(hosted.close);
-  const model = playedModel(play);
-  const journal = join(made.data, "journal.sqlite");
-  const prefix = kind === "github" ? "GH-" : "GL-";
-  const sources = () => (kind === "github"
-    ? { source: new GitHubTickets((hosted as Awaited<ReturnType<typeof github>>).options), forge: new GitHubForge((hosted as Awaited<ReturnType<typeof github>>).options) }
-    : { source: new GitLabTickets((hosted as Awaited<ReturnType<typeof gitlab>>).options), forge: new GitLabForge((hosted as Awaited<ReturnType<typeof gitlab>>).options) });
-  const issue = hosted.issue(7, "Slugs keep extra spaces as dashes", "slug() should trim.");
-  const people = {
-    labels: () => issue.labels.slice().sort(),
-    say: (login: Login, body: string, options?: { at?: number; edited?: boolean }) => (hosted as any).say(issue, login, body, options),
-    /** What Foundry itself wrote on the issue. */
-    ours: () => ("comments" in issue ? issue.comments : issue.notes).filter((c: any) => c.body.includes("<!-- foundry-")).map((c: any) => c.body as string),
-    /** The plan the newest question names. */
-    plan: () => /\/foundry approve ([0-9a-f]{10})/.exec(people.ours().at(-1)!)?.[1]!,
-  };
-  const start = () => {
-    const engine = new Engine({
-      store: new SqliteJournal(journal), dataDir: made.data,
-      backends: { agent: model.backend, deliver: new TicketDeliverer(() => sources().forge) },
-    });
-    const scheduler = new Scheduler(engine);
-    const warnings: string[] = [];
-    const intake = new Intake({
-      engine, scheduler, root: made.factory,
-      tracker: (p: Project) => (p.id === "pilot" ? { ...sources(), label: "foundry:ready" } : null),
-      owns: (id) => id.startsWith(prefix),
-      warn: (message) => void warnings.push(message),
-    });
-    const runs = () => engine.store.runs();
-    const once = async () => {
-      await intake.tick();
-      const deadline = Date.now() + 30_000;
-      while (!(await runs()).every((r) => r.state !== "queued" && r.state !== "running")) {
-        assert.ok(Date.now() < deadline, "timed out");
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      }
-      for (const run of await runs()) await scheduler.settled(run.runId);
-    };
-    /** A poll applies what people wrote and runs on to the next gate; the next poll tells the issue about it. */
-    const tick = async () => {
-      await once();
-      await once();
-    };
-    const events = async () => engine.store.events((await runs())[0]!.runId);
-    return { engine, tick, runs, events, warnings };
-  };
-  return { ...people, issue, made, model, start, pulls: () => (kind === "github" ? (hosted as any).pulls : (hosted as any).merges).length as number };
-}
 
 for (const kind of ["github", "gitlab"] as const) {
   describe(`on ${kind}`, () => {

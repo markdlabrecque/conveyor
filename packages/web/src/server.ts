@@ -18,7 +18,7 @@ const FILES: { [path: string]: [string, string] } = {
 };
 
 const RUN_MEASURES = [
-  "deliveryRate", "verifyFirstTryRate", "fixRounds", "ruleBlocks", "unstableGates", "reviewBlockRate",
+  "deliveryRate", "mergedRate", "peopleCommitRate", "revisions", "verifyFirstTryRate", "fixRounds", "ruleBlocks", "unstableGates", "reviewBlockRate",
   "costUsd", "inputTokens", "outputTokens", "durationMs", "gateWaitMs",
 ] as const;
 const STEP_MEASURES = ["durationMs", "costUsd", "inputTokens", "outputTokens", "gateWaitMs"] as const;

@@ -209,7 +209,7 @@ test("a label write GitHub refuses starts no second run and posts no second comm
 test("an issue whose branch already has a pull request starts no run", async () => {
   const { github, model, process } = await setup();
   const issue = github.issue(7, TITLE, "slug() should trim.");
-  github.pulls.push({ number: 3, title: TITLE, body: "By hand.", head: BRANCH, base: "main" });
+  github.pulls.push({ number: 3, title: TITLE, body: "By hand.", head: BRANCH, base: "main", state: "open", merged: false, comments: [], threads: [] });
   const watching = process();
   await watching.tick();
   await watching.tick();

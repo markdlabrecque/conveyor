@@ -9,7 +9,9 @@ export type Command =
   | { name: "approve"; plan: string }
   | { name: "reject"; reason: string }
   | { name: "answer"; text: string }
-  | { name: "cancel" };
+  | { name: "cancel" }
+  /** On a delivered change request: revise it. The text, when there is any, says what to change. */
+  | { name: "revise"; text: string };
 
 /** What Foundry writes into its own comments. */
 export const OWN_MARK = "<!-- foundry-";
@@ -28,6 +30,7 @@ export function parseCommand(body: string): Command | null {
     case "approve": return /^[0-9a-f]{6,64}$/.test(rest.trim()) ? { name, plan: rest.trim() } : null;
     case "reject": return all ? { name, reason: all } : null;
     case "answer": return all ? { name, text: all } : null;
+    case "revise": return { name, text: all };
     case "cancel": return rest.trim() ? null : { name };
     default: return null;
   }

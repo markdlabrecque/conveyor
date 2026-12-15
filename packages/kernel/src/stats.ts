@@ -1,5 +1,5 @@
 // The measures, computed from the journal's projections.
-import type { GateRow, JournalStore, RunRow, StepRow } from "./journal.ts";
+import type { Event, GateRow, JournalStore, RunRow, StepRow } from "./journal.ts";
 
 export const GROUPS = ["workflow", "step", "project", "model", "commit"] as const;
 export type Group = (typeof GROUPS)[number];
@@ -14,6 +14,15 @@ export interface RunMeasures {
   cancelled: number;
   /** Delivered against needs_person and failed. */
   deliveryRate: number | null;
+  /** Delivered change requests a person merged, and ones closed unmerged. Delivered is not accepted. */
+  merged: number;
+  closedUnmerged: number;
+  /** Merged against merged and closed unmerged: the change requests that were decided. */
+  mergedRate: number | null;
+  /** Decided change requests that people added commits to. */
+  peopleCommitRate: number | null;
+  /** Revisions Foundry made, per decided change request. */
+  revisions: number | null;
   /** Gates that passed on their first execution in a run. */
   verifyFirstTryRate: number | null;
   /** Reviews that named a blocking finding. */
@@ -69,7 +78,16 @@ const ruleBlocked = (step: StepRow) => ((step.output as { rules?: { blocked?: un
 const unstable = (step: StepRow) => step.kind === "gate" && !step.baseline && ((step.output as { unstable?: unknown[] } | null)?.unstable?.length ?? 0) > 0;
 const waits = (gates: GateRow[]) => gates.flatMap((g) => (g.answeredAt === null ? [] : [g.answeredAt - g.openedAt]));
 
-function runMeasures(runs: RunRow[], steps: StepRow[], gates: GateRow[]): RunMeasures {
+/** How a delivered change request ended, as the journal recorded it. */
+export interface Outcome { state: "merged" | "closed"; peopleCommits: number; revisions: number }
+
+export const outcomeOf = (events: Event[]): Outcome | null => {
+  const found = events.findLast((e) => e.type === "change.outcome");
+  return found ? (found.payload as unknown as Outcome) : null;
+};
+
+function runMeasures(runs: RunRow[], steps: StepRow[], gates: GateRow[], outcomes: Map<string, Outcome>): RunMeasures {
+  const decided = runs.flatMap((r) => outcomes.get(r.runId) ?? []);
   const ended = runs.filter((r) => r.finishedAt !== null);
   const count = (state: string) => runs.filter((r) => r.state === state).length;
   const stepsOf = (run: RunRow) => steps.filter((s) => s.runId === run.runId);
@@ -81,6 +99,11 @@ function runMeasures(runs: RunRow[], steps: StepRow[], gates: GateRow[]): RunMea
     failed: count("failed"),
     cancelled: count("cancelled"),
     deliveryRate: share(ended.filter((r) => r.state !== "cancelled"), (r) => r.state === "delivered"),
+    merged: decided.filter((o) => o.state === "merged").length,
+    closedUnmerged: decided.filter((o) => o.state === "closed").length,
+    mergedRate: share(decided, (o) => o.state === "merged"),
+    peopleCommitRate: share(decided, (o) => o.peopleCommits > 0),
+    revisions: mean(decided.map((o) => o.revisions)),
     verifyFirstTryRate: share(firstGates(steps), (s) => s.status === "succeeded"),
     reviewBlockRate: share(reviews(steps), blocked),
     fixRounds: mean(ended.map((r) => new Set(stepsOf(r).filter((s) => s.round > 0).map((s) => `${s.loop} ${s.round}`)).size)),
@@ -130,6 +153,11 @@ export async function stats(store: JournalStore, by: Group[] = ["workflow"], fil
   const byId = new Map(runs.map((r) => [r.runId, r]));
   const steps = (await store.steps()).filter((s) => byId.has(s.runId));
   const gates = (await store.gates()).filter((g) => byId.has(g.runId));
+  const outcomes = new Map<string, Outcome>();
+  for (const run of runs) {
+    const outcome = run.state === "delivered" ? outcomeOf(await store.events(run.runId)) : null;
+    if (outcome) outcomes.set(run.runId, outcome);
+  }
 
   const value = (key: Group, run: RunRow, step?: StepRow): string =>
     key === "workflow" ? run.workflow : key === "project" ? run.project : key === "commit" ? run.definitions ?? "unpinned"
@@ -163,7 +191,7 @@ export async function stats(store: JournalStore, by: Group[] = ["workflow"], fil
   return {
     runs: runRows.map(({ group: g, items }) => {
       const ids = new Set(items.map((r) => r.runId));
-      return { group: g, measures: runMeasures(items, steps.filter((s) => ids.has(s.runId)), gates.filter((x) => ids.has(x.runId))) };
+      return { group: g, measures: runMeasures(items, steps.filter((s) => ids.has(s.runId)), gates.filter((x) => ids.has(x.runId)), outcomes) };
     }),
     steps: stepRows.map(({ group: g, items }) => ({ group: g, measures: stepMeasures(items, gates) })),
   };

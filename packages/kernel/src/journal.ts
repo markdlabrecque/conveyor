@@ -12,7 +12,13 @@ export type EventType =
   /** A plan's question was posted on the ticket it came from, for this gate. */
   | "ticket.asked"
   /** A command in a ticket comment was read: applied, or set aside with the reason. */
-  | "ticket.command";
+  | "ticket.command"
+  /** A failed check or a conflict of the delivered change request was told to the ticket, once. */
+  | "change.reported"
+  /** The change request's commits by people, seen while it was open. */
+  | "change.observed"
+  /** The change request was merged or closed: whether people added commits, and the revisions used. */
+  | "change.outcome";
 
 export interface NewEvent {
   type: EventType;

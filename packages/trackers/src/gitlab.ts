@@ -3,7 +3,10 @@
 // never into a run's container, a command line, the journal or a post.
 import { execFile } from "node:child_process";
 import { mkdir, stat } from "node:fs/promises";
-import { type ChangeRequest, type Forge, type TicketComment, type TicketSource, type TrackedTicket } from "@foundry/kernel";
+import {
+  type ChangeCommit, type ChangeRequest, type FailedCheck, type Forge, type ReviewForge, type ReviewThread, type TicketComment,
+  type TicketSource, type TrackedTicket,
+} from "@foundry/kernel";
 
 export interface GitLabOptions {
   /** The project's path, `group/name` or `group/subgroup/name`; the one project the token is used on. */
@@ -35,8 +38,12 @@ export class GitLabError extends Error {
 }
 
 interface Issue { iid: number; title: string; description: string | null; state: string; labels: string[]; web_url?: string }
-interface Note { id?: number; body: string | null; system: boolean; author: { id: number }; created_at?: string; updated_at?: string }
-interface Merge { web_url: string; title: string; description: string | null; source_branch: string; target_branch: string }
+interface Note {
+  id?: number; body: string | null; system: boolean; author: { id: number; username?: string }; created_at?: string; updated_at?: string;
+  resolvable?: boolean; resolved?: boolean; position?: { new_path?: string; new_line?: number | null };
+}
+interface Discussion { notes: Note[] }
+interface Merge { iid: number; web_url: string; title: string; description: string | null; source_branch: string; target_branch: string; state?: string; sha?: string }
 
 class Client {
   repository: string;
@@ -93,6 +100,15 @@ class Client {
       throw new GitLabError(`GitLab ${method} ${this.repository}${path}: ${response.status} ${message}`.trim(), response.status);
     }
     return (text ? JSON.parse(text) : null) as T;
+  }
+
+  /** A plain-text answer, such as a job's trace. */
+  async text(path: string): Promise<string> {
+    const response = await fetch(`${this.#server}/api/v4/projects/${encodeURIComponent(this.repository)}${path}`, {
+      redirect: "error", signal: AbortSignal.timeout(30_000), headers: { "private-token": this.#token, "user-agent": "foundry" },
+    });
+    if (!response.ok) throw new GitLabError(`GitLab GET ${this.repository}${path}: ${response.status}`, response.status);
+    return response.text();
   }
 
   /** Every page of a list, up to ten. */
@@ -173,20 +189,11 @@ export class GitLabTickets implements TicketSource {
   }
 
   async comment(id: string, body: string, key: string): Promise<void> {
-    const path = `/issues/${gitlabIssueNumber(id)}/notes`;
-    const mark = `${MARK}comment: ${key} -->`;
-    if ((await this.#client.list<Note>(path)).some((n) => n.body?.includes(mark))) return;
-    await this.#client.request("POST", path, { body: `${body}\n${mark}\n` });
+    await post(this.#client, `/issues/${gitlabIssueNumber(id)}/notes`, body, key);
   }
 
   async comments(id: string): Promise<TicketComment[]> {
-    const notes = await this.#client.list<Note>(`/issues/${gitlabIssueNumber(id)}/notes?sort=asc&order_by=created_at`);
-    return notes
-      .filter((n) => !n.system && n.id !== undefined && n.created_at && !n.body?.includes(MARK))
-      .map((n) => ({
-        id: String(n.id), authorId: String(n.author.id), body: n.body ?? "", createdAt: Date.parse(n.created_at!),
-        edited: n.updated_at !== n.created_at,
-      }));
+    return notesOf(await this.#client.list<Note>(`/issues/${gitlabIssueNumber(id)}/notes?sort=asc&order_by=created_at`));
   }
 
   async userId(login: string): Promise<string | null> {
@@ -205,9 +212,25 @@ export class GitLabTickets implements TicketSource {
   }
 }
 
+/** The notes of people, as the tracker's own ids and times give them. */
+function notesOf(notes: Note[]): TicketComment[] {
+  return notes
+    .filter((n) => !n.system && n.id !== undefined && n.created_at && !n.body?.includes(MARK))
+    .map((n) => ({
+      id: String(n.id), authorId: String(n.author.id), body: n.body ?? "", createdAt: Date.parse(n.created_at!),
+      edited: n.updated_at !== n.created_at,
+    }));
+}
+
+async function post(client: Client, path: string, body: string, key: string): Promise<void> {
+  const mark = `${MARK}comment: ${key} -->`;
+  if ((await client.list<Note>(path)).some((n) => n.body?.includes(mark))) return;
+  await client.request("POST", path, { body: `${body}\n${mark}\n` });
+}
+
 const KEY = /\n*<!-- foundry-key: (\S+) -->\s*$/;
 
-export class GitLabForge implements Forge {
+export class GitLabForge implements Forge, ReviewForge {
   #client: Client;
   constructor(options: GitLabOptions) { this.#client = new Client(options); }
 
@@ -238,6 +261,52 @@ export class GitLabForge implements Forge {
     await this.#client.git(push.repository, "push", "--quiet", this.#client.remote, `${push.commit}:refs/heads/${push.branch}`);
   }
 
+  async fetchBranch(repository: string, branch: string): Promise<string | null> {
+    const ref = `refs/heads/${branch}`;
+    const listed = await this.#client.git(repository, "ls-remote", this.#client.remote, ref);
+    if (!listed.trim()) return null;
+    await this.#client.git(repository, "fetch", "--quiet", "--no-tags", this.#client.remote, `+${ref}:refs/foundry/tip`);
+    return (await this.#client.git(repository, "rev-parse", "refs/foundry/tip")).trim();
+  }
+
+  async threads(request: ChangeRequest): Promise<ReviewThread[]> {
+    const found = await this.#client.list<Discussion>(`/merge_requests/${request.id}/discussions`);
+    const out: ReviewThread[] = [];
+    for (const discussion of found) {
+      const notes = discussion.notes.filter((n) => !n.system && !n.body?.includes(MARK));
+      if (!discussion.notes.some((n) => n.resolvable && !n.resolved)) continue;
+      const said: ReviewThread["comments"] = [];
+      for (const note of notes) {
+        if (await this.#client.trusted(note.author.id)) said.push({ author: note.author.username ?? String(note.author.id), body: note.body ?? "" });
+      }
+      const place = notes.find((n) => n.position)?.position;
+      if (said.length) out.push({ path: place?.new_path ?? null, line: place?.new_line ?? null, comments: said });
+    }
+    return out;
+  }
+
+  async failedChecks(request: ChangeRequest): Promise<FailedCheck[]> {
+    const [newest] = await this.#client.request<{ id: number; status: string; sha: string }[]>("GET", `/merge_requests/${request.id}/pipelines`);
+    if (!newest || newest.status !== "failed" || (request.headSha && newest.sha !== request.headSha)) return [];
+    const jobs = await this.#client.request<{ id: number; name: string }[]>("GET", `/pipelines/${newest.id}/jobs?scope[]=failed&per_page=100`);
+    const out: FailedCheck[] = [];
+    for (const job of jobs) out.push({ name: job.name, log: await this.#client.text(`/jobs/${job.id}/trace`).catch(() => "") });
+    return out;
+  }
+
+  async commits(request: ChangeRequest): Promise<ChangeCommit[]> {
+    const all = await this.#client.list<{ id: string; author_email?: string }>(`/merge_requests/${request.id}/commits`);
+    return all.map((c) => ({ sha: c.id, authorEmail: c.author_email ?? "" }));
+  }
+
+  async comments(request: ChangeRequest): Promise<TicketComment[]> {
+    return notesOf(await this.#client.list<Note>(`/merge_requests/${request.id}/notes?sort=asc&order_by=created_at`));
+  }
+
+  async comment(request: ChangeRequest, body: string, key: string): Promise<void> {
+    await post(this.#client, `/merge_requests/${request.id}/notes`, body, key);
+  }
+
   async findChangeRequest(branch: string): Promise<ChangeRequest | null> {
     const [merge] = await this.#client.request<Merge[]>("GET", `/merge_requests?state=all&source_branch=${encodeURIComponent(branch)}&per_page=1`);
     return merge ? change(merge) : null;
@@ -259,6 +328,9 @@ function change(merge: Merge): ChangeRequest {
   const body = (merge.description ?? "").replace(/\r\n/g, "\n");
   return {
     url: merge.web_url,
+    id: String(merge.iid),
+    state: merge.state === "merged" ? "merged" : merge.state === "closed" || merge.state === "locked" ? "closed" : "open",
+    ...(merge.sha && { headSha: merge.sha }),
     branch: merge.source_branch,
     base: merge.target_branch,
     title: merge.title,

@@ -158,6 +158,10 @@ export interface Ticket {
   labels: string[];
   /** 1 is the most urgent. */
   priority: number;
+  /** The branch a delivery goes to, when it is not the one the ticket's id and title name. Set by Foundry, never read from a tracker. */
+  branch?: string;
+  /** Set when the run revises a change request that was delivered: the branch head it starts from, and a commit to merge in. */
+  revise?: { head: string; merge?: string; round: number };
 }
 
 export interface Usage { inputTokens: number; outputTokens: number; costUsd: number; turns: number }

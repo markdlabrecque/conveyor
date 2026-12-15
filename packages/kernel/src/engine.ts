@@ -102,6 +102,8 @@ export function parseTicket(value: unknown): Ticket {
   return {
     id: t.id, title: t.title, body: t.body ?? "", comments: strings(t.comments, "comments"),
     labels: strings(t.labels, "labels"), priority,
+    ...(typeof t.branch === "string" && { branch: t.branch }),
+    ...(t.revise && { revise: t.revise }),
   };
 }
 
@@ -167,14 +169,22 @@ export class Engine {
   }
 
   /** Validates, pins the run's inputs and records them as the run's first event. */
-  async createRun(request: { loaded: Loaded; root: string; project: string; ticket: Ticket; graph?: Workflow; traceparent?: string }): Promise<string> {
+  async createRun(request: {
+    loaded: Loaded; root: string; project: string; ticket: Ticket; graph?: Workflow; traceparent?: string;
+    /** The id of the workflow to run instead of the one the project and the ticket's labels pick. */
+    workflow?: string;
+    /** The commit the run starts from instead of the project's branch head. */
+    base?: string;
+  }): Promise<string> {
     const { definitions, commit } = request.loaded;
     const errors = validate(definitions);
     if (errors.length) throw new ValidationError(errors);
     const project = definitions.projects[request.project];
     if (!project) throw new Error(`project "${request.project}" does not exist`);
     const ticket = parseTicket(request.ticket);
-    const workflow = request.graph ?? definitions.workflows[selectWorkflow(project, ticket)]!;
+    const named = request.workflow === undefined ? undefined : definitions.workflows[request.workflow];
+    if (request.workflow !== undefined && !named) throw new Error(`workflow "${request.workflow}" does not exist`);
+    const workflow = request.graph ?? named ?? definitions.workflows[selectWorkflow(project, ticket)]!;
     if (request.graph) {
       const problems = validateWorkflow(workflow, definitions);
       if (!project.gates?.length && Object.values(workflow.steps ?? {}).some((s) => s.kind === "gate" && !Array.isArray(s.gates))) {
@@ -184,9 +194,9 @@ export class Engine {
     }
     const missing = this.#missing(workflow);
     if (missing.length) throw new Error(missing.join("\n"));
-    const named = Object.values(workflow.steps).flatMap((s) => (s.kind === "mcp" ? [s.server] : s.kind === "agent" ? s.agent.mcp : []));
-    const mcp = Object.fromEntries([...new Set(named)].sort().map((name) => [name, definitions.mcp[name]!]));
-    const stale = named.length ? ((await this.#backends.mcp?.check(Object.values(mcp), definitions.lock)) ?? []) : [];
+    const servers = Object.values(workflow.steps).flatMap((s) => (s.kind === "mcp" ? [s.server] : s.kind === "agent" ? s.agent.mcp : []));
+    const mcp = Object.fromEntries([...new Set(servers)].sort().map((name) => [name, definitions.mcp[name]!]));
+    const stale = servers.length ? ((await this.#backends.mcp?.check(Object.values(mcp), definitions.lock)) ?? []) : [];
     if (stale.length) throw new ValidationError(stale);
     if (Object.values(workflow.steps).some((s) => s.kind === "deliver")) {
       const problems = (await this.#backends.deliver!.check?.(project)) ?? [];
@@ -208,7 +218,7 @@ export class Engine {
       workflow: workflow.id,
       project: project.id,
       ...((await this.#executor.describe?.(bundle.environment)) ?? { image: null, claudeCode: null }),
-      baseCommit: await revParse(repo, project.branch ?? "HEAD"),
+      baseCommit: await revParse(repo, request.base ?? project.branch ?? "HEAD"),
       agents: Object.fromEntries(Object.values(workflow.steps).flatMap((s) => (s.kind === "agent" ? [[s.agent.name, s.agent.model]] : []))),
       mcpLockHash: definitions.lock ? hashOf(definitions.lock) : null,
       ticket,
@@ -536,7 +546,7 @@ export class Engine {
     };
     switch (step.kind) {
       case "command": {
-        const { exitCode, output } = await workspace.run(step.run, signal);
+        const { exitCode, output } = await workspace.run((input.command as string | undefined) ?? step.run, signal);
         return {
           status: exitCode === 0 ? "succeeded" : "failed",
           output: { exitCode, output: tail(output.trim(), 8000) },

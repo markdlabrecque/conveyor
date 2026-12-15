@@ -101,8 +101,8 @@ test("two definitions commits side by side match foundry stats --compare", async
     assert.deepEqual([sides[0][name!].text, sides[1][name!].text], [a, b], `${section} ${step ?? ""} ${name}`);
     compared++;
   }
-  // Eleven run measures, and five for each of the seven steps.
-  assert.equal(compared, 11 + 7 * 5);
+  // Fourteen run measures, and five for each of the seven steps.
+  assert.equal(compared, 14 + 7 * 5);
   // Two of the first commit's runs: one delivered, one gave up.
   assert.deepEqual(flow.measures.map((m: any) => m.deliveryRate.text), ["50%", "100%"]);
 });
