@@ -54,9 +54,13 @@ function withStandIn(executor: DockerExecutor, turns: Turn[], seen: Asked[]): Ex
       docker("exec", name, "node", "-e", `(async()=>{for(;;){try{await fetch("http://127.0.0.1:8080/seen");return}catch{await new Promise(r=>setTimeout(r,50))}}})()`);
       const dispose = workspace.dispose.bind(workspace);
       workspace.dispose = async () => {
-        seen.push(...JSON.parse(docker("exec", name, "node", "-e", `fetch("http://127.0.0.1:8080/seen").then(r=>r.text()).then(t=>process.stdout.write(t))`)) as Asked[]);
-        docker("rm", "--force", name);
-        await dispose();
+        try {
+          seen.push(...JSON.parse(docker("exec", name, "node", "-e", `fetch("http://127.0.0.1:8080/seen").then(r=>r.text()).then(t=>process.stdout.write(t))`)) as Asked[]);
+        } finally {
+          // Also when the stand-in has died: it would hold the run's network open.
+          docker("rm", "--force", name);
+          await dispose();
+        }
       };
       return workspace;
     },
