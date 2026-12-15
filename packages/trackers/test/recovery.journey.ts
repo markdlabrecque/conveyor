@@ -50,6 +50,7 @@ function start(options: { push?: () => void } = {}) {
         options.push?.();
         return real.pushBranch(push);
       },
+      fetchBranch: (repository, branch) => real.fetchBranch(repository, branch),
       findChangeRequest: (branch) => real.findChangeRequest(branch),
       openChangeRequest: (request) => real.openChangeRequest(request),
     };
