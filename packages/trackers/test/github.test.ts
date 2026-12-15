@@ -178,6 +178,25 @@ test("a run that needs a person says why; labelling the issue again starts a new
   assert.equal((await watching.runs()).length, 2);
 });
 
+test("a label write GitHub refuses starts no second run and posts no second comment", async () => {
+  const { github, process } = await setup({ needsInput: "Should numbers be kept?" });
+  const issue = github.issue(7, TITLE, "slug() should trim.");
+  const watching = process();
+  github.state.refuseLabels = true;
+  await watching.tick();
+  await watching.tick();
+  await watching.tick();
+  assert.deepEqual(issue.labels, ["foundry:ready"]);
+  assert.equal((await watching.runs()).length, 1);
+  assert.equal(issue.comments.length, 1);
+
+  github.state.refuseLabels = false;
+  await watching.tick();
+  assert.deepEqual(issue.labels, ["foundry:needs-person"]);
+  assert.equal((await watching.runs()).length, 1);
+  assert.equal(issue.comments.length, 1);
+});
+
 test("an issue whose branch already has a pull request starts no run", async () => {
   const { github, model, process } = await setup();
   const issue = github.issue(7, TITLE, "slug() should trim.");

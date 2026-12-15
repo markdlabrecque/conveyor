@@ -113,12 +113,11 @@ class Client {
   git(cwd: string, ...args: string[]): Promise<string> {
     const env: NodeJS.ProcessEnv = {};
     for (const [name, value] of Object.entries(process.env)) if (!name.startsWith("GIT_")) env[name] = value;
-    const config = [
-      ["credential.helper", ""],
-      [`http.${new URL(this.#remote, "file:///").href}.extraHeader`, `Authorization: Basic ${Buffer.from(`x-access-token:${this.#token}`).toString("base64")}`],
-    ];
-    Object.assign(env, { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_COUNT: String(config.length) });
-    config.forEach(([key, value], i) => Object.assign(env, { [`GIT_CONFIG_KEY_${i}`]: key, [`GIT_CONFIG_VALUE_${i}`]: value }));
+    Object.assign(env, {
+      GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: `http.${new URL(this.#remote, "file:///").href}.extraHeader`,
+      GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`x-access-token:${this.#token}`).toString("base64")}`,
+    });
     return new Promise((resolve, reject) => {
       execFile("git", ["-c", "core.hooksPath=/dev/null", ...args], { cwd, env, timeout: 300_000, maxBuffer: 16 * 1024 * 1024 },
         (error, stdout, stderr) => (error ? reject(new Error(`git ${args[0]} ${this.repository}: ${stderr.trim() || "failed"}`)) : resolve(stdout)));

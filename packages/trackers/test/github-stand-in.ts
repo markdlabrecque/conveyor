@@ -21,7 +21,7 @@ export async function standIn(gitRoot: string) {
   const pulls: { number: number; title: string; body: string; head: string; base: string }[] = [];
   const writes: string[] = [];
   /** Set to lose the repository, as a token without access to it does: every route answers 404. */
-  const state = { lost: false, staleList: null as number[] | null };
+  const state = { lost: false, staleList: null as number[] | null, refuseLabels: false };
   let url = "";
 
   const issue = (number: number, title: string, body: string, labels: string[] = ["foundry:ready"]) => {
@@ -60,6 +60,7 @@ export async function standIn(gitRoot: string) {
         found.comments.push({ body: body.body, author_association: "OWNER" });
         return [201, {}];
       }
+      if (state.refuseLabels) return [502, { message: "Server Error" }];
       if (method === "POST") {
         found.labels = [...new Set([...found.labels, ...body.labels])];
         return [200, []];
