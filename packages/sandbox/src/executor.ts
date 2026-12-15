@@ -2,10 +2,10 @@
 // way out but the proxy; the repository goes in and comes out as git bundles,
 // so git on this computer never runs inside a tree the run could write to.
 import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { appendFile, mkdir, readFile, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { appendFile, chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { basename, join } from "node:path";
 import {
   alive, git, patch, processStart, revParse, type CommandResult, type Environment, type Executor, type RunSpec, type Service,
   type Workspace,
@@ -31,6 +31,8 @@ export interface DockerExecutorOptions {
   model?: { upstream: string; header: "authorization" | "x-api-key"; value: string };
   /** How long each of an environment's setup commands may take. */
   setupTimeoutMs?: number;
+  /** Where package caches are kept, one file per project, image and lockfile hash. Without it no cache is used. */
+  cacheDir?: string;
 }
 
 export interface ModelRoute {
@@ -53,6 +55,10 @@ export interface SandboxWorkspace extends Workspace {
 }
 
 const PROXY = "foundry-proxy:3128";
+const CACHE_HOME = "/home/foundry";
+/** What the package cache holds, inside the container's home. */
+const CACHE_PATHS = [".cache/npm", ".cache/composer", ".cargo/registry"];
+const LOCKFILES = new Set(["package-lock.json", "npm-shrinkwrap.json", "composer.lock", "Cargo.lock"]);
 const RUN_LABEL = "foundry.run";
 const OWNER_LABEL = "foundry.owner";
 
@@ -149,7 +155,7 @@ export class DockerExecutor implements Executor {
     await mkdir(run.dir, { recursive: true });
     const hostRepo = await hostRepository(run);
     this.#live.add(run.runId);
-    const workspace = new ContainerWorkspace(run, hostRepo, this.#options, () => this.#live.delete(run.runId));
+    const workspace = new ContainerWorkspace(run, image, hostRepo, this.#options, () => this.#live.delete(run.runId));
     try {
       await this.#start(run, image, workspace);
       return workspace;
@@ -195,6 +201,8 @@ export class DockerExecutor implements Executor {
     const noProxy = ["localhost", "127.0.0.1", "foundry-proxy", ...services.map((s) => s.name)].join(",");
     const env = {
       HOME: "/home/foundry",
+      // Package managers keep their caches here, which the package cache fills from setup and restores into later runs.
+      npm_config_update_notifier: "false", npm_config_audit: "false", npm_config_fund: "false", npm_config_cache: `${CACHE_HOME}/.cache/npm`, COMPOSER_CACHE_DIR: `${CACHE_HOME}/.cache/composer`, CARGO_HOME: `${CACHE_HOME}/.cargo`,
       HTTP_PROXY: `http://${PROXY}`, HTTPS_PROXY: `http://${PROXY}`, http_proxy: `http://${PROXY}`, https_proxy: `http://${PROXY}`,
       NO_PROXY: noProxy, no_proxy: noProxy, NODE_USE_ENV_PROXY: "1",
       GIT_AUTHOR_NAME: "Foundry", GIT_AUTHOR_EMAIL: "foundry@localhost",
@@ -219,7 +227,7 @@ async function startService(runId: string, network: string, name: string, servic
     "run", "--detach", "--name", name, ...labels(runId), ...confined,
     // What a database image needs to hand its files to its own user.
     ...["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"].flatMap((c) => ["--cap-add", c]),
-    "--pids-limit", "512", "--memory", "2048m", "--network", network, "--network-alias", service.name,
+    "--pids-limit", "512", "--memory", `${service.memoryMb ?? 2048}m`, "--memory-swap", `${service.memoryMb ?? 2048}m`, "--network", network, "--network-alias", service.name,
     // Its data in a volume of its own, which a reset can put back as it was.
     ...(service.data ? ["--mount", `type=volume,target=${service.data}`] : []),
     ...Object.entries(service.env ?? {}).flatMap(([key, value]) => ["--env", `${key}=${value}`]),
@@ -258,8 +266,11 @@ class ContainerWorkspace implements SandboxWorkspace {
   #run: RunSpec;
   #options: DockerExecutorOptions;
   #released: () => void;
+  #image: string;
+  cache: "filled" | "hit" | "none" = "none";
 
-  constructor(run: RunSpec, hostRepo: string, options: DockerExecutorOptions, released: () => void) {
+  constructor(run: RunSpec, image: string, hostRepo: string, options: DockerExecutorOptions, released: () => void) {
+    this.#image = image;
     const name = `foundry-${run.runId}`;
     this.names = { internal: `${name}-internal`, external: `${name}-external`, volume: `${name}-workspace`, proxy: `${name}-proxy`, container: name };
     this.container = name;
@@ -306,13 +317,32 @@ class ContainerWorkspace implements SandboxWorkspace {
 
   diff(from: string, to: string) { return patch(this.hostRepo, from, to); }
 
+  /** The cache file for this project, image and lockfiles of the base commit; null when there is nothing to key it on. */
+  async #cacheFile(): Promise<string | null> {
+    const dir = this.#options.cacheDir;
+    if (!dir) return null;
+    const names = (await git(this.hostRepo, "ls-tree", "-r", "--name-only", this.#run.baseCommit)).split("\n").filter((n) => LOCKFILES.has(basename(n)));
+    if (!names.length) return null;
+    const hash = createHash("sha256").update(`${this.#run.project ?? ""}\0${this.#image}\0`);
+    for (const name of names.sort()) hash.update(`${name}\0${await git(this.hostRepo, "show", `${this.#run.baseCommit}:${name}`)}\0`);
+    await mkdir(dir, { recursive: true });
+    return join(dir, `${hash.digest("hex").slice(0, 32)}.tar`);
+  }
+
   /**
-   * The only time the run reaches the network. Setup sees the base commit only,
-   * also on a resume: what a run wrote never runs while the network is open.
+   * The only time the run reaches the network, besides the one fetch of changed packages. Setup sees the base
+   * commit only, also on a resume: what a run wrote never runs while the network is open. A cache that an earlier
+   * setup of this project filled is copied in first, and only this setup of a first run fills one.
    */
   async setup(): Promise<void> {
     const { environment, egress } = this.#run;
     if (!environment.setup?.length) return this.#snapshotServices();
+    const cacheFile = await this.#cacheFile();
+    const done = join(this.#run.dir, "setup-done");
+    if (cacheFile && existsSync(cacheFile)) {
+      await this.#exec(["tar", "-x", "-f", "-", "-C", CACHE_HOME], { input: await readFile(cacheFile) });
+      this.cache = "hit";
+    }
     await this.control({ hosts: egressHosts(environment.egress, egress) });
     try {
       for (const command of environment.setup) {
@@ -323,8 +353,78 @@ class ContainerWorkspace implements SandboxWorkspace {
     } finally {
       await this.control({ hosts: [] });
     }
+    // Filled once, from the setup of the run's own first start: nothing an agent wrote can reach a later run through it.
+    if (cacheFile && !existsSync(cacheFile) && !existsSync(done)) await this.#fillCache(cacheFile);
+    await writeFile(done, "");
     await this.restart();
     await this.#snapshotServices();
+  }
+
+  async #fillCache(file: string): Promise<void> {
+    const temp = `${file}.${randomBytes(4).toString("hex")}.tmp`;
+    const made = await this.#exec(["sh", "-c", `cd ${CACHE_HOME} && tar -c -f - $(ls -d ${CACHE_PATHS.join(" ")} 2>/dev/null)`], { stdoutFile: temp });
+    if (made.code !== 0) {
+      await rm(temp, { force: true });
+      return;
+    }
+    await chmod(temp, 0o444);
+    await rename(temp, file);
+    this.cache = "filled";
+  }
+
+  /** The packages of the folders a step changed. Only their registries are open, and no install script runs while they are. */
+  async fetchDependencies(change: { base: string; commands: { fetch: string; build: string | null }[]; hosts: string[]; configs: string[] }): Promise<void> {
+    const timeout = () => AbortSignal.timeout(this.#options.setupTimeoutMs ?? 15 * 60_000);
+    await docker(["start", this.container]);
+    // Files a run wrote could send a package manager elsewhere; the base commit's versions are used, or none.
+    await this.#shell(
+      'base="$1"; shift; for path in "$@"; do if git cat-file -e "$base:$path" 2>/dev/null; then mkdir -p "$(dirname "$path")" && git show "$base:$path" > "$path"; else rm -f "$path"; fi; done',
+      [change.base, ...change.configs],
+    );
+    const locked = [
+      "d=$(mktemp -d) && : > $d/user && : > $d/global && export npm_config_userconfig=$d/user npm_config_globalconfig=$d/global npm_config_registry=https://registry.npmjs.org/",
+      "npm_config_ignore_scripts=true npm_config_audit=false npm_config_fund=false COMPOSER_HOME=$d/composer;",
+    ].join(" ");
+    await this.control({ hosts: egressHosts(change.hosts) });
+    try {
+      for (const { fetch } of change.commands) {
+        const { exitCode, output } = await this.run(`${locked} ${fetch}`, timeout());
+        if (exitCode !== 0) throw new Error(`fetching packages with "${fetch}" exited ${exitCode}: ${output.trim().slice(-2000)}`);
+      }
+    } finally {
+      await this.control({ hosts: [] });
+    }
+    // Whatever the fetch left running ends here; the build scripts start with no network.
+    await this.restart();
+    for (const { build } of change.commands) {
+      if (!build) continue;
+      const { exitCode, output } = await this.run(build, timeout());
+      if (exitCode !== 0) throw new Error(`building with "${build}" exited ${exitCode}: ${output.trim().slice(-2000)}`);
+    }
+    await this.restart();
+  }
+
+  async egress(): Promise<{ host: string; allowed: boolean }[]> {
+    const log = await tryDocker(["logs", this.names.proxy]);
+    return log.stdout.split("\n").flatMap((line) => {
+      try {
+        const entry = JSON.parse(line) as { kind: string; host?: string; allowed: boolean };
+        return entry.kind === "http" || entry.kind === "connect" ? [{ host: entry.host!, allowed: entry.allowed }] : [];
+      } catch {
+        return [];
+      }
+    });
+  }
+
+  async observe<T>(work: () => Promise<T>): Promise<{ value: T; peakMb: number | null; network: string[] }> {
+    // A restarted container starts its memory count again.
+    await this.restart();
+    const before = (await this.egress()).length;
+    const value = await work();
+    const read = await this.#exec(["sh", "-c", "cat /sys/fs/cgroup/memory.peak 2>/dev/null || cat /sys/fs/cgroup/memory/memory.max_usage_in_bytes 2>/dev/null"]);
+    const bytes = Number(read.stdout.trim());
+    const network = [...new Set((await this.egress()).slice(before).map((d) => d.host))];
+    return { value, peakMb: read.code === 0 && Number.isFinite(bytes) && bytes > 0 ? Math.ceil(bytes / 1048576) : null, network };
   }
 
   async run(command: string, signal: AbortSignal): Promise<CommandResult> {

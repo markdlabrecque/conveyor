@@ -3,7 +3,7 @@
 // collapsed, for agents. It runs on this computer; the run's container cannot push.
 import { execFile } from "node:child_process";
 import {
-  git, type Deliverer, type Delivery, type DeliveryRequest, type Forge, type Json, type Project,
+  dependencyChanges, describeChanges, git, noDependencyChanges, type DependencyChanges, type Deliverer, type Delivery, type DeliveryRequest, type Forge, type Json, type Project,
 } from "@foundry/kernel";
 
 const slug = (text: string, length: number) =>
@@ -28,7 +28,7 @@ const list = (items: unknown): string[] => (Array.isArray(items) ? items.map(Str
 const section = (title: string, items: string[]) => (items.length ? [`**${title}**`, "", ...items.map((i) => `- ${i}`), ""] : []);
 
 /** The description of a change request, from what the deliver step is given. */
-export function changeText(runId: string, ticket: { id: string }, input: { [k: string]: Json }): string {
+export function changeText(runId: string, ticket: { id: string }, input: { [k: string]: Json }, dependencies?: DependencyChanges): string {
   const given = (input.inputs ?? {}) as { [k: string]: any };
   const plan = given.plan ?? {};
   const change = given.implement ?? {};
@@ -67,6 +67,7 @@ export function changeText(runId: string, ticket: { id: string }, input: { [k: s
     ...(unstable.length ? [`- Unstable: ${[...new Set(unstable.map((u) => u.gate))].join(", ")} failed once and then differed on a second run of the same tree`] : []),
     ...(removed.length ? [`- Tests removed since the base commit: ${removed.length}`] : []),
     ...(skipped.length ? [`- Tests newly skipped: ${skipped.length}`] : []),
+    ...(dependencies && !noDependencyChanges(dependencies) ? [`- Packages: ${describeChanges(dependencies)}`] : []),
     "",
     "<details><summary>For agents</summary>",
     "",
@@ -152,7 +153,7 @@ export class TicketDeliverer implements Deliverer {
     const commit = await squash(workspace.repository, baseCommit, head, `${title}\n\nTicket ${ticket.id}, run ${runId}.`);
     await forge.pushBranch({ repository: workspace.repository, commit, branch });
     const made = await forge.openChangeRequest({
-      branch, title, key, body: changeText(runId, ticket, input), ...(project.branch && { base: project.branch }),
+      branch, title, key, body: changeText(runId, ticket, input, await dependencyChanges(workspace.repository, baseCommit, head)), ...(project.branch && { base: project.branch }),
     });
     return { url: made.url, branch: made.branch, text: `# ${made.title}\n\n${made.body}` };
   }

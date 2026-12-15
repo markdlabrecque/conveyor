@@ -39,6 +39,9 @@ export function validate(definitions: Definitions): string[] {
     if (!environment.image === !environment.dockerfile) errors.push(`${at}: needs an image or a dockerfile, and not both`);
     for (const service of environment.services ?? []) {
       if (!SERVICE.test(service.name ?? "") || !service.image) errors.push(`${at}: each service needs a name and an image`);
+      if (service.memoryMb !== undefined && !(Number.isInteger(service.memoryMb) && service.memoryMb >= 6)) {
+        errors.push(`${at}: service "${service.name}" memoryMb must be a whole number of MiB, 6 or more`);
+      }
     }
     egress(at, environment.egress);
     for (const service of environment.services ?? []) {
@@ -49,6 +52,9 @@ export function validate(definitions: Definitions): string[] {
   for (const project of Object.values(definitions.projects)) {
     const at = `project "${project.id}"`;
     egress(at, project.egress);
+    if (project.dependencies !== undefined && project.dependencies !== "fetch-only" && project.dependencies !== "stop") {
+      errors.push(`${at}: dependencies is "fetch-only" or "stop"`);
+    }
     if (!project.repo) errors.push(`${at}: has no repo`);
     if (project.approvers !== undefined && (!Array.isArray(project.approvers) || project.approvers.some((a) => typeof a !== "string" || !LOGIN.test(a)))) {
       errors.push(`${at}: approvers must be a list of tracker logins`);

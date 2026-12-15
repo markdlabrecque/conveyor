@@ -83,6 +83,11 @@ export interface Project {
   /** Tracker logins that may answer a waiting plan in an issue comment. None: only the CLI and MCP can. */
   approvers?: string[];
   rules?: RuleSettings;
+  /**
+   * What a step that changes a manifest or lockfile leads to. `fetch-only` (the default): one stage fetches the
+   * packages from the registries with install scripts off, then builds offline. `stop`: the ticket ends needs_person.
+   */
+  dependencies?: "fetch-only" | "stop";
 }
 
 /** A container beside the run's own, such as a database, reached by its name. */
@@ -98,6 +103,8 @@ export interface Service {
    * are put back before every gate command. Without it, the service starts again from its image.
    */
   data?: string;
+  /** The service's memory limit in MiB; 2048 when absent. */
+  memoryMb?: number;
 }
 
 export interface Environment {

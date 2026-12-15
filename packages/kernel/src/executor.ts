@@ -25,12 +25,25 @@ export interface Workspace {
   checkpoint(n: number): Promise<string>;
   /** Returns the tree to a checkpoint. Ignored files, such as installed dependencies, stay. */
   reset(ref: string): Promise<void>;
+  /** How the package cache served setup: filled from it, read from it, or not used. Set once setup has run. */
+  cache?: "filled" | "hit" | "none";
+  /**
+   * Fetches the packages of the folders a step changed: install scripts off with only their registries open, then
+   * build scripts with no network. Config files that could redirect a registry are taken from `base`.
+   */
+  fetchDependencies?(fetch: { base: string; commands: { fetch: string; build: string | null }[]; hosts: string[]; configs: string[] }): Promise<void>;
+  /** Runs work on a fresh container and reports its peak memory and the network attempts it made, where known. */
+  observe?<T>(work: () => Promise<T>): Promise<{ value: T; peakMb: number | null; network: string[] | null }>;
+  /** The decisions the egress proxy has logged so far, by host: how many were allowed. */
+  egress?(): Promise<{ host: string; allowed: boolean }[]>;
   dispose(): Promise<void>;
 }
 
 /** What an executor is given to make a run's workspace. */
 export interface RunSpec {
   runId: string;
+  /** The project's id, which keys its package cache. */
+  project?: string;
   /** The run's folder on this computer. */
   dir: string;
   repo: string;

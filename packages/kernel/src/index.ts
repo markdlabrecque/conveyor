@@ -28,3 +28,6 @@ export { validate, validateWorkflow } from "./validate.ts";
 export { VERSION } from "./version.ts";
 export { parseJunit, compareTests, MAX_TESTS } from "./junit.ts";
 export type { TestReport, TestStatus } from "./junit.ts";
+export * from "./dependencies.ts";
+export { checkProject, formatCheck } from "./check.ts";
+export type { CheckReport, GateReport } from "./check.ts";

@@ -5,7 +5,7 @@ import { parseArgs } from "node:util";
 import { ClaudeCode } from "@foundry/agent";
 import { ceiling, compareBench, formatCeiling, formatComparison, formatTrials, loadCases, pinCases, runBench, savedResults } from "@foundry/bench";
 import {
-  compare, Engine, formatMeasure, GROUPS, loadDefinitions, LocalExecutor, parseSince, parseTicket, replay, Scheduler, SqliteJournal, stats,
+  checkProject, compare, Engine, formatCheck, formatMeasure, GROUPS, loadDefinitions, LocalExecutor, parseSince, parseTicket, replay, Scheduler, SqliteJournal, stats,
   validate, ValidationError, type Executor, type Group, type Project, type Workflow,
 } from "@foundry/kernel";
 import { McpSteps, writeLock } from "@foundry/mcp-steps";
@@ -36,6 +36,9 @@ const USAGE = `foundry <command> [options]
                                        in <data>/bench; without --yes it prints the most it could cost and stops
   bench compare <a> <b> [--json]       two definitions commits, case by case, from the saved trials
   bench pin                            writes each case's base commit into its case.json
+  project check <id> [--json]          builds the image, runs setup, then every gate on the base commit three times,
+                                       with no model call: time, peak memory, gates that fail or vary, gates that
+                                       tried the network. Exits 1 when the project is not ready
   gate list
   gate answer <run> <step> --choice <value> [--comment <text>]
   cancel <run>
@@ -79,7 +82,7 @@ function executor(): Executor {
   const { CLAUDE_CODE_OAUTH_TOKEN: oauth, ANTHROPIC_API_KEY: key } = process.env;
   const model = oauth ? { upstream, header: "authorization" as const, value: oauth }
     : key ? { upstream, header: "x-api-key" as const, value: key } : undefined;
-  const sandbox = new DockerExecutor({ ...(model && { model }) });
+  const sandbox = new DockerExecutor({ cacheDir: join(dataDir, "cache"), ...(model && { model }) });
   for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]] as const) {
     process.once(signal, () => {
       sandbox.disposeAllSync();
@@ -384,6 +387,22 @@ async function main(): Promise<number> {
       const { execution, reason, changed } = result.difference;
       console.log(`${first}: differs at execution ${execution}: ${reason}${changed.length ? ` (${changed.join(", ")})` : ""}`);
       return 1;
+    }
+    case "project": {
+      if (first !== "check" || !second) throw new Error("project check <id>");
+      const { definitions } = await loadDefinitions(root, source);
+      const errors = validate(definitions);
+      if (errors.length) throw new ValidationError(errors);
+      const found = definitions.projects[second];
+      if (!found) throw new Error(`project "${second}" does not exist`);
+      const project = { ...found, repo: resolve(root, found.repo) };
+      const report = await checkProject({
+        executor: executor(), project, environment: definitions.environments[project.environment]!,
+        dir: join(dataDir, "checks"), id: `check-${Date.now().toString(36)}`, log: (line) => console.error(line),
+      });
+      if (flags.json) print(report);
+      else console.log(formatCheck(report));
+      return report.ready ? 0 : 1;
     }
     case "serve":
       await serveCommand();

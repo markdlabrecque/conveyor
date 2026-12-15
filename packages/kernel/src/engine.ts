@@ -8,6 +8,9 @@ import type { Backends } from "./backends.ts";
 import { durationMs, hashOf } from "./canonical.ts";
 import { LocalExecutor, type Executor, type Workspace } from "./executor.ts";
 import { judge, settle } from "./gates.ts";
+import {
+  changedDependencyFiles, changedFolders, lockedFolders, CONFIG_FILES, dependencyChanges, DependencyStop, describeChanges, REGISTRY_PRESET, stageCommands,
+} from "./dependencies.ts";
 import { revParse } from "./git.ts";
 import { parseJunit, type TestReport, type TestStatus } from "./junit.ts";
 import { stepInput } from "./input.ts";
@@ -198,7 +201,7 @@ export class Engine {
   }
 
   /** A part of every run that no workflow can leave out: its workspace made, set up and removed. */
-  async #stage<T>(runId: string, stage: "provision" | "setup" | "teardown", work: () => Promise<T>): Promise<T> {
+  async #stage<T>(runId: string, stage: "provision" | "setup" | "dependencies" | "teardown", work: () => Promise<T>): Promise<T> {
     await this.store.append(runId, { type: "stage.started", payload: { stage } });
     try {
       const result = await work();
@@ -249,13 +252,16 @@ export class Engine {
         await this.store.append(runId, { type: events.some((e) => e.type === "run.started") ? "run.resumed" : "run.started" });
         await this.#markInterrupted(runId, events);
         const workspace = await this.#stage(runId, "provision", () => this.#executor.prepare({
-          runId, dir: join(this.#dataDir, "runs", runId), repo: bundle.project.repo,
+          runId, project: bundle.project.id, dir: join(this.#dataDir, "runs", runId), repo: bundle.project.repo,
           baseCommit: manifest.baseCommit, environment: bundle.environment, image: manifest.image,
           ...(bundle.project.egress && { egress: bundle.project.egress }),
         }));
         try {
           await this.#stage(runId, "setup", async () => workspace.setup?.());
-          await workspace.reset(this.#lastRef(events) ?? manifest.baseCommit);
+          const last = this.#lastRef(events);
+          await workspace.reset(last ?? manifest.baseCommit);
+          // Setup installed what the base commit names; a resumed run's changed packages come back.
+          if (last) await this.#dependencies(runId, bundle, workspace, manifest.baseCommit, manifest.baseCommit, last);
           for (;;) {
             events = await this.store.events(runId);
             if (await this.store.cancelRequested(runId)) return await this.#finish(runId, "cancelled", "cancelled on request", false);
@@ -270,6 +276,7 @@ export class Engine {
           await this.#stage(runId, "teardown", () => workspace.dispose());
         }
       } catch (error) {
+        if (error instanceof DependencyStop) return await this.#finish(runId, "needs_person", error.message, false);
         return await this.#finish(runId, "failed", `engine error: ${(error as Error).message}`, false);
       }
     } finally {
@@ -357,8 +364,19 @@ export class Engine {
       });
     };
     const finished = async (result: Result, final: boolean) => {
-      const ref = await workspace.checkpoint(past.length + 1);
+      let ref = await workspace.checkpoint(past.length + 1);
+      let stop: DependencyStop | undefined;
+      if (step.kind === "agent" || step.kind === "command") {
+        // A step that changed a manifest or lockfile leads to the one stage that fetches packages, or stops the run.
+        try {
+          if (await this.#dependencies(runId, bundle, workspace, manifest.baseCommit, startRef, ref)) ref = await workspace.checkpoint(past.length + 1);
+        } catch (error) {
+          if (!(error instanceof DependencyStop)) throw error;
+          stop = error;
+        }
+      }
       await append("step.finished", { kind: step.kind, ...result, ref, final });
+      if (stop) throw stop;
     };
 
     if (step.kind === "human") {
@@ -403,6 +421,32 @@ export class Engine {
       await workspace.reset(startRef);
       await sleep(durationMs(step.backoff ?? "1s")!);
     }
+  }
+
+  /**
+   * After a step: when it changed a manifest or lockfile, fetches the packages in one recorded stage, or ends the
+   * run when the project's policy is to stop. Returns whether it fetched.
+   */
+  async #dependencies(runId: string, bundle: Bundle, workspace: Workspace, base: string, from: string, to: string): Promise<boolean> {
+    const files = await changedDependencyFiles(workspace.repository, from, to);
+    const changed = changedFolders(files);
+    if (!changed.length) return false;
+    if ((bundle.project.dependencies ?? "fetch-only") === "stop") {
+      const changes = await dependencyChanges(workspace.repository, from, to);
+      const named = describeChanges(changes) || `changed ${files.join(", ")}`;
+      throw new DependencyStop(`dependencies changed: ${named}`);
+    }
+    if (!workspace.fetchDependencies) return false;
+    const folders = await lockedFolders(workspace.repository, to, changed);
+    if (!folders.length) return false;
+    const hosts = [...new Set(folders.map((f) => REGISTRY_PRESET[f.ecosystem]))];
+    const dirs = [...new Set(folders.map((f) => f.dir))];
+    const configs = dirs.flatMap((dir) => CONFIG_FILES.map((c) => (dir === "." ? c : `${dir}/${c}`)));
+    await this.#stage(runId, "dependencies", () => workspace.fetchDependencies!({
+      base, commands: folders.map(stageCommands).map((c) => ({ fetch: c.fetch, build: c.build })),
+      hosts, configs: [...new Set(configs)],
+    }));
+    return true;
   }
 
   /** Runs one attempt under its timeout, stopping it too when the run is cancelled. */

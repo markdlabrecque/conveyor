@@ -205,7 +205,7 @@ Servers run on your machine, not in a run's container. A `command` starts in the
 ```ts
 export default environment("node-24", {
   image: "node:24-slim",            // or dockerfile: "node.Dockerfile", built with no context files
-  services: [{ name: "db", image: "postgres:18-alpine", env: { POSTGRES_PASSWORD: "test" }, ready: "pg_isready -h 127.0.0.1", data: "/var/lib/postgresql" }],
+  services: [{ name: "db", image: "postgres:18-alpine", env: { POSTGRES_PASSWORD: "test" }, ready: "pg_isready -h 127.0.0.1", data: "/var/lib/postgresql", memoryMb: 1024 }],
   setup: ["npm ci"],
   egress: ["npm", "git.example.com"],
   limits: { cpus: 2, memoryMb: 4096, pids: 512 },
@@ -213,12 +213,23 @@ export default environment("node-24", {
 ```
 
 - The image must be Debian-based. A shared layer adds git and a pinned Claude Code, and the run records the image's digest.
-- **Only `setup` has a network.** It may reach the environment's and the project's `egress` names (or a preset: `npm`, `pypi`, `crates`, `go`, `composer`) on ports 80 and 443, through a proxy. Steps reach nothing but the run's services. Install dependencies in `setup`: a `command` step cannot.
+- **Only `setup` has a network, and the one stage that fetches changed packages (below).** It may reach the environment's and the project's `egress` names (or a preset: `npm`, `pypi`, `crates`, `go`, `composer`) on ports 80 and 443, through a proxy. Steps reach nothing but the run's services. Install dependencies in `setup`: a `command` step cannot.
 - Setup always runs on the base commit, also when a run resumes, so code a run wrote never runs with a network. Ignored files it makes, such as installed packages, stay.
+- A service's memory is limited by its `memoryMb` (2048 when absent); the run's own container by the environment's `limits.memoryMb`.
 - The container runs as user 1000 with no capabilities, no new privileges, limits, one volume and no mounts from your machine. The repository goes in and comes out as git bundles, into `runs/<id>/repo.git`.
 - Processes a step leaves behind end with the step. Disk use is not limited.
 - The model route is closed until an agent step opens it. The proxy adds `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`; neither enters the run's container.
 - Each proxy decision is logged to `runs/<id>/egress.log`. An engine removes what a killed engine left in Docker before it drives a run.
+
+## Adding a project
+
+1. Write `factory/projects/<id>.ts` with `repo`, `branch`, `environment`, `gates` (each a name and a command) and `workflow`. A project with `npm`, Composer or Cargo dependencies sets `setup` and `egress` in its environment (`setup: ["npm ci --prefer-offline"], egress: ["npm"]`; the presets are `npm`, `composer`, `crates`).
+2. Run `foundry validate`, then `foundry project check <id>`. With no model call it builds the image, runs setup, then runs every gate three times on the base commit, and prints each gate's time, peak memory, whether it fails or varies between rounds, and the hosts it tried to reach (a gate has no network, so a gate that tries fails). It exits 1 unless the project is ready: setup worked and no gate fails or varies. `--json` prints the report.
+3. Choose what a ticket that changes a manifest or lockfile leads to, with `dependencies` on the project:
+   - `"fetch-only"` (the default): after the step, one stage named `dependencies` opens only the registries of the ecosystems that changed (`npm`, `composer`, `crates`), installs from the lockfile with install scripts off (`npm ci --ignore-scripts`, `composer install --no-scripts --no-plugins`, `cargo fetch --locked`), closes the network and only then runs build scripts (`npm rebuild`). Config files that could redirect a registry (`.npmrc`, `.yarnrc`, `.cargo/config.toml`, `auth.json` and alike) are put back to their base-commit versions first, and the package managers' user and global config are ignored. A folder whose manifest changed but that has no lockfile is not installed. Private registries are not opened by this stage.
+   - `"stop"`: the run ends `needs_person`, with the added and changed packages in its reason.
+   Either way the change request lists the packages the change adds and changes.
+4. Package cache: with `foundry run` and `foundry project check`, the npm, Composer and Cargo caches of the first setup of a project, image and set of lockfiles are kept in `<data>/cache`, one read-only file per key (a hash of the project, the image and the base commit's lockfiles). Later runs copy it in before setup, so `npm ci` finds its packages already there. Only setup on the base commit fills it, and the file is never written again, so a run cannot change what another run starts from. Delete the folder to start again.
 
 ## Agent steps
 
