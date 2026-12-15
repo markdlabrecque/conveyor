@@ -92,6 +92,8 @@ The cases: a small fix, a feature with tests, a ticket that needs a question, on
 
 Without `--yes`, `bench run` starts nothing: it prints the most the run could cost, from the agents' limits and how often the flow can run each (the standard workflow: $26 for one ticket), and exits 2. Results are one file per trial in `<data>/bench/results/<definitions commit>/`; running the same commit again adds trials.
 
+`scripts/live-bench.sh` is the one fixed way to start a live bench run on the model token (for example through Secrets, so one standing allow covers it). It reads the cases, trials and stop from `bench-live.json` and never lets the stop pass the ceiling written in the script.
+
 `bench compare <a> <b>` takes two commits (any unique prefix) that have results and shows, per case, passes out of the trials, whether all passed, and the mean cost, tokens, time and fix rounds, and lists the cases whose pass counts differ. It states the trial counts, notes unequal counts or an edited case, and calls nothing an improvement. Cases are read from the working copy of `factory/bench/`, not from `--definitions`, so both commits see the same tickets.
 
 ## GitLab
