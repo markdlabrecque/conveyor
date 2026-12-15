@@ -683,6 +683,19 @@ export function helpText(run: RunRow, gate: GateRow, why: string, form?: Project
   ].join("\n");
 }
 
+/** The line's whole sentences that fit in `limit` characters; when not even the first does, its whole words and an ellipsis. */
+function shortened(line: string, limit: number): string {
+  if (line.length <= limit) return line;
+  let end = 0;
+  for (const { index, segment } of new Intl.Segmenter("en", { granularity: "sentence" }).segment(line)) {
+    if (index + segment.trimEnd().length > limit) break;
+    end = index + segment.length;
+  }
+  if (end) return line.slice(0, end).trimEnd();
+  const space = line.lastIndexOf(" ", limit - 1);
+  return `${line.slice(0, space > 0 ? space : limit - 1).trimEnd()}…`;
+}
+
 /** The comment a waiting gate leaves: a short summary for people, the rest collapsed for agents. */
 export function askText(run: RunRow, gate: GateRow, commands: boolean, base?: string, form?: Project["approval"]): string {
   const lines = gate.question.split("\n");
@@ -694,7 +707,7 @@ export function askText(run: RunRow, gate: GateRow, commands: boolean, base?: st
   return [
     question ? "Foundry has a question." : "Foundry needs the plan approved.",
     "",
-    ...lines.slice(0, 2).map((l) => l.slice(0, 300)),
+    ...lines.slice(0, 2).map((l) => shortened(l, 300)),
     ...(base && !question ? ["", `The change will be based on \`${base}\` and delivered to it.`] : []),
     "",
     ...how,
