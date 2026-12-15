@@ -3,7 +3,9 @@
 // CLAUDE_CODE_OAUTH_TOKEN. The token is compared, never printed.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { ClaudeCode } from "@foundry/agent";
 import { Engine, loadDefinitions, replay, SqliteJournal, type Executor } from "@foundry/kernel";
@@ -13,6 +15,8 @@ import { git, graph, sandbox, type AgentRun } from "./support.ts";
 
 const token = process.env.CLAUDE_CODE_OAUTH_TOKEN;
 let spent = 0;
+/** Each step's transcript is kept here, ignored by git, to be read after a run. */
+const KEPT = fileURLToPath(new URL("../../../.foundry/live/", import.meta.url));
 
 /** Looks through the run's container, while it still stands, for the credential. */
 function inspected(executor: DockerExecutor, found: string[]): Executor {
@@ -50,11 +54,16 @@ async function live(spec: AgentRun, ticket: string, box = sandbox()) {
     ticket: { id: "LIVE-1", title: "Live check", body: ticket, comments: [], labels: [], priority: 2 },
   });
   const state = await engine.drive(runId);
-  const finished = (await engine.store.events(runId)).findLast((e) => e.type === "step.finished")!.payload;
-  const transcript = await engine.artifacts.read(runId, finished.artifacts.transcript);
-  spent += finished.usage.costUsd;
-  console.log(JSON.stringify({ state, output: finished.output, error: finished.error, usage: finished.usage, spentSoFar: spent }));
+  const events = await engine.store.events(runId);
+  const finished = events.findLast((e) => e.type === "step.finished")?.payload ?? {};
+  const name = finished.artifacts?.transcript;
+  const transcript: string = name ? await engine.artifacts.read(runId, name) : "";
+  spent += finished.usage?.costUsd ?? 0;
+  const reason = (await engine.store.run(runId))!.reason;
+  console.log(JSON.stringify({ state, reason, output: finished.output, error: finished.error, usage: finished.usage, spentSoFar: spent }).replaceAll(token!, "[credential]"));
   assert.ok(!transcript.includes(token!), "the credential is not in the transcript");
+  mkdirSync(KEPT, { recursive: true });
+  writeFileSync(join(KEPT, `${runId}.jsonl`), transcript);
   assert.deepEqual(found, ["searched", "searched"], "the credential is nowhere in the container");
   return { box, engine, runId, state, finished, transcript };
 }
