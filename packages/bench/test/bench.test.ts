@@ -200,7 +200,7 @@ test("the most a run could cost comes from the agents' limits and how often the 
   assert.equal(per.usd, 26);
   const cases = await loadCases(ROOT);
   const most = ceiling(definitions, cases, 3);
-  assert.deepEqual([most.tickets, most.usd], [24, 624]);
+  assert.deepEqual([most.tickets, most.usd], [33, 858]);
 });
 
 test("foundry bench run prints the most it could cost and starts nothing without --yes", async () => {
@@ -223,7 +223,7 @@ test("foundry bench run prints the most it could cost and starts nothing without
   assert.deepEqual(readdirSync(made.data), []);
   const list = cli("bench", "list");
   assert.match(list.stdout, /small-fix\s+BN-1\s+expects delivered\s+a small fix/);
-  assert.equal(list.stdout.trim().split("\n").length, 8);
+  assert.equal(list.stdout.trim().split("\n").length, 11);
 });
 
 test("foundry bench compare reads the saved trials of two commits as text and as JSON", async () => {

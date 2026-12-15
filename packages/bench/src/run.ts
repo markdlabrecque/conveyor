@@ -6,7 +6,7 @@ import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
-  Engine, git, loadDefinitions, LocalExecutor, SqliteJournal, stats, validate, ValidationError,
+  Engine, git, loadDefinitions, LocalExecutor, protectedFiles, SqliteJournal, stats, validate, ValidationError,
   type AgentBackend, type Definitions, type EndState, type Executor, type Project, type RunState,
 } from "@foundry/kernel";
 import { LocalForge, TicketDeliverer } from "@foundry/trackers";
@@ -149,6 +149,14 @@ interface TrialInput {
   engine: Engine; store: SqliteJournal; options: BenchOptions; c: BenchCase; commit: string; definitions: Definitions; number: number; data: string;
 }
 
+/** The `allow:` line a thumbs-up on the newest plan stands for, or none when it lists no protected file. */
+async function allowLineOf(store: SqliteJournal, runId: string): Promise<string> {
+  const plan = (await store.steps(runId)).filter((s) => ["plan", "refine", "replan"].includes(s.step) && s.status === "succeeded").at(-1);
+  const files = (plan?.output as { files?: unknown } | null | undefined)?.files;
+  const found = protectedFiles({}, Array.isArray(files) ? files.filter((f): f is string => typeof f === "string") : []);
+  return found.length ? `allow: ${found.join(", ")}` : "";
+}
+
 async function trial({ engine, store, options, c, commit, definitions, number, data }: TrialInput): Promise<TrialResult> {
   const work = join(data, "work", `${c.id}-${commit.slice(0, 12)}-${number}`);
   await rm(work, { recursive: true, force: true });
@@ -177,7 +185,8 @@ async function trial({ engine, store, options, c, commit, definitions, number, d
       }
       const { choice, rule } = answer;
       answers.push({ step: gate.step, choice, rule });
-      await engine.answerGate(runId, gate.step, choice, rule === null ? "no rule in the case" : `rule ${rule} of the case`);
+      // An approval is the thumbs-up of the standard setting: it allows exactly the protected files the plan lists.
+      await engine.answerGate(runId, gate.step, choice, choice === "approve" ? await allowLineOf(store, runId) : "");
     }
     if (unanswered === null) state = await engine.drive(runId);
   }
