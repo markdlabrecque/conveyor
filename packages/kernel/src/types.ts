@@ -103,6 +103,8 @@ export interface Project {
   egress?: string[];
   /** Tracker logins that may answer a waiting plan in an issue comment. None: only the CLI and MCP can. */
   approvers?: string[];
+  /** True while the project is not watched, such as one whose repository the token was not given: no error is reported for it. */
+  paused?: boolean;
   /**
    * How an approver answers a waiting plan on the ticket besides the command, which always works. `command` (the
    * default): only the command. `thumbs-up`: also a thumbs-up on Foundry's own comment. `plain-words`: also a short

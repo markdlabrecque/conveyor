@@ -186,3 +186,38 @@ test("a service outlives its source, upgrades with a waiting run, goes back from
   const replayed = foundry("replay", waiting);
   assert.match(replayed.stdout, /the same/, replayed.stdout + replayed.stderr);
 });
+
+test("a service installed from a task's worktree upgrades after that worktree is removed", { skip: !available && "no systemd user manager", timeout: 400_000 }, async (t) => {
+  const box = sandbox();
+  const source = scratchSource();
+  const name = `foundry-test-${Math.random().toString(36).slice(2, 8)}`;
+  const tree = `${source.dir}-task`;
+  const flags = ["--name", name, "--factory", box.factory, "--data", box.data, "--executor", "local", "--credentials", join(box.base, "credentials"), "--stop-seconds", "3"];
+  const foundry = (...args: string[]) => sh(process.execPath, [CLI, ...args, ...flags]);
+  t.after(() => {
+    foundry("service", "uninstall", "--purge-credentials");
+    rmSync(source.dir, { recursive: true, force: true });
+    rmSync(tree, { recursive: true, force: true });
+  });
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { encoding: "utf8" }).trim();
+  git(source.dir, "worktree", "add", "--quiet", "-b", "inf/task", tree);
+  writeFileSync(join(tree, "README.md"), `${readFileSync(join(tree, "README.md"), "utf8")}\nFrom a task.\n`);
+  git(tree, "commit", "--quiet", "-am", "docs: from a task");
+  const built = git(tree, "rev-parse", "HEAD");
+
+  const installed = foundry("service", "install", "--source", tree);
+  assert.equal(installed.status, 0, installed.stderr + installed.stdout);
+  assert.match(readFileSync(join(box.data, "service.json"), "utf8"), new RegExp(`"source": "${source.dir.replaceAll("/", "\\/")}"`), "the main checkout is recorded, not the worktree");
+  assert.match(readFileSync(join(box.data, "service.json"), "utf8"), new RegExp(built), "the worktree's commit is the one built");
+
+  git(source.dir, "worktree", "remove", "--force", tree);
+  assert.ok(!existsSync(tree));
+  writeFileSync(join(source.dir, "README.md"), `${readFileSync(join(source.dir, "README.md"), "utf8")}\nOn main.\n`);
+  git(source.dir, "commit", "--quiet", "-am", "docs: on main");
+  assert.match(foundry("status").stdout, /source: 1 newer commit/);
+  const upgraded = foundry("service", "upgrade");
+  // Whether the new version then starts depends on the computer (another service may hold the port); that the source was found does not.
+  const main = git(source.dir, "rev-parse", "main");
+  assert.ok(!/is gone/.test(upgraded.stderr + upgraded.stdout), upgraded.stderr + upgraded.stdout);
+  assert.match(upgraded.stderr + upgraded.stdout, new RegExp(`copying ${main.slice(0, 12)} from ${source.dir}`), upgraded.stderr + upgraded.stdout);
+});

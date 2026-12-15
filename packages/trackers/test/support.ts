@@ -40,6 +40,9 @@ export function box(): { base: string; factory: string; data: string; repo: stri
   const example = join(factory, ".foundry/example");
   mkdirSync(example, { recursive: true });
   cpSync(join(ROOT, "factory"), join(factory, "factory"), { recursive: true });
+  // The real pilot is paused; the played trackers play it, so it is watched here.
+  const pilot = join(factory, "factory/projects/pilot.ts");
+  writeFileSync(pilot, readFileSync(pilot, "utf8").replace("  paused: true,\n", ""));
   write(factory, { ".gitignore": ".foundry/\n" });
   git(factory, "init", "--quiet", "--initial-branch=main");
   commitAll(factory, "chore: add the factory");
