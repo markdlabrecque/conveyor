@@ -132,13 +132,19 @@ One token serves every GitHub project, and one every GitLab project. A project w
 
 ```sh
 printf '%s' "$TOKEN" | npm run foundry -- service credential github-token   # also gitlab-token, mcp-token, claude-oauth-token, anthropic-api-key
-npm run foundry -- service install [--name foundry] [--factory <dir>] [--data <dir>] [--no-start]
+npm run foundry -- service install [--name foundry] [--commit <c>] [--source <checkout>] [--data <dir>] [--force] [--move-existing] [--no-start]
+npm run foundry -- service upgrade [--to <commit>] [--source <checkout>]
+npm run foundry -- service rollback
 npm run foundry -- service status
 npm run foundry -- service logs [--follow]
 npm run foundry -- service uninstall [--purge-credentials]
 npm run foundry -- status    # holder of the lock, last poll per project, last error, queue, disk used
 ```
 
+- The service's data (journal, mirrors, cache, runs, backups) is in `$XDG_DATA_HOME/foundry/<name>` (default `~/.local/share/foundry/<name>`), outside every checkout. `install` refuses a data folder inside a git worktree unless `--force`, and `--move-existing` moves the checkout's `.foundry` there (never over a journal). A project's `repo: "./.foundry/mirrors/x.git"` means `mirrors/x.git` in that data folder, so existing project files keep working.
+- `install` copies Foundry at `--commit` (default HEAD) of `--source` (default: the checkout it runs from) to `<data>/versions/<commit>`, installs its packages (`npm ci --omit=dev`) and validates its definitions. The unit runs that copy with the copy's own `factory/` (or the `--factory` named), so removing the checkout, or committing in it, changes nothing until `service upgrade`.
+- `upgrade [--to <commit>]` makes and validates the new copy (a copy that does not validate is refused, the service untouched), stops the service (steps under way finish within `--stop-seconds` or are left at their checkpoint), backs up the journal to `<data>/backups/`, switches, and waits until the new process holds the factory's lock and stays up. If it does not, it starts the previous version again by itself and exits 1. The last two versions are kept; `rollback` switches to the previous one the same way. Runs waiting for a person are in the journal and are untouched. A new version that changes the journal's format cannot be undone by going back: restore the backup then.
+- `foundry status` names the running commit and says when the source has a newer one.
 - A credential is read from stdin and encrypted with `systemd-creds --user` to `~/.config/foundry/<name>/credentials/<credential>.cred`. The unit names those files in `LoadCredentialEncrypted=` and the service reads them from its credentials directory. A token is never in the unit, its environment, a command line or a log. `FOUNDRY_GITHUB_TOKEN` and the other variables keep working for development, and win over a file.
 - One process serves a factory: a second `foundry serve` is refused and names the holder's pid. The lock lives under `$XDG_RUNTIME_DIR`, keyed by the factory's real path, and a killed holder's lock is taken over.
 - On SIGTERM the service starts no step, lets steps under way finish for `--stop-seconds` (default 60), abandons the rest (they run again from their last checkpoint), removes its containers and exits 0. At start it resumes every run that has not ended, from a tracker, MCP or `foundry run`, except a tracker run whose token it does not have.

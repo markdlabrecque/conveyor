@@ -31,7 +31,7 @@ export default project("pilot", {
     execFile(process.execPath, [CLI, "project", "check", "pilot", "--factory", made.factory, "--data", made.data, "--executor", "local"], { env },
       (error, stdout, stderr) => resolve({ code: error ? Number(error.code) : 0, out: stdout + stderr }));
   });
-  const mirror = join(made.factory, ".foundry/mirrors/pilot.git");
+  const mirror = join(made.data, "mirrors/pilot.git");
 
   const blind = await check("");
   assert.equal(blind.code, 1);

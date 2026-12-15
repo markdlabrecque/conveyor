@@ -4,7 +4,7 @@
 // restarted process neither starts nor tells anything twice.
 import { resolve } from "node:path";
 import {
-  BACKOFF_FROM, backoff, git, hashOf, history, loadDefinitions, type ChangeRequest, type Engine, type Event, type Forge, type GateRow,
+  BACKOFF_FROM, backoff, git, hashOf, history, loadDefinitions, repoPath, type ChangeRequest, type Engine, type Event, type Forge, type GateRow,
   type PollHealth, type Project, type ReviewForge, type RunRow, type Scheduler, type Ticket, type TicketComment, type TicketSource,
 } from "@foundry/kernel";
 import { meansCommand, parseCommand, readCommands, readTrusted, type Given } from "./commands.ts";
@@ -172,7 +172,7 @@ export class Intake {
     }
     if (open.length) {
       try {
-        await tracker.forge.mirror(resolve(this.#options.root, project.repo));
+        await tracker.forge.mirror(repoPath(this.#options.root, this.#options.engine.dataDir, project.repo));
       } catch (error) {
         this.#warn(`project "${project.id}": the copy of the repository was not brought up to date: ${(error as Error).message}`);
       }
@@ -405,7 +405,7 @@ export class Intake {
     const seen = Math.max(0, ...events.filter((e) => e.type === "change.observed").map((e) => Number(e.payload.peopleCommits)));
     if (commits > seen) await engine.store.append(run.runId, { type: "change.observed", payload: { peopleCommits: commits } });
 
-    const mirror = resolve(root, project.repo);
+    const mirror = repoPath(root, engine.dataDir, project.repo);
     if (await this.#revise(run, project, tracker, loaded, change, events, { used, active })) return;
     if (active) return;
 
@@ -480,7 +480,7 @@ export class Intake {
     said: string, round: number,
   ): Promise<string> {
     const { engine, root } = this.#options;
-    const mirror = resolve(root, project.repo);
+    const mirror = repoPath(root, engine.dataDir, project.repo);
     const head = (await git(mirror, "rev-parse", "--verify", `refs/heads/${change.branch}^{commit}`)).trim();
     const base = (await git(mirror, "rev-parse", "--verify", `refs/heads/${change.base}^{commit}`)).trim();
     const conflicts = await mergeConflicts(mirror, head, base);
@@ -512,13 +512,13 @@ export class Intake {
     const found = await tracker.source.get(id);
     if (!found?.open || !found.ticket.labels.includes(tracker.label)) return;
 
-    await tracker.forge.mirror(resolve(root, project.repo));
+    await tracker.forge.mirror(repoPath(root, engine.dataDir, project.repo));
     // A change request that was closed unmerged is over: the next run takes a branch of its own.
     const first = branchName(found.ticket);
     let branch = first;
     for (let n = 2; ; n++) {
       const earlier = await tracker.forge.findChangeRequest(branch);
-      if (!earlier && !(await branchExists(resolve(root, project.repo), branch))) break;
+      if (!earlier && !(await branchExists(repoPath(root, engine.dataDir, project.repo), branch))) break;
       if (earlier && (earlier.state ?? "open") !== "closed") {
         // Another run of it would be refused at delivery, after its model calls were spent.
         const said = earlier.state === "merged" ? "a merged pull request" : "a pull request";

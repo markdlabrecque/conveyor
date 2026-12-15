@@ -12,6 +12,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { SqliteJournal } from "@foundry/kernel";
 import { clean, sandbox, write } from "../../kernel/test/support.ts";
+import { scratchSource } from "./scratch-source.ts";
 
 const CLI = fileURLToPath(new URL("../src/foundry.ts", import.meta.url));
 const FAKE = `FAKE-CREDENTIAL-${Math.random().toString(36).slice(2)}-7f3a9c`;
@@ -20,11 +21,12 @@ const available = /running|degraded/.test(systemd.stdout) && spawnSync("systemd-
 
 const sh = (command: string, args: string[], input?: string) => spawnSync(command, args, { encoding: "utf8", ...(input !== undefined && { input }) });
 
-test("a killed service restarts and finishes its run, and no token appears anywhere", { skip: !available && "no systemd user manager", timeout: 120_000 }, async (t) => {
+test("a killed service restarts and finishes its run, and no token appears anywhere", { skip: !available && "no systemd user manager", timeout: 240_000 }, async (t) => {
   const box = sandbox();
   const name = `foundry-test-${Math.random().toString(36).slice(2, 8)}`;
   const credentials = join(box.base, "credentials");
-  const flags = ["--name", name, "--factory", box.factory, "--data", box.data, "--executor", "local", "--credentials", credentials, "--stop-seconds", "3"];
+  const source = scratchSource();
+  const flags = ["--name", name, "--factory", box.factory, "--data", box.data, "--executor", "local", "--credentials", credentials, "--stop-seconds", "3", "--source", source.dir];
   const foundry = (...args: string[]) => sh(process.execPath, [CLI, ...args, ...flags]);
   const unitFile = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "systemd", "user", `${name}.service`);
   t.after(() => {
@@ -80,6 +82,7 @@ test("a killed service restarts and finishes its run, and no token appears anywh
     void state().then((s) => (ended = s));
     return ended === "delivered";
   }, "the restarted service finishes the run", 60_000);
+  assert.ok(readdirSync(join(box.data, "versions")).length === 1, "the service runs its own copy, kept in the data folder");
 
   // Where a token could be: the unit, the unit's properties, its log, its command line and environment.
   const pid = mainPid();
@@ -103,4 +106,83 @@ test("a killed service restarts and finishes its run, and no token appears anywh
   assert.equal(existsSync(credentials), false);
   assert.match(sh("systemctl", ["--user", "is-active", `${name}.service`]).stdout, /inactive|unknown/);
   writeFileSync(join(box.base, "done"), "");
+});
+
+// Intent: piece 4 of Foundry's third plan, "done when": under a scratch name with a fake
+// credential, removing the source checkout leaves the service and its journal working, an
+// upgrade keeps a waiting run, a broken version goes back by itself, and replay still works.
+test("a service outlives its source, upgrades with a waiting run, goes back from a broken version, and replays", { skip: !available && "no systemd user manager", timeout: 400_000 }, async (t) => {
+  const box = sandbox();
+  const source = scratchSource();
+  const name = `foundry-test-${Math.random().toString(36).slice(2, 8)}`;
+  const credentials = join(box.base, "credentials");
+  const home = box.data;
+  const flags = ["--name", name, "--factory", box.factory, "--data", home, "--executor", "local", "--credentials", credentials, "--stop-seconds", "3"];
+  const foundry = (...args: string[]) => sh(process.execPath, [CLI, ...args, ...flags]);
+  t.after(() => {
+    foundry("service", "uninstall", "--purge-credentials");
+    rmSync(source.dir, { recursive: true, force: true });
+  });
+  const waitFor = async (what: () => boolean, why: string, ms = 40_000) => {
+    const end = Date.now() + ms;
+    while (!what()) {
+      assert.ok(Date.now() < end, `timed out: ${why}`);
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  };
+  const running = () => /^commit: (\w+)$/m.exec(foundry("status").stdout)?.[1];
+  const short = (commit: string) => commit.slice(0, 12);
+  const first = execFileSync("git", ["rev-parse", "HEAD"], { cwd: source.dir, encoding: "utf8" }).trim();
+
+  assert.equal(sh(process.execPath, [CLI, "service", "credential", "github-token", ...flags, "--source", source.dir], FAKE).status, 0);
+
+  // A run that waits for a person, in the journal the service will use.
+  box.scripts("printf '\\n[Travel](travel.md)\\n' >> index.md");
+  const made = spawnSync(process.execPath, [CLI, "run", "--project", "handbook", "--ticket", box.ticket("HB-9"), "--factory", box.factory, "--data", home], { encoding: "utf8", env: clean() });
+  const waiting = /^(r-\S+)\s+\S+\s+\S+\s+waiting/m.exec(made.stdout)?.[1];
+  assert.ok(waiting, made.stdout + made.stderr);
+
+  const installed = foundry("service", "install", "--source", source.dir);
+  assert.equal(installed.status, 0, installed.stderr + installed.stdout);
+  await waitFor(() => running() === short(first), "the service runs the first commit");
+  assert.match(foundry("status").stdout, /source: no newer commit/);
+
+  // Upgrade to a newer commit: the waiting run is still waiting, and the journal was backed up.
+  source.change("README.md", (text) => `${text}\nA second version.\n`, "docs: second");
+  assert.match(foundry("status").stdout, /source: 1 newer commit/);
+  const second = execFileSync("git", ["rev-parse", "HEAD"], { cwd: source.dir, encoding: "utf8" }).trim();
+  const upgraded = foundry("service", "upgrade", "--source", source.dir);
+  assert.equal(upgraded.status, 0, upgraded.stderr + upgraded.stdout);
+  await waitFor(() => running() === short(second), "the service runs the second commit");
+  assert.match(foundry("gate", "list").stdout, new RegExp(waiting));
+  assert.ok(readdirSync(join(home, "backups")).some((f) => f.startsWith("journal-before-switch")), "the journal was copied before the switch");
+
+  // A version that validates but does not start: the service goes back by itself.
+  const broken = source.change("packages/cli/src/foundry.ts", (text) => text.replace("async function serveCommand(): Promise<void> {", 'async function serveCommand(): Promise<void> {\n  throw new Error("broken on purpose");'), "fix: break serve");
+  const refused = foundry("service", "upgrade", "--source", source.dir);
+  assert.equal(refused.status, 1, refused.stdout);
+  assert.match(refused.stdout, new RegExp(`${short(broken)} did not start`));
+  assert.match(refused.stdout, new RegExp(`went back to ${short(second)}`));
+  await waitFor(() => running() === short(second), "the service is back on the second commit");
+  assert.match(foundry("gate", "list").stdout, new RegExp(waiting));
+
+  // Rollback by hand, and again; only two versions are kept.
+  assert.equal(foundry("service", "rollback").status, 0);
+  await waitFor(() => running() === short(first), "rollback runs the first commit");
+  assert.equal(foundry("service", "rollback").status, 0);
+  await waitFor(() => running() === short(second), "a second rollback runs the second commit");
+  assert.ok(readdirSync(join(home, "versions")).length <= 2, "the last two versions are kept");
+
+  // Removing the source leaves the service working; the waiting run is answered and replays.
+  rmSync(source.dir, { recursive: true, force: true });
+  assert.match(foundry("status").stdout, /source: .* is gone/);
+  const pid = sh("systemctl", ["--user", "show", `${name}.service`, "--property=MainPID", "--value"]).stdout.trim();
+  process.kill(Number(pid), "SIGKILL");
+  await waitFor(() => { const now = sh("systemctl", ["--user", "show", `${name}.service`, "--property=MainPID", "--value"]).stdout.trim(); return now !== pid && Number(now) > 0; }, "systemd restarts it with its source gone");
+  assert.ok(existsSync(join(home, "journal.sqlite")));
+  assert.equal(foundry("service", "uninstall").status, 0);
+  const answered = foundry("gate", "answer", waiting, "approve", "--choice", "approve");
+  assert.match(answered.stdout, /docs-change {2}delivered/, answered.stderr);
+  const replayed = foundry("replay", waiting);
+  assert.match(replayed.stdout, /the same/, replayed.stdout + replayed.stderr);
 });

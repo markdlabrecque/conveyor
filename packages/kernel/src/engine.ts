@@ -12,6 +12,7 @@ import {
   changedDependencyFiles, changedFolders, lockedFolders, CONFIG_FILES, dependencyChanges, DependencyStop, describeChanges, REGISTRY_PRESET, stageCommands,
 } from "./dependencies.ts";
 import { revParse } from "./git.ts";
+import { repoPath } from "./repo-path.ts";
 import { parseJunit, type TestReport, type TestStatus } from "./junit.ts";
 import { stepInput } from "./input.ts";
 import type { Event, JournalStore } from "./journal.ts";
@@ -144,6 +145,8 @@ export class Engine {
   store: JournalStore;
   artifacts: Artifacts;
   #dataDir: string;
+  /** The data folder: journal, mirrors, cache and runs. */
+  get dataDir(): string { return this.#dataDir; }
   #executor: Executor;
   #backends: Backends;
   #otlp: string | undefined;
@@ -233,7 +236,7 @@ export class Engine {
       if (problems.length) throw new ValidationError(problems);
     }
 
-    const repo = resolve(request.root, project.repo);
+    const repo = repoPath(request.root, this.#dataDir, project.repo);
     const bundle: Bundle = {
       workflow,
       project: { ...project, repo },

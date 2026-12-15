@@ -2,12 +2,13 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { ClaudeCode } from "@foundry/agent";
 import { ceiling, compareBench, formatCeiling, formatComparison, formatTrials, loadCases, pinCases, runBench, savedResults } from "@foundry/bench";
 import {
   acquire, checkProject, MERGED_LOOKED_AT, clean as cleanUp, compare, diskUsed, durationMs, Engine, formatCheck, formatMeasure, GROUPS, healthLine, loadDefinitions, lockPath, LocalExecutor,
-  parseSince, parseTicket, queue, readHealth, readHolder, replay, Scheduler, SqliteJournal, stats, validate, ValidationError, VERSION, writeHealth,
+  parseSince, parseTicket, queue, readHealth, readHolder, replay, repoPath, Scheduler, SqliteJournal, stats, validate, ValidationError, VERSION, writeHealth,
   type Executor, type Group, type PollHealth, type Project, type Workflow,
 } from "@foundry/kernel";
 import { McpSteps, writeLock } from "@foundry/mcp-steps";
@@ -47,7 +48,14 @@ const USAGE = `foundry <command> [options]
   clean [--workspaces 14d] [--artifacts 90d] [--images 30d] [--dry-run]
                                        removes what Foundry made and no longer needs; never the journal or a run not ended
   service install|uninstall|status|logs [--name foundry]
-                                       Foundry as a systemd user unit (Linux): restarts on failure, starts at boot where lingering is on
+                                       Foundry as a systemd user unit (Linux): restarts on failure, starts at boot where lingering is on.
+                                       Install copies Foundry at --commit (default HEAD) of --source (default: this checkout) to
+                                       <data>/versions and runs the copy; data is $XDG_DATA_HOME/foundry/<name> (~/.local/share), refused
+                                       inside a git worktree unless --force; --move-existing moves the checkout's .foundry there
+  service upgrade [--to <commit>] [--source <checkout>]
+                                       validates the new copy, backs up the journal, stops (steps finish or checkpoint), switches,
+                                       checks health, and goes back by itself when it does not start; keeps the last two versions
+  service rollback                     the same switch, to the previous version
   github connect [--app-name <n>] [--organization <org>]
                                        registers Foundry's GitHub App (manifest flow on a loopback address) and keeps its
                                        id and key as encrypted credentials; then install the app on the repositories
@@ -60,7 +68,7 @@ const USAGE = `foundry <command> [options]
                                        failed): finished steps are reused, nothing in the journal is rewritten
 
   --factory <dir>        git repository holding factory/ (default: the current directory)
-  --data <dir>           journal, artifacts and workspaces (default: <factory>/.foundry, or FOUNDRY_HOME)
+  --data <dir>           journal, artifacts and workspaces (default: <factory>/.foundry, or FOUNDRY_HOME; the service: $XDG_DATA_HOME/foundry/<name>)
   --executor docker|local  where steps run (default: FOUNDRY_EXECUTOR, or docker); local isolates nothing
   --concurrency <n>      runs at once (default 2)
   --stop-seconds <n>     how long a step may finish after the service is asked to stop (default 60)
@@ -77,12 +85,15 @@ const { values: flags, positionals } = parseArgs({
     compare: { type: "string" }, json: { type: "boolean" }, choice: { type: "string" }, comment: { type: "string" },
     concurrency: { type: "string" }, "daily-cap": { type: "string" }, from: { type: "string" }, trials: { type: "string" }, case: { type: "string" }, yes: { type: "boolean" }, run: { type: "string" }, port: { type: "string" }, executor: { type: "string" }, stdio: { type: "boolean" }, "otlp-endpoint": { type: "string" }, name: { type: "string" }, "app-name": { type: "string" }, organization: { type: "string" }, credentials: { type: "string" },
     "stop-seconds": { type: "string" }, workspaces: { type: "string" }, artifacts: { type: "string" }, images: { type: "string" },
-    "dry-run": { type: "boolean" }, "no-start": { type: "boolean" }, "purge-credentials": { type: "boolean" }, follow: { type: "boolean" }, lines: { type: "string" }, help: { type: "boolean" },
+    "dry-run": { type: "boolean" }, source: { type: "string" }, to: { type: "string" }, force: { type: "boolean" }, "move-existing": { type: "boolean" }, "no-start": { type: "boolean" }, "purge-credentials": { type: "boolean" }, follow: { type: "boolean" }, lines: { type: "string" }, help: { type: "boolean" },
   },
 });
 
 const root = resolve(flags.factory ?? ".");
-const dataDir = resolve(flags.data ?? process.env.FOUNDRY_HOME ?? join(root, ".foundry"));
+// The service keeps its data outside every checkout. `status` finds it when this name has a service installed.
+const serviceData = service.dataDirectory(/^[a-z][a-z0-9-]{0,62}$/.test(flags.name ?? "foundry") ? flags.name ?? "foundry" : "foundry");
+const dataDir = resolve(flags.data ?? process.env.FOUNDRY_HOME
+  ?? (positionals[0] === "service" || (positionals[0] === "status" && service.readState(serviceData)) ? serviceData : join(root, ".foundry")));
 const source = { ...(flags.commit && { commit: flags.commit }), ...(flags.dirty && { dirty: true }) };
 const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
 const mcp = new McpSteps({ cwd: root });
@@ -166,7 +177,7 @@ const deliverer = new TicketDeliverer((project) => {
   if (kind !== "local" || typeof path !== "string" || !path) {
     throw new Error('delivery needs tracker: { kind: "github", repository: "<owner/name>" }, { kind: "gitlab", repository: "<group/name>" } or { kind: "local", path: "<a bare git repository>" }');
   }
-  return new LocalForge(resolve(root, path));
+  return new LocalForge(repoPath(root, dataDir, path));
 });
 
 /**
@@ -501,11 +512,14 @@ async function poll(served: { engine: Engine; scheduler: Scheduler }, onHealth: 
 
 /** The service as a person asks about it: who holds the lock, each poll, the queue and the disk. */
 async function statusCommand(): Promise<number> {
-  const holder = readHolder(lockPath(root));
+  const installed = service.readState(dataDir);
+  const where = installed ? installed.factory ?? service.versionDirectory(dataDir, installed.current) : root;
+  const holder = existsSync(where) ? readHolder(lockPath(where)) : null;
   const health = readHealth(dataDir);
   const journal = join(dataDir, "journal.sqlite");
   const counts = existsSync(journal) ? await queue(new SqliteJournal(journal, Date.now, { readOnly: true })) : { queued: 0, running: 0, waiting: 0 };
   console.log(holder ? `serving: pid ${holder.pid} since ${new Date(holder.since).toISOString()}, data ${holder.data}` : "serving: no process holds the factory's lock");
+  for (const line of await service.versionLines(dataDir)) console.log(line);
   console.log(healthLine(counts, health && holder ? { ...health, diskBytes: diskUsed(dataDir) } : health, Date.now()));
   for (const p of health?.polls ?? []) {
     if (p.lastError) console.log(`  ${p.project}: last error: ${p.lastError}${p.nextPollAt ? ` (next try ${new Date(p.nextPollAt).toISOString()})` : ""}`);
@@ -532,14 +546,27 @@ async function serviceCommand(action: string | undefined, argument: string | und
   const name = service.serviceName(flags.name ?? "foundry");
   const credentials = resolve(flags.credentials ?? service.credentialsDirectory(name));
   const settings = (): service.ServiceFlags => ({
-    name, factory: root, data: dataDir, credentials, stopSeconds: stopLimitMs() / 1000,
+    name, ...(flags.factory && { factory: root }), data: dataDir, credentials, stopSeconds: stopLimitMs() / 1000,
     executor: (flags.executor ?? "docker") as "docker" | "local", start: !flags["no-start"],
     retention: (["workspaces", "artifacts", "images"] as const).flatMap((k) => (flags[k] ? [`--${k}`, flags[k]!] : [])),
   });
+  const say = (line: string) => console.error(line);
+  const report = ({ ok, lines }: { ok: boolean; lines: string[] }) => {
+    for (const line of lines) console.log(line);
+    return ok ? 0 : 1;
+  };
   switch (action) {
-    case "install": for (const line of await service.install(settings())) console.log(line); return 0;
+    case "install": {
+      // The checkout this command runs from, unless another is named: the copy is made from it.
+      const source = resolve(flags.source ?? fileURLToPath(new URL("../../..", import.meta.url)));
+      const top = await service.worktreeAround(source);
+      for (const line of await service.install(settings(), { source: top ?? source, ...(flags.commit && { commit: flags.commit }), force: flags.force === true, moveExisting: flags["move-existing"] === true }, say)) console.log(line);
+      return 0;
+    }
+    case "upgrade": return report(await service.upgrade(settings(), flags.to, flags.source && resolve(flags.source), say));
+    case "rollback": return report(await service.rollback(settings(), say));
     case "uninstall": for (const line of await service.uninstall(name, credentials, flags["purge-credentials"] === true)) console.log(line); return 0;
-    case "status": for (const line of await service.status(name, credentials)) console.log(line); return 0;
+    case "status": for (const line of await service.status(name, credentials, dataDir)) console.log(line); return 0;
     case "logs": return service.logs(name, flags.follow === true, Number(flags.lines ?? 100));
     case "credential": {
       if (!argument || !service.isCredential(argument)) throw new Error(`service credential takes one of: ${Object.keys(service.CREDENTIALS).join(", ")}`);
@@ -556,7 +583,7 @@ async function serviceCommand(action: string | undefined, argument: string | und
       return 0;
     }
     default:
-      throw new Error("service takes: install, uninstall, status, logs, credential <name>");
+      throw new Error("service takes: install, upgrade, rollback, uninstall, status, logs, credential <name>");
   }
 }
 
@@ -643,7 +670,7 @@ async function main(): Promise<number> {
       if (errors.length) throw new ValidationError(errors);
       const found = definitions.projects[second];
       if (!found) throw new Error(`project "${second}" does not exist`);
-      const project = { ...found, repo: resolve(root, found.repo) };
+      const project = { ...found, repo: repoPath(root, dataDir, found.repo) };
       await updateCopy(project);
       const hosted = github(project);
       const lab = gitlab(project);
