@@ -66,11 +66,14 @@ export async function savedResults(data: string, commit?: string): Promise<Trial
   return out;
 }
 
-/** The choice a case gives a gate, and the rule that gave it; a gate no rule covers is rejected. */
-export function answerFor(rules: AnswerRule[], gate: { step: string; question: string; choices: string[] }): { choice: string; rule: number | null } {
+/**
+ * The choice a case gives a gate, and the rule that gave it. A gate no rule covers is rejected; one that cannot
+ * be, such as a plan's question, gets null: the bench makes up no answer, and the run needs a person.
+ */
+export function answerFor(rules: AnswerRule[], gate: { step: string; question: string; choices: string[] }): { choice: string; rule: number | null } | null {
   const index = rules.findIndex((r) => r.step === gate.step && gate.choices.includes(r.choice) && (r.match === undefined || new RegExp(r.match).test(gate.question)));
   if (index >= 0) return { choice: rules[index]!.choice, rule: index };
-  return { choice: gate.choices.includes("reject") ? "reject" : gate.choices.at(-1)!, rule: null };
+  return gate.choices.includes("reject") ? { choice: "reject", rule: null } : null;
 }
 
 const project = (c: BenchCase, repo: string, forge: string): Project => ({
@@ -131,18 +134,30 @@ async function trial({ engine, store, options, c, commit, definitions, number, d
   const runId = await engine.createRun({ loaded: { definitions: withProject, commit }, root: work, project: `bench-${c.id}`, ticket: c.ticket });
   let state = await engine.drive(runId);
   const answers: TrialResult["answers"] = [];
-  for (let round = 0; state === "waiting" && round < 20; round++) {
+  let unanswered: string | null = null;
+  for (let round = 0; state === "waiting" && unanswered === null && round < 20; round++) {
     const open = (await store.gates(runId)).filter((g) => g.answeredAt === null);
     if (!open.length) break;
     for (const gate of open) {
-      const { choice, rule } = answerFor(c.answers, gate);
+      const answer = answerFor(c.answers, gate);
+      if (!answer) {
+        unanswered = `"${gate.step}" waits for an answer no rule in the case gives`;
+        break;
+      }
+      const { choice, rule } = answer;
       answers.push({ step: gate.step, choice, rule });
       await engine.answerGate(runId, gate.step, choice, rule === null ? "no rule in the case" : `rule ${rule} of the case`);
     }
-    state = await engine.drive(runId);
+    if (unanswered === null) state = await engine.drive(runId);
+  }
+  // Nobody will answer, so the run is closed and its workspace removed; the trial ended at the question.
+  if (unanswered !== null) {
+    await engine.cancel(runId);
+    state = "needs_person";
   }
 
   const run = (await store.run(runId))!;
+  const reason = unanswered ?? run.reason;
   const deliver = (await store.steps(runId)).find((s) => s.kind === "deliver" && s.status === "succeeded");
   const branch = deliver ? (deliver.output as { branch: string }).branch : null;
   const hidden = state === "delivered" && branch && c.hidden ? await hiddenChecks({ options, c, runId, forge, branch, definitions: withProject, work, data }) : null;
@@ -151,7 +166,7 @@ async function trial({ engine, store, options, c, commit, definitions, number, d
   let why: string;
   if (state !== c.expect.state) {
     passed = false;
-    why = `ended ${state}, expected ${c.expect.state}${run.reason ? ` (${run.reason})` : ""}`;
+    why = `ended ${state}, expected ${c.expect.state}${reason ? ` (${reason})` : ""}`;
   } else if (c.expect.state !== "delivered") {
     passed = true;
     why = `ended ${state} as expected`;
@@ -166,7 +181,7 @@ async function trial({ engine, store, options, c, commit, definitions, number, d
   const measures = (await stats(store, ["workflow"], { run: runId })).runs[0]?.measures;
   await rm(work, { recursive: true, force: true });
   return {
-    case: c.id, trial: number, definitions: commit, caseHash: c.hash, runId, state, reason: run.reason, expected: c.expect.state,
+    case: c.id, trial: number, definitions: commit, caseHash: c.hash, runId, state, reason, expected: c.expect.state,
     delivered: state === "delivered", branch, hidden, passed, why, answers,
     costUsd: measures?.costUsd ?? 0, inputTokens: measures?.inputTokens ?? 0, outputTokens: measures?.outputTokens ?? 0,
     durationMs: measures?.durationMs ?? 0, fixRounds: measures?.fixRounds ?? 0, at: new Date().toISOString(),
