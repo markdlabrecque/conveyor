@@ -207,7 +207,7 @@ export class Intake {
   /** The branch a change of this project is made on and delivered to. */
   async #base(project: Project): Promise<string | undefined> {
     if (project.branch) return project.branch;
-    return git(resolve(this.#options.root, project.repo), "symbolic-ref", "--short", "HEAD").then((s) => s.trim() || undefined, () => undefined);
+    return git(repoPath(this.#options.root, this.#options.engine.dataDir, project.repo), "symbolic-ref", "--short", "HEAD").then((s) => s.trim() || undefined, () => undefined);
   }
 
   /** Posts a waiting gate's question on the ticket, once. */
