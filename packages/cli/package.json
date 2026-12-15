@@ -4,5 +4,5 @@
   "private": true,
   "type": "module",
   "bin": { "foundry": "./src/foundry.ts" },
-  "dependencies": { "@foundry/kernel": "0.1.0", "@foundry/mcp-server": "0.1.0", "@foundry/mcp-steps": "0.1.0", "@foundry/sandbox": "0.1.0", "@foundry/web": "0.1.0" }
+  "dependencies": { "@foundry/agent": "0.1.0", "@foundry/kernel": "0.1.0", "@foundry/mcp-server": "0.1.0", "@foundry/mcp-steps": "0.1.0", "@foundry/sandbox": "0.1.0", "@foundry/web": "0.1.0" }
 }

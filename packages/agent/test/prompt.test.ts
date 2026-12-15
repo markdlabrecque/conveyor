@@ -1,0 +1,43 @@
+// Intent: the agent step's goal: "a prompt file rendered as a strict template"
+// and "pass the target repository's instruction files explicitly".
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { commitAll, git, write } from "../../kernel/test/support.ts";
+import { instructions, renderPrompt } from "../src/prompt.ts";
+
+const input = {
+  ticket: { id: "AG-2", title: "Trim spaces", labels: ["bug"] },
+  inputs: { "plan.summary": "Collapse runs of spaces.", "verify": { failures: ["test"] } },
+};
+
+test("a prompt is filled from the ticket and what the step is given", () => {
+  assert.equal(
+    renderPrompt("{{ticket.id}} {{ticket.labels}}: {{plan.summary}} Failing: {{ verify.failures }}", input),
+    'AG-2 ["bug"]: Collapse runs of spaces. Failing: ["test"]',
+  );
+});
+
+test("a name the step is not given ends the prompt", () => {
+  assert.throws(() => renderPrompt("Fix {{ticket.id}} after {{review.blocking}}", input), /"review\.blocking" has no value/);
+});
+
+test("the instruction files come from the base commit, a linked one once", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "foundry-told-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const repo = join(dir, "repo");
+  mkdirSync(repo);
+  git(repo, "init", "--quiet");
+  write(repo, { "AGENTS.md": "Use tabs.\n", "sub/AGENTS.md": "Nested.\n" });
+  symlinkSync("AGENTS.md", join(repo, "CLAUDE.md"));
+  const base = commitAll(repo, "chore: start");
+  git(repo, "update-ref", "refs/foundry/base", base);
+  write(repo, { "AGENTS.md": "Use spaces.\n" });
+  commitAll(repo, "chore: change the instructions after the base");
+
+  assert.deepEqual(await instructions(repo), {
+    files: ["AGENTS.md"], text: "Instructions of the target repository, from its AGENTS.md:\n\nUse tabs.",
+  });
+});

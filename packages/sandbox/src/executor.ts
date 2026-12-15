@@ -1,7 +1,7 @@
 // One Docker container per run. The work container sits on a network with no
 // way out but the proxy; the repository goes in and comes out as git bundles,
 // so git on this computer never runs inside a tree the run could write to.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { appendFile, mkdir, readFile, rm } from "node:fs/promises";
@@ -36,14 +36,20 @@ export interface DockerExecutorOptions {
 export interface ModelRoute {
   /** What a process in the container needs: the proxy's address and a token that only opens this route. */
   env: { [name: string]: string };
+  /** The OTLP posts the run made to the proxy since the last call. */
+  telemetry(): Promise<Telemetry[]>;
   close(): Promise<void>;
 }
+
+export interface Telemetry { path: string; type: string; body: Buffer }
 
 export interface SandboxWorkspace extends Workspace {
   container: string;
   /** A bare repository on this computer holding the base commit and every step's ref. */
   hostRepo: string;
   openModelRoute(): Promise<ModelRoute>;
+  /** A process in the container with its pipes left open. Variables are named, never put on the command line. */
+  spawn(args: string[], env?: { [name: string]: string }): ChildProcessWithoutNullStreams;
 }
 
 const PROXY = "foundry-proxy:3128";
@@ -255,12 +261,12 @@ class ContainerWorkspace implements SandboxWorkspace {
   }
 
   /** Tells the proxy what is open now. It waits for a proxy that is still starting. */
-  async control(change: { hosts?: string[]; model?: string | null }): Promise<void> {
+  async control(change: { hosts?: string[]; model?: string | null; drain?: true }, stdoutFile?: string): Promise<void> {
     const send = `for (let n = 0; ; n++) {
-      try { await fetch("http://127.0.0.1:9000/", { method: "POST", body: process.argv[1] }); break; }
+      try { process.stdout.write(await (await fetch("http://127.0.0.1:9000/", { method: "POST", body: process.argv[1] })).text()); break; }
       catch (error) { if (n > 200) throw error; await new Promise((r) => setTimeout(r, 50)); }
     }`;
-    await docker(["exec", "--env", "NODE_USE_ENV_PROXY=0", this.names.proxy, "node", "--input-type=module", "--eval", send, JSON.stringify(change)]);
+    await docker(["exec", "--env", "NODE_USE_ENV_PROXY=0", this.names.proxy, "node", "--input-type=module", "--eval", send, JSON.stringify(change)], { ...(stdoutFile && { stdoutFile }) });
   }
 
   #exec(args: string[], options: Parameters<typeof tryDocker>[1] = {}): Promise<DockerResult> {
@@ -343,7 +349,28 @@ class ContainerWorkspace implements SandboxWorkspace {
     const token = `foundry-route-${randomBytes(24).toString("hex")}`;
     await this.control({ model: token });
     const name = model.header === "authorization" ? "CLAUDE_CODE_OAUTH_TOKEN" : "ANTHROPIC_API_KEY";
-    return { env: { ANTHROPIC_BASE_URL: `http://${PROXY}`, [name]: token }, close: () => this.control({ model: null }) };
+    return {
+      env: { ANTHROPIC_BASE_URL: `http://${PROXY}`, [name]: token },
+      telemetry: () => this.#drain(),
+      close: () => this.control({ model: null }),
+    };
+  }
+
+  async #drain(): Promise<Telemetry[]> {
+    // Through a file: the answer may be larger than what is kept of a command's output.
+    const file = join(this.#run.dir, "telemetry.tmp");
+    try {
+      await this.control({ drain: true }, file);
+      const held = JSON.parse(await readFile(file, "utf8")) as { path: string; type: string; body: string }[];
+      return held.map((t) => ({ ...t, body: Buffer.from(t.body, "base64") }));
+    } finally {
+      await rm(file, { force: true });
+    }
+  }
+
+  spawn(args: string[], env: { [name: string]: string } = {}): ChildProcessWithoutNullStreams {
+    const names = Object.keys(env).flatMap((name) => ["--env", name]);
+    return spawn("docker", ["exec", "--interactive", ...names, this.container, ...args], { env: { ...process.env, ...env } });
   }
 
   /** Keeps the proxy's log with the run, then removes everything the run has in Docker. */

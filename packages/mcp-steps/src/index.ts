@@ -4,7 +4,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   canonical, hashOf, loadDefinitions, mismatch, validate, ValidationError, VERSION,
-  type Json, type McpCaller, type McpLock, type McpServer, type Schema,
+  type Json, type McpCaller, type McpLock, type McpServer, type McpSession, type McpTool, type Schema,
 } from "@foundry/kernel";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -104,6 +104,40 @@ export class McpSteps implements McpCaller {
       }
     }));
     return found.flat();
+  }
+
+  async open({ server, lock, signal, traceparent }: Parameters<McpCaller["open"]>[0]): Promise<McpSession> {
+    return new Promise((resolve, reject) => {
+      let release = () => {};
+      const held = new Promise<void>((done) => (release = done));
+      const closed: Promise<void> = connected(server, this.#cwd, signal, async (client, tools, version) => {
+        const unpinned = pinned(server, version);
+        if (unpinned) throw new Error(`MCP server "${server.name}" ${unpinned}`);
+        const allowed: McpTool[] = server.tools.map((name) => {
+          const live = tools.find((t) => t.name === name);
+          if (!live || lockTool(live).schemaHash !== lock?.servers?.[server.name]?.tools?.[name]?.schemaHash) {
+            throw new Error(`tool "${name}" of MCP server "${server.name}" no longer matches factory/mcp.lock.json`);
+          }
+          return { name, ...(live.description && { description: live.description }), inputSchema: live.inputSchema as Json,
+            ...(live.outputSchema && { outputSchema: live.outputSchema as Json }) };
+        });
+        resolve({
+          tools: allowed,
+          call: async (tool, args, stop) => {
+            if (!server.tools.includes(tool)) throw new Error(`tool "${tool}" is not in the allowed tools of "${server.name}"`);
+            return (await client.callTool(
+              { name: tool, arguments: args as { [k: string]: unknown }, _meta: { traceparent } },
+              { signal: stop, timeout: NO_LIMIT },
+            )) as unknown as Json;
+          },
+          close: () => {
+            release();
+            return closed;
+          },
+        });
+        await held;
+      }).catch(reject);
+    });
   }
 
   async call({ server, lock, tool, args, signal, traceparent }: Parameters<McpCaller["call"]>[0]): Promise<{ output: Json }> {

@@ -22,7 +22,8 @@ export function gate(gates: GateCommand[] | { from: "project" }, options: StepOp
 }
 
 export function agent(definition: AgentDef, options: StepOptions & { in?: string[]; out?: Schema } = {}): StepDef {
-  const timeout = options.timeout ?? (definition.limits?.minutes ? `${definition.limits.minutes}m` : undefined);
+  // The backend stops the agent at its minutes; the step's timeout is the backstop behind that.
+  const timeout = options.timeout ?? (definition.limits?.minutes ? `${Math.ceil(definition.limits.minutes) + 1}m` : undefined);
   return compact({ kind: "agent" as const, agent: definition, ...options, in: options.in ?? [], timeout });
 }
 

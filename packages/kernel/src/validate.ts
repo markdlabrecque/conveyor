@@ -1,5 +1,5 @@
 import { durationMs } from "./canonical.ts";
-import { stepReferences } from "./refs.ts";
+import { stepReferences, templatePaths } from "./refs.ts";
 import { outputSchema, schemaError } from "./schema.ts";
 import type { Definitions, FlowNode, Schema, StepDef, Workflow } from "./types.ts";
 
@@ -8,6 +8,8 @@ const MODEL_ID = /^claude-(?:[a-z]+(?:-\d{1,2}){1,2}|\d(?:-\d)?-[a-z]+)(?:-\d{8}
 const HOST = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/;
 const SERVICE = /^[a-z][a-z0-9-]{0,30}$/;
 const KINDS = ["command", "gate", "agent", "mcp", "human", "deliver"];
+/** Tools that start further agents, whose turns the step's limit would not count. */
+const SUBAGENT_TOOLS = ["Agent", "Task", "Workflow"];
 const TICKET_FIELDS = ["id", "title", "body", "comments", "labels", "priority"];
 
 export function validate(definitions: Definitions): string[] {
@@ -100,7 +102,15 @@ export function validateWorkflow(flow: Workflow, definitions: Definitions): stri
   const enter = (id: string, done: Set<string>) => {
     use(id);
     const step = flow.steps[id];
-    if (step) for (const path of stepReferences(step)) reference(path, done, `step "${id}"`);
+    if (!step) return;
+    for (const path of stepReferences(step)) reference(path, done, `step "${id}"`);
+    if (step.kind !== "agent") return;
+    // The prompt is a strict template: it reads the ticket and what the step is given, nothing else.
+    for (const path of templatePaths(step.agent?.prompt?.text ?? "")) {
+      const given = path === "ticket" || path.startsWith("ticket.") || (step.in ?? []).some((i) => path === i || path.startsWith(`${i}.`));
+      if (given) reference(path, done, `the prompt of step "${id}"`);
+      else error(`the prompt of step "${id}" reads "{{${path}}}", which the step is not given`);
+    }
   };
 
   /** Returns the steps surely run after these nodes, or null when every path through them stops the run. */
@@ -182,6 +192,11 @@ function checkStep(id: string, step: StepDef, definitions: Definitions, report: 
     if (!MODEL_ID.test(agent.model ?? "")) error(`uses "${agent.model}", which is not a full model id`);
     const { turns, usd, minutes } = agent.limits ?? {};
     if (![turns, usd, minutes].every((n) => typeof n === "number" && n > 0)) error(`runs agent "${agent.name}" without limits of turns, usd and minutes`);
+    if (typeof turns === "number" && !Number.isInteger(turns)) error(`runs agent "${agent.name}" with a turn limit that is not a whole number`);
+    for (const tool of agent.tools ?? []) {
+      if (SUBAGENT_TOOLS.includes(tool)) error(`runs agent "${agent.name}" with the tool "${tool}", whose turns the limit cannot count`);
+      if (!/^[A-Za-z]+$/.test(tool)) error(`runs agent "${agent.name}" with "${tool}", which is not a built-in tool's name; MCP tools come from its "mcp" list`);
+    }
     if (!step.out) error("has no output schema");
     for (const name of agent.mcp ?? []) server(name);
   }

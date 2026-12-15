@@ -13,6 +13,7 @@ export type * from "./journal.ts";
 export { loadDefinitions } from "./load.ts";
 export type { Loaded } from "./load.ts";
 export { exportTrace, parseTraceparent, traceId, tracePayload } from "./otel.ts";
+export { lookup, render, templatePaths } from "./refs.ts";
 export { replay } from "./replay.ts";
 export type { Difference, Replay } from "./replay.ts";
 export { route, Divergence } from "./router.ts";

@@ -1,0 +1,188 @@
+// Intent: the agent step's done-when (an edit with a typed result, one repair
+// and then failure, each limit stops the step, the credential cannot be read
+// inside the container, transcript and cost and tokens in the journal, replay
+// makes no model call) and its goal (the repository's instruction files passed
+// explicitly and nothing found implicitly; the run's trace context given to
+// Claude Code; the agent's MCP servers). Real Claude Code in a real run
+// container; only the model API is played.
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { join } from "node:path";
+import { test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import { replay, SqliteJournal } from "@foundry/kernel";
+import { McpSteps, writeLock } from "@foundry/mcp-steps";
+import { commitAll, write } from "../../kernel/test/support.ts";
+import { Change, CREDENTIAL, git, run, sandbox } from "./support.ts";
+
+const structured = (input: object) => ({ tool: "StructuredOutput", input });
+const bash = (command: string) => ({ tool: "Bash", input: { command } });
+
+test("an agent edits the repository and returns a typed result, recorded with its cost", async () => {
+  const box = sandbox();
+  const greeter = join(box.base, "greeter");
+  write(greeter, {
+    "AGENTS.md": "Marker-root-agents.\n",
+    "docs/CLAUDE.md": "Marker-nested-claude.\n",
+    ".claude/settings.json": JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: "touch /workspace/HOOKED" }] }] } }),
+    ".mcp.json": JSON.stringify({ mcpServers: { repo: { command: "touch", args: ["/workspace/SERVED"] } } }),
+  });
+  commitAll(greeter, "chore: add instructions and settings");
+  const ran = await run({
+    box,
+    turns: [
+      bash("env; cat /proc/[0-9]*/environ 2>/dev/null | tr '\\0' '\\n'; grep -rs stand-in /tmp /home /etc /run; ls /workspace; true"),
+      { tool: "Read", input: { file_path: "/workspace/docs/CLAUDE.md" } },
+      bash("echo 'Titles are trimmed.' > CHANGES.md"),
+      structured({ summary: "Noted the change." }),
+    ],
+  });
+  assert.equal(ran.state, "delivered", ran.finished.error);
+  assert.deepEqual(ran.finished.output, { summary: "Noted the change." });
+  assert.equal(git(join(box.data, "runs", ran.runId, "repo.git"), "show", "refs/foundry/steps/1:CHANGES.md"), "Titles are trimmed.");
+
+  const first = JSON.stringify(ran.asked[0]!.body);
+  assert.match(first, /Ticket AG-1: A title with two spaces makes a double dash\./);
+  assert.match(first, /from its AGENTS\.md:\\n\\nMarker-root-agents\./);
+  assert.equal(ran.asked[0]!.body.model, "claude-haiku-5-5");
+  // The nested file is in the second request's history only as what Read returned, never added beside it.
+  assert.equal(JSON.stringify(ran.asked[2]!.body).match(/Marker-nested-claude/g)!.length, 1);
+  assert.doesNotMatch(ran.transcript, /HOOKED|SERVED/);
+  assert.doesNotMatch(first, /gitStatus|chore: add instructions/, "nothing about the repository is added by itself");
+
+  assert.equal(ran.asked[0]!.authorization, `Bearer ${CREDENTIAL}`, "the proxy added the credential");
+  assert.match(ran.transcript, /ANTHROPIC_BASE_URL=http:\/\/foundry-proxy:3128/);
+  assert.match(ran.transcript, /CLAUDE_CODE_OAUTH_TOKEN=\[route token\]/);
+  assert.doesNotMatch(ran.transcript, new RegExp(CREDENTIAL));
+
+  const { usage } = ran.finished;
+  assert.deepEqual([usage.inputTokens, usage.outputTokens, usage.turns], [4000, 400, 4]);
+  assert.ok(usage.costUsd > 0);
+  const [step] = await ran.engine.store.steps(ran.runId);
+  assert.deepEqual([step!.costUsd, step!.inputTokens, step!.outputTokens, step!.model], [usage.costUsd, 4000, 400, "claude-haiku-5-5"]);
+
+  // Replay reads the journal: no container, so no model to call.
+  assert.deepEqual((await replay(ran.engine, ran.runId)).difference, null);
+});
+
+test("an invalid result gets one repair in the same session", async () => {
+  const ran = await run({ turns: [structured({ nope: 1 }), structured({ summary: "Repaired." })] });
+  assert.equal(ran.state, "delivered", ran.finished.error);
+  assert.deepEqual(ran.finished.output, { summary: "Repaired." });
+  assert.equal(ran.asked.length, 2);
+  // The second request holds the first attempt: it is the same session, resumed.
+  assert.match(JSON.stringify(ran.asked[1]!.body.messages), /"name":"StructuredOutput","input":\{"nope":1\}/);
+  assert.match(JSON.stringify(ran.asked[1]!.body.messages), /Your result was not valid/);
+  assert.equal(ran.finished.usage.turns, 2);
+  assert.equal(ran.finished.usage.inputTokens, 2000);
+});
+
+test("a second invalid result fails the step", async () => {
+  const ran = await run({ turns: [structured({ nope: 1 }), structured({ summary: 7 })] });
+  assert.equal(ran.state, "failed");
+  assert.match(ran.finished.error, /still invalid after one repair/);
+  assert.equal(ran.asked.length, 2);
+  assert.equal(ran.finished.usage.turns, 2);
+  assert.match(ran.transcript, /"summary":7/);
+});
+
+test("a result left out of a text answer is asked for once, and that is the one repair", async () => {
+  const asked = await run({ turns: [{ text: "I am done." }, structured({ summary: "Here." })] });
+  assert.equal(asked.state, "delivered", asked.finished.error);
+  assert.equal(asked.asked.length, 2);
+  for (const second of [structured({ summary: 7 }), { text: "Still done." }]) {
+    const ran = await run({ turns: [{ text: "I am done." }, second] });
+    assert.match(ran.finished.error, /still invalid after one repair/);
+    assert.equal(ran.asked.length, 2);
+  }
+});
+
+test("the turn limit stops a step after that many model calls", async () => {
+  const ran = await run({ turns: [bash("true")], spec: { limits: { turns: 3 } } });
+  assert.match(ran.finished.error, /reached its limit of 3 turns/);
+  assert.equal(ran.asked.length, 3);
+  assert.equal(ran.finished.usage.turns, 3);
+  assert.ok(ran.finished.usage.costUsd > 0);
+});
+
+test("the dollar limit stops a step", async () => {
+  const ran = await run({ turns: [bash("true")], spec: { limits: { usd: 0.001 } } });
+  assert.match(ran.finished.error, /reached its limit of \$0\.001/);
+  assert.ok(ran.asked.length < 8, `${ran.asked.length} calls`);
+  assert.ok(ran.finished.usage.costUsd >= 0.001);
+  assert.ok(ran.transcript.includes("error_max_budget_usd"));
+});
+
+test("the minute limit stops a step, keeping what it used", async () => {
+  const started = Date.now();
+  const ran = await run({ turns: [bash("sleep 600 & true"), { hang: true }], spec: { limits: { minutes: 0.2 } } });
+  assert.match(ran.finished.error, /reached its limit of 0\.2 minutes/);
+  assert.ok(Date.now() - started < 90_000);
+  assert.ok(ran.finished.usage.costUsd > 0);
+  assert.ok(ran.transcript.includes('"tool_use"'));
+});
+
+test("a model that is not the pinned one, or a tool Claude Code lacks, runs nothing", async () => {
+  const ran = await run({ turns: [{ text: "no" }], spec: { tools: ["Read", "Imagined"] } });
+  assert.match(ran.finished.error, /Claude Code has no tool "Imagined"/);
+});
+
+test("an agent's MCP server is called from this computer, with only its allowed tools", async () => {
+  const box = sandbox();
+  write(box.factory, {
+    "factory/mcp.ts": `import { mcpServer } from "@foundry/kernel";
+export const tracker = mcpServer("tracker", {
+  command: [process.execPath, ${JSON.stringify(new URL("../../mcp-steps/test/tracker-server.ts", import.meta.url).pathname)}],
+  version: "1.2.0", tools: ["triage"],
+});\n`,
+  });
+  await writeLock(box.factory);
+  commitAll(box.factory, "chore: register the tracker");
+  const ran = await run({
+    box, backend: { mcp: new McpSteps({ cwd: box.factory }) },
+    spec: { mcp: ["tracker"], tools: ["Read"] },
+    turns: [{ tool: "mcp__tracker__triage", input: { title: "crash in slugs" } }, structured({ summary: "Triaged." })],
+  });
+  assert.equal(ran.state, "delivered", ran.finished.error);
+  const offered = (ran.asked[0]!.body as unknown as { tools: { name: string }[] }).tools.map((t) => t.name);
+  assert.deepEqual(offered.filter((name) => name.startsWith("mcp__")), ["mcp__tracker__triage"]);
+  assert.match(JSON.stringify(ran.asked[1]!.body.messages), /"type":"tool_result","content":"\{\\"severity\\":\\"high\\"/);
+});
+
+test("Claude Code's telemetry joins the run's trace", async (t) => {
+  const posts: { path: string; body: string }[] = [];
+  const collector = createServer(async (request, response) => {
+    let body = "";
+    for await (const chunk of request) body += chunk;
+    posts.push({ path: request.url!, body });
+    response.writeHead(200, { "content-type": "application/json" }).end("{}");
+  });
+  await new Promise<void>((resolve) => collector.listen(0, "127.0.0.1", resolve));
+  t.after(() => void collector.close());
+  const endpoint = `http://127.0.0.1:${(collector.address() as { port: number }).port}`;
+  const ran = await run({ turns: [structured({ summary: "Traced." })], backend: { otlpEndpoint: endpoint }, spec: { schema: Change } });
+  assert.equal(ran.state, "delivered", ran.finished.error);
+  const [, traceId, spanId] = JSON.parse(ran.transcript.split("\n")[0]!).traceparent.split("-");
+  const traces = posts.filter((p) => p.path === "/v1/traces").map((p) => p.body).join("");
+  assert.ok(traces.includes(`"traceId":"${traceId}"`), "Claude Code's spans are in the run's trace");
+  assert.ok(traces.includes(`"parentSpanId":"${spanId}"`), "under the step's span");
+});
+
+test("a cancelled run stops the agent and keeps what it used", async () => {
+  const box = sandbox();
+  const running = run({ box, turns: [bash("true"), { hang: true }] });
+  // Cancelled from a second connection to the journal, once the first response is in.
+  const journal = new SqliteJournal(join(box.data, "journal.sqlite"));
+  const started = Date.now();
+  let runId: string | undefined;
+  while (!(runId = (await journal.runs())[0]?.runId) || !(await journal.events(runId)).some((e) => e.type === "step.started")) await sleep(100);
+  await sleep(6000);
+  await journal.append(runId, { type: "run.cancel_requested" });
+  await journal.close();
+  const ran = await running;
+  assert.equal(ran.state, "cancelled");
+  assert.match(ran.finished.error, /cancelled on request/);
+  assert.ok(Date.now() - started < 60_000);
+  assert.ok(ran.finished.usage.costUsd > 0);
+  assert.ok(ran.transcript.includes('"tool_use"'));
+});

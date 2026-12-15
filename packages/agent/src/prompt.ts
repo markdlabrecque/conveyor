@@ -1,0 +1,45 @@
+import { git, lookup, render, type Json } from "@foundry/kernel";
+
+/** The prompt file filled from the ticket and the results the step is given. An unknown name is an error. */
+export function renderPrompt(text: string, input: { [k: string]: Json }): string {
+  const source: { [k: string]: Json } = { ticket: input.ticket ?? null };
+  for (const path of Object.keys((input.inputs ?? {}) as object).sort()) {
+    const parts = path.split(".");
+    let into = source;
+    for (const part of parts.slice(0, -1)) {
+      if (lookup(into, part) === undefined || into[part] === null) into[part] = {};
+      into = into[part] as { [k: string]: Json };
+    }
+    into[parts.at(-1)!] = (input.inputs as { [k: string]: Json })[path]!;
+  }
+  const out = render(text, source);
+  return typeof out === "string" ? out : JSON.stringify(out);
+}
+
+/** The instruction files at the root of the target repository that are handed to the agent. */
+export const INSTRUCTION_FILES = ["AGENTS.md", "CLAUDE.md"];
+
+/**
+ * Their text at the run's base commit, read from the repository on this
+ * computer, so that a step cannot rewrite what a later step is told.
+ */
+export async function instructions(hostRepo: string): Promise<{ files: string[]; text: string }> {
+  const entry = async (path: string) => {
+    const line = (await git(hostRepo, "ls-tree", "refs/foundry/base", "--", path)).trim();
+    const found = /^(\d+) blob ([0-9a-f]+)\t/.exec(line);
+    return found ? { link: found[1] === "120000", content: await git(hostRepo, "cat-file", "blob", found[2]!) } : null;
+  };
+  const files: string[] = [];
+  const parts: string[] = [];
+  const seen = new Set<string>();
+  for (const name of INSTRUCTION_FILES) {
+    let found = await entry(name);
+    // Such as CLAUDE.md linked to AGENTS.md.
+    if (found?.link) found = await entry(found.content.replace(/^\.\//, ""));
+    if (!found || found.link || seen.has(found.content)) continue;
+    seen.add(found.content);
+    files.push(name);
+    parts.push(`Instructions of the target repository, from its ${name}:\n\n${found.content.trim()}`);
+  }
+  return { files, text: parts.join("\n\n") };
+}

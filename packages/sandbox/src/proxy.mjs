@@ -5,6 +5,10 @@
 // that only the proxy container itself can reach:
 //   hosts - the names that may be reached now (open during setup, then empty)
 //   model - the one-time token that opens the model route, or null
+//   drain - hand over the telemetry held since the last drain
+//
+// Behind the same token, OTLP posts are held here until the engine takes them,
+// so a run's telemetry needs no way out of its own.
 import { lookup } from "node:dns/promises";
 import { createServer, request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
@@ -13,6 +17,9 @@ import { BlockList, connect, isIP } from "node:net";
 let hosts = new Set();
 let token = null;
 const open = new Set();
+let telemetry = [];
+let held = 0;
+const HELD_MAX = 16 * 1024 * 1024;
 const upstream = process.env.FOUNDRY_UPSTREAM ? new URL(process.env.FOUNDRY_UPSTREAM) : null;
 const header = process.env.FOUNDRY_HEADER_NAME;
 const credential = process.env.FOUNDRY_HEADER_VALUE;
@@ -71,11 +78,28 @@ async function forward(incoming, response) {
   }, incoming, response);
 }
 
+const shownToken = (incoming) => incoming.headers["x-api-key"] ?? incoming.headers.authorization?.replace(/^Bearer /, "");
+
+async function collect(path, incoming, response) {
+  if (token === null || shownToken(incoming) !== token) return refuse(response, 403, "the telemetry route is closed to this request");
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of incoming) {
+    size += chunk.length;
+    if (held + size > HELD_MAX) return refuse(response, 413, "too much telemetry");
+    chunks.push(chunk);
+  }
+  held += size;
+  telemetry.push({ path, type: incoming.headers["content-type"] ?? "application/json", body: Buffer.concat(chunks).toString("base64") });
+  response.writeHead(200, { "content-type": "application/json" }).end("{}");
+}
+
 /** The model API. The caller shows the step's token; the credential is added here. */
 function model(incoming, response) {
-  const shown = incoming.headers["x-api-key"] ?? incoming.headers.authorization?.replace(/^Bearer /, "");
+  const shown = shownToken(incoming);
   // Only the normalized path is checked and sent on. Appended to a fixed origin, it cannot name another host.
   const { pathname: path, search } = new URL(`http://proxy${incoming.url}`);
+  if (incoming.method === "POST" && /^\/v1\/(traces|metrics|logs)$/.test(path)) return void collect(path, incoming, response).catch(() => response.destroy());
   const allowed = token !== null && shown === token && (path === "/v1/messages" || path === "/v1/messages/count_tokens");
   log({ kind: "model", path, allowed });
   if (!allowed) return refuse(response, 403, "the model route is closed to this request");
@@ -133,6 +157,12 @@ const control = createServer(async (incoming, response) => {
   if (change.model !== undefined) {
     token = change.model;
     drop("model");
+  }
+  if (change.drain) {
+    const out = JSON.stringify(telemetry);
+    telemetry = [];
+    held = 0;
+    return response.end(out);
   }
   response.end("ok");
 });

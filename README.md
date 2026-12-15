@@ -2,9 +2,9 @@
 
 An automated software factory. Each ticket becomes a run: a fixed step graph, with every step's input and result written to an append-only journal.
 
-This repository holds the kernel (`packages/kernel`), the sandbox (`packages/sandbox`), MCP servers as steps (`packages/mcp-steps`), Foundry's own MCP server (`packages/mcp-server`), the command line (`packages/cli`) and a web page of runs (`packages/web`). Agent steps and tracker adapters come later; their interfaces are in `packages/kernel/src/backends.ts`.
+This repository holds the kernel (`packages/kernel`), the sandbox (`packages/sandbox`), MCP servers as steps (`packages/mcp-steps`), agent steps (`packages/agent`), Foundry's own MCP server (`packages/mcp-server`), the command line (`packages/cli`) and a web page of runs (`packages/web`). Tracker adapters come later; their interfaces are in `packages/kernel/src/backends.ts`.
 
-`command` and `gate` steps run in one Docker container per run. `--executor local` runs them on your machine instead, with your environment, and **isolates nothing**. Loading definitions runs the TypeScript in `factory/` on your machine either way, and a Dockerfile's build has full network access, so use only definitions you trust.
+`command`, `gate` and `agent` steps run in one Docker container per run. `--executor local` runs them on your machine instead, with your environment, and **isolates nothing**. Loading definitions runs the TypeScript in `factory/` on your machine either way, and a Dockerfile's build has full network access, so use only definitions you trust.
 
 ## Commands
 
@@ -15,6 +15,8 @@ npm install
 npm run check            # type check and tests
 npm run test:collector   # needs Docker; run when the trace export changes
 npm run test:sandbox     # needs Docker and the npm registry; run when the sandbox or the executor changes
+npm run test:agent       # needs Docker; run when the agent step changes; the model API is played
+npm run test:agent:live  # real model calls on CLAUDE_CODE_OAUTH_TOKEN; run when Claude Code's version changes
 
 npm run foundry -- validate
 npm run foundry -- mcp lock
@@ -144,6 +146,31 @@ export default environment("node-24", {
 - Processes a step leaves behind end with the step. Disk use is not limited.
 - The model route is closed until an agent step opens it. The proxy adds `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`; neither enters the run's container.
 - Each proxy decision is logged to `runs/<id>/egress.log`. An engine removes what a killed engine left in Docker before it drives a run.
+
+## Agent steps
+
+An `agent` step runs unmodified Claude Code, headless, in the run's container, and hands on a result that matches the step's schema.
+
+```ts
+const implementer = defineAgent("implementer", {
+  model: "claude-opus-5-5",            // a full model id, never an alias
+  prompt: file("implementer.md"),      // {{ticket.body}}, {{plan.summary}}; anything the step is not given is an error
+  tools: ["Read", "Edit", "Write", "Bash", "Grep", "Glob"],
+  mcp: ["tracker"],                    // servers from factory/mcp.ts
+  limits: { turns: 60, usd: 5, minutes: 30 },
+});
+
+// in a workflow
+implement: agent(implementer, { in: ["plan"], out: Change }),
+```
+
+- Set `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) or `ANTHROPIC_API_KEY` where foundry runs. The run's proxy adds it; the container sees only a token that opens the route for that step.
+- The prompt is all the agent is told about the ticket: name in it what the agent needs. `AGENTS.md` and `CLAUDE.md` at the root of the target repository are added from the run's base commit. No other instruction file, setting, hook or `.mcp.json` of the repository is loaded.
+- An invalid result, or none, is asked for once more in the same session. Then the step fails.
+- A limit that is reached fails the step. A turn is one model response. Dollars are the list price Claude Code reports, also on a subscription, and the response that crosses the limit is still paid. Tools that start further agents are refused, since their turns would not count.
+- An MCP server of an agent runs on your machine, as for `mcp` steps. The agent's calls to it go through the step's own pipes, so the container needs no network and gets no credential of the server.
+- The journal keeps each step's cost, tokens (input counts cached input) and turns, and the transcript as an artifact.
+- With `OTEL_EXPORTER_OTLP_ENDPOINT` set, Claude Code's telemetry joins the run's trace. The proxy holds it until the step ends; foundry then sends it on.
 
 ## Rules of a run
 

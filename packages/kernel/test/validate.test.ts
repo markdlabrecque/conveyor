@@ -131,3 +131,16 @@ test("a definition holding a function, or one id defined twice, is refused at lo
   assert.equal(run.code, 1);
   assert.match(run.err, /definitions are not valid/);
 });
+
+// Intent: the agent step's "a prompt file rendered as a strict template (an
+// unknown variable is an error)" and "limits of turns, dollars and minutes".
+test("a prompt that reads what its step is not given is refused", () => {
+  assert.match(errorsAfter((_, steps) => { steps.plan.agent.prompt.text = "Fix {{review.blocking}}"; }), /prompt of step "plan" reads "\{\{review\.blocking\}\}", which the step is not given/);
+  assert.match(errorsAfter((_, steps) => { steps.implement.agent.prompt.text = "Do {{plan.files}}"; }), /reads "plan\.files", which step "plan" does not declare/);
+  assert.equal(errorsAfter((_, steps) => { steps.implement.agent.prompt.text = "{{ticket.title}}: {{plan.summary}}"; }), "");
+});
+
+test("an agent tool whose turns cannot be counted is refused", () => {
+  assert.match(errorsAfter((_, steps) => { steps.plan.agent.tools = ["Read", "Task"]; }), /the tool "Task", whose turns the limit cannot count/);
+  assert.match(errorsAfter((_, steps) => { steps.plan.agent.limits.turns = 1.5; }), /turn limit that is not a whole number/);
+});

@@ -2,15 +2,21 @@
   "name": "foundry",
   "private": true,
   "type": "module",
-  "workspaces": ["packages/*"],
-  "engines": { "node": ">=24" },
+  "workspaces": [
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "foundry": "node packages/cli/src/foundry.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --test \"packages/*/test/*.test.ts\"",
     "test:collector": "node --test packages/kernel/test/collector.journey.ts",
     "test:sandbox": "node --test --test-concurrency=1 \"packages/sandbox/test/*.journey.ts\"",
-    "check": "npm run typecheck && npm test"
+    "check": "npm run typecheck && npm test",
+    "test:agent": "node --test --test-concurrency=1 packages/agent/test/agent.journey.ts",
+    "test:agent:live": "node --test --test-concurrency=1 packages/agent/test/live.journey.ts"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

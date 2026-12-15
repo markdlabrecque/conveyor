@@ -99,6 +99,8 @@ export function parseTicket(value: unknown): Ticket {
   };
 }
 
+const AGENT_STOP_MS = 20_000;
+
 const tail = (text: string, length: number) => (text.length > length ? text.slice(-length) : text);
 
 export class Engine {
@@ -377,15 +379,21 @@ export class Engine {
     const watch = setInterval(() => {
       void this.store.cancelRequested(runId).then((yes) => yes && stopper.abort(new Error("cancelled on request")));
     }, 250);
-    const aborted = new Promise<never>((_, reject) => stopper.signal.addEventListener("abort", () => reject(stopper.signal.reason)));
+    // An agent is given a moment after the stop to say what it used before it is given up on.
+    let grace: NodeJS.Timeout | undefined;
+    const aborted = new Promise<never>((_, reject) => stopper.signal.addEventListener("abort", () => {
+      grace = setTimeout(() => reject(stopper.signal.reason), step.kind === "agent" ? AGENT_STOP_MS : 0);
+    }));
     const context = { runId, signal: stopper.signal, traceparent: traceparent(runId, id, visit), workspace };
     try {
       // The race ends an attempt even when a backend ignores the signal.
       return await Promise.race([this.#kind(step, input, context, bundle, manifest, id, visit), aborted]);
     } catch (error) {
-      const usage = (error as { usage?: Usage }).usage;
-      return { status: "error", output: null, error: (error as Error).message, ...(usage && { usage }) };
+      const { usage, transcript } = error as { usage?: Usage; transcript?: string };
+      const artifacts = transcript === undefined ? undefined : { transcript: await this.artifacts.write(runId, transcript) };
+      return { status: "error", output: null, error: (error as Error).message, ...(usage && { usage }), ...(artifacts && { artifacts }) };
     } finally {
+      clearTimeout(grace);
       clearTimeout(timer);
       clearInterval(watch);
     }
@@ -429,7 +437,12 @@ export class Engine {
         };
       }
       case "agent": {
-        const done = await this.#backends.agent!.run({ ...context, agent: step.agent, input, schema: step.out! });
+        const done = await this.#backends.agent!.run({
+          ...context, agent: step.agent, input, schema: step.out!, lock: bundle.lock,
+          servers: step.agent.mcp.map((name) => bundle.mcp[name]!),
+        });
+        // A backend that answers after the stop has not met the step's limit.
+        signal.throwIfAborted();
         const artifacts = done.transcript === undefined ? undefined : { transcript: await this.artifacts.write(runId, done.transcript) };
         return { ...checked(done.output), usage: done.usage, ...(artifacts && { artifacts }) };
       }

@@ -2,6 +2,7 @@
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { ClaudeCode } from "@foundry/agent";
 import {
   compare, Engine, formatMeasure, GROUPS, loadDefinitions, LocalExecutor, parseSince, parseTicket, replay, Scheduler, SqliteJournal, stats,
   validate, ValidationError, type Executor, type Group, type Workflow,
@@ -69,15 +70,20 @@ function executor(): Executor {
   return sandbox;
 }
 
+const warn = (message: string) => console.error(`warning: ${message}`);
+
 function engine() {
   const otlpEndpoint = flags["otlp-endpoint"] ?? process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
   return new Engine({
     store: new SqliteJournal(join(dataDir, "journal.sqlite")),
     dataDir,
-    backends: { mcp },
+    backends: {
+      mcp,
+      agent: new ClaudeCode({ mcp, ...(otlpEndpoint && { otlpEndpoint }), warn }),
+    },
     executor: executor(),
     ...(otlpEndpoint && { otlpEndpoint }),
-    warn: (message) => console.error(`warning: ${message}`),
+    warn,
   });
 }
 
