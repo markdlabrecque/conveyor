@@ -13,7 +13,7 @@ export interface StandInIssue {
   state: "open" | "closed";
   labels: string[];
   /** What a person wrote has an id, an author and a time; the first tests' plain ones have none. */
-  comments: { body: string; author_association: string; id?: number; user?: { id: number }; created_at?: string; updated_at?: string }[];
+  comments: { body: string; author_association: string; id?: number; user?: { id: number }; created_at?: string; updated_at?: string; reactions?: { content: string; user: { id: number }; created_at: string }[] }[];
 }
 
 /** The people of the played repository, by login. Foundry's own token belongs to the bot. */
@@ -81,7 +81,7 @@ export async function standIn(gitRoot: string, app?: StandInApp) {
   /** Every API request, by path. */
   const asked: string[] = [];
   /** Set to lose the repository, as a token without access to it does: every route answers 404. */
-  const state = { lost: false, staleList: null as number[] | null, refuseLabels: false };
+  const state = { lost: false, staleList: null as number[] | null, refuseLabels: false, refuseChecks: false, refuseThreads: false };
   let url = "";
   let nextComment = 1000;
 
@@ -113,6 +113,7 @@ export async function standIn(gitRoot: string, app?: StandInApp) {
     const user = /^\/users\/([A-Za-z0-9-]+)$/.exec(path);
     if (user) return Object.hasOwn(USERS, user[1]!) ? [200, { id: USERS[user[1] as keyof typeof USERS] }] : missing;
     if (path === "/graphql") {
+      if (state.refuseThreads) return [502, { message: "Server Error" }];
       const pull = pulls.find((p) => p.number === body.variables.number);
       if (!pull) return [200, { errors: [{ message: "Could not resolve to a PullRequest" }] }];
       const nodes = pull.threads.map((t) => ({
@@ -143,8 +144,14 @@ export async function standIn(gitRoot: string, app?: StandInApp) {
       const lines = sh("log", "--reverse", "--format=%H %ae", `${pull.base}..${pull.head}`).split("\n").filter(Boolean);
       return [200, lines.map((l) => ({ sha: l.split(" ")[0], commit: { author: { email: l.split(" ")[1] } } }))];
     }
+    const reacted = /^\/issues\/comments\/(\d+)\/reactions$/.exec(rest);
+    if (reacted) {
+      const found = [...issues.values()].flatMap((i) => i.comments).find((c) => c.id === Number(reacted[1]));
+      return found ? [200, page(found.reactions ?? [])] : missing;
+    }
     const runs = /^\/commits\/([0-9a-f]{40})\/check-runs$/.exec(rest);
     if (runs) {
+      if (state.refuseChecks) return [403, { message: "Resource not accessible by personal access token" }];
       const found = checks.get(runs[1]!) ?? [];
       return [200, { check_runs: found.map((c) => ({ id: c.id, name: c.name, conclusion: c.conclusion, output: { title: c.name, summary: "see the log" } })) }];
     }
@@ -248,6 +255,16 @@ export async function standIn(gitRoot: string, app?: StandInApp) {
     options: { repository: REPO, ...(app ? {} : { token: TOKEN }), api: url, remote: `${url}/git/pilot.git` },
     issued,
     issues, issue, say, pulls, writes, labels, asked, state, leaked,
+    /** A person's reaction to the comment that holds this text, at `at`. */
+    react: (i: StandInIssue, holds: string, login: keyof typeof USERS, content = "+1", at = Date.now()) => {
+      const found = i.comments.findLast((c) => c.body.includes(holds))!;
+      (found.reactions ??= []).push({ content, user: { id: USERS[login] }, created_at: new Date(Math.floor(at / 1000) * 1000).toISOString() });
+    },
+    /** The comment that holds this text is changed afterwards. */
+    edit: (i: StandInIssue, holds: string) => {
+      const found = i.comments.findLast((c) => c.body.includes(holds))!;
+      found.updated_at = new Date(Date.parse(found.created_at!) + 60_000).toISOString();
+    },
     /** A person's comment on the pull request itself. */
     sayOnChange: (n: number, login: keyof typeof USERS, body: string) => {
       const at = new Date().toISOString();

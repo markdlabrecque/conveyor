@@ -39,6 +39,13 @@ export function parseCommand(body: string): Command | null {
   }
 }
 
+/** Whole comments that approve the waiting plan, for a project whose approvers use plain words. Matched in code, never by a model. */
+export const APPROVAL_PHRASES: readonly string[] = ["plan approved", "approved", "approve the plan", "approved, go ahead", "lgtm", "looks good to me"];
+
+/** Whether the whole comment is one of the phrases, ignoring case, spacing and a closing full stop or exclamation mark. */
+export const isPlainApproval = (body: string): boolean =>
+  APPROVAL_PHRASES.includes(body.trim().replace(/\s+/g, " ").replace(/[.!]+$/, "").toLowerCase());
+
 export interface ReadOptions {
   /** The tracker ids of the logins that may command. */
   approvers: ReadonlySet<string>;
@@ -48,6 +55,8 @@ export interface ReadOptions {
   until?: number;
   /** Ids of the comments already used. */
   used: ReadonlySet<string>;
+  /** Set to read a plain-words approval as /foundry approve of this plan. */
+  plainApproval?: string;
 }
 
 export interface Given { comment: TicketComment; command: Command }
@@ -66,7 +75,8 @@ export function readTrusted(comments: readonly TicketComment[], options: ReadOpt
 /** The commands of trusted comments, oldest first. */
 export function readCommands(comments: readonly TicketComment[], options: ReadOptions): Given[] {
   return readTrusted(comments, options).flatMap((comment) => {
-    const command = parseCommand(comment.body);
+    const command = parseCommand(comment.body)
+      ?? (options.plainApproval && isPlainApproval(comment.body) ? ({ name: "approve", plan: options.plainApproval } as const) : null);
     return command ? [{ comment, command }] : [];
   });
 }

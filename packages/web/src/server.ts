@@ -120,7 +120,7 @@ export function viewHandler(options: { dataDir: string }) {
     if (url.pathname === "/api/health") {
       const health = readHealth(dataDir);
       const counts = open ? await queue(open) : { queued: 0, running: 0, waiting: 0 };
-      return { line: healthLine(counts, health, Date.now()), failing: (health?.polls ?? []).filter((p) => p.lastError).map((p) => p.project), health, queue: counts };
+      return { line: healthLine(counts, health, Date.now()), failing: (health?.polls ?? []).filter((p) => p.lastError || p.tickets?.length).map((p) => p.project), health, queue: counts };
     }
     if (url.pathname === "/api/runs") return open ? runList(open) : [];
     if (url.pathname === "/api/measures") {

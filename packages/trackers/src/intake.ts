@@ -63,6 +63,8 @@ export class Intake {
   #reached = new Map<string, boolean>();
   /** When a repository the token was not given was last asked about, so that one added later is found without a restart. */
   #askedAt = new Map<string, number>();
+  /** Errors on single tickets in the poll under way, by project. */
+  #ticketErrors = new Map<string, Map<string, string>>();
 
   /** Each project's last poll, last error and next due time. */
   health(): PollHealth[] {
@@ -109,6 +111,7 @@ export class Intake {
       // A project that keeps failing is asked less often, and the failure stays in view.
       if (health.failures >= BACKOFF_FROM && health.nextPollAt !== null && Date.now() < health.nextPollAt) continue;
       health.lastPollAt = Date.now();
+      this.#ticketErrors.set(project.id, new Map());
       try {
         if (!this.#reached.has(where)) {
           this.#askedAt.set(where, Date.now());
@@ -134,10 +137,19 @@ export class Intake {
         health.failures++;
         this.#warn(`project "${project.id}": ${health.lastError} (failed ${health.failures} in a row; next try in ${Math.round(backoff(health.failures, interval) / 1000)}s)`);
       }
+      health.tickets = [...(this.#ticketErrors.get(project.id) ?? [])].map(([ticket, error]) => ({ ticket, error }));
       // A healthy project is polled at every tick; only a failing one waits.
       health.nextPollAt = health.failures ? Date.now() + backoff(health.failures, interval) : null;
       this.#options.onHealth?.(this.health());
     }
+  }
+
+  /** An error on one ticket: warned, and kept in the project's health until its next poll. */
+  #ticketFailed(project: Project, ticket: string, message: string): void {
+    this.#warn(`project "${project.id}", ${ticket}: ${message}`);
+    const errors = this.#ticketErrors.get(project.id) ?? new Map<string, string>();
+    this.#ticketErrors.set(project.id, errors);
+    if (!errors.has(ticket)) errors.set(ticket, message);
   }
 
   /** A repository new to Foundry has no label to ask for a run with. The others come with their first use. */
@@ -157,7 +169,7 @@ export class Intake {
         try {
           await work(item);
         } catch (error) {
-          this.#warn(`project "${project.id}", ${typeof item === "string" ? item : item.ticket}: ${(error as Error).message}`);
+          this.#ticketFailed(project, typeof item === "string" ? item : item.ticket, (error as Error).message);
         }
       }
     };
@@ -217,7 +229,7 @@ export class Intake {
     if (events.some((e) => e.type === "ticket.asked" && e.step === gate.step && e.payload.visit === gate.visit)) return;
     const commands = !!project.approvers?.length && !!tracker.source.comments;
     // The comment's key is the gate's, so that a restart before the journal heard of it posts nothing twice.
-    await tracker.source.comment(run.ticket, askText(run, gate, commands, await this.#base(project)) + mention(project), `${run.runId}:${gate.step}:${gate.visit}`);
+    await tracker.source.comment(run.ticket, askText(run, gate, commands, await this.#base(project), tracker.source.reactions ? project.approval : undefined) + mention(project), `${run.runId}:${gate.step}:${gate.visit}`);
     await engine.store.append(run.runId, { type: "ticket.asked", step: gate.step, payload: { visit: gate.visit } });
   }
 
@@ -252,13 +264,17 @@ export class Intake {
     const events = await engine.store.events(run.runId);
     const used = new Set(events.filter((e) => e.type === "ticket.command").map((e) => String(e.payload.comment)));
     const comments = await tracker.source.comments!(run.ticket);
-    const given = readCommands(comments, { approvers, from: run.createdAt, used });
+    let gate: GateRow | undefined = (await engine.store.gates(run.runId)).find((g) => g.answeredAt === null);
+    const form = project.approval ?? "command";
+    const given = readCommands(comments, {
+      approvers, from: run.createdAt, used,
+      ...(form === "plain-words" && gate?.choices.includes("approve") && { plainApproval: planId(run, gate) }),
+    });
     const note = (g: Given, outcome: "applied" | "ignored", reason?: string) =>
       engine.store.append(run.runId, {
         type: "ticket.command",
         payload: { comment: g.comment.id, author: g.comment.authorId, command: g.command.name, outcome, ...(reason && { reason }) },
       });
-    let gate: GateRow | undefined = (await engine.store.gates(run.runId)).find((g) => g.answeredAt === null);
     for (const one of given) {
       const { command, comment } = one;
       if (command.name === "cancel") {
@@ -269,12 +285,12 @@ export class Intake {
       // Only what was written while the gate was open, and before it ran out, answers it.
       if (!gate || comment.createdAt < Math.floor(gate.openedAt / 1000) * 1000 || comment.createdAt > gate.expiresAt || Date.now() > gate.expiresAt) continue;
       if (command.name === "approve" && command.plan !== planId(run, gate)) {
-        await this.#help(run, gate, comment, "That approval names another plan.", tracker);
+        await this.#help(run, gate, comment, "That approval names another plan.", tracker, project);
         await note(one, "ignored", "it names another plan");
         continue;
       }
       if (!gate.choices.includes(command.name)) {
-        await this.#help(run, gate, comment, `\`/foundry ${command.name}\` does not answer this.`, tracker);
+        await this.#help(run, gate, comment, `\`/foundry ${command.name}\` does not answer this.`, tracker, project);
         await note(one, "ignored", `the gate takes: ${gate.choices.join(", ")}`);
         continue;
       }
@@ -293,6 +309,9 @@ export class Intake {
       gate = undefined;
       scheduler.submit(run.runId);
     }
+    if (gate && form !== "command" && gate.choices.includes("approve") && tracker.source.reactions) {
+      if (await this.#thumbsUp(run, gate, approvers, used, tracker)) return;
+    }
     if (!gate || Date.now() > gate.expiresAt) return;
     // Only once the question is on the ticket: before that, nobody was answering it.
     const at = ({ type, step, payload }: Event, of: string) => type === of && step === gate!.step && payload.visit === gate!.visit;
@@ -307,13 +326,45 @@ export class Intake {
     if (wrong) {
       // One reply serves all that is unread.
       for (const c of unread) if (c !== wrong) await this.#helped(run, gate, c);
-      await this.#help(run, gate, wrong, "Foundry could not read that command.", tracker);
-    } else if (plain) await this.#help(run, gate, plain, "Foundry acts on commands only, so that comment changed nothing.", tracker);
+      await this.#help(run, gate, wrong, "Foundry could not read that command.", tracker, project);
+    } else if (plain) await this.#help(run, gate, plain, "Foundry acts on commands only, so that comment changed nothing.", tracker, project);
+  }
+
+  /**
+   * A thumbs-up on Foundry's own comment for this gate approves its plan, when an approver, by the tracker's id,
+   * gave it while the gate was open and the comment was never edited. The comment is the gate's own, so a
+   * reaction on an older plan's comment is never read. Whether it answered.
+   */
+  async #thumbsUp(run: RunRow, gate: GateRow, approvers: Set<string>, used: Set<string>, tracker: Tracker): Promise<boolean> {
+    const { engine, scheduler } = this.#options;
+    if (Date.now() > gate.expiresAt) return false;
+    const found = await tracker.source.reactions!(run.ticket, `${run.runId}:${gate.step}:${gate.visit}`);
+    if (!found || found.edited) return false;
+    const from = Math.floor(gate.openedAt / 1000) * 1000;
+    const one = found.thumbsUp
+      .filter((r) => approvers.has(r.userId) && r.createdAt >= from && r.createdAt <= gate.expiresAt && !used.has(`reaction:${found.commentId}:${r.userId}`))
+      .sort((a, b) => a.createdAt - b.createdAt)[0];
+    if (!one) return false;
+    const note = (outcome: "applied" | "ignored", reason?: string) => engine.store.append(run.runId, {
+      type: "ticket.command",
+      payload: { comment: `reaction:${found.commentId}:${one.userId}`, author: one.userId, command: "approve", outcome, via: "thumbs-up", ...(reason && { reason }) },
+    });
+    try {
+      await engine.answerGate(run.runId, gate.step, "approve", "");
+    } catch (error) {
+      const now = (await engine.store.gates(run.runId)).find((g) => g.step === gate.step && g.visit === gate.visit);
+      if (now?.answeredAt === null) throw error;
+      await note("ignored", "another answer came first");
+      return true;
+    }
+    await note("applied");
+    scheduler.submit(run.runId);
+    return true;
   }
 
   /** Answers a comment that changed nothing with how to answer the question, once per comment. */
-  async #help(run: RunRow, gate: GateRow, comment: TicketComment, why: string, tracker: Tracker): Promise<void> {
-    await tracker.source.comment(run.ticket, helpText(run, gate, why), `${run.runId}:${gate.step}:${gate.visit}:help:${comment.id}`);
+  async #help(run: RunRow, gate: GateRow, comment: TicketComment, why: string, tracker: Tracker, project: Project): Promise<void> {
+    await tracker.source.comment(run.ticket, helpText(run, gate, why, tracker.source.reactions ? project.approval : undefined), `${run.runId}:${gate.step}:${gate.visit}:help:${comment.id}`);
     await this.#helped(run, gate, comment);
   }
 
@@ -421,7 +472,11 @@ export class Intake {
       await engine.store.append(run.runId, { type: "change.reported", payload: { kind, head } });
     };
     if (!told("ci")) {
-      const failed = await forge.failedChecks({ ...change, headSha: head });
+      // A refused read of the checks leaves them untold, shows in status, and goes on to the conflict notice.
+      const failed = await forge.failedChecks({ ...change, headSha: head }).catch((error: Error) => {
+        this.#ticketFailed(project, run.ticket, `the checks of ${change.url} could not be read: ${error.message}`);
+        return [];
+      });
       if (failed.length) await tell("ci", [`Checks failed on ${change.url}: ${failed.map((f) => f.name).join(", ")}.`]);
     }
     if (!told("conflict")) {
@@ -465,9 +520,24 @@ export class Intake {
           `${run.runId}:limit`);
         continue;
       }
-      // Noted first: a restart in between loses the command, and never starts a revision twice.
+      // The revision carries its command's id, so a restart between its start and the note starts nothing twice.
+      let runId = await this.#revisionOf(project, run.ticket, change.branch, one.comment.id);
+      if (!runId) {
+        try {
+          runId = await this.#startRevision(run, project, tracker, loaded, change, text, count + 1, one.comment.id);
+        } catch (error) {
+          // The command is not used: it is tried again at the next poll, and the reply is posted once.
+          const why = (error as Error).message;
+          this.#ticketFailed(project, run.ticket, `/foundry revise could not start: ${why}`);
+          await tracker.source.comment(run.ticket, [
+            `Foundry could not start that revision: ${why.split("\n")[0]!.slice(0, 300)}`, "",
+            "The command is not used up: it is tried again at the next poll. Nothing was pushed.", "",
+            "<details><summary>For agents</summary>", "", `Run: ${run.runId}`, `Comment: ${one.comment.id}`, "", "</details>", "",
+          ].join("\n"), `${run.runId}:revise-failed:${one.comment.id}`);
+          return false;
+        }
+      }
       await note(one, "applied");
-      const runId = await this.#startRevision(run, project, tracker, loaded, change, text, count + 1);
       scheduler.submit(runId);
       count++;
       busy = true;
@@ -475,9 +545,20 @@ export class Intake {
     return busy;
   }
 
+  /** The revision already started for this command, if any. */
+  async #revisionOf(project: Project, ticket: string, branch: string, command: string): Promise<string | null> {
+    const { engine } = this.#options;
+    for (const run of await engine.store.runs()) {
+      if (run.project !== project.id || run.ticket !== ticket || !isRevision(run.workflow)) continue;
+      const m = (await engine.manifest(run.runId)).ticket;
+      if (m.branch === branch && m.revise?.command === command) return run.runId;
+    }
+    return null;
+  }
+
   async #startRevision(
     run: RunRow, project: Project, tracker: Tracker, loaded: Awaited<ReturnType<typeof loadDefinitions>>, change: ChangeRequest,
-    said: string, round: number,
+    said: string, round: number, command: string,
   ): Promise<string> {
     const { engine, root } = this.#options;
     const mirror = repoPath(root, engine.dataDir, project.repo);
@@ -486,14 +567,20 @@ export class Intake {
     const conflicts = await mergeConflicts(mirror, head, base);
     const original = (await engine.manifest(run.runId)).ticket;
     const plan = history(await engine.store.events(run.runId)).findLast((r) => ["plan", "refine", "replan"].includes(r.step) && r.status === "succeeded")?.output;
+    // A refused read of the checks must not stop a revision: it goes on without them, and says so.
+    let checksUnread: string | undefined;
+    const checks = await tracker.forge.failedChecks({ ...change, headSha: head }).catch((error: Error) => {
+      checksUnread = error.message.split("\n")[0]!.slice(0, 300);
+      return [];
+    });
     const body = reviseBody({
       ticket: original, plan: (plan ?? null) as any, diff: await changeDiff(mirror, head, base),
-      threads: await tracker.forge.threads(change), checks: await tracker.forge.failedChecks({ ...change, headSha: head }),
+      threads: await tracker.forge.threads(change), checks, ...(checksUnread && { checksUnread }),
       said, base: change.base, conflicts, round,
     });
     const ticket: Ticket = {
       id: original.id, title: original.title, body, comments: [], labels: original.labels, priority: original.priority,
-      branch: change.branch, revise: { head, round, ...(conflicts && { merge: base }) },
+      branch: change.branch, revise: { head, round, command, ...(conflicts && { merge: base }), ...(checksUnread && { checksUnread }) },
     };
     return engine.createRun({
       loaded, root, project: project.id, ticket, base: head,
@@ -572,16 +659,17 @@ export const planId = (run: Pick<RunRow, "runId">, gate: Pick<GateRow, "step" | 
   hashOf({ run: run.runId, step: gate.step, visit: gate.visit, question: gate.question }).slice(0, 10);
 
 /** The commands that answer a gate, as a list. */
-const answers = (run: RunRow, gate: GateRow): string[] => (gate.choices.includes("approve")
-  ? [`- Approve: \`/foundry approve ${planId(run, gate)}\``, "- Reject, with the reason: `/foundry reject <reason>`", "- Stop: `/foundry cancel`"]
+const answers = (run: RunRow, gate: GateRow, form: Project["approval"] = "command"): string[] => (gate.choices.includes("approve")
+  ? [
+    `- Approve: \`/foundry approve ${planId(run, gate)}\`${form === "command" ? "" : ", or react with 👍 to this plan's comment"}${form === "plain-words" ? ", or write the comment `Plan approved`" : ""}`, "- Reject, with the reason: `/foundry reject <reason>`", "- Stop: `/foundry cancel`"]
   : ["- Answer: `/foundry answer <text>`", "- Stop: `/foundry cancel`"]);
 
 /** The reply to a comment that did not answer a waiting gate. */
-export function helpText(run: RunRow, gate: GateRow, why: string): string {
+export function helpText(run: RunRow, gate: GateRow, why: string, form?: Project["approval"]): string {
   return [
     `${why} ${gate.choices.includes("approve") ? "The plan still waits for approval." : "The question still waits for an answer."}`,
     "",
-    ...answers(run, gate),
+    ...answers(run, gate, form),
     "",
     "Write it as a new comment that starts with the command. An edited comment does not count.",
     "",
@@ -596,13 +684,13 @@ export function helpText(run: RunRow, gate: GateRow, why: string): string {
 }
 
 /** The comment a waiting gate leaves: a short summary for people, the rest collapsed for agents. */
-export function askText(run: RunRow, gate: GateRow, commands: boolean, base?: string): string {
+export function askText(run: RunRow, gate: GateRow, commands: boolean, base?: string, form?: Project["approval"]): string {
   const lines = gate.question.split("\n");
   const question = gate.choices.includes("answer");
   const id = planId(run, gate);
   const how = !commands
     ? ["- Answer with the CLI or MCP: only approvers named in the project file can answer here, and none are."]
-    : answers(run, gate);
+    : answers(run, gate, form);
   return [
     question ? "Foundry has a question." : "Foundry needs the plan approved.",
     "",
@@ -652,6 +740,8 @@ export function reviseText(run: RunRow, events: Event[]): string {
       ...(stopped?.blocking ?? []).map((b) => `Blocking: ${b}`),
     ]
     : [`Foundry's revision ${round} failed. Nothing was pushed.`];
+  const unread = manifest.ticket.revise?.checksUnread;
+  if (unread) lines.push(`Foundry could not read the failed checks (${unread}), so this revision was made without them.`);
   return [
     ...lines, "", "<details><summary>For agents</summary>", "", `Run: ${run.runId}`, `State: ${run.state}`, `Workflow: ${run.workflow}`, "",
     ...steps.map((s) => `- ${s.step}: ${s.status}`), "", "</details>", "",

@@ -137,6 +137,13 @@ export interface TicketComment {
   edited: boolean;
 }
 
+export interface CommentReactions {
+  commentId: string;
+  /** The tracker says the comment was changed after it was written. */
+  edited: boolean;
+  thumbsUp: { userId: string; createdAt: number }[];
+}
+
 /** Where tickets come from. Ids are the ids of the tickets it returns. */
 export interface TicketSource {
   /** Whether the token was given this repository. Anything else that goes wrong is thrown. */
@@ -152,6 +159,8 @@ export interface TicketSource {
   setLabels(id: string, change: { add: string[]; remove: string[] }): Promise<void>;
   /** The comments of people, oldest first. Foundry's own and the tracker's system notes are left out. */
   comments?(id: string): Promise<TicketComment[]>;
+  /** Foundry's own comment posted with this key, and the thumbs-up on it: who, by tracker id, and when. Null when there is none. */
+  reactions?(id: string, key: string): Promise<CommentReactions | null>;
   /** The tracker's id of a login, or null when it has no such user. */
   userId?(login: string): Promise<string | null>;
 }

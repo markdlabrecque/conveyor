@@ -13,6 +13,8 @@ export interface PollHealth {
   failures: number;
   /** When the next poll is due; later than one interval while it backs off. */
   nextPollAt: number | null;
+  /** Errors on single tickets in the last poll, which leave the project itself healthy. */
+  tickets?: { ticket: string; error: string }[];
 }
 
 export interface HealthFile {
@@ -93,6 +95,7 @@ export function healthLine(queued: Queue, health: HealthFile | null, now: number
     // A project that is not polled at all has no failures to count.
     if (p.lastError && !p.failures) parts.push(`${p.project}: ${p.lastError}`);
     else parts.push(p.lastError ? `${p.project}: ${ago}, failing ×${p.failures}: ${p.lastError}` : `${p.project}: ${ago}`);
+    for (const t of p.tickets ?? []) parts.push(`${p.project} ${t.ticket}: ${t.error}`);
   }
   return parts.join("; ");
 }

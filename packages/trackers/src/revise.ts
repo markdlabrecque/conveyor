@@ -30,6 +30,8 @@ export interface Revision {
   said: string;
   base: string;
   conflicts: boolean;
+  /** Why the failed checks could not be read, when they could not. */
+  checksUnread?: string;
   round: number;
 }
 
@@ -56,6 +58,7 @@ export function reviseBody(r: Revision): string {
     "",
     "## Checks that failed",
     "",
+    ...(r.checksUnread ? [`The failed checks could not be read (${r.checksUnread}). This revision goes on without them, and the checks may be failing.`] : []),
     ...(r.checks.length ? r.checks.slice(0, MAX_CHECKS).map((c) => untrusted(`log of check ${c.name}`, tail(c.log.trim(), LOG_TAIL))) : ["None."]),
     "",
     "## The change request's diff against its base branch",

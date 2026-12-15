@@ -83,6 +83,12 @@ export interface Project {
   egress?: string[];
   /** Tracker logins that may answer a waiting plan in an issue comment. None: only the CLI and MCP can. */
   approvers?: string[];
+  /**
+   * How an approver answers a waiting plan on the ticket besides the command, which always works. `command` (the
+   * default): only the command. `thumbs-up`: also a thumbs-up on Foundry's own comment. `plain-words`: also a short
+   * fixed list of whole-comment phrases, such as "Plan approved".
+   */
+  approval?: "command" | "thumbs-up" | "plain-words";
   rules?: RuleSettings;
   /**
    * What a step that changes a manifest or lockfile leads to. `fetch-only` (the default): one stage fetches the
@@ -164,7 +170,7 @@ export interface Ticket {
   /** The branch a delivery goes to, when it is not the one the ticket's id and title name. Set by Foundry, never read from a tracker. */
   branch?: string;
   /** Set when the run revises a change request that was delivered: the branch head it starts from, and a commit to merge in. */
-  revise?: { head: string; merge?: string; round: number };
+  revise?: { head: string; merge?: string; round: number; /** The comment that asked for it, so that a restart never starts it twice. */ command?: string; /** Why the failed checks could not be read, when they could not. */ checksUnread?: string };
 }
 
 export interface Usage { inputTokens: number; outputTokens: number; costUsd: number; turns: number }

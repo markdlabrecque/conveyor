@@ -4,7 +4,7 @@
 import { execFile } from "node:child_process";
 import {
   type ChangeCommit, type ChangeRequest, type FailedCheck, type Forge, type ReviewForge, type ReviewThread, type TicketComment,
-  type TicketSource, type TrackedTicket,
+  type CommentReactions, type TicketSource, type TrackedTicket,
 } from "@foundry/kernel";
 import { updateMirror } from "./mirror.ts";
 
@@ -216,6 +216,17 @@ export class GitLabTickets implements TicketSource {
 
   async comments(id: string): Promise<TicketComment[]> {
     return notesOf(await this.#client.list<Note>(`/issues/${gitlabIssueNumber(id)}/notes?sort=asc&order_by=created_at`));
+  }
+
+  async reactions(id: string, key: string): Promise<CommentReactions | null> {
+    const iid = gitlabIssueNumber(id);
+    const own = (await this.#client.list<Note>(`/issues/${iid}/notes?sort=asc&order_by=created_at`)).find((n) => n.id !== undefined && n.body?.includes(`${MARK}comment: ${key} -->`));
+    if (!own) return null;
+    const all = await this.#client.list<{ name: string; user?: { id: number } | null; created_at?: string }>(`/issues/${iid}/notes/${own.id}/award_emoji`);
+    return {
+      commentId: String(own.id), edited: own.updated_at !== own.created_at,
+      thumbsUp: all.filter((r) => r.name === "thumbsup" && r.user && r.created_at).map((r) => ({ userId: String(r.user!.id), createdAt: Date.parse(r.created_at!) })),
+    };
   }
 
   async userId(login: string): Promise<string | null> {

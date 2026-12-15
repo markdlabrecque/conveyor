@@ -59,6 +59,9 @@ export function validate(definitions: Definitions): string[] {
     if (project.approvers !== undefined && (!Array.isArray(project.approvers) || project.approvers.some((a) => typeof a !== "string" || !LOGIN.test(a)))) {
       errors.push(`${at}: approvers must be a list of tracker logins`);
     }
+    if (project.approval !== undefined && !["command", "thumbs-up", "plain-words"].includes(project.approval)) {
+      errors.push(`${at}: approval is "command", "thumbs-up" or "plain-words"`);
+    }
     errors.push(...validateRules(at, project.rules));
     for (const problem of gateProblems(project.gates ?? [])) errors.push(`${at}: ${problem}`);
     if (!definitions.environments[project.environment]) errors.push(`${at}: environment "${project.environment}" does not exist`);

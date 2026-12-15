@@ -11,7 +11,7 @@ export interface StandInIssue {
   description: string;
   state: "opened" | "closed";
   labels: string[];
-  notes: { body: string; system: boolean; author: { id: number }; id?: number; created_at?: string; updated_at?: string }[];
+  notes: { body: string; system: boolean; author: { id: number }; id?: number; created_at?: string; updated_at?: string; awards?: { name: string; user: { id: number }; created_at: string }[] }[];
 }
 
 /** The people of the played project, by login. Foundry's own token belongs to the bot. */
@@ -34,7 +34,7 @@ export async function standIn(gitRoot: string) {
   const pipelines = new Map<string, { id: number; jobs: { id: number; name: string; log: string }[] }>();
   const bare = join(gitRoot, "pilot.git");
   const sh = (...args: string[]) => execFileSync("git", ["-C", bare, ...args], { encoding: "utf8" }).trim();
-  const state = { lost: false };
+  const state = { lost: false, refuseChecks: false, refuseThreads: false };
   /** The project's own labels. */
   const labels = new Set<string>();
   /** Every API request, by path. */
@@ -85,6 +85,11 @@ export async function standIn(gitRoot: string) {
       const wanted = query.get("labels")!;
       return [200, page([...issues.values()].filter((i) => i.state === query.get("state") && i.labels.includes(wanted)))];
     }
+    const awarded = /^\/issues\/(\d+)\/notes\/(\d+)\/award_emoji$/.exec(rest);
+    if (awarded) {
+      const found = issues.get(Number(awarded[1]))?.notes.find((n) => n.id === Number(awarded[2]));
+      return found ? [200, page(found.awards ?? [])] : missing;
+    }
     const one = /^\/issues\/(\d+)(\/notes)?$/.exec(rest);
     if (one) {
       const found = issues.get(Number(one[1]));
@@ -112,6 +117,7 @@ export async function standIn(gitRoot: string) {
         return [201, {}];
       }
       if (mr[2] === "discussions") {
+        if (state.refuseThreads) return [502, { message: "502 Bad Gateway" }];
         return [200, found.discussions.map((d) => ({
           notes: [{ system: false, resolvable: true, resolved: d.resolved, body: d.body, author: { id: d.author, username: Object.keys(USERS).find((k) => USERS[k as keyof typeof USERS] === d.author) }, position: { new_path: d.path, new_line: d.line } }],
         }))];
@@ -120,6 +126,7 @@ export async function standIn(gitRoot: string) {
         const lines = sh("log", "--reverse", "--format=%H %ae", `${found.target_branch}..${found.source_branch}`).split("\n").filter(Boolean);
         return [200, lines.map((l) => ({ id: l.split(" ")[0], author_email: l.split(" ")[1] }))];
       }
+      if (state.refuseChecks) return [403, { message: "403 Forbidden" }];
       const sha = shaOf(found)!;
       const made = pipelines.get(sha);
       return [200, made ? [{ id: made.id, status: "failed", sha }] : []];
@@ -189,6 +196,16 @@ export async function standIn(gitRoot: string) {
   return {
     options: { repository: PROJECT, token: TOKEN, server: url },
     issues, issue, say, merges, labels, asked, state,
+    /** A person's thumbs-up on the note that holds this text, at `at`. */
+    react: (i: StandInIssue, holds: string, login: keyof typeof USERS, content = "thumbsup", at = Date.now()) => {
+      const found = i.notes.findLast((n) => n.body.includes(holds))!;
+      (found.awards ??= []).push({ name: content, user: { id: USERS[login] }, created_at: new Date(Math.floor(at / 1000) * 1000).toISOString() });
+    },
+    /** The note that holds this text is changed afterwards. */
+    edit: (i: StandInIssue, holds: string) => {
+      const found = i.notes.findLast((n) => n.body.includes(holds))!;
+      found.updated_at = new Date(Date.parse(found.created_at!) + 60_000).toISOString();
+    },
     /** A person's comment on the merge request itself. */
     sayOnChange: (iid: number, login: keyof typeof USERS, body: string) => {
       const at = new Date().toISOString();

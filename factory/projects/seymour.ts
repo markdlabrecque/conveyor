@@ -11,6 +11,7 @@ export default project("seymour", {
   branch: "develop",
   environment: "seymour",
   approvers: ["markdlabrecque"],
+  approval: "thumbs-up",
   dependencies: "fetch-only",
   // scripts/check on develop, minus its network steps: npm ci and cargo fetch run in setup; npm audit and the advisories
   // part of cargo deny stay in CI. cargo deny's bans, licenses and sources need no network.

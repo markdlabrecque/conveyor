@@ -4,7 +4,7 @@
 import { execFile } from "node:child_process";
 import {
   type ChangeCommit, type ChangeRequest, type FailedCheck, type Forge, type ReviewForge, type ReviewThread, type TicketComment,
-  type TicketSource, type TrackedTicket,
+  type CommentReactions, type TicketSource, type TrackedTicket,
 } from "@foundry/kernel";
 import { FOUNDRY_EMAIL } from "./deliver.ts";
 import { type GitHubApp } from "./github-app.ts";
@@ -257,6 +257,16 @@ export class GitHubTickets implements TicketSource {
 
   async comments(id: string): Promise<TicketComment[]> {
     return comments(await this.#client.list<Comment>(`/issues/${issueNumber(id)}/comments`), await this.#client.selfId());
+  }
+
+  async reactions(id: string, key: string): Promise<CommentReactions | null> {
+    const own = (await this.#client.list<Comment>(`/issues/${issueNumber(id)}/comments`)).find((c) => c.id !== undefined && c.body?.includes(`${MARK}comment: ${key} -->`));
+    if (!own) return null;
+    const all = await this.#client.list<{ content: string; user?: { id: number } | null; created_at?: string }>(`/issues/comments/${own.id}/reactions`);
+    return {
+      commentId: String(own.id), edited: own.updated_at !== own.created_at,
+      thumbsUp: all.filter((r) => r.content === "+1" && r.user && r.created_at).map((r) => ({ userId: String(r.user!.id), createdAt: Date.parse(r.created_at!) })),
+    };
   }
 
   async userId(login: string): Promise<string | null> {

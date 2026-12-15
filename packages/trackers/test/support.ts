@@ -16,10 +16,10 @@ export const ticket = (name: "slug-spaces" | "impossible"): Ticket =>
   parseTicket(JSON.parse(readFileSync(join(ROOT, "examples/tickets", `${name}.json`), "utf8")));
 
 /** Names the people whose comments may command the pilot project, and commits that to the factory. */
-export function approvers(made: { factory: string }, logins: string[]): void {
+export function approvers(made: { factory: string }, logins: string[], approval?: string): void {
   const file = join(made.factory, "factory/projects/pilot.ts");
   write(made.factory, {
-    "factory/projects/pilot.ts": readFileSync(file, "utf8").replace('workflow: "ticket-to-merge-request",', `workflow: "ticket-to-merge-request",\n  approvers: ${JSON.stringify(logins)},`),
+    "factory/projects/pilot.ts": readFileSync(file, "utf8").replace('workflow: "ticket-to-merge-request",', `workflow: "ticket-to-merge-request",\n  approvers: ${JSON.stringify(logins)},${approval ? `\n  approval: ${JSON.stringify(approval)},` : ""}`),
   });
   commitAll(made.factory, "chore: name the approvers");
 }
