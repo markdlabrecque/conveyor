@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { library } from "./stand-ins.ts";
 import { git, sandbox } from "./support.ts";
 
-test("a finished run is sent as one trace with a span per step execution", async () => {
+test("a finished run is sent as one trace with a span per step execution", async (t) => {
   const box = sandbox();
   const received: { path: string; body: any }[] = [];
   const server = createServer((request, response) => {
@@ -18,13 +18,13 @@ test("a finished run is sent as one trace with a span per step execution", async
       response.end("{}");
     });
   });
+  t.after(() => void server.close());
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const endpoint = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const { engine, store, create } = library(box, { otlpEndpoint: endpoint });
   const runId = await create("greeter", { id: "GR-40" });
   await engine.drive(runId);
   await store.close();
-  server.close();
 
   assert.deepEqual(received.map((r) => r.path), ["/v1/traces"]);
   const spans = received[0]!.body.resourceSpans[0].scopeSpans[0].spans as any[];
