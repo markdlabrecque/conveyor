@@ -1,0 +1,30 @@
+{
+  "id": "docs-change",
+  "kind": "a docs change",
+  "ticket": {
+    "id": "BN-8",
+    "title": "Document the greeting argument",
+    "body": "greet() takes an optional second argument, but the README does not say so. Add an example. Change no code.",
+    "labels": [],
+    "priority": 4
+  },
+  "gates": [
+    {
+      "name": "test",
+      "run": "node --test"
+    }
+  ],
+  "expect": {
+    "state": "delivered"
+  },
+  "answers": [
+    {
+      "step": "approve",
+      "choice": "approve"
+    }
+  ],
+  "hidden": {
+    "run": "sh .bench-hidden/check.sh"
+  },
+  "base": "6e40277f2127fd00f3af4bb6baac884ca14f6a8b"
+}

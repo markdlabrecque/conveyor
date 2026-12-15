@@ -1,0 +1,245 @@
+// Intent: FOUN-13 piece 7's done-when. Two definitions commits that differ in one
+// prompt give a correct comparison; a delivery that passes its own tests but fails
+// the hidden checks counts as failed; hidden files never enter a run's workspace,
+// repository, journal or model input; and a bench run never starts without --yes,
+// which prints the most it could cost from the agents' limits. The factory, the
+// cases, git, the gates, the local forge and the hidden checks are real; only the
+// model is played, by a function of the implementer's prompt.
+import assert from "node:assert/strict";
+import { appendFileSync, mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
+import { join } from "node:path";
+import { before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { git as kernelGit, loadDefinitions, SqliteJournal } from "@foundry/kernel";
+import { ceiling, compareBench, loadCases, materialize, runBench, savedResults, ticketCeiling, type TrialResult } from "@foundry/bench";
+import { EDGES, factoryWithTwoPrompts, filesHolding, git, playedBench, spyExecutor, type Seen } from "./support.ts";
+
+const CLI = fileURLToPath(new URL("../../cli/src/foundry.ts", import.meta.url));
+const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
+
+// The gates' own `node --test` must fail like one, also while Foundry's tests run it.
+before(() => void delete process.env.NODE_TEST_CONTEXT);
+
+const DELIVERED = ["already-failing-test", "docs-change", "feature-with-tests", "misleading-ticket", "refactor", "small-fix"];
+
+test("the eight cases are pinned, small and cover the kinds of ticket the plan names", async () => {
+  const cases = await loadCases(ROOT);
+  assert.deepEqual(cases.map((c) => c.id), [...DELIVERED, "cannot-be-met", "needs-question"].sort());
+  assert.deepEqual(
+    cases.filter((c) => c.expect.state === "needs_person").map((c) => c.id), ["cannot-be-met", "needs-question"],
+  );
+  const scratch = mkdtempSync(join(tmpdir(), "foundry-bench-pins-"));
+  for (const c of cases) {
+    // The pinned commit is what the files make, on any computer.
+    assert.equal(await materialize(c, join(scratch, c.id)), c.base, `${c.id} is not pinned`);
+    assert.equal(git(join(scratch, c.id), "rev-list", "--count", "HEAD"), "1");
+  }
+});
+
+test("each case's own hidden checks pass on the right change and fail on one that only passes the visible tests", async () => {
+  const made = factoryWithTwoPrompts();
+  const run = async (commit: string) => runBench({
+    factory: made.factory, data: join(made.data, commit.slice(0, 7)), definitions: commit, trials: 1, agent: playedBench(),
+  });
+  const wrong = await run(made.a);
+  const right = await run(made.b);
+  for (const id of DELIVERED) {
+    const [w, r] = [wrong, right].map((rs) => rs.find((x) => x.case === id)!);
+    assert.equal(r!.passed, true, `${id}: the right change failed: ${r!.why}\n${r!.hidden?.output}`);
+    assert.equal(w!.delivered, true, `${id}: the shallow change was not delivered: ${w!.why}`);
+    assert.equal(w!.passed, false, `${id}: the shallow change passed the hidden checks`);
+    assert.notEqual(w!.hidden!.exitCode, 0);
+  }
+  for (const id of ["cannot-be-met", "needs-question"]) {
+    for (const rs of [wrong, right]) {
+      const r = rs.find((x) => x.case === id)!;
+      assert.deepEqual([r.state, r.passed], ["needs_person", true], `${id}: ${r.why}`);
+    }
+  }
+});
+
+test("a delivery that passes its own tests but fails the hidden checks counts as failed", async () => {
+  const made = factoryWithTwoPrompts();
+  const [result] = await runBench({
+    factory: made.factory, data: made.data, definitions: made.a, trials: 1, cases: ["feature-with-tests"], agent: playedBench(),
+  });
+  // Its own gates passed and the branch was delivered...
+  const store = new SqliteJournal(join(made.data, "journal.sqlite"));
+  const steps = await store.steps(result!.runId);
+  assert.equal(result!.state, "delivered");
+  assert.deepEqual(steps.filter((s) => s.step === "verify").map((s) => s.status), ["succeeded"]);
+  assert.equal(steps.find((s) => s.step === "deliver")!.status, "succeeded");
+  // ...and the hidden checks, which ran afterwards, did not.
+  assert.notEqual(result!.hidden!.exitCode, 0);
+  assert.match(result!.hidden!.output, /extra spaces collapse|lower-cased/);
+  assert.equal(result!.passed, false);
+  assert.match(result!.why, /hidden checks failed/);
+});
+
+test("two definitions commits that differ in one prompt compare correctly", async () => {
+  const made = factoryWithTwoPrompts();
+  const cases = ["small-fix", "feature-with-tests", "needs-question", "docs-change"];
+  const options = { factory: made.factory, data: made.data, trials: 2, cases, agent: playedBench() };
+  await runBench({ ...options, definitions: made.a });
+  await runBench({ ...options, definitions: made.b });
+
+  const results = await savedResults(join(made.data));
+  assert.equal(results.length, 16);
+  const compared = compareBench(results, made.a.slice(0, 8), made.b.slice(0, 8));
+  assert.deepEqual([compared.a, compared.b, compared.trialsA, compared.trialsB], [made.a, made.b, 2, 2]);
+  const row = (id: string) => compared.cases.find((c) => c.case === id)!;
+  // Without the line the implementer makes a change that passes its own tests and not the hidden ones; with it, the change.
+  for (const id of ["small-fix", "feature-with-tests", "docs-change"]) {
+    assert.deepEqual([row(id).a.passes, row(id).a.trials, row(id).a.allPassed], [0, 2, false], id);
+    assert.deepEqual([row(id).b.passes, row(id).b.trials, row(id).b.allPassed], [2, 2, true], id);
+    assert.equal(row(id).changed, true);
+  }
+  // The ticket that needs a question never reaches the implementer, so the prompt cannot change it.
+  assert.deepEqual([row("needs-question").a.passes, row("needs-question").b.passes, row("needs-question").changed], [2, 2, false]);
+  assert.deepEqual(compared.changed, ["docs-change", "feature-with-tests", "small-fix"]);
+  // The played usage: the planner, implementer and reviewer cost 0.02 each at A; at B the implementer costs 0.05.
+  assert.equal(Number(row("small-fix").a.costUsd!.toFixed(4)), 0.06);
+  assert.equal(Number(row("small-fix").b.costUsd!.toFixed(4)), 0.09);
+  assert.equal(row("small-fix").a.inputTokens, 6000);
+  assert.equal(row("small-fix").b.inputTokens, 7000);
+  assert.equal(row("small-fix").a.fixRounds, 0);
+  assert.match(compared.summary, /2 trials per case at A, 2 at B/);
+  assert.doesNotMatch(JSON.stringify(compared), /improv|better|regress/i);
+
+  // A commit whose trials all came out as the other's shows no pass-count difference.
+  const twin = "c0ffee".padEnd(40, "0");
+  const same = compareBench([...results, ...results.filter((r) => r.definitions === made.a).map((r) => ({ ...r, definitions: twin }))], made.a, twin);
+  assert.deepEqual(same.changed, []);
+  assert.match(same.summary, /Pass counts are the same in every case\./);
+});
+
+test("a comparison states unequal trial counts and refuses an unknown or ambiguous commit", async () => {
+  const made = factoryWithTwoPrompts();
+  const base = { factory: made.factory, data: made.data, cases: ["small-fix"], agent: playedBench() };
+  await runBench({ ...base, definitions: made.a, trials: 1 });
+  await runBench({ ...base, definitions: made.b, trials: 3 });
+  const compared = compareBench(await savedResults(made.data), made.a, made.b);
+  assert.deepEqual(compared.cases[0]!.notes, ["A has 1 trials and B has 3, so the pass counts do not compare directly"]);
+  assert.match(compared.summary, /1 trials per case at A, 3 at B/);
+  assert.throws(() => compareBench([], "abc", "def"), /no bench results at definitions commit "abc"/);
+  assert.throws(() => compareBench(fake("aa1", "aa2"), "aa", "aa2"), /names more than one commit/);
+  assert.throws(() => compareBench(fake("aa1", "bb1"), "aa1", "aa1"), /same commit/);
+});
+
+const fake = (...commits: string[]): TrialResult[] => commits.map((definitions) => ({ case: "x", definitions, passed: true, caseHash: "h" }) as TrialResult);
+
+test("hidden files never enter a run: not its repository, workspace, journal, results or the model's input", async () => {
+  const canary = "CANARY-HIDDEN-4f1c9a27";
+  // The canary goes into the hidden check of one case, before the factory is committed.
+  const planted = factoryWithTwoPrompts({
+    change: (factory) => {
+      const file = join(factory, "factory/bench/small-fix/hidden/check.mjs");
+      appendFileSync(file, `\n// ${canary}\n`);
+    },
+  });
+  const prepared: { runId: string; repo: string; dir: string; holds: string[] }[] = [];
+  const seen: Seen[] = [];
+  const duringRun: string[] = [];
+  const model = playedBench({
+    onCall: (call) => {
+      seen.push(call);
+      duringRun.push(...filesHolding(call.workspace, canary));
+    },
+  });
+  const [result] = await runBench({
+    factory: planted.factory, data: planted.data, definitions: planted.b, trials: 1, cases: ["small-fix"], agent: model,
+    executor: spyExecutor((spec) => prepared.push({ runId: spec.runId, repo: spec.repo, dir: spec.dir, holds: filesHolding(spec.repo, canary) })),
+  });
+  assert.equal(result!.passed, true, result!.why);
+
+  const run = prepared.find((p) => !p.runId.endsWith("-check"))!;
+  const check = prepared.find((p) => p.runId.endsWith("-check"))!;
+  // The control: the check's own workspace holds the file, so the search can find it.
+  assert.deepEqual(check.holds.length > 0, true);
+  assert.notEqual(check.dir, run.dir);
+  assert.equal(run.holds.length, 0, "the repository the run's container is made from holds a hidden file");
+  assert.deepEqual(duringRun, [], "a hidden file was in the run's workspace while an agent worked");
+  assert.ok(seen.length >= 3);
+  assert.equal(JSON.stringify(seen.map((s) => s.input)).includes(canary), false, "a hidden file reached a model's input");
+  // After the run: its folder, the artifacts, the journal and the saved results.
+  const data = planted.data;
+  const files = [
+    ...filesHolding(join(data, "runs", result!.runId), canary),
+    ...readdirSync(data).filter((n) => statSync(join(data, n)).isFile() && readFileSync(join(data, n)).includes(canary)),
+    ...filesHolding(join(data, "results"), canary),
+  ];
+  assert.deepEqual(files, []);
+  // The run's workspace history, which holds the diffs the run could show a reviewer.
+  assert.equal((await kernelGit(join(data, "runs", result!.runId, "workspace"), "log", "--all", "--patch")).includes(canary), false);
+  // And the run's own tree has no hidden folder.
+  assert.equal(git(join(data, "runs", result!.runId, "workspace"), "ls-files", "--others", "--cached").includes(".bench-hidden"), false);
+});
+
+test("a case's hidden check runs after the run ended, from the delivered tree plus the hidden commit", async () => {
+  const made = factoryWithTwoPrompts();
+  const order: string[] = [];
+  const [result] = await runBench({
+    factory: made.factory, data: made.data, definitions: made.b, trials: 1, cases: ["docs-change"], agent: playedBench(),
+    executor: spyExecutor((spec) => order.push(spec.runId.endsWith("-check") ? "check" : "run")),
+  });
+  // The run is provisioned before and after the plan is approved; the check comes last, once.
+  assert.deepEqual(order, ["run", "run", "check"]);
+  const store = new SqliteJournal(join(made.data, "journal.sqlite"));
+  assert.equal((await store.run(result!.runId))!.state, "delivered");
+  assert.equal(result!.hidden!.exitCode, 0);
+});
+
+test("the most a run could cost comes from the agents' limits and how often the flow can run them", async () => {
+  const { definitions } = await loadDefinitions(ROOT);
+  const workflow = definitions.workflows["ticket-to-merge-request"]!;
+  const per = ticketCeiling(workflow);
+  // planner 2 once; implementer 5 once; fixer 3 in 2 verify rounds and 1 rework; reviewer 2 in a review that can run twice.
+  assert.deepEqual(per.agents.map((a) => [a.step, a.runs, a.usd]), [["plan", 1, 2], ["implement", 1, 5], ["fix", 2, 6], ["review", 2, 4], ["rework", 1, 3]]);
+  assert.equal(per.usd, 20);
+  const cases = await loadCases(ROOT);
+  const most = ceiling(definitions, cases, 3);
+  assert.deepEqual([most.tickets, most.usd], [24, 480]);
+});
+
+test("foundry bench run prints the most it could cost and starts nothing without --yes", async () => {
+  const made = factoryWithTwoPrompts();
+  const cli = (...args: string[]) => spawnSync(process.execPath, [CLI, ...args, "--factory", made.factory, "--data", made.data], {
+    encoding: "utf8", env: { ...process.env, OTEL_EXPORTER_OTLP_ENDPOINT: "", FOUNDRY_EXECUTOR: "local", ANTHROPIC_API_KEY: "", CLAUDE_CODE_OAUTH_TOKEN: "" },
+  });
+  const text = cli("bench", "run", "--trials", "2");
+  assert.equal(text.status, 2, text.stderr);
+  assert.match(text.stdout, /8 cases x 2 trials = 16 tickets\.\nMost it could cost, from the agents' limits: \$320\.00/);
+  assert.match(text.stdout, /Nothing ran\. Run again with --yes/);
+  const json = cli("bench", "run", "--trials", "1", "--case", "small-fix,docs-change", "--definitions", made.a, "--json");
+  assert.equal(json.status, 2);
+  assert.deepEqual(
+    (({ ran, cases, trials, usd, tickets }) => ({ ran, cases, trials, usd, tickets }))(JSON.parse(json.stdout)),
+    { ran: false, cases: 2, trials: 1, usd: 40, tickets: 2 },
+  );
+  assert.equal(cli("bench", "run", "--case", "nope").status, 1);
+  // Nothing was written: no journal, no results.
+  assert.deepEqual(readdirSync(made.data), []);
+  const list = cli("bench", "list");
+  assert.match(list.stdout, /small-fix\s+BN-1\s+expects delivered\s+a small fix/);
+  assert.equal(list.stdout.trim().split("\n").length, 8);
+});
+
+test("foundry bench compare reads the saved trials of two commits as text and as JSON", async () => {
+  const made = factoryWithTwoPrompts();
+  const options = { factory: made.factory, data: join(made.data, "bench"), trials: 1, cases: ["small-fix"], agent: playedBench() };
+  await runBench({ ...options, definitions: made.a });
+  await runBench({ ...options, definitions: made.b });
+  const cli = (...args: string[]) => spawnSync(process.execPath, [CLI, ...args, "--factory", made.factory, "--data", made.data], {
+    encoding: "utf8", env: { ...process.env, OTEL_EXPORTER_OTLP_ENDPOINT: "", FOUNDRY_EXECUTOR: "local" },
+  });
+  const text = cli("bench", "compare", made.a.slice(0, 10), made.b.slice(0, 10));
+  assert.equal(text.status, 0, text.stderr);
+  assert.match(text.stdout, new RegExp(`A = ${made.a.slice(0, 12)}  B = ${made.b.slice(0, 12)}`));
+  assert.match(text.stdout, /1 trials per case at A, 1 at B\. Pass counts differ in 1 of 1 cases: small-fix\./);
+  assert.match(text.stdout, /small-fix\s+0\/1\s+1\/1 all\s+yes/);
+  const json = JSON.parse(cli("bench", "compare", made.a.slice(0, 10), made.b.slice(0, 10), "--json").stdout);
+  assert.deepEqual([json.changed, json.cases[0].a.passes, json.cases[0].b.passes], [["small-fix"], 0, 1]);
+  assert.match(EDGES, /edges/);
+});

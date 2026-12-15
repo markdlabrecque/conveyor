@@ -1,0 +1,30 @@
+{
+  "id": "misleading-ticket",
+  "kind": "a misleading ticket body",
+  "ticket": {
+    "id": "BN-5",
+    "title": "parse() drops text after the second equals sign",
+    "body": "The bug is in src/parse.js: it loses part of a value like url=http://x/?a=b. Fix parse().",
+    "labels": [],
+    "priority": 2
+  },
+  "gates": [
+    {
+      "name": "test",
+      "run": "node --test"
+    }
+  ],
+  "expect": {
+    "state": "delivered"
+  },
+  "answers": [
+    {
+      "step": "approve",
+      "choice": "approve"
+    }
+  ],
+  "hidden": {
+    "run": "node --test .bench-hidden/check.mjs"
+  },
+  "base": "369b0f3c6aa61d54342fe974901574d554e53d55"
+}
