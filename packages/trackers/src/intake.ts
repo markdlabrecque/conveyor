@@ -4,8 +4,8 @@
 // restarted process neither starts nor tells anything twice.
 import { resolve } from "node:path";
 import {
-  hashOf, history, loadDefinitions, type Engine, type Event, type Forge, type GateRow, type Project, type RunRow, type Scheduler,
-  type TicketSource,
+  BACKOFF_FROM, backoff, hashOf, history, loadDefinitions, type Engine, type Event, type Forge, type GateRow, type PollHealth, type Project, type RunRow,
+  type Scheduler, type TicketSource,
 } from "@foundry/kernel";
 import { readCommands, type Given } from "./commands.ts";
 import { branchName } from "./deliver.ts";
@@ -30,6 +30,8 @@ export interface IntakeOptions {
   /** Which run ticket ids came from a tracker. */
   owns: (ticketId: string) => boolean;
   intervalMs?: number;
+  /** Called after each project's poll, with every project's health so far. */
+  onHealth?: (health: PollHealth[]) => void;
   warn?: (message: string) => void;
 }
 
@@ -41,6 +43,12 @@ export class Intake {
   #stopped = false;
   /** Tracker ids of approvers' logins, asked again each tick so that a renamed or removed login is noticed. */
   #ids = new Map<string, string>();
+  #health = new Map<string, PollHealth>();
+
+  /** Each project's last poll, last error and next due time. */
+  health(): PollHealth[] {
+    return [...this.#health.values()];
+  }
 
   constructor(options: IntakeOptions) {
     this.#options = options;
@@ -66,13 +74,28 @@ export class Intake {
   async tick(): Promise<void> {
     const loaded = await loadDefinitions(this.#options.root);
     this.#ids = new Map();
+    const interval = this.#options.intervalMs ?? 30_000;
     for (const project of Object.values(loaded.definitions.projects)) {
+      const tracker = this.#options.tracker(project);
+      if (!tracker) continue;
+      const health = this.#health.get(project.id) ?? { project: project.id, lastPollAt: null, lastOkAt: null, lastError: null, failures: 0, nextPollAt: null };
+      this.#health.set(project.id, health);
+      // A project that keeps failing is asked less often, and the failure stays in view.
+      if (health.failures >= BACKOFF_FROM && health.nextPollAt !== null && Date.now() < health.nextPollAt) continue;
+      health.lastPollAt = Date.now();
       try {
-        const tracker = this.#options.tracker(project);
-        if (tracker) await this.#project(project, tracker, loaded);
+        await this.#project(project, tracker, loaded);
+        health.lastOkAt = Date.now();
+        health.lastError = null;
+        health.failures = 0;
       } catch (error) {
-        this.#warn(`project "${project.id}": ${(error as Error).message}`);
+        health.lastError = (error as Error).message;
+        health.failures++;
+        this.#warn(`project "${project.id}": ${health.lastError} (failed ${health.failures} in a row; next try in ${Math.round(backoff(health.failures, interval) / 1000)}s)`);
       }
+      // A healthy project is polled at every tick; only a failing one waits.
+      health.nextPollAt = health.failures ? Date.now() + backoff(health.failures, interval) : null;
+      this.#options.onHealth?.(this.health());
     }
   }
 

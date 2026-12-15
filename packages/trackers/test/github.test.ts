@@ -219,3 +219,44 @@ test("an issue whose branch already has a pull request starts no run", async () 
   assert.equal(issue.comments.length, 1);
   assert.match(issue.comments[0]!.body, /already has a pull request: \S+\/pull\/3/);
 });
+
+// Intent: piece 6 of the second plan - "repeated poll failures back off and stay
+// visible": the last error and the failure count are kept per project, and a
+// project in back-off is not asked again before it is due.
+test("a failing poll backs off, stays visible, and clears when the tracker answers again", async () => {
+  const { made, github, process } = await setup();
+  const first = process();
+  let asked = 0;
+  let broken = true;
+  const real = new GitHubTickets(github.options);
+  const source = Object.assign(Object.create(real), {
+    listReady: async (label: string) => {
+      asked++;
+      if (broken) throw new Error("GitHub answered 503");
+      return real.listReady(label);
+    },
+  });
+  const intake = new Intake({
+    engine: first.engine, scheduler: first.scheduler, root: made.factory,
+    tracker: (p: Project) => (p.id === "pilot" ? { source, forge: new GitHubForge(github.options), label: "foundry:ready" } : null),
+    owns: (id) => id.startsWith("GH-"),
+    intervalMs: 150,
+    warn: () => {},
+  });
+  await intake.tick();
+  await intake.tick();
+  await intake.tick();
+  assert.equal(asked, 2, "the third tick is inside the back-off after two failures and does not ask");
+  const [failing] = intake.health();
+  assert.equal(failing!.lastError, "GitHub answered 503");
+  assert.equal(failing!.failures, 2);
+  assert.ok(failing!.nextPollAt! - failing!.lastPollAt! >= 300, "the second failure doubles the interval");
+
+  broken = false;
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  await intake.tick();
+  assert.equal(asked, 3);
+  const [ok] = intake.health();
+  assert.equal(ok!.lastError, null);
+  assert.equal(ok!.failures, 0);
+});

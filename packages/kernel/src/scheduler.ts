@@ -82,6 +82,7 @@ export class Scheduler {
       }
       waiting.sort((a, b) => a.priority - b.priority || a.createdAt - b.createdAt);
       for (const run of waiting) {
+        if (this.#engine.stopping) break;
         if (active.size >= this.#concurrency) break;
         const limit = (await this.#engine.bundle(run.runId)).project.limits?.concurrent ?? this.#concurrency;
         if ([...active.values()].filter((a) => a.project === run.project).length >= limit) continue;

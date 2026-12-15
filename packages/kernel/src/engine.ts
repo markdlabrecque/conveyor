@@ -132,6 +132,28 @@ export class Engine {
   }
 
   #started: Promise<void> | undefined;
+  #stopping = false;
+  #stopper = new AbortController();
+  #driving = new Set<Promise<unknown>>();
+
+  /** True once stop() has been called: no run begins a step. */
+  get stopping(): boolean { return this.#stopping; }
+
+  /**
+   * A graceful stop. No run begins another step; a step under way may finish for
+   * `limitMs`, then it is abandoned (the run resumes it from its last checkpoint).
+   * Returns once every run has torn down its workspace, so no container is left.
+   */
+  async stop(limitMs: number): Promise<void> {
+    this.#stopping = true;
+    const idle = () => Promise.allSettled([...this.#driving]);
+    const timer = setTimeout(() => this.#stopper.abort(new Error("the service is stopping")), limitMs);
+    try {
+      await idle();
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
   /** Has the executor remove what killed engines left behind, once per engine. */
   start(): Promise<void> {
@@ -229,9 +251,16 @@ export class Engine {
     return JSON.parse(await this.artifacts.read(runId, (await this.manifest(runId)).bundle));
   }
 
-  /** Runs, or resumes, until the run ends or waits for a person. */
-  async drive(runId: string): Promise<RunState> {
+  /** Runs, or resumes, until the run ends, waits for a person, or the engine is stopped. */
+  drive(runId: string): Promise<RunState> {
+    const driven = this.#drive(runId);
+    this.#driving.add(driven);
+    return driven.finally(() => this.#driving.delete(driven));
+  }
+
+  async #drive(runId: string): Promise<RunState> {
     await this.start();
+    if (this.#stopping) return "running";
     const manifest = await this.manifest(runId);
     const release = await this.store.claim(runId);
     if (!release) return "running";
@@ -265,12 +294,16 @@ export class Engine {
           for (;;) {
             events = await this.store.events(runId);
             if (await this.store.cancelRequested(runId)) return await this.#finish(runId, "cancelled", "cancelled on request", false);
+            // Left as it stands: the next process resumes from the last checkpoint.
+            if (this.#stopping) return "running";
             const decision = route(bundle.workflow, history(events));
             if (decision.type === "end") return await this.#finish(runId, decision.state, decision.reason, true);
-            if ((await this.#execute(runId, manifest, bundle, workspace, events, decision)) === "waiting") {
+            const done = await this.#execute(runId, manifest, bundle, workspace, events, decision);
+            if (done === "waiting") {
               await this.store.append(runId, { type: "run.waiting" });
               return "waiting";
             }
+            if (done === "stopped") return "running";
           }
         } finally {
           await this.#stage(runId, "teardown", () => workspace.dispose());
@@ -344,7 +377,7 @@ export class Engine {
 
   async #execute(
     runId: string, manifest: Manifest, bundle: Bundle, workspace: Workspace, events: Event[], decision: Decision & { type: "run" },
-  ): Promise<"done" | "waiting"> {
+  ): Promise<"done" | "waiting" | "stopped"> {
     const id = decision.step;
     const step = bundle.workflow.steps[id]!;
     const past = history(events);
@@ -413,7 +446,10 @@ export class Engine {
       }
       await started(input);
       const result = await this.#perform(runId, id, visit, step, input, bundle, manifest, workspace, startRef);
+      // Abandoned by a stop, not failed: nothing is recorded, and the step runs again from its start.
+      if (this.#stopper.signal.aborted) return "stopped";
       const retryable = result.status === "error" || (result.status === "failed" && step.kind === "command");
+      if (retryable && this.#stopping && failures < (step.retries ?? 0)) return "stopped";
       const retry = retryable && failures < (step.retries ?? 0) && !(await this.store.cancelRequested(runId));
       await finished(result, !retry);
       if (!retry) return "done";
@@ -456,6 +492,8 @@ export class Engine {
   ): Promise<Result> {
     const stopper = new AbortController();
     const timer = setTimeout(() => stopper.abort(new Error(`timed out after ${step.timeout}`)), durationMs(step.timeout)!);
+    const onStop = () => stopper.abort(this.#stopper.signal.reason);
+    this.#stopper.signal.addEventListener("abort", onStop, { once: true });
     const watch = setInterval(() => {
       void this.store.cancelRequested(runId).then((yes) => yes && stopper.abort(new Error("cancelled on request")));
     }, 250);
@@ -473,6 +511,7 @@ export class Engine {
       const artifacts = transcript === undefined ? undefined : { transcript: await this.artifacts.write(runId, transcript) };
       return { status: "error", output: null, error: (error as Error).message, ...(usage && { usage }), ...(artifacts && { artifacts }) };
     } finally {
+      this.#stopper.signal.removeEventListener("abort", onStop);
       clearTimeout(grace);
       clearTimeout(timer);
       clearInterval(watch);

@@ -6,7 +6,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { join, resolve } from "node:path";
 import {
-  Artifacts, compare, formatMeasure, SqliteJournal, stats,
+  Artifacts, compare, formatMeasure, healthLine, queue, readHealth, SqliteJournal, stats,
   type Bundle, type Manifest, type RunRow, type StepRow,
 } from "@foundry/kernel";
 import { layout } from "./layout.ts";
@@ -117,6 +117,11 @@ export function viewHandler(options: { dataDir: string }) {
 
   const data = async (url: URL): Promise<unknown> => {
     const open = journal();
+    if (url.pathname === "/api/health") {
+      const health = readHealth(dataDir);
+      const counts = open ? await queue(open) : { queued: 0, running: 0, waiting: 0 };
+      return { line: healthLine(counts, health, Date.now()), failing: (health?.polls ?? []).filter((p) => p.lastError).map((p) => p.project), health, queue: counts };
+    }
     if (url.pathname === "/api/runs") return open ? runList(open) : [];
     if (url.pathname === "/api/measures") {
       return open ? measures(open, url.searchParams.get("a"), url.searchParams.get("b")) : { commits: [], chosen: [], workflows: [] };

@@ -180,5 +180,11 @@ export class SqliteJournal implements JournalStore {
     });
   }
 
+  /** A consistent copy of the whole journal, made while it is in use. Fails if the file exists. */
+  async backup(path: string): Promise<void> {
+    mkdirSync(dirname(path), { recursive: true });
+    this.#db.prepare("VACUUM INTO ?").run(path);
+  }
+
   async close() { this.#db.close(); }
 }

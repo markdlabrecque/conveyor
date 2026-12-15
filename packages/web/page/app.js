@@ -210,6 +210,19 @@ async function refresh(picked) {
   }
 }
 
+const healthLine = document.getElementById("health");
+async function health() {
+  try {
+    const { line, failing } = await get("/api/health");
+    healthLine.textContent = line;
+    healthLine.classList.toggle("bad", failing.length > 0);
+  } catch {
+    healthLine.textContent = "health unknown";
+  }
+}
+setInterval(health, 5000);
+health();
+
 addEventListener("hashchange", () => refresh());
 setInterval(() => refresh(), 1000);
 refresh();

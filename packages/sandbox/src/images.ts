@@ -4,8 +4,11 @@ import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Environment } from "@foundry/kernel";
+import type { Environment, ImageStore } from "@foundry/kernel";
 import { docker, tryDocker } from "./docker.ts";
+
+/** On every image Foundry builds: the only images a cleanup may remove. */
+export const IMAGE_LABEL = "foundry.owned=1";
 
 export const CLAUDE_CODE_VERSION = "2.1.347";
 /** Runs the egress proxy, and fetches Claude Code for the shared layer. */
@@ -35,7 +38,7 @@ async function build(dockerfile: string, repository: string): Promise<string> {
   const temp = await mkdtemp(join(tmpdir(), "foundry-build-"));
   try {
     const idFile = join(temp, "id");
-    await docker(["buildx", "build", "--builder", "default", "--provenance=false", "--load", "--iidfile", idFile, "-"], { input: dockerfile });
+    await docker(["buildx", "build", "--builder", "default", "--provenance=false", "--load", "--label", IMAGE_LABEL, "--iidfile", idFile, "-"], { input: dockerfile });
     const id = (await readFile(idFile, "utf8")).trim();
     // A tag keeps a prune from removing an image that a waiting run still needs.
     await docker(["tag", id, `${repository}:${id.replace("sha256:", "").slice(0, 16)}`]);
@@ -62,7 +65,7 @@ export async function runImage(environment: Environment): Promise<string> {
     if (environment.dockerfileText === undefined) throw new Error(`environment "${environment.id}": its Dockerfile was not loaded`);
     // The shared layer names its base by tag: a build cannot start from a bare id.
     base = `foundry/dockerfile:${hash(environment.dockerfileText)}`;
-    await docker(["buildx", "build", "--builder", "default", "--provenance=false", "--load", "--tag", base, "-"], { input: environment.dockerfileText });
+    await docker(["buildx", "build", "--builder", "default", "--provenance=false", "--load", "--label", IMAGE_LABEL, "--tag", base, "-"], { input: environment.dockerfileText });
   } else if (environment.image) {
     base = await pin(environment.image);
   } else {
@@ -71,3 +74,23 @@ export async function runImage(environment: Environment): Promise<string> {
   await ensureImage(NODE_IMAGE);
   return build(sharedLayer(base), "foundry/env");
 }
+
+/** The images Foundry built, as retention reads and removes them. An image a container uses is not removed. */
+export const foundryImages: ImageStore = {
+  async list() {
+    const ids = (await docker(["image", "ls", "--all", "--quiet", "--no-trunc", "--filter", `label=${IMAGE_LABEL}`])).split("\n").filter(Boolean);
+    if (!ids.length) return [];
+    const text = await docker(["image", "inspect", "--format", "{{json .}}", ...new Set(ids)]);
+    return text.split("\n").filter(Boolean).map((line) => {
+      const image = JSON.parse(line) as { Id: string; Created: string; RepoTags: string[] | null };
+      return { id: image.Id, createdAt: Date.parse(image.Created), tags: image.RepoTags ?? [] };
+    });
+  },
+  async remove(image) {
+    // Without --force: Docker refuses an image that a container, or another image, still uses.
+    for (const name of image.tags.length ? image.tags : [image.id]) {
+      const result = await tryDocker(["image", "rm", name]);
+      if (result.code !== 0 && !/no such image|conflict|in use|being used/i.test(result.stderr)) throw new Error(`could not remove ${name}: ${result.stderr.trim()}`);
+    }
+  },
+};
