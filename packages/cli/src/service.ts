@@ -76,6 +76,8 @@ export function unitText(o: UnitOptions): string {
     // The service stops itself within the limit; systemd waits a little longer before it kills.
     `TimeoutStopSec=${o.stopSeconds + 30}`,
     "KillMode=mixed",
+    // systemd's user manager leaves the stopped unit's credentials folder behind, and the next start then fails with "File exists".
+    "ExecStopPost=-/usr/bin/rm -rf %t/systemd/temporary-credentials/%n",
     `Environment=${word(`PATH=${o.path}`)}`,
     ...Object.entries(o.credentials).map(([name, file]) => `LoadCredentialEncrypted=${name}:${word(file)}`),
     "NoNewPrivileges=yes",
