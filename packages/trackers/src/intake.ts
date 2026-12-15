@@ -36,6 +36,12 @@ export interface IntakeOptions {
   warn?: (message: string) => void;
 }
 
+/** Whether the run's latest end has been told to its ticket. */
+const told = (events: { type: string }[]): boolean => {
+  const end = events.findLastIndex((e) => e.type === "run.finished");
+  return end >= 0 && events.slice(end).some((e) => e.type === "ticket.reported");
+};
+
 export class Intake {
   #options: IntakeOptions;
   #warn: (message: string) => void;
@@ -253,15 +259,18 @@ export class Intake {
   async #report(run: RunRow, tracker: Tracker): Promise<void> {
     const { engine } = this.#options;
     const events = await engine.store.events(run.runId);
-    if (events.some((e) => e.type === "ticket.reported")) return;
+    if (told(events)) return;
+    // A run that was retried ends again, and is told again; its comment key then names which end.
+    const ends = events.filter((e) => e.type === "run.finished");
+    const key = ends.length > 1 ? `${run.runId}:${ends.at(-1)!.seq}` : run.runId;
     const found = await tracker.source.get(run.ticket);
     if (found) {
       if (isRevision(run.workflow)) {
-        await tracker.source.comment(run.ticket, reviseText(run, events), run.runId);
+        await tracker.source.comment(run.ticket, reviseText(run, events), key);
         await engine.store.append(run.runId, { type: "ticket.reported", payload: { state: run.state } });
         return;
       }
-      await tracker.source.comment(run.ticket, endText(run, events), run.runId);
+      await tracker.source.comment(run.ticket, endText(run, events), key);
       const end = run.state === "delivered" ? LABELS.review : run.state === "cancelled" ? null : LABELS.needsPerson;
       const has = (l: string) => found.ticket.labels.includes(l);
       await tracker.source.setLabels(run.ticket, {
@@ -417,7 +426,7 @@ export class Intake {
     for (const run of await engine.store.runs()) {
       if (run.project !== project.id || run.ticket !== id) continue;
       // Under way, or ended and not yet told: the ready label is not a new request.
-      if (run.finishedAt === null || !(await engine.store.events(run.runId)).some((e) => e.type === "ticket.reported")) return;
+      if (run.finishedAt === null || !told(await engine.store.events(run.runId))) return;
     }
     // A list can lag behind a label that was just removed; the ticket itself does not.
     const found = await tracker.source.get(id);
