@@ -66,7 +66,11 @@ npm run foundry -- gate answer <run> approve --choice approve
 
 `run` reads `factory/` from the last commit. The merge request is in `.foundry/example/forge.git/change-requests/`. `examples/tickets/impossible.json` asks for two tests that cannot both pass.
 
-A project names its forge in `tracker`: `{ kind: "local", path }`, with `path` relative to the factory repository, or `{ kind: "github", repository: "owner/name" }`.
+A project names its forge in `tracker`: `{ kind: "local", path }`, with `path` relative to the factory repository, `{ kind: "github", repository: "owner/name" }` or `{ kind: "gitlab", repository: "group/name" }`.
+
+## GitLab
+
+A project with `tracker: { kind: "gitlab", repository: "group/subgroup/name" }` works as the GitHub pilot does, with merge requests for pull requests and ticket ids `GL-<issue number>`. The server is `https://git.affinitybridge.com`, or `FOUNDRY_GITLAB_URL` (never read from `factory/`). The token, in `FOUNDRY_GITLAB_TOKEN`, is a project access token with the `api` scope and the Developer role or above; it is used on that one project. Only comments by project members with Developer access or above reach an agent's prompt. The labels and what they mean are the table below.
 
 ## GitHub
 

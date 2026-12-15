@@ -1,0 +1,252 @@
+// GitLab as ticket source and forge, the same two roles as GitHub's. Everything
+// here runs on this computer: the token is sent to the GitLab server alone,
+// never into a run's container, a command line, the journal or a post.
+import { execFile } from "node:child_process";
+import { mkdir, stat } from "node:fs/promises";
+import { type ChangeRequest, type Forge, type TicketSource, type TrackedTicket } from "@foundry/kernel";
+
+export interface GitLabOptions {
+  /** The project's path, `group/name` or `group/subgroup/name`; the one project the token is used on. */
+  repository: string;
+  token?: string;
+  /** The GitLab server. Not read from factory/, so that no definition can send the token elsewhere. */
+  server?: string;
+}
+
+export const DEFAULT_SERVER = "https://git.affinitybridge.com";
+export const PROJECT_PATH = /^[A-Za-z0-9_][A-Za-z0-9_.-]*(\/[A-Za-z0-9_][A-Za-z0-9_.-]*)+$/;
+const TICKET_ID = /^GL-([1-9]\d*)$/;
+/** Developer and above. Anyone else who can comment must not reach an agent's prompt. */
+const TRUSTED_LEVEL = 30;
+/** Marks what Foundry wrote, so that it is found again and never read as part of a ticket. */
+const MARK = "<!-- foundry-";
+
+export const gitlabIssueNumber = (id: string): number | null => {
+  const match = TICKET_ID.exec(id);
+  return match ? Number(match[1]) : null;
+};
+
+export class GitLabError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+interface Issue { iid: number; title: string; description: string | null; state: string; labels: string[]; web_url?: string }
+interface Note { body: string | null; system: boolean; author: { id: number } }
+interface Merge { web_url: string; title: string; description: string | null; source_branch: string; target_branch: string }
+
+class Client {
+  repository: string;
+  #token: string;
+  #server: string;
+  #trust = new Map<number, boolean>();
+
+  constructor(options: GitLabOptions) {
+    this.repository = options.repository;
+    // Without the line breaks a pasted token may carry.
+    this.#token = (options.token ?? "").replace(/\s/g, "");
+    this.#server = (options.server ?? DEFAULT_SERVER).replace(/\/+$/, "");
+  }
+
+  get remote(): string { return `${this.#server}/${this.repository}.git`; }
+
+  async problem(): Promise<string | null> {
+    if (!PROJECT_PATH.test(this.repository)) return `"${this.repository}" is not a GitLab project path such as group/name`;
+    if (!this.#token) return "FOUNDRY_GITLAB_TOKEN is not set";
+    try {
+      await this.project();
+      return null;
+    } catch (error) {
+      return (error as Error).message;
+    }
+  }
+
+  project(): Promise<{ default_branch: string }> {
+    return this.request("GET", "");
+  }
+
+  /** `path` is below the project. */
+  async request<T>(method: string, path: string, body?: unknown, root = "/projects"): Promise<T> {
+    const where = root === "/projects" ? `${root}/${encodeURIComponent(this.repository)}${path}` : `${root}${path}`;
+    const response = await fetch(`${this.#server}/api/v4${where}`, {
+      method,
+      redirect: "error",
+      signal: AbortSignal.timeout(30_000),
+      headers: {
+        accept: "application/json",
+        "private-token": this.#token,
+        "user-agent": "foundry",
+        ...(body !== undefined && { "content-type": "application/json" }),
+      },
+      ...(body !== undefined && { body: JSON.stringify(body) }),
+    });
+    const text = await response.text();
+    if (!response.ok) {
+      let message = "";
+      try {
+        const parsed = JSON.parse(text) as { message?: unknown; error?: string };
+        message = typeof parsed.message === "string" ? parsed.message : parsed.message ? JSON.stringify(parsed.message) : (parsed.error ?? "");
+      } catch { /* not JSON */ }
+      throw new GitLabError(`GitLab ${method} ${this.repository}${path}: ${response.status} ${message}`.trim(), response.status);
+    }
+    return (text ? JSON.parse(text) : null) as T;
+  }
+
+  /** Every page of a list, up to ten. */
+  async list<T>(path: string): Promise<T[]> {
+    const all: T[] = [];
+    for (let page = 1; page <= 10; page++) {
+      const some = await this.request<T[]>("GET", `${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${page}`);
+      all.push(...some);
+      if (some.length < 100) break;
+    }
+    return all;
+  }
+
+  /** Whether a user is a member of the project with at least developer access. */
+  async trusted(userId: number): Promise<boolean> {
+    const known = this.#trust.get(userId);
+    if (known !== undefined) return known;
+    let trusted = false;
+    try {
+      const member = await this.request<{ access_level: number }>("GET", `/members/all/${userId}`);
+      trusted = member.access_level >= TRUSTED_LEVEL;
+    } catch (error) {
+      if ((error as GitLabError).status !== 404) throw error;
+    }
+    this.#trust.set(userId, trusted);
+    return trusted;
+  }
+
+  /**
+   * git with this token and nothing of this computer's git setup, so that no
+   * other sign-in is used. The token goes in through the environment: a command
+   * line can be read by others on the computer.
+   */
+  git(cwd: string, ...args: string[]): Promise<string> {
+    const env: NodeJS.ProcessEnv = {};
+    for (const [name, value] of Object.entries(process.env)) if (!name.startsWith("GIT_")) env[name] = value;
+    Object.assign(env, {
+      GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: `http.${new URL(this.remote, "file:///").href}.extraHeader`,
+      GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`oauth2:${this.#token}`).toString("base64")}`,
+    });
+    return new Promise((resolve, reject) => {
+      execFile("git", ["-c", "core.hooksPath=/dev/null", ...args], { cwd, env, timeout: 300_000, maxBuffer: 16 * 1024 * 1024 },
+        (error, stdout, stderr) => (error ? reject(new Error(`git ${args[0]} ${this.repository}: ${stderr.trim() || "failed"}`)) : resolve(stdout)));
+    });
+  }
+}
+
+export class GitLabTickets implements TicketSource {
+  #client: Client;
+  constructor(options: GitLabOptions) { this.#client = new Client(options); }
+
+  async listReady(label: string): Promise<string[]> {
+    const issues = await this.#client.list<Issue>(`/issues?state=opened&labels=${encodeURIComponent(label)}&order_by=created_at&sort=asc`);
+    return issues.map((issue) => `GL-${issue.iid}`);
+  }
+
+  async get(id: string): Promise<TrackedTicket | null> {
+    const iid = gitlabIssueNumber(id);
+    if (iid === null) return null;
+    let issue: Issue;
+    try {
+      issue = await this.#client.request<Issue>("GET", `/issues/${iid}`);
+    } catch (error) {
+      if ((error as GitLabError).status !== 404) throw error;
+      // A token that lost the project also gets 404: the ticket is gone only if the project still answers.
+      await this.#client.project();
+      return null;
+    }
+    const notes = (await this.#client.list<Note>(`/issues/${iid}/notes?sort=asc&order_by=created_at`))
+      .filter((n) => !n.system && !n.body?.includes(MARK));
+    const comments: string[] = [];
+    for (const note of notes) if (await this.#client.trusted(note.author.id)) comments.push(note.body ?? "");
+    return {
+      open: issue.state === "opened",
+      ticket: { id, title: issue.title, body: issue.description ?? "", comments, labels: issue.labels, priority: 3 },
+    };
+  }
+
+  async comment(id: string, body: string, key: string): Promise<void> {
+    const path = `/issues/${gitlabIssueNumber(id)}/notes`;
+    const mark = `${MARK}comment: ${key} -->`;
+    if ((await this.#client.list<Note>(path)).some((n) => n.body?.includes(mark))) return;
+    await this.#client.request("POST", path, { body: `${body}\n${mark}\n` });
+  }
+
+  async setLabels(id: string, change: { add: string[]; remove: string[] }): Promise<void> {
+    if (!change.add.length && !change.remove.length) return;
+    // One write: GitLab adds and removes together, and a label that is not there is no error.
+    await this.#client.request("PUT", `/issues/${gitlabIssueNumber(id)}`, {
+      add_labels: change.add.join(","),
+      remove_labels: change.remove.join(","),
+    });
+  }
+}
+
+const KEY = /\n*<!-- foundry-key: (\S+) -->\s*$/;
+
+export class GitLabForge implements Forge {
+  #client: Client;
+  constructor(options: GitLabOptions) { this.#client = new Client(options); }
+
+  problem(): Promise<string | null> {
+    return this.#client.problem();
+  }
+
+  /**
+   * Makes `dir` a bare copy of the project's branches, or brings it up to
+   * date. Runs take their base commit from it.
+   */
+  async mirror(dir: string): Promise<void> {
+    if (!(await stat(dir).catch(() => null))) {
+      await mkdir(dir, { recursive: true });
+      await this.#client.git(dir, "init", "--quiet", "--bare");
+      await this.#client.git(dir, "config", "foundry.mirror", this.#client.repository);
+    }
+    // The fetch below overwrites and removes branches, so only a copy made here is touched.
+    const made = await this.#client.git(dir, "config", "--local", "--get", "foundry.mirror").catch(() => "");
+    if (made.trim() !== this.#client.repository) throw new Error(`${dir} is not Foundry's copy of ${this.#client.repository}`);
+    const { default_branch } = await this.#client.project();
+    await this.#client.git(dir, "fetch", "--quiet", "--prune", "--no-tags", this.#client.remote, "+refs/heads/*:refs/heads/*");
+    await this.#client.git(dir, "symbolic-ref", "HEAD", `refs/heads/${default_branch}`);
+  }
+
+  /** Never overwrites: a branch that holds other commits stays as it is. */
+  async pushBranch(push: { repository: string; commit: string; branch: string }): Promise<void> {
+    await this.#client.git(push.repository, "push", "--quiet", this.#client.remote, `${push.commit}:refs/heads/${push.branch}`);
+  }
+
+  async findChangeRequest(branch: string): Promise<ChangeRequest | null> {
+    const [merge] = await this.#client.request<Merge[]>("GET", `/merge_requests?state=all&source_branch=${encodeURIComponent(branch)}&per_page=1`);
+    return merge ? change(merge) : null;
+  }
+
+  async openChangeRequest(request: Omit<ChangeRequest, "url" | "base"> & { base?: string }): Promise<ChangeRequest> {
+    const merge = await this.#client.request<Merge>("POST", "/merge_requests", {
+      title: request.title,
+      source_branch: request.branch,
+      target_branch: request.base ?? (await this.#client.project()).default_branch,
+      description: `${request.body}\n<!-- foundry-key: ${request.key} -->\n`,
+      remove_source_branch: false,
+    });
+    return change(merge);
+  }
+}
+
+function change(merge: Merge): ChangeRequest {
+  const body = (merge.description ?? "").replace(/\r\n/g, "\n");
+  return {
+    url: merge.web_url,
+    branch: merge.source_branch,
+    base: merge.target_branch,
+    title: merge.title,
+    body: body.replace(KEY, "\n"),
+    key: KEY.exec(body)?.[1] ?? "",
+  };
+}

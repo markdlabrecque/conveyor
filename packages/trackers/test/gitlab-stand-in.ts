@@ -1,0 +1,121 @@
+// GitLab, played on this computer: the few REST v4 routes Foundry uses - issues,
+// notes, project members and merge requests - and the repository itself served
+// by git's own HTTP backend. Both refuse a request without the token.
+import { spawn } from "node:child_process";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+
+export interface StandInIssue {
+  iid: number;
+  title: string;
+  description: string;
+  state: "opened" | "closed";
+  labels: string[];
+  notes: { body: string; system: boolean; author: { id: number } }[];
+}
+
+export const TOKEN = "glpat-stand-in-1234567890";
+export const PROJECT = "team/sub/pilot";
+/** Member 1 is a maintainer, member 2 a reporter; user 3 is not a member. */
+const LEVELS = new Map([[1, 40], [2, 20]]);
+
+export async function standIn(gitRoot: string) {
+  const issues = new Map<number, StandInIssue>();
+  const merges: { iid: number; title: string; description: string; source_branch: string; target_branch: string }[] = [];
+  const state = { lost: false };
+  let url = "";
+
+  const issue = (iid: number, title: string, description: string, labels: string[] = ["foundry:ready"]) => {
+    const made: StandInIssue = { iid, title, description, state: "opened", labels: [...labels], notes: [] };
+    issues.set(iid, made);
+    return made;
+  };
+  const mergeJson = (m: (typeof merges)[number]) => ({ ...m, web_url: `${url}/${PROJECT}/-/merge_requests/${m.iid}` });
+
+  function api(method: string, path: string, query: URLSearchParams, body: any): [number, unknown] {
+    const missing: [number, unknown] = [404, { message: "404 Not found" }];
+    const base = `/api/v4/projects/${encodeURIComponent(PROJECT)}`;
+    if (state.lost || !path.startsWith(base)) return missing;
+    const rest = path.slice(base.length);
+    const page = <T>(all: T[]) => all.slice((Number(query.get("page") ?? 1) - 1) * 100).slice(0, 100);
+    if (rest === "") return [200, { default_branch: "main" }];
+    const member = /^\/members\/all\/(\d+)$/.exec(rest);
+    if (member) {
+      const level = LEVELS.get(Number(member[1]));
+      return level ? [200, { access_level: level }] : missing;
+    }
+    if (rest === "/issues") {
+      const wanted = query.get("labels")!;
+      return [200, page([...issues.values()].filter((i) => i.state === query.get("state") && i.labels.includes(wanted)))];
+    }
+    const one = /^\/issues\/(\d+)(\/notes)?$/.exec(rest);
+    if (one) {
+      const found = issues.get(Number(one[1]));
+      if (!found) return missing;
+      if (one[2]) {
+        if (method === "GET") return [200, page(found.notes)];
+        found.notes.push({ body: body.body, system: false, author: { id: 1 } });
+        return [201, {}];
+      }
+      if (method === "PUT") {
+        const split = (s: string) => s.split(",").filter(Boolean);
+        found.labels = [...new Set([...found.labels.filter((l) => !split(body.remove_labels).includes(l)), ...split(body.add_labels)])];
+      }
+      return [200, found];
+    }
+    if (rest.startsWith("/merge_requests") && method === "GET") {
+      return [200, merges.filter((m) => m.source_branch === query.get("source_branch")).reverse().map(mergeJson)];
+    }
+    if (rest === "/merge_requests") {
+      if (merges.some((m) => m.source_branch === body.source_branch)) return [409, { message: ["Another open merge request already exists"] }];
+      const made = { iid: 100 + merges.length, title: body.title, description: body.description, source_branch: body.source_branch, target_branch: body.target_branch };
+      merges.push(made);
+      return [201, mergeJson(made)];
+    }
+    return missing;
+  }
+
+  function gitHttp(request: IncomingMessage, response: ServerResponse, path: string, query: string) {
+    const expected = `Basic ${Buffer.from(`oauth2:${TOKEN}`).toString("base64")}`;
+    if (request.headers.authorization !== expected) return void response.writeHead(401, { "www-authenticate": "Basic" }).end();
+    const child = spawn("git", ["http-backend"], {
+      env: {
+        ...process.env, GIT_PROJECT_ROOT: gitRoot, GIT_HTTP_EXPORT_ALL: "1", REMOTE_USER: "oauth2", PATH_INFO: path,
+        QUERY_STRING: query, REQUEST_METHOD: request.method!, CONTENT_TYPE: request.headers["content-type"] ?? "",
+        HTTP_CONTENT_ENCODING: request.headers["content-encoding"] ?? "", HTTP_GIT_PROTOCOL: String(request.headers["git-protocol"] ?? ""),
+      },
+    });
+    request.pipe(child.stdin);
+    const chunks: Buffer[] = [];
+    child.stdout.on("data", (chunk) => chunks.push(chunk));
+    child.on("close", () => {
+      const out = Buffer.concat(chunks);
+      const end = out.indexOf("\r\n\r\n");
+      const headers = Object.fromEntries(out.subarray(0, end).toString().split("\r\n").map((line) => line.split(/: (.*)/s).slice(0, 2)));
+      const status = Number.parseInt(headers.Status ?? "200", 10);
+      delete headers.Status;
+      response.writeHead(status, headers).end(out.subarray(end + 4));
+    });
+  }
+
+  const server = createServer((request, response) => {
+    const { pathname, searchParams, search } = new URL(request.url!, "http://stand-in");
+    // The project's clone address is its path; the bare repository on disk is named for its last part.
+    if (pathname.startsWith(`/${PROJECT}.git/`)) return gitHttp(request, response, pathname.slice(`/${PROJECT}`.length - "/pilot".length), search.slice(1));
+    const chunks: Buffer[] = [];
+    request.on("data", (chunk) => chunks.push(chunk));
+    request.on("end", () => {
+      const [status, answer] = request.headers["private-token"] === TOKEN
+        ? api(request.method!, pathname, searchParams, chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined)
+        : [401, { message: "401 Unauthorized" }];
+      response.writeHead(status as number, { "content-type": "application/json" }).end(JSON.stringify(answer));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  server.unref();
+  url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  return {
+    options: { repository: PROJECT, token: TOKEN, server: url },
+    issues, issue, merges, state,
+    close: () => new Promise((resolve) => server.close(resolve)),
+  };
+}

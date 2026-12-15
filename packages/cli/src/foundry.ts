@@ -10,7 +10,7 @@ import {
 import { McpSteps, writeLock } from "@foundry/mcp-steps";
 import { DockerExecutor } from "@foundry/sandbox";
 import {
-  GitHubForge, GitHubTickets, Intake, INTAKE_LABEL, issueNumber, LocalForge, TicketDeliverer,
+  DEFAULT_SERVER, GitHubForge, GitHubTickets, GitLabForge, GitLabTickets, gitlabIssueNumber, Intake, INTAKE_LABEL, issueNumber, LocalForge, TicketDeliverer,
 } from "@foundry/trackers";
 import { viewHandler } from "@foundry/web";
 
@@ -26,7 +26,8 @@ const USAGE = `foundry <command> [options]
   export [<workflow>] [--commit <c> | --dirty]
   serve [--port <n>]                   on 127.0.0.1 (default port 4680): the read-only web page of runs, and the MCP
                                        server at /mcp, which asks for a bearer token; and the intake of GitHub
-                                       projects, every 30 seconds, with the token in FOUNDRY_GITHUB_TOKEN
+                                       and GitLab projects, every 30 seconds, with the tokens in
+                                       FOUNDRY_GITHUB_TOKEN and FOUNDRY_GITLAB_TOKEN (server: FOUNDRY_GITLAB_URL)
   serve --stdio                        the MCP server alone, on stdin and stdout
   gate list
   gate answer <run> <step> --choice <value> [--comment <text>]
@@ -57,6 +58,10 @@ const mcp = new McpSteps({ cwd: root });
 // Taken out of the environment, which local steps and MCP servers may see.
 const githubToken = process.env.FOUNDRY_GITHUB_TOKEN;
 delete process.env.FOUNDRY_GITHUB_TOKEN;
+const gitlabToken = process.env.FOUNDRY_GITLAB_TOKEN;
+delete process.env.FOUNDRY_GITLAB_TOKEN;
+const gitlabServer = process.env.FOUNDRY_GITLAB_URL || DEFAULT_SERVER;
+delete process.env.FOUNDRY_GITLAB_URL;
 
 function executor(): Executor {
   const name = flags.executor ?? (process.env.FOUNDRY_EXECUTOR || "docker");
@@ -90,13 +95,27 @@ function github(project: Project): { repository: string; label: string; token?: 
   };
 }
 
+/** A GitLab project's path, or null when its tracker is another kind. */
+function gitlab(project: Project): { repository: string; label: string; token?: string; server: string } | null {
+  const { kind, repository, label } = project.tracker ?? {};
+  if (kind !== "gitlab") return null;
+  return {
+    repository: typeof repository === "string" ? repository : "",
+    label: typeof label === "string" && label ? label : INTAKE_LABEL,
+    server: gitlabServer,
+    ...(gitlabToken && { token: gitlabToken }),
+  };
+}
+
 /** The forge a project's `tracker` names. A local one is a bare repository, its path relative to the factory. */
 const deliverer = new TicketDeliverer((project) => {
   const hosted = github(project);
   if (hosted) return new GitHubForge(hosted);
+  const lab = gitlab(project);
+  if (lab) return new GitLabForge(lab);
   const { kind, path } = project.tracker ?? {};
   if (kind !== "local" || typeof path !== "string" || !path) {
-    throw new Error('delivery needs tracker: { kind: "github", repository: "<owner/name>" } or { kind: "local", path: "<a bare git repository>" }');
+    throw new Error('delivery needs tracker: { kind: "github", repository: "<owner/name>" }, { kind: "gitlab", repository: "<group/name>" } or { kind: "local", path: "<a bare git repository>" }');
   }
   return new LocalForge(resolve(root, path));
 });
@@ -222,24 +241,34 @@ async function serveCommand(): Promise<void> {
   await poll(served);
 }
 
-/** Watches the GitHub projects of the committed definitions, when there is a token for them. */
+/** Watches the GitHub and GitLab projects of the committed definitions, when there is a token for them. */
 async function poll(served: { engine: Engine; scheduler: Scheduler }): Promise<void> {
   const loaded = await loadDefinitions(root).catch((error) => void warn(`no intake: ${(error as Error).message}`));
-  const watched = Object.values(loaded?.definitions.projects ?? {}).filter((p) => github(p));
+  const projects = Object.values(loaded?.definitions.projects ?? {});
+  const watching = (kind: string, token: string | undefined, variable: string) => {
+    const found = projects.filter((p) => (kind === "github" ? github(p) : gitlab(p)));
+    if (found.length && !token) warn(`no intake for ${found.map((p) => p.id).join(", ")}: ${variable} is not set`);
+    return token ? found : [];
+  };
+  const watched = [...watching("github", githubToken, "FOUNDRY_GITHUB_TOKEN"), ...watching("gitlab", gitlabToken, "FOUNDRY_GITLAB_TOKEN")];
   if (!watched.length) return;
-  if (!githubToken) return warn(`no intake for ${watched.map((p) => p.id).join(", ")}: FOUNDRY_GITHUB_TOKEN is not set`);
   new Intake({
     engine: served.engine,
     scheduler: served.scheduler,
     root,
     tracker: (project) => {
-      const hosted = github(project);
-      return hosted && { source: new GitHubTickets(hosted), forge: new GitHubForge(hosted), label: hosted.label };
+      const hosted = githubToken ? github(project) : null;
+      if (hosted) return { source: new GitHubTickets(hosted), forge: new GitHubForge(hosted), label: hosted.label };
+      const lab = gitlabToken ? gitlab(project) : null;
+      return lab && { source: new GitLabTickets(lab), forge: new GitLabForge(lab), label: lab.label };
     },
-    owns: (id) => issueNumber(id) !== null,
+    owns: (id) => issueNumber(id) !== null || gitlabIssueNumber(id) !== null,
     warn,
   }).start();
-  for (const project of watched) console.log(`intake: ${github(project)!.repository}, label ${github(project)!.label}`);
+  for (const project of watched) {
+    const where = github(project) ?? gitlab(project)!;
+    console.log(`intake: ${where.repository}, label ${where.label}`);
+  }
 }
 
 async function main(): Promise<number> {
@@ -319,8 +348,9 @@ async function main(): Promise<number> {
       if (first !== "answer" || !second || !third || !flags.choice) throw new Error("gate answer <run> <step> --choice <value>");
       await foundry.answerGate(second, third, flags.choice, flags.comment);
       // Without the token this process could not deliver: the one polling goes on with the run.
-      if (!githubToken && github((await foundry.bundle(second)).project)) {
-        console.log(`${second}: answered; the process polling GitHub goes on with it`);
+      const answered = (await foundry.bundle(second)).project;
+      if ((!githubToken && github(answered)) || (!gitlabToken && gitlab(answered))) {
+        console.log(`${second}: answered; the process polling the tracker goes on with it`);
         return 0;
       }
       return drain(foundry, [second]);
