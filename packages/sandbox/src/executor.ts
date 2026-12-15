@@ -91,12 +91,23 @@ async function removeRun(runId: string): Promise<void> {
   for (const kind of KINDS) for (const id of await list(kind, `${RUN_LABEL}=${runId}`)) await remove(kind, id);
 }
 
+/**
+ * The credential as a header can carry it. A long token copied from a terminal
+ * picks up line breaks and spaces, and no token or key holds any.
+ */
+function credential(pasted: string): string {
+  const value = pasted.replace(/\s/g, "");
+  // The message never quotes the value.
+  if (/[^\x21-\x7e]/.test(value)) throw new Error("the model credential holds a character that cannot be sent in a header; copy it again");
+  return value;
+}
+
 export class DockerExecutor implements Executor {
   #options: DockerExecutorOptions;
   #live = new Set<string>();
 
   constructor(options: DockerExecutorOptions = {}) {
-    this.#options = options;
+    this.#options = options.model ? { ...options, model: { ...options.model, value: credential(options.model.value) } } : options;
   }
 
   async describe(environment: Environment) {

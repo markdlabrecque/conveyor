@@ -65,6 +65,17 @@ test("an agent edits the repository and returns a typed result, recorded with it
   assert.deepEqual((await replay(ran.engine, ran.runId)).difference, null);
 });
 
+// Intent: a bug. A token pasted with a line break crashed the run's proxy.
+test("a credential pasted across two lines reaches the model whole", async () => {
+  const value = `  ${CREDENTIAL.slice(0, 8)}\r\n  ${CREDENTIAL.slice(8)}\n`;
+  const ran = await run({
+    turns: [structured({ summary: "Sent." })],
+    model: { upstream: "http://stand-in:8080", header: "authorization", value },
+  });
+  assert.equal(ran.state, "delivered", ran.finished.error);
+  assert.equal(ran.asked[0]!.authorization, `Bearer ${CREDENTIAL}`);
+});
+
 test("an invalid result gets one repair in the same session", async () => {
   const ran = await run({ turns: [structured({ nope: 1 }), structured({ summary: "Repaired." })] });
   assert.equal(ran.state, "delivered", ran.finished.error);

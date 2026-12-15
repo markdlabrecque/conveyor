@@ -13,7 +13,8 @@ import { DockerExecutor, type SandboxWorkspace } from "@foundry/sandbox";
 import { commitAll, write } from "../../kernel/test/support.ts";
 import { git, graph, sandbox, type AgentRun } from "./support.ts";
 
-const token = process.env.CLAUDE_CODE_OAUTH_TOKEN;
+// Without the line breaks a pasted token may carry, as the executor sends it.
+const token = process.env.CLAUDE_CODE_OAUTH_TOKEN?.replace(/\s/g, "");
 let spent = 0;
 /** Each step's transcript is kept here, ignored by git, to be read after a run. */
 const KEPT = fileURLToPath(new URL("../../../.foundry/live/", import.meta.url));
