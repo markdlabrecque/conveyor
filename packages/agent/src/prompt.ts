@@ -31,6 +31,18 @@ export function checks(gates: readonly GateCommand[], services: readonly Service
   ].join("\n");
 }
 
+/**
+ * What an agent is told about the protected files a person has allowed. An allowance lifts one block, by code, on the
+ * files it names; agents read it as a scope list, asked about scope and doubted the change, so this says what it is not.
+ */
+export function allowance(files: readonly string[]): string {
+  if (!files.length) return "";
+  return [
+    `A person has allowed these protected files to be changed: ${files.join(", ")}.`,
+    "That lifts the project's block on exactly those files, and nothing else. It is not a list of the files to change or the only files that may change, and it does not narrow or widen this ticket's scope. Every other file is unaffected: change what the ticket and the approved plan ask for, as you would without this note. Do not ask whether the allowance covers the scope, and do not report the allowance as a doubt. Protection of every other protected file is still enforced by Foundry's code on the real change.",
+  ].join("\n");
+}
+
 /** The instruction files at the root of the target repository that are handed to the agent. */
 export const INSTRUCTION_FILES = ["AGENTS.md", "CLAUDE.md"];
 

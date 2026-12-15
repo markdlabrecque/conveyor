@@ -63,6 +63,7 @@ export function validate(definitions: Definitions): string[] {
       errors.push(`${at}: approval is "command", "thumbs-up" or "plain-words"`);
     }
     errors.push(...validateTracking(at, project.tracking));
+    if (project.protectedOk !== undefined && !["thumbs-up", "typed"].includes(project.protectedOk)) errors.push(`${at}: protectedOk is "thumbs-up" or "typed"`);
     errors.push(...validateRules(at, project.rules));
     for (const problem of gateProblems(project.gates ?? [])) errors.push(`${at}: ${problem}`);
     if (!definitions.environments[project.environment]) errors.push(`${at}: environment "${project.environment}" does not exist`);
@@ -113,6 +114,8 @@ export function validateWorkflow(flow: Workflow, definitions: Definitions): stri
       if (fields.length && !TICKET_FIELDS.includes(fields[0]!)) error(`${from} reads "${path}", which a ticket does not have`);
       return null;
     }
+    // The plan's protected files, found by code: a question may read them.
+    if (source === "protected" && fields.join(".") === "files" && flow.steps[from.match(/step "([^"]+)"/)?.[1] ?? ""]?.kind === "human") return null;
     // The patch of the run so far, which only an agent or a delivery can be given.
     if (source === "diff" && !fields.length) {
       const kind = flow.steps[from.match(/step "([^"]+)"/)?.[1] ?? ""]?.kind;
@@ -163,7 +166,7 @@ export function validateWorkflow(flow: Workflow, definitions: Definitions): stri
         if (!["needs_person", "failed", "cancelled"].includes(node.stop)) error(`a run cannot stop as "${node.stop}"`);
         stopped = true;
       } else if ("loop" in node) {
-        const { step, onFail, max, until } = node.loop;
+        const { step, onFail, max, until, asks } = node.loop;
         if (!Number.isInteger(max) || max! < 1) error(`the loop on "${step}" has no max`);
         if (!Array.isArray(onFail) || !onFail.length) error(`the loop on "${step}" has nothing to run when it fails`);
         enter(step, done);
@@ -172,6 +175,19 @@ export function validateWorkflow(flow: Workflow, definitions: Definitions): stri
         for (const id of onFail ?? []) {
           enter(id, inside);
           inside.add(id);
+        }
+        for (const ask of asks ?? []) {
+          const at = `the loop on "${step}"`;
+          const gateStep = flow.steps[ask.gate];
+          if (!gateStep || gateStep.kind !== "gate" || (ask.gate !== step && !onFail.includes(ask.gate))) error(`${at} asks about "${ask.gate}", which is not a gate it runs`);
+          const asker = flow.steps[ask.step];
+          if (asker?.kind !== "human") error(`${at} asks at "${ask.step}", which is not a human step`);
+          else if (!asker.choices?.includes("approve")) error(`${at} asks at "${ask.step}", which cannot be approved`);
+          if (!ask.when || !["eq", "ne", "empty", "notEmpty"].includes(ask.when.op) || !ask.when.field?.startsWith(`${ask.gate}.`)) {
+            error(`${at} asks only on a result of "${ask.gate}"`);
+          }
+          enter(ask.step, inside);
+          inside.add(ask.step);
         }
         if (until) {
           if (!["eq", "ne", "empty", "notEmpty"].includes(until.op)) error(`the loop on "${step}" has an unknown operator "${until.op}"`);

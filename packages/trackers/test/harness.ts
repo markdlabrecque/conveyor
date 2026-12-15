@@ -14,9 +14,9 @@ const closers: (() => Promise<unknown>)[] = [];
 after(async () => void (await Promise.all(closers.map((close) => close()))));
 
 /** One played tracker, in the same terms for both. */
-export async function played(kind: "github" | "gitlab", play: Play, approving: string[] | null = ["alice"], approval?: "thumbs-up" | "plain-words", settings?: string) {
+export async function played(kind: "github" | "gitlab", play: Play, approving: string[] | null = ["alice"], approval?: "thumbs-up" | "plain-words", settings?: string, protectedOk?: "typed") {
   const made = box();
-  if (approving) approvers(made, approving, approval);
+  if (approving) approvers(made, approving, approval, protectedOk);
   if (settings) configure(made, settings);
   git(made.base, "clone", "--quiet", "--bare", made.repo, join(made.base, "pilot.git"));
   const hosted = kind === "github" ? await github(made.base) : await gitlab(made.base);
@@ -43,7 +43,7 @@ export async function played(kind: "github" | "gitlab", play: Play, approving: s
   };
   const people = {
     labels: () => issue.labels.slice().sort(),
-    say: (login: Login, body: string, options?: { at?: number; edited?: boolean }) => (hosted as any).say(issue, login, body, options),
+    say: (login: Login, body: string, options?: { at?: number; edited?: boolean; trusted?: boolean }) => (hosted as any).say(issue, login, body, options),
     /** A thumbs-up on Foundry's newest comment that holds `holds`, or its newest comment; `edited` changes that comment afterwards. */
     react: (login: Login, options: { at?: number; holds?: string; content?: string } = {}) =>
       (hosted as any).react(issue, options.holds ?? "foundry-comment: ", login, options.content, options.at),

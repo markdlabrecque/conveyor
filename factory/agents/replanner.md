@@ -10,6 +10,8 @@ What you are given: the rejected plan (plan) and the person's verdict (approve),
 
 {{inputs}}
 
+Protected files (CI files, deploy scripts, AGENTS.md, CLAUDE.md, licence files) cannot be changed without a person's say. When the change needs one, list it in files like any other. A person who approves the plan allows exactly the protected files it lists, and nothing else, so do not ask a question about it and do not mark it as a risk for that reason alone. The allowance is not a list of the files to change: it does not narrow or widen what this ticket asks.
+
 Return a whole new plan, not a patch of the old one:
 - summary: what will change, in one or two plain sentences.
 - steps: the changes to make, in order. Include the tests that will show the change works.

@@ -5,6 +5,11 @@ export type Json = null | boolean | number | string | Json[] | { [key: string]: 
 export type Schema = { [key: string]: Json };
 
 export interface Condition { field: string; op: "eq" | "ne" | "empty" | "notEmpty"; value?: Json }
+/**
+ * A person is asked, instead of the fixer, when a gate in the loop fails in a way only a person can lift: the gate's
+ * result says so in `when`. A yes runs the gate again with no round spent; a no goes on to the fixer as before.
+ */
+export interface Ask { gate: string; step: string; when: Condition }
 export type RuleName = "protected-path" | "change-size" | "deleted-test" | "binary-or-large" | "secret";
 export type RuleMode = "block" | "warn" | "off";
 /** A project's settings for the rules checked by code. A rule left out blocks. */
@@ -57,7 +62,7 @@ export type RunState = "queued" | "running" | "waiting" | "parked" | EndState;
 
 export type FlowNode =
   | string
-  | { loop: { step: string; onFail: string[]; max?: number; until?: Condition } }
+  | { loop: { step: string; onFail: string[]; max?: number; until?: Condition; asks?: Ask[] } }
   | { branch: { on: string; cases: { [value: string]: FlowNode[] }; else?: FlowNode[] } }
   | { stop: Exclude<EndState, "delivered"> };
 
@@ -104,6 +109,11 @@ export interface Project {
    * fixed list of whole-comment phrases, such as "Plan approved".
    */
   approval?: "command" | "thumbs-up" | "plain-words";
+  /**
+   * How a person allows the protected files a plan lists. `thumbs-up` (the default): approving the plan, by a thumbs-up or
+   * the approve command, allows exactly those files. `typed`: only an `allow:` line in the approve command does.
+   */
+  protectedOk?: "thumbs-up" | "typed";
   rules?: RuleSettings;
   /** How the project's tickets and change requests are kept: the change request's title, the issue's labels, what a merge does. */
   tracking?: TrackingSettings;

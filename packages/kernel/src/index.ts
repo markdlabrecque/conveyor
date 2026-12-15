@@ -16,7 +16,7 @@ export { loadDefinitions } from "./load.ts";
 export type { Loaded } from "./load.ts";
 export { exportTrace, parseTraceparent, traceId, tracePayload } from "./otel.ts";
 export { lookup, render, templatePaths } from "./refs.ts";
-export { allowedPaths, evaluate, redact, DEFAULT_PROTECTED, DEFAULT_LIMITS, MODES, RULES } from "./rules.ts";
+export { allowedPaths, evaluate, protectedFiles, redact, DEFAULT_PROTECTED, DEFAULT_LIMITS, MODES, RULES } from "./rules.ts";
 export type { Finding, RuleInput, RuleResult } from "./rules.ts";
 export { repoPath } from "./repo-path.ts";
 export { replay } from "./replay.ts";

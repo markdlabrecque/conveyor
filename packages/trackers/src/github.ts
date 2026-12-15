@@ -6,6 +6,7 @@ import {
   type ChangeCommit, type ChangeRequest, type FailedCheck, type Forge, type ReviewForge, type ReviewThread, type TicketComment,
   type CommentReactions, type TicketSource, type TrackedTicket,
 } from "@foundry/kernel";
+import { isFoundryCommand } from "./commands.ts";
 import { FOUNDRY_EMAIL } from "./deliver.ts";
 import { type GitHubApp } from "./github-app.ts";
 import { updateMirror } from "./mirror.ts";
@@ -244,7 +245,7 @@ export class GitHubTickets implements TicketSource {
         id,
         title: issue.title,
         body: issue.body ?? "",
-        comments: comments.filter((c) => TRUSTED.has(c.author_association) && !c.body?.includes(MARK)).map((c) => c.body ?? ""),
+        comments: comments.filter((c) => TRUSTED.has(c.author_association) && !c.body?.includes(MARK) && !isFoundryCommand(c.body ?? "")).map((c) => c.body ?? ""),
         labels: issue.labels.map((l) => (typeof l === "string" ? l : l.name)),
         priority: 3,
       },

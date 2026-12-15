@@ -16,10 +16,10 @@ export const ticket = (name: "slug-spaces" | "impossible"): Ticket =>
   parseTicket(JSON.parse(readFileSync(join(ROOT, "examples/tickets", `${name}.json`), "utf8")));
 
 /** Names the people whose comments may command the pilot project, and commits that to the factory. */
-export function approvers(made: { factory: string }, logins: string[], approval?: string): void {
+export function approvers(made: { factory: string }, logins: string[], approval?: string, protectedOk?: string): void {
   const file = join(made.factory, "factory/projects/pilot.ts");
   write(made.factory, {
-    "factory/projects/pilot.ts": readFileSync(file, "utf8").replace('workflow: "ticket-to-merge-request",', `workflow: "ticket-to-merge-request",\n  approvers: ${JSON.stringify(logins)},${approval ? `\n  approval: ${JSON.stringify(approval)},` : ""}`),
+    "factory/projects/pilot.ts": readFileSync(file, "utf8").replace('workflow: "ticket-to-merge-request",', `workflow: "ticket-to-merge-request",\n  approvers: ${JSON.stringify(logins)},${approval ? `\n  approval: ${JSON.stringify(approval)},` : ""}${protectedOk ? `\n  protectedOk: ${JSON.stringify(protectedOk)},` : ""}`),
   });
   commitAll(made.factory, "chore: name the approvers");
 }
@@ -61,6 +61,8 @@ export interface Play {
   /** Other files the implementer and the fixer leave, call by call: a path and its text, or null to remove it. */
   alsoWrites?: { [path: string]: string | null }[];
   needsInput?: string;
+  /** The files the planner lists, instead of src/slug.js alone. */
+  planFiles?: string[];
   /** The implementer goes on until it is stopped. */
   hangs?: boolean;
   /** What the reviser leaves in src/slug.js, call by call. The last one stays. */
@@ -90,7 +92,7 @@ export function playedModel(play: Play) {
       }
       if (agent.name === "planner") {
         const plan: { [k: string]: Json } = {
-          summary: "Trim the title and join words with one dash.", steps: ["Change slug()", "Add a test"], files: ["src/slug.js"],
+          summary: "Trim the title and join words with one dash.", steps: ["Change slug()", "Add a test"], files: play.planFiles ?? ["src/slug.js"],
           risks: [], needs_input: play.needsInput !== undefined,
         };
         if (play.needsInput) plan.question = play.needsInput;

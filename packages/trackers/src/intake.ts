@@ -4,7 +4,7 @@
 // restarted process neither starts nor tells anything twice.
 import { resolve } from "node:path";
 import {
-  BACKOFF_FROM, backoff, git, hashOf, history, loadDefinitions, repoPath, type ChangeRequest, type Engine, type Event, type Forge, type GateRow,
+  BACKOFF_FROM, backoff, git, hashOf, history, loadDefinitions, protectedFiles, repoPath, type ChangeRequest, type Engine, type Event, type Forge, type GateRow,
   type PollHealth, type Project, type ReviewForge, type RunRow, type Scheduler, type Ticket, type TicketComment, type TicketSource,
 } from "@foundry/kernel";
 import { meansCommand, parseCommand, readCommands, readTrusted, type Given } from "./commands.ts";
@@ -20,6 +20,19 @@ export interface Tracker {
 
 export const LABELS = { running: "foundry:running", review: "foundry:review", needsPerson: "foundry:needs-person", approval: "foundry:approval" };
 export const INTAKE_LABEL = "foundry:ready";
+
+/** The plan's gate, and the two gates that ask about a protected file the plan did not list. */
+export const PLAN_STEP = "approve";
+export const PROTECT_STEPS: readonly string[] = ["protect", "protectCheck"];
+
+/** The protected files the newest plan lists, found by code with the rules' own matcher: never a model. */
+export function plannedProtected(project: Project, events: Event[]): string[] {
+  const plan = history(events).findLast((r) => ["plan", "refine", "replan"].includes(r.step) && r.status === "succeeded")?.output as { files?: unknown } | null | undefined;
+  return protectedFiles(project.rules ?? {}, Array.isArray(plan?.files) ? plan.files.filter((f): f is string => typeof f === "string") : []);
+}
+
+/** The line that allows exactly these files, in the form an approval's comment carries it. */
+export const allowLine = (files: readonly string[]): string => `allow: ${files.join(", ")}`;
 
 /** How long a repository the token was not given waits before it is asked about again. */
 export const RECHECK_MS = 60_000;
@@ -233,7 +246,8 @@ export class Intake {
     if (events.some((e) => e.type === "ticket.asked" && e.step === gate.step && e.payload.visit === gate.visit)) return;
     const commands = !!project.approvers?.length && !!tracker.source.comments;
     // The comment's key is the gate's, so that a restart before the journal heard of it posts nothing twice.
-    await tracker.source.comment(run.ticket, askText(run, gate, commands, await this.#base(project), tracker.source.reactions ? project.approval : undefined) + mention(project), `${run.runId}:${gate.step}:${gate.visit}`);
+    const files = gate.step === PLAN_STEP ? plannedProtected(project, events) : [];
+    await tracker.source.comment(run.ticket, askText(run, gate, commands, await this.#base(project), tracker.source.reactions ? project.approval : undefined, { files, typed: project.protectedOk === "typed" }) + mention(project), `${run.runId}:${gate.step}:${gate.visit}`);
     await engine.store.append(run.runId, { type: "ticket.asked", step: gate.step, payload: { visit: gate.visit } });
   }
 
@@ -274,10 +288,10 @@ export class Intake {
       approvers, from: run.createdAt, used,
       ...(form === "plain-words" && gate?.choices.includes("approve") && { plainApproval: planId(run, gate) }),
     });
-    const note = (g: Given, outcome: "applied" | "ignored", reason?: string) =>
+    const note = (g: Given, outcome: "applied" | "ignored", reason?: string, allowed: string[] = []) =>
       engine.store.append(run.runId, {
         type: "ticket.command",
-        payload: { comment: g.comment.id, author: g.comment.authorId, command: g.command.name, outcome, ...(reason && { reason }) },
+        payload: { comment: g.comment.id, author: g.comment.authorId, command: g.command.name, outcome, ...(reason && { reason }), ...(allowed.length && { allowed }) },
       });
     for (const one of given) {
       const { command, comment } = one;
@@ -299,7 +313,10 @@ export class Intake {
         continue;
       }
       // An approval's other lines go with it: an `allow: path` line there is what allows a protected path.
-      const words = command.name === "reject" ? command.reason : command.name === "answer" ? command.text : command.name === "approve" ? command.note ?? "" : "";
+      let words = command.name === "reject" ? command.reason : command.name === "answer" ? command.text : command.name === "approve" ? command.note ?? "" : "";
+      // Approving a plan allows exactly the protected files it lists, unless the project asks for them to be typed.
+      const allowed = command.name === "approve" && gate.step === PLAN_STEP && project.protectedOk !== "typed" ? plannedProtected(project, events) : [];
+      if (allowed.length) words = [words, allowLine(allowed)].filter(Boolean).join("\n");
       try {
         await engine.answerGate(run.runId, gate.step, command.name, words);
       } catch (error) {
@@ -310,12 +327,12 @@ export class Intake {
         gate = undefined;
         continue;
       }
-      await note(one, "applied");
+      await note(one, "applied", undefined, allowed);
       gate = undefined;
       scheduler.submit(run.runId);
     }
     if (gate && form !== "command" && gate.choices.includes("approve") && tracker.source.reactions) {
-      if (await this.#thumbsUp(run, gate, approvers, used, tracker)) return;
+      if (await this.#thumbsUp(run, gate, approvers, used, tracker, project, events)) return;
     }
     if (!gate || Date.now() > gate.expiresAt) return;
     // Only once the question is on the ticket: before that, nobody was answering it.
@@ -340,7 +357,7 @@ export class Intake {
    * gave it while the gate was open and the comment was never edited. The comment is the gate's own, so a
    * reaction on an older plan's comment is never read. Whether it answered.
    */
-  async #thumbsUp(run: RunRow, gate: GateRow, approvers: Set<string>, used: Set<string>, tracker: Tracker): Promise<boolean> {
+  async #thumbsUp(run: RunRow, gate: GateRow, approvers: Set<string>, used: Set<string>, tracker: Tracker, project: Project, events: Event[]): Promise<boolean> {
     const { engine, scheduler } = this.#options;
     if (Date.now() > gate.expiresAt) return false;
     const found = await tracker.source.reactions!(run.ticket, `${run.runId}:${gate.step}:${gate.visit}`);
@@ -350,19 +367,32 @@ export class Intake {
       .filter((r) => approvers.has(r.userId) && r.createdAt >= from && r.createdAt <= gate.expiresAt && !used.has(`reaction:${found.commentId}:${r.userId}`))
       .sort((a, b) => a.createdAt - b.createdAt)[0];
     if (!one) return false;
-    const note = (outcome: "applied" | "ignored", reason?: string) => engine.store.append(run.runId, {
+    const files = gate.step === PLAN_STEP ? plannedProtected(project, events) : [];
+    const typed = project.protectedOk === "typed";
+    const note = (outcome: "applied" | "ignored", reason?: string, allowed: string[] = []) => engine.store.append(run.runId, {
       type: "ticket.command",
-      payload: { comment: `reaction:${found.commentId}:${one.userId}`, author: one.userId, command: "approve", outcome, via: "thumbs-up", ...(reason && { reason }) },
+      payload: { comment: `reaction:${found.commentId}:${one.userId}`, author: one.userId, command: "approve", outcome, via: "thumbs-up", ...(reason && { reason }), ...(allowed.length && { allowed }) },
     });
+    if (typed && files.length) {
+      // The files are allowed by a typed line only: the thumbs-up starts nothing, and is told once.
+      await tracker.source.comment(run.ticket, [
+        `A thumbs-up does not approve this plan: it lists protected files (${files.join(", ")}) and this project asks for the allow line to be typed.`, "",
+        "Write a new comment with both lines:", "", "```", `/foundry approve ${planId(run, gate)}`, allowLine(files), "```", "",
+        "<details><summary>For agents</summary>", "", `Run: ${run.runId}`, `Step: ${gate.step} (visit ${gate.visit})`, "", "</details>", "",
+      ].join("\n"), `${run.runId}:${gate.step}:${gate.visit}:allow-needed`);
+      await note("ignored", "the allow line is needed");
+      return true;
+    }
+    const allowed = typed ? [] : files;
     try {
-      await engine.answerGate(run.runId, gate.step, "approve", "");
+      await engine.answerGate(run.runId, gate.step, "approve", allowed.length ? allowLine(allowed) : "");
     } catch (error) {
       const now = (await engine.store.gates(run.runId)).find((g) => g.step === gate.step && g.visit === gate.visit);
       if (now?.answeredAt === null) throw error;
       await note("ignored", "another answer came first");
       return true;
     }
-    await note("applied");
+    await note("applied", undefined, allowed);
     scheduler.submit(run.runId);
     return true;
   }
@@ -736,18 +766,27 @@ function shortened(line: string, limit: number): string {
 }
 
 /** The comment a waiting gate leaves: a short summary for people, the rest collapsed for agents. */
-export function askText(run: RunRow, gate: GateRow, commands: boolean, base?: string, form?: Project["approval"]): string {
+export function askText(run: RunRow, gate: GateRow, commands: boolean, base?: string, form?: Project["approval"], protect?: { files: string[]; typed: boolean }): string {
   const lines = gate.question.split("\n");
   const question = gate.choices.includes("answer");
   const id = planId(run, gate);
   const how = !commands
     ? ["- Answer with the CLI or MCP: only approvers named in the project file can answer here, and none are."]
     : answers(run, gate, form);
+  const unlisted = PROTECT_STEPS.includes(gate.step);
+  const files = protect?.files ?? [];
   return [
-    question ? "Foundry has a question." : "Foundry needs the plan approved.",
+    question ? "Foundry has a question." : unlisted ? "Foundry stopped: the change touches protected files the plan did not list." : "Foundry needs the plan approved.",
     "",
     ...lines.slice(0, 2).map((l) => shortened(l, 300)),
-    ...(base && !question ? ["", `The change will be based on \`${base}\` and delivered to it.`] : []),
+    ...(files.length ? [
+      "", `Protected files this plan lists: ${files.map((f) => `\`${f}\``).join(", ")}.`,
+      ...(protect!.typed
+        ? ["Approving allows them only with the allow line. Copy both lines into one new comment:", "", "```", `/foundry approve ${id}`, allowLine(files), "```"]
+        : ["Approving the plan allows exactly these files, and no others."]),
+    ] : []),
+    ...(unlisted ? ["", "Yes allows exactly those files and the run goes on. No sends them to the fixer to undo."] : []),
+    ...(base && !question && !unlisted ? ["", `The change will be based on \`${base}\` and delivered to it.`] : []),
     "",
     ...how,
     "",

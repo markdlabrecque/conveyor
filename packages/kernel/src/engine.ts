@@ -441,8 +441,10 @@ export class Engine {
 
   async #finish(runId: string, state: RunState, reason: string, routed: boolean, errorClass?: ErrorClass): Promise<RunState> {
     // What a person is to look at: the result the run stopped on, such as the failed gates and their output.
-    const stopped = state === "needs_person" ? history(await this.store.events(runId)).at(-1) : undefined;
-    const named = (stopped?.output as { rules?: { blocked?: string[] } } | null)?.rules?.blocked ?? [];
+    const records = state === "needs_person" ? history(await this.store.events(runId)) : [];
+    const stopped = records.at(-1);
+    // A person's no to a protected file is the last record; the rule is named by the gate it answered.
+    const named = [stopped, records.at(-2)].map((r) => (r?.output as { rules?: { blocked?: string[] } } | null)?.rules?.blocked ?? []).find((b) => b.length) ?? [];
     if (named.length) reason = `${reason} (rule: ${named.join(", ")})`;
     await this.store.append(runId, {
       type: "run.finished",
@@ -729,12 +731,15 @@ export class Engine {
           ? await evaluate(workspace.repository, manifest.baseCommit, head, input.rules as unknown as RuleInput) : undefined;
         const ruleFailures = (rules?.blocked ?? []).map((r) => `rule:${r}`);
         const failing = baseline ? failed : [...failures, ...ruleFailures];
+        // Only a protected file the plan did not list stops the gate: that is for a person to allow, not for the fixer.
+        const askProtected = !baseline && !failures.length && rules && rules.blocked.length === 1 && rules.blocked[0] === "protected-path"
+          ? [...new Set(rules.findings.filter((f) => f.rule === "protected-path" && f.mode === "block").map((f) => f.allow ?? f.path))] : [];
         return {
           status: baseline || !failing.length ? "succeeded" : "failed",
           // The tests that failed are named first, for the fixer and for a person.
           output: {
             passed: !failing.length, failingTests, failingTestsCount: failingCount, failures: failing, preexisting, preexistingTests, unchecked, unstable, removed,
-            newlySkipped, results, ...(baseline && { tests }), ...(rules && { rules: asJson(rules) }),
+            newlySkipped, results, ...(askProtected.length && { askProtected }), ...(baseline && { tests }), ...(rules && { rules: asJson(rules) }),
           },
           artifacts: logs,
         };

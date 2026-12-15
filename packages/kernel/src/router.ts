@@ -19,6 +19,9 @@ export class Divergence extends Error {
   }
 }
 
+/** The most times one failed gate asks a person before its failure goes on to the fixer. */
+const MAX_ASKS = 3;
+
 export function route(flow: Workflow, history: readonly StepRecord[]): Decision {
   let cursor = 0;
   const latest: { [step: string]: Json } = {};
@@ -51,16 +54,38 @@ export function route(flow: Workflow, history: readonly StepRecord[]): Decision 
       if (typeof node === "string") ordinary(take(node));
       else if ("stop" in node) throw new Halt({ type: "end", state: node.stop, reason: "the workflow stops here" });
       else if ("loop" in node) {
-        const { step, onFail, max, until } = node.loop;
+        const { step, onFail, max, until, asks } = node.loop;
+        // A gate that failed only where a person must say yes asks them first, and spends no round: a yes runs the gate
+        // again, a no (asked once per question) leaves the failure to the fixer as before.
+        const declined = new Set<string>();
+        const asked = (first: StepRecord, at: { id: string; round: number } | undefined): StepRecord => {
+          let record = first;
+          for (let n = 0; n < MAX_ASKS; n++) {
+            const ask = asks?.find((a) => a.gate === record.step && record.status === "failed" && !declined.has(a.step)
+              && holds(a.when, { [record.step]: record.output }));
+            if (!ask) break;
+            const answer = take(ask.step, at);
+            if (answer.status !== "succeeded") ordinary(answer);
+            if ((answer.output as { choice?: Json } | null)?.choice !== "approve") {
+              declined.add(ask.step);
+              break;
+            }
+            record = take(record.step, at);
+          }
+          return record;
+        };
         for (let round = 0; ; round++) {
-          const record = take(step, round ? { id: step, round } : undefined);
+          const record = asked(take(step, round ? { id: step, round } : undefined), round ? { id: step, round } : undefined);
           // A person's gate that went unanswered is not a verdict to repair.
           if (record.status === "failed" && flow.steps[step]?.kind === "human") ordinary(record);
           if (record.status === "succeeded" && (!until || holds(until, latest))) break;
           if (round >= max!) {
             throw new Halt({ type: "end", state: "needs_person", reason: `"${step}" still fails after ${max} rounds` });
           }
-          for (const id of onFail) ordinary(take(id, { id: step, round: round + 1 }));
+          for (const id of onFail) {
+            const at = { id: step, round: round + 1 };
+            ordinary(asked(take(id, at), at));
+          }
         }
       } else {
         const value = lookup(latest, node.branch.on);

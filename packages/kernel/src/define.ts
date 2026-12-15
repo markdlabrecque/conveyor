@@ -1,7 +1,7 @@
 // Helpers that write definitions as plain data. They never throw for a missing
 // field: `validate` reports it, with the rest of the errors.
 import type {
-  AgentDef, Condition, Environment, FlowNode, GateCommand, Json, Limits, McpServer, Project, Schema, StepDef,
+  AgentDef, Ask, Condition, Environment, FlowNode, GateCommand, Json, Limits, McpServer, Project, Schema, StepDef,
   Workflow,
 } from "./types.ts";
 
@@ -40,9 +40,9 @@ export function deliver(options: StepOptions & { in?: string[] } = {}): StepDef 
 }
 export const openChangeRequest = deliver;
 
-export function loop(step: string, options: { onFail: string | string[]; max?: number; until?: Condition }): FlowNode {
+export function loop(step: string, options: { onFail: string | string[]; max?: number; until?: Condition; asks?: Ask[] }): FlowNode {
   const onFail = typeof options.onFail === "string" ? [options.onFail] : [...options.onFail];
-  return { loop: compact({ step, onFail, max: options.max, until: options.until }) };
+  return { loop: compact({ step, onFail, max: options.max, until: options.until, asks: options.asks }) };
 }
 
 export function branch(on: string, cases: { [value: string]: FlowNode[] }, options: { else?: FlowNode[] } = {}): FlowNode {

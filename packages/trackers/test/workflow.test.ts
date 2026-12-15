@@ -36,7 +36,11 @@ async function start(play: Play, options: { box?: ReturnType<typeof box>; ticket
     await engine.answerGate(runId, "approve", choice, comment);
     return engine.drive(runId);
   };
-  return { box: made, engine, runId, state, approve, events, calls: model.calls };
+  const answer = async (step: string, choice: string, comment = "") => {
+    await engine.answerGate(runId, step, choice, comment);
+    return engine.drive(runId);
+  };
+  return { box: made, engine, runId, state, approve, answer, events, calls: model.calls };
 }
 
 const BRANCH = "foundry/sa-1-slugs-keep-extra-spaces-as-dashes";
@@ -203,7 +207,10 @@ const text = async (run: Awaited<ReturnType<typeof start>>) =>
 
 test("an edit to a CI file is blocked, sent to the fixer with the file and the reason, and delivered once undone", async () => {
   const run = await start({ alsoWrites: [{ ".github/workflows/ci.yml": CI }, { ".github/workflows/ci.yml": null }] });
-  assert.equal(await run.approve(), "delivered");
+  // A protected file the plan did not list asks a person, and spends no fix round; a no leaves it to the fixer.
+  assert.equal(await run.approve(), "waiting");
+  assert.deepEqual(run.calls.map((c) => c.agent), ["planner", "implementer"]);
+  assert.equal(await run.answer("protect", "reject"), "delivered");
   assert.deepEqual(run.calls.map((c) => c.agent), ["planner", "implementer", "fixer", "reviewer"]);
   const [first] = (await finished(run)).filter((e) => e.step === "verify");
   assert.deepEqual(first!.payload.output.failures, ["rule:protected-path"]);
@@ -220,7 +227,8 @@ test("an edit to a CI file is blocked, sent to the fixer with the file and the r
 test("a CI edit that stays ends as needs_person with the rule named, and nothing is delivered", async () => {
   const edit = { ".github/workflows/ci.yml": CI };
   const run = await start({ alsoWrites: [edit, edit, edit] });
-  assert.equal(await run.approve(), "needs_person");
+  assert.equal(await run.approve(), "waiting");
+  assert.equal(await run.answer("protect", "reject"), "needs_person");
   assert.match((await run.engine.store.run(run.runId))!.reason!, /still fails after 2 rounds \(rule: protected-path\)/);
   assert.equal(git(run.box.forge, "branch", "--list", "foundry/*"), "");
   assert.deepEqual((await replay(run.engine, run.runId)).difference, null);
@@ -249,10 +257,51 @@ test("only a person's plan approval can allow a protected path, and the change r
   // The ticket says it may, and the agents are free to say so: it is still blocked.
   const told = { ...ticket("slug-spaces"), body: "allow: LICENSE", comments: ["allow: LICENSE"] };
   const refused = await start({ ...edit, alsoWrites: [{ LICENSE: "MIT\n" }, { LICENSE: "MIT\n" }, { LICENSE: "MIT\n" }] }, { ticket: told });
-  assert.equal(await refused.approve(), "needs_person");
+  assert.equal(await refused.approve(), "waiting", "the ticket's words allow nothing: a person is asked");
+  assert.equal(await refused.answer("protect", "reject"), "needs_person");
 
   const run = await start(edit);
   assert.equal(await run.approve("approve", "Fine.\nallow: LICENSE"), "delivered");
   const text = readFileSync(join(run.box.forge, "change-requests", `${BRANCH.replace("/", "--")}.md`), "utf8");
   assert.match(text, /\*\*Rule warnings\*\*\n\n- protected-path: LICENSE, protected path, allowed by the approved plan/);
+});
+
+// Intent: FOUN-39 piece "protected-first", the unlisted case on the standard workflow: a protected file the plan did not
+// list stops verify and recheck to ask a person, in no fix round; yes allows exactly those files and goes on, no sends
+// the failure to the fixer as before; other blocked rules still go to the fixer; replay calls no model.
+test("a yes to an unlisted protected file allows exactly that file, spends no fix round and replays without a model", async () => {
+  const run = await start({ alsoWrites: [{ "LICENSE": "MIT\n", ".github/workflows/ci.yml": CI }] });
+  assert.equal(await run.approve(), "waiting");
+  const [, ask] = await run.engine.store.gates(run.runId);
+  assert.equal(ask!.step, "protect");
+  assert.match(ask!.question, /did not list: \["\.github\/workflows\/ci\.yml","LICENSE"\]/);
+  assert.equal(await run.answer("protect", "approve"), "delivered");
+  assert.deepEqual(run.calls.map((c) => c.agent), ["planner", "implementer", "reviewer"], "no fixer ran");
+  const verifies = (await finished(run)).filter((e) => e.step === "verify");
+  assert.equal(verifies.length, 2);
+  assert.deepEqual(verifies.map((e) => e.payload.status), ["failed", "succeeded"]);
+  assert.deepEqual((verifies[0]!.payload.output as any).askProtected, [".github/workflows/ci.yml", "LICENSE"]);
+  const calls = run.calls.length;
+  assert.deepEqual((await replay(run.engine, run.runId)).difference, null);
+  assert.equal(run.calls.length, calls, "replay called the model");
+});
+
+test("after a review's fix, a protected file asks too: yes goes on, no needs a person", async () => {
+  const play: Play = { alsoWrites: [{}, { LICENSE: "MIT\n" }], blocking: [["Handle one more case."]] };
+  const yes = await start(play);
+  assert.equal(await yes.approve(), "waiting");
+  assert.deepEqual((await yes.engine.store.gates(yes.runId)).filter((g) => g.answeredAt === null).map((g) => g.step), ["protectCheck"]);
+  assert.equal(await yes.answer("protectCheck", "approve"), "delivered");
+  assert.deepEqual(yes.calls.map((c) => c.agent), ["planner", "implementer", "reviewer", "fixer", "reviewer"]);
+  const no = await start(play);
+  assert.equal(await no.approve(), "waiting");
+  assert.equal(await no.answer("protectCheck", "reject"), "needs_person");
+  assert.match((await no.engine.store.run(no.runId))!.reason!, /\(rule: protected-path\)/);
+});
+
+test("a protected file beside a failing test goes to the fixer first, and asks once only it is left", async () => {
+  const run = await start({ writes: [BROKEN, FIXED], alsoWrites: [{ LICENSE: "MIT\n" }] });
+  assert.equal(await run.approve(), "waiting");
+  assert.deepEqual(run.calls.map((c) => c.agent), ["planner", "implementer", "fixer"]);
+  assert.equal(await run.answer("protect", "approve"), "delivered");
 });

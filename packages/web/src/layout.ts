@@ -31,7 +31,7 @@ export function layout(flow: Workflow): Graph {
         join(exits, id);
         exits = [];
       } else if ("loop" in node) {
-        const { step, onFail, until } = node.loop;
+        const { step, onFail, until, asks } = node.loop;
         add(step, flow.steps[step]!.kind, col, row++);
         join(exits, step);
         let from = step;
@@ -39,6 +39,11 @@ export function layout(flow: Workflow): Graph {
           add(id, flow.steps[id]!.kind, col + 1, row++);
           graph.edges.push({ from, to: id, type: "fail", ...(from === step && { label: until ? "not yet" : "fails" }) });
           from = id;
+        }
+        // A person asked in place of the fixer: it hangs off the gate it is asked about.
+        for (const ask of asks ?? []) {
+          add(ask.step, flow.steps[ask.step]!.kind, col + 1, row++);
+          graph.edges.push({ from: ask.gate, to: ask.step, type: "fail", label: "asks" });
         }
         graph.edges.push({ from, to: step, type: "back" });
         width = Math.max(width, 2);

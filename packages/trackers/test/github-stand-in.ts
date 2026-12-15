@@ -91,10 +91,10 @@ export async function standIn(gitRoot: string, app?: StandInApp) {
     return made;
   };
   /** A person's comment. `at` is when they wrote it, `edited` that they changed it afterwards. */
-  const say = (i: StandInIssue, login: keyof typeof USERS, body: string, options: { at?: number; edited?: boolean } = {}) => {
+  const say = (i: StandInIssue, login: keyof typeof USERS, body: string, options: { at?: number; edited?: boolean; trusted?: boolean } = {}) => {
     const at = new Date(Math.floor((options.at ?? Date.now()) / 1000) * 1000).toISOString();
     i.comments.push({
-      body, author_association: "NONE", id: nextComment++, user: { id: USERS[login] }, created_at: at,
+      body, author_association: options.trusted ? "MEMBER" : "NONE", id: nextComment++, user: { id: USERS[login] }, created_at: at,
       updated_at: options.edited ? new Date(Date.parse(at) + 60_000).toISOString() : at,
     });
   };

@@ -18,7 +18,7 @@ export const DEFAULT_PROTECTED = [
 ];
 export const DEFAULT_LIMITS = { maxFiles: 30, maxLines: 1000, maxFileBytes: 1_000_000 };
 
-export interface Finding { rule: RuleName; mode: "block" | "warn"; path: string; reason: string; line?: number }
+export interface Finding { rule: RuleName; mode: "block" | "warn"; path: string; reason: string; line?: number; /** The path whose allowing lifts a protected-path block, when it is not `path` (a symlink's target). */ allow?: string }
 export interface RuleResult { blocked: RuleName[]; findings: Finding[] }
 /** What a step is given: the project's settings and the paths a person's plan approval named. */
 export interface RuleInput { settings: RuleSettings; allowed: string[] }
@@ -55,6 +55,21 @@ export function redact(text: string): string {
   let out = text;
   for (const { kind, pattern } of SECRETS) out = out.replace(new RegExp(pattern.source, `${pattern.flags}g`), `[redacted ${kind}]`);
   return out;
+}
+
+const patternsOf = (settings: RuleSettings) => [...DEFAULT_PROTECTED, ...(settings.protectedPaths ?? [])].map(glob);
+
+/** A path as a plan lists it: without the backticks or the note a planner may put after it. */
+const listed = (file: string): string => file.replace(/`/g, "").trim().split(/\s+[-–—(:]/)[0]!.trim();
+
+/**
+ * The files of a plan that are protected paths, as the plan lists them, by the same matcher the rule uses. Code decides,
+ * never a model. A project that turns the rule off has none.
+ */
+export function protectedFiles(settings: RuleSettings, files: readonly string[]): string[] {
+  if (settings.modes?.["protected-path"] === "off") return [];
+  const patterns = patternsOf(settings);
+  return [...new Set(files.map(listed).filter((f) => f && patterns.some((p) => p.test(normal(f)))))];
 }
 
 const modeOf = (settings: RuleSettings, rule: RuleName): RuleMode => settings.modes?.[rule] ?? "block";
@@ -95,13 +110,16 @@ export async function evaluate(repository: string, base: string, head: string, i
   }
 
   if (modeOf(settings, "protected-path") !== "off") {
-    const patterns = [...DEFAULT_PROTECTED, ...(settings.protectedPaths ?? [])].map(glob);
+    const patterns = patternsOf(settings);
     const protectedPath = (path: string) => patterns.some((p) => p.test(normal(path)));
     const allowed = input.allowed.map(normal);
     const permitted = (path: string) => allowed.some((a) => (a.endsWith("/") ? normal(path).startsWith(a) : normal(path) === a));
     const flag = (changed: string, protectedAt: string, reason: string) => {
       if (permitted(protectedAt)) add("protected-path", changed, `${reason}, allowed by the approved plan`, undefined, "warn");
-      else add("protected-path", changed, reason);
+      else {
+        add("protected-path", changed, reason);
+        if (protectedAt !== changed) findings.at(-1)!.allow = protectedAt;
+      }
     };
     for (const e of entries) {
       if (protectedPath(e.path)) flag(e.path, e.path, "protected path");

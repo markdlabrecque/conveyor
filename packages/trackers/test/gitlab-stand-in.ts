@@ -48,7 +48,7 @@ export async function standIn(gitRoot: string) {
     return made;
   };
   /** A person's note. `at` is when they wrote it, `edited` that they changed it afterwards. */
-  const say = (i: StandInIssue, login: keyof typeof USERS, body: string, options: { at?: number; edited?: boolean } = {}) => {
+  const say = (i: StandInIssue, login: keyof typeof USERS, body: string, options: { at?: number; edited?: boolean; trusted?: boolean } = {}) => {
     const at = new Date(Math.floor((options.at ?? Date.now()) / 1000) * 1000).toISOString();
     i.notes.push({
       body, system: false, author: { id: USERS[login] }, id: nextNote++, created_at: at,

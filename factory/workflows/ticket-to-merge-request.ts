@@ -27,11 +27,15 @@ export default workflow("ticket-to-merge-request", {
     refine: agent(refiner, { in: ["plan", "clarify"], out: Plan, revises: "plan", retries: 2, backoff: "30s" }),
     // The human gate: the plan is approved first, and a person reviews the merge request.
     approve: human(
-      "Approve the plan for {{ticket.id}}, {{ticket.title}}?\n{{plan.summary}}\nSteps: {{plan.steps}}\nRisks: {{plan.risks}}\nFailing before this change, with no test report to tell old failures from new ones: {{baseline.unchecked}}",
+      "Approve the plan for {{ticket.id}}, {{ticket.title}}?\n{{plan.summary}}\nSteps: {{plan.steps}}\nRisks: {{plan.risks}}\nProtected files this plan lists: {{protected.files}}\nFailing before this change, with no test report to tell old failures from new ones: {{baseline.unchecked}}",
       { timeout: "7d" },
     ),
     // A rejected plan is made again from the reason; later steps read the newest plan as "plan".
     replan: agent(replanner, { in: ["plan", "approve"], out: Plan, revises: "plan", retries: 2, backoff: "30s" }),
+    // The change touches a protected file the plan did not list: a person is asked, and no fix round is spent. A yes allows
+    // exactly those files; a no sends the failure to the fixer, which undoes that part.
+    protect: human("{{ticket.id}}, {{ticket.title}}: the change touches protected files the plan did not list: {{verify.askProtected}}\nAllow them?", { timeout: "7d" }),
+    protectCheck: human("{{ticket.id}}, {{ticket.title}}: after the fixes the change touches protected files the plan did not list: {{recheck.askProtected}}\nAllow them?", { timeout: "7d" }),
     implement: agent(implementer, { in: ["plan"], out: Change, retries: 2, backoff: "30s" }),
     verify: gate(projectGates, { timeout: "10m" }),
     fix: agent(fixer, { in: ["plan", "verify"], out: Change, retries: 2, backoff: "30s" }),
@@ -48,8 +52,11 @@ export default workflow("ticket-to-merge-request", {
     // A rejection goes back to the planner with its reason, at most 2 times; then a person is needed.
     loop("approve", { onFail: "replan", max: 2, until: { field: "approve.choice", op: "eq", value: "approve" } }),
     "implement",
-    loop("verify", { onFail: "fix", max: 2 }),
-    loop("review", { onFail: ["rework", "recheck"], max: 1, until: { field: "review.blocking", op: "empty" } }),
+    loop("verify", { onFail: "fix", max: 2, asks: [{ gate: "verify", step: "protect", when: { field: "verify.askProtected", op: "notEmpty" } }] }),
+    loop("review", {
+      onFail: ["rework", "recheck"], max: 1, until: { field: "review.blocking", op: "empty" },
+      asks: [{ gate: "recheck", step: "protectCheck", when: { field: "recheck.askProtected", op: "notEmpty" } }],
+    }),
     "deliver",
   ],
 });

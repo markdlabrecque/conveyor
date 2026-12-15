@@ -71,6 +71,7 @@ export function mermaid(workflow: Workflow, run?: { [step: string]: StepNumbers 
           edge(last, next, index ? undefined : `until ${goal}, at most ${max} ${max === 1 ? "round" : "rounds"}, then needs_person`, "-.->");
           last = next;
         }
+        for (const ask of node.loop.asks ?? []) edge(id(ask.gate), id(ask.step), "a person is asked first", "-.->");
         edge(last, head, undefined, "-.->");
         entries = [{ from: head, label: goal }];
       } else {

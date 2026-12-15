@@ -21,6 +21,9 @@ const FIRST_LINE = /^\/foundry[ \t]+([a-z]+)[ \t]*([^\n]*)/;
 /** Whether a comment is meant as a command, also one that parseCommand cannot read. */
 export const meansCommand = (body: string): boolean => /^\/foundry\b/.test(body.trimStart());
 
+/** Foundry's own approve, cancel and revise commands: they are for Foundry, and an agent reading them takes their allow line as scope. */
+export const isFoundryCommand = (body: string): boolean => /^\/foundry[ \t]+(approve|cancel|revise)\b/.test(body.trimStart());
+
 /** The command a comment gives, or null. It is the comment's first line, so a quote or a mention is never one. */
 export function parseCommand(body: string): Command | null {
   const text = body.replace(/\r\n/g, "\n").trimStart();

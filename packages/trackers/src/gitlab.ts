@@ -6,6 +6,7 @@ import {
   type ChangeCommit, type ChangeRequest, type FailedCheck, type Forge, type ReviewForge, type ReviewThread, type TicketComment,
   type CommentReactions, type TicketSource, type TrackedTicket,
 } from "@foundry/kernel";
+import { isFoundryCommand } from "./commands.ts";
 import { updateMirror } from "./mirror.ts";
 
 export interface GitLabOptions {
@@ -204,7 +205,7 @@ export class GitLabTickets implements TicketSource {
     const notes = (await this.#client.list<Note>(`/issues/${iid}/notes?sort=asc&order_by=created_at`))
       .filter((n) => !n.system && !n.body?.includes(MARK));
     const comments: string[] = [];
-    for (const note of notes) if (await this.#client.trusted(note.author.id)) comments.push(note.body ?? "");
+    for (const note of notes) if (!isFoundryCommand(note.body ?? "") && await this.#client.trusted(note.author.id)) comments.push(note.body ?? "");
     return {
       open: issue.state === "opened",
       ticket: { id, title: issue.title, body: issue.description ?? "", comments, labels: issue.labels, priority: 3 },

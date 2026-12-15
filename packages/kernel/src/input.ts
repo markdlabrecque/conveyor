@@ -1,7 +1,7 @@
 // What a step is given. Replay rebuilds it from recorded outputs and compares.
-import { allowedPaths } from "./rules.ts";
+import { allowedPaths, protectedFiles } from "./rules.ts";
 import { lookup, render, stepReferences, templatePaths } from "./refs.ts";
-import type { Json, Project, StepRecord, Ticket, Workflow } from "./types.ts";
+import type { Ask, FlowNode, Json, Project, RuleSettings, StepRecord, Ticket, Workflow } from "./types.ts";
 
 export function stepInput(flow: Workflow, project: Project, ticket: Ticket, history: readonly StepRecord[], id: string, diff?: string): { [k: string]: Json } {
   const step = flow.steps[id]!;
@@ -35,6 +35,9 @@ export function stepInput(flow: Workflow, project: Project, ticket: Ticket, hist
   }
   if (step.kind === "agent" || step.kind === "deliver") {
     input.ticket = source.ticket;
+    // Which protected files a person has allowed, so that an agent is told in plain words what that does and does not mean.
+    const allowed = (ruleInput(flow, project, history) as { allowed: string[] }).allowed;
+    if (step.kind === "agent" && allowed.length) input.allowedProtected = allowed;
     input.inputs = Object.fromEntries(stepReferences(step).map((path) => [path, lookup(source, path) ?? null]));
   }
   if (step.kind === "deliver") {
@@ -56,7 +59,12 @@ export function stepInput(flow: Workflow, project: Project, ticket: Ticket, hist
   // A command that names the ticket is filled in; one that does not is run as written, and its input is as it was.
   if (step.kind === "command" && templatePaths(step.run).length) input.command = render(step.run, source);
   if (step.kind === "mcp") input.args = render(step.args, source);
-  if (step.kind === "human") input.question = render(step.question, source);
+  if (step.kind === "human") {
+    // The plan's files that are protected paths, found by code with the rules' own matcher: a question may show them.
+    const files = (outputs.plan as { files?: string[] } | null | undefined)?.files;
+    const found = protectedFiles((project.rules ?? {}) as RuleSettings, Array.isArray(files) ? files : []);
+    input.question = render(step.question, { ...source, protected: { files: found.length ? found.join(", ") : "none" } });
+  }
   return input;
 }
 
@@ -65,5 +73,21 @@ function ruleInput(flow: Workflow, project: Project, history: readonly StepRecor
     const output = r.output as { choice?: Json; comment?: Json } | null;
     return flow.steps[r.step]?.kind === "human" && output?.choice === "approve" && typeof output.comment === "string" ? [output.comment] : [];
   });
-  return { settings: (project.rules ?? {}) as unknown as Json, allowed: allowedPaths(comments) };
+  // A person's yes to a protected file the plan did not list allows exactly the files that were asked about.
+  const asks = asksOf(flow.flow);
+  const asked = history.flatMap((r, i) => {
+    const ask = asks.find((a) => a.step === r.step);
+    if (!ask || (r.output as { choice?: Json } | null)?.choice !== "approve") return [];
+    const gate = history.slice(0, i).findLast((h) => h.step === ask.gate)?.output as { askProtected?: string[] } | null;
+    return gate?.askProtected ?? [];
+  });
+  return { settings: (project.rules ?? {}) as unknown as Json, allowed: [...allowedPaths(comments), ...asked] };
+}
+
+function asksOf(nodes: FlowNode[]): Ask[] {
+  return nodes.flatMap((node) => {
+    if (typeof node === "string" || "stop" in node) return [];
+    if ("loop" in node) return node.loop.asks ?? [];
+    return [...Object.values(node.branch.cases), ...(node.branch.else ? [node.branch.else] : [])].flatMap(asksOf);
+  });
 }
