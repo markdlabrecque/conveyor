@@ -213,7 +213,8 @@ test("a second look at the commit the first look saw is that look again, and at 
   const first = await scenario();
   const same = await scenario({ earlier: first.output });
   assert.deepEqual([same.requests.length, same.output.outcome, same.output.pictures.length], [0, "verified", 2]);
-  assert.deepEqual(same.output, first.output);
+  // Each scenario commits in its own repository, so only the commit id may differ.
+  assert.deepEqual({ ...same.output, head: null }, { ...first.output, head: null });
   const other = await scenario({ earlier: { ...first.output, head: OTHER } });
   assert.equal(other.requests.length, 2);
 });
