@@ -35,8 +35,8 @@ export function human(question: string, options: StepOptions & { choices?: strin
   return compact({ kind: "human" as const, question, ...options, choices: options.choices ?? ["approve", "reject"] });
 }
 
-/** Looks at the change in a browser. `fix: false` reports a new version that does not start without sending it to the fixer. */
-export function browser(options: StepOptions & { in?: string[]; fix?: boolean } = {}): StepDef {
+/** Looks at the change in a browser. A new version that does not start fails the step, which a loop sends to the fixer. */
+export function browser(options: StepOptions & { in?: string[] } = {}): StepDef {
   return compact({ kind: "browser" as const, ...options, in: options.in ?? [] });
 }
 
@@ -145,4 +145,30 @@ export function environment(id: string, spec: Omit<Environment, "type" | "id">):
 
 export function mcpServer(name: string, spec: Omit<McpServer, "type" | "name">): McpServer {
   return compact({ type: "mcp" as const, name, ...spec });
+}
+
+/**
+ * A workflow with the browser step added: after its `verify` loop, and again after its `review` loop, which may have
+ * reworked the code. Each time, a new version that does not start goes to `fix` and the gates, up to 2 rounds, and then
+ * to a person. `reads` are the steps whose output the browser step is given; `fix` is the fixer's step.
+ */
+export function withBrowser(base: Workflow, id: string, options: { reads: string[]; fix: StepDef }): Workflow {
+  const again = (step: string, fix: string, recheck: string): FlowNode =>
+    loop(step, { onFail: [fix, recheck], max: 2, until: { field: `${step}.broken`, op: "eq", value: false } });
+  const steps: { [id: string]: StepDef } = {
+    ...base.steps,
+    browse: browser({ in: options.reads, timeout: "25m" }),
+    fixBrowse: options.fix,
+    recheckBrowse: gate(projectGates, { timeout: "10m" }),
+    rebrowse: { ...browser({ in: options.reads, timeout: "25m" }), revises: "browse" },
+    fixRebrowse: options.fix,
+    recheckRebrowse: gate(projectGates, { timeout: "10m" }),
+  };
+  const loops = (node: FlowNode, step: string) => typeof node === "object" && "loop" in node && node.loop.step === step;
+  return workflow(id, {
+    steps,
+    flow: base.flow.flatMap((node): FlowNode[] =>
+      loops(node, "verify") ? [node, again("browse", "fixBrowse", "recheckBrowse")]
+        : loops(node, "review") ? [node, again("rebrowse", "fixRebrowse", "recheckRebrowse")] : [node]),
+  });
 }

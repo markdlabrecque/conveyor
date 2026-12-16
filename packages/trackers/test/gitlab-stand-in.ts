@@ -189,7 +189,6 @@ export async function standIn(gitRoot: string) {
 
   /** Files put into the project's uploads, by the address GitLab gives them. */
   const uploads = new Map<string, { name: string; bytes: Buffer }>();
-  const refuseUploads = { code: 0 };
   /** The file of a multipart form with one part. */
   const filePart = (body: Buffer, contentType: string) => {
     const boundary = Buffer.from(`--${/boundary=(.+)$/.exec(contentType)?.[1] ?? ""}`);
@@ -208,7 +207,6 @@ export async function standIn(gitRoot: string) {
     request.on("data", (chunk) => chunks.push(chunk));
     request.on("end", () => {
       if (request.method === "POST" && pathname === `/api/v4/projects/${encodeURIComponent(PROJECT)}/uploads` && request.headers["private-token"] === TOKEN) {
-        if (refuseUploads.code) return void response.writeHead(refuseUploads.code, { "content-type": "application/json" }).end(JSON.stringify({ message: "refused" }));
         const file = filePart(Buffer.concat(chunks), String(request.headers["content-type"]));
         const path = `/uploads/${(uploads.size + 1).toString(16).padStart(32, "0")}/${file.name}`;
         uploads.set(path, file);
@@ -226,7 +224,7 @@ export async function standIn(gitRoot: string) {
   url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   return {
     options: { repository: PROJECT, token: TOKEN, server: url },
-    issues, issue, say, merges, refusals, labels, asked, state, uploads, refuseUploads,
+    issues, issue, say, merges, refusals, labels, asked, state, uploads,
     /** A person puts a label on the issue, which the issue's resource label events then say. */
     addLabel: (i: StandInIssue, login: keyof typeof USERS, name: string, at = Date.now()) => {
       i.labels = [...new Set([...i.labels, name])];

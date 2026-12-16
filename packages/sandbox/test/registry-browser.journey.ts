@@ -1,6 +1,6 @@
 // Intent: FOUN-48 piece 1's done-when on the Registry: its commits 3fbc7236 and d1e8b895 (merge request 289) produce
 // the support lookup pair, from the Registry's own settings in factory/projects/registry.ts, on real Docker with the
-// app and the browser confined; nothing reaches the internet and no container is left. Skipped where the Registry's
+// app and the browser confined (a browser that reached the internet ends the step as not verified, so "verified" shows it did not) and no container left. Skipped where the Registry's
 // clone is not on this computer.
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";

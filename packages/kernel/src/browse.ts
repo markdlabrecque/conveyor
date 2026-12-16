@@ -27,8 +27,6 @@ export interface Shot {
   page: string;
   view: View;
   png: Buffer;
-  /** The page's HTTP status; null when it never answered. */
-  status: number | null;
   /** Hosts other than the app that the page asked for and could not reach. */
   failedHosts: string[];
   /** The page showed one of the project's offline texts. */
@@ -153,9 +151,12 @@ export interface BrowserRun {
   makeBase(commit: string): Promise<Workspace>;
   artifacts: Artifacts;
   signal: AbortSignal;
-  /** Whether a new version that does not start fails the step, for the fixer. */
-  fix: boolean;
+  /** How long the step may spend in all, before it ends as not verified; below the step's own limit, so that a run is never lost to it. */
+  budgetMs?: number;
 }
+
+/** The step's own limit is 25 minutes (see the browser workflows); the rest is for the engine to stop and reset the tree. */
+export const BROWSER_BUDGET_MS = 20 * 60_000;
 
 const tail = (text: string, length = 1500) => (text.length > length ? text.slice(-length) : text);
 
@@ -216,8 +217,10 @@ async function credentials(run: BrowserRun, pages: BrowsePage[], notes: string[]
 }
 
 export async function runBrowser(run: BrowserRun): Promise<{ status: "succeeded" | "failed"; output: BrowserOutput }> {
-  const done = (output: BrowserOutput) => ({ status: (output.broken && run.fix ? "failed" : "succeeded") as "succeeded" | "failed", output });
+  const done = (output: BrowserOutput) => ({ status: (output.broken ? "failed" : "succeeded") as "succeeded" | "failed", output });
   const { settings } = run;
+  const outer = run.signal;
+  const signal = AbortSignal.any([outer, AbortSignal.timeout(run.budgetMs ?? BROWSER_BUDGET_MS)]);
   const notes: string[] = [];
   try {
     const changed = (await git(run.repository, "diff", "--name-only", "-z", run.baseCommit, run.head, "--")).split("\0").filter(Boolean);
@@ -241,29 +244,27 @@ export async function runBrowser(run: BrowserRun): Promise<{ status: "succeeded"
     const signIn = await credentials(run, pages, notes);
     const shown = pages.filter((p) => !p.signIn || signIn);
     if (!shown.length) return done(result({ outcome: "not-verified", pages, notes, line: "Not verified in a browser: no page could be reached without a test sign-in." }));
-    const request: BrowseRequest = { settings, pages: shown, signIn, signal: run.signal };
+    const request: BrowseRequest = { settings, pages: shown, signIn, signal };
 
-    // One app at a time: the old version, then the new one.
+    // One app at a time: the old version, then the new one. Only an app that cannot be made or does not come up counts as
+    // not started; a fault of the browser itself is not the change's, so it ends the step as not verified.
     let before: Browsed;
     let base: Workspace | undefined;
     try {
-      base = await run.makeBase(run.baseCommit);
-      before = await base.browse!(request, run.signal);
-    } catch (error) {
-      run.signal.throwIfAborted();
-      before = { started: false, reason: (error as Error).message, shots: [], notes: [] };
+      try {
+        base = await run.makeBase(run.baseCommit);
+      } catch (error) {
+        outer.throwIfAborted();
+        base = undefined;
+        before = { started: false, reason: (error as Error).message, shots: [], notes: [] };
+      }
+      before ??= await base!.browse!(request, signal);
     } finally {
       await base?.dispose().catch(() => {});
     }
-    run.signal.throwIfAborted();
-    let after: Browsed;
-    try {
-      after = await run.workspace.browse(request, run.signal);
-    } catch (error) {
-      run.signal.throwIfAborted();
-      after = { started: false, reason: (error as Error).message, shots: [], notes: [] };
-    }
-    run.signal.throwIfAborted();
+    outer.throwIfAborted();
+    const after = await run.workspace.browse(request, signal);
+    outer.throwIfAborted();
     notes.push(...before.notes, ...after.notes);
 
     if (!before.started && !after.started) {
@@ -305,9 +306,10 @@ export async function runBrowser(run: BrowserRun): Promise<{ status: "succeeded"
       line: pictures.every((p) => p.state === "same") ? "No visible difference." : "",
     }));
   } catch (error) {
-    run.signal.throwIfAborted();
+    outer.throwIfAborted();
     // A missing picture never blocks a delivery.
-    return done(result({ outcome: "not-verified", notes, reason: (error as Error).message, line: `Not verified in a browser: ${(error as Error).message.split("\n")[0]}` }));
+    const why = signal.aborted ? "the step ran out of its time" : (error as Error).message.split("\n")[0]!;
+    return done(result({ outcome: "not-verified", notes, reason: why, line: `Not verified in a browser: ${why}` }));
   }
 }
 

@@ -74,4 +74,25 @@ describe("the pictures a change request shows", () => {
     assert.match(posted.section.join("\n"), /No visible difference\./);
     assert.ok(!posted.section.join("\n").includes("!["));
   });
+
+  test("an old version that started but gave no picture of a page is not said to have failed to start", async () => {
+    const only = { page: "support", view: "desktop" as const, state: "after-only" as const, after: ref("support-after"), caption: "" };
+    const started = await postPictures(output([only]), read, uploader() as any, "GL-7");
+    assert.match(started.section.join("\n"), /The old version gave no picture of this page\./);
+    assert.ok(!started.section.join("\n").includes("did not start"));
+    const failed = await postPictures({ ...output([only]), outcome: "base-failed" }, read, uploader() as any, "GL-7");
+    assert.match(failed.section.join("\n"), /The old version did not start\./);
+  });
+
+  test("uploads that hang use one shared budget, and the pictures not posted by then are left out, not waited for", async () => {
+    let calls = 0;
+    const started = Date.now();
+    const posted = await postPictures(output([
+      picture("support", "desktop", "support-before", "support-after"), picture("support", "phone", "phone-before", "phone-after"),
+    ]), read, { upload: () => (calls++, new Promise<never>(() => {})) } as any, "GL-7", { budgetMs: 150 });
+    assert.ok(Date.now() - started < 2_000, "the delivery waited for hanging uploads");
+    assert.equal(calls, 1, "the second upload was not started once the budget was spent");
+    assert.match(posted.agents.join("\n"), /was not posted: the upload was too slow/);
+    assert.match(posted.agents.join("\n"), /was not posted: the time for uploads was used up/);
+  });
 });

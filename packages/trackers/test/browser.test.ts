@@ -3,7 +3,7 @@
 // request, a new version that does not start goes to the fixer for 2 rounds, a rework is photographed again, a revision
 // posts fresh pictures compared with the original base, and replay calls no model. The factory, engine, git, gates,
 // tracker client and upload are real; the model and the host are played, and the app and its browser are a stand-in
-// (their own journey is in packages/sandbox/test and browser.journey.ts here).
+// (their own journeys are packages/sandbox/test/browser.journey.ts and registry-browser.journey.ts).
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -23,30 +23,37 @@ const PAGES = [{ address: "/support", name: "support", signIn: false }];
 class Browsers implements Executor {
   readonly requests: BrowseRequest[] = [];
   readonly started: string[] = [];
+  /** The commit each old-version workspace was made on. */
+  readonly bases: string[] = [];
+  /** Which picture the new version shows on its nth look, when it is not always the finished one. */
+  looks: (nth: number) => "before" | "after" = () => "after";
   readonly #local = new LocalExecutor();
-  readonly newVersion: (source: string) => boolean;
+  readonly newVersion: (source: string, nth: number) => boolean;
   readonly oldVersion: boolean;
-  constructor(newVersion: (source: string) => boolean = () => true, oldVersion = true) {
+  constructor(newVersion: (source: string, nth: number) => boolean = () => true, oldVersion = true) {
     this.newVersion = newVersion;
     this.oldVersion = oldVersion;
   }
   async prepare(run: Parameters<Executor["prepare"]>[0]): Promise<Workspace> {
     const workspace = await this.#local.prepare(run);
     const old = run.runId.endsWith("-before");
+    if (old) this.bases.push(run.baseCommit);
     return new Proxy(workspace, {
       get: (target, key) => {
         if (key === "browse") {
           return async (request: BrowseRequest): Promise<Browsed> => {
             this.requests.push(request);
             const source = readFileSync(join(workspace.dir, "src/slug.js"), "utf8");
-            const ok = old ? this.oldVersion : this.newVersion(source);
+            const ok = old ? this.oldVersion : this.newVersion(source, this.started.filter((s) => s.startsWith("new")).length + 1);
             this.started.push(`${old ? "old" : "new"}:${ok}`);
+            const nth = this.started.filter((s) => s.startsWith("new")).length;
+            const side = old ? "before" : this.looks(nth);
             if (!ok) return { started: false, reason: "the app exited with code 1", shots: [], notes: [] };
             return {
               started: true, reason: "", notes: [],
               shots: request.pages.flatMap((page) => (["desktop", "phone"] as const).map((view) => ({
                 page: page.name, view, status: 200, failedHosts: [], offline: false,
-                png: fixture(`${view === "desktop" ? "support" : "phone"}-${old ? "before" : "after"}`),
+                png: fixture(`${view === "desktop" ? "support" : "phone"}-${side}`),
               }))),
             };
           };
@@ -90,7 +97,7 @@ describe("the browser step on a played GitLab", () => {
     assert.equal(first!.state, "delivered");
     const order = await stepOrder(run);
     assert.ok(order.indexOf("verify") < order.indexOf("browse") && order.indexOf("browse") < order.indexOf("review"), order.join(" "));
-    assert.deepEqual(browsers.started, ["old:true", "new:true"], "one app at a time, the old one first");
+    assert.deepEqual(browsers.started, ["old:true", "new:true", "old:true", "new:true"], "one app at a time, the old one first, and again after the review");
     assert.deepEqual(t.hosted.refusals ?? [], []);
 
     const description: string = t.hosted.merges[0].description;
@@ -136,14 +143,29 @@ describe("the browser step on a played GitLab", () => {
     assert.match(t.hosted.merges[0].description, /\*\*Before and after\*\*/);
   });
 
-  test("a rework after review is photographed again, and the newest pictures are delivered", async () => {
+  test("a rework after review is photographed again, and the pictures of the reworked code are the ones delivered", async () => {
     const browsers = new Browsers();
+    // The first look shows nothing different; only the look after the rework shows the change.
+    browsers.looks = (nth) => (nth === 1 ? "before" : "after");
     const { t, run } = await delivered(browsers, { blocking: [["The slug is not trimmed."]] });
     t.say("alice", `/foundry approve ${t.plan()}`);
     await run.tick();
     assert.equal((await run.runs())[0]!.state, "delivered");
-    assert.equal(browsers.started.filter((s) => s.startsWith("new")).length, 2, "the step ran again after the rework");
-    assert.equal(t.hosted.uploads.size, 4, "only the newest pictures were uploaded");
+    assert.deepEqual(browsers.started, ["old:true", "new:true", "old:true", "new:true"], "the step ran again after the rework");
+    const description: string = t.hosted.merges[0].description;
+    assert.doesNotMatch(description, /No visible difference/);
+    assert.match(description, /!\[After\]\(/);
+    assert.equal(t.hosted.uploads.size, 4);
+  });
+
+  test("a new version that does not start after a rework goes to the fixer for 2 rounds, then to a person", async () => {
+    const browsers = new Browsers((_, nth) => nth === 1);
+    const { t, run } = await delivered(browsers, { blocking: [["The slug is not trimmed."]] });
+    t.say("alice", `/foundry approve ${t.plan()}`);
+    await run.tick();
+    assert.equal((await run.runs())[0]!.state, "needs_person");
+    assert.equal(t.model.calls.filter((c) => c.agent === "fixer").length, 3, "the rework, then 2 rounds for the app that did not start");
+    assert.equal(t.pulls(), 0);
   });
 
   test("a change to no visible file is not photographed and the delivery says so in one line", async () => {
@@ -184,6 +206,7 @@ describe("the browser step on a played GitLab", () => {
     assert.equal(t.hosted.uploads.size, before + 4);
     assert.match(t.ours().at(-1)!, /Before and after/);
     assert.match(t.ours().at(-1)!, /!\[After\]\(.*\/uploads\//);
-    assert.equal(git(t.made.repo, "rev-parse", "main"), originalBase);
+    assert.equal(browsers.bases.at(-1), originalBase, "the old pictures came from the commit the change request was first made on");
+    assert.notEqual(browsers.bases.at(-1), t.head(t.branch), "not from the branch's own tip");
   });
 });

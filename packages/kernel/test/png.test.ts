@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { crc32, deflateSync } from "node:zlib";
 import { checkPng, crop, cropRows, decode, differ, encode, MAX_PICTURE_BYTES } from "../src/png.ts";
 
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/browser/${name}.png`, import.meta.url));
@@ -57,4 +58,31 @@ test("only a whole PNG within the size cap passes", () => {
   assert.match(checkPng(flipped).reason!, /not a whole PNG/, "a changed byte breaks a checksum");
   assert.match(checkPng(file, 1000).reason!, /over the cap of 1000/);
   assert.equal(MAX_PICTURE_BYTES, 8 * 1024 * 1024);
+});
+
+// Review finding: the browser container runs Chromium on pages an agent wrote, so its pictures are untrusted until checked.
+// What this pins is the answer; the bound on memory while inflating is maxOutputLength in decode, which no test can see.
+test("a picture whose data is far larger than its header says is not read, and one that matches is", () => {
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const out = Buffer.alloc(12 + data.length);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(crc32(body), 8 + data.length);
+    return out;
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(2, 0);
+  header.writeUInt32BE(2, 4);
+  header[8] = 8;
+  header[9] = 0;
+  const bomb = Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", header), chunk("IDAT", deflateSync(Buffer.alloc(50_000_000))), chunk("IEND", Buffer.alloc(0)),
+  ]);
+  assert.ok(bomb.length < MAX_PICTURE_BYTES);
+  assert.equal(decode(bomb), null);
+  const honest = Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", header), chunk("IDAT", deflateSync(Buffer.alloc(6))), chunk("IEND", Buffer.alloc(0)),
+  ]);
+  assert.deepEqual([decode(honest)?.width, decode(honest)?.height], [2, 2]);
 });

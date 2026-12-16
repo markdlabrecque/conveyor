@@ -53,7 +53,7 @@ export type StepDef = StepBase & (
   | { kind: "mcp"; server: string; tool: string; args: { [key: string]: Json }; out?: Schema }
   | { kind: "human"; question: string; choices: string[] }
   | { kind: "deliver"; in: string[] }
-  | { kind: "browser"; in: string[]; /** False: a new version that does not start is reported, never sent to the fixer. */ fix?: boolean }
+  | { kind: "browser"; in: string[] }
 );
 export type StepKind = StepDef["kind"];
 

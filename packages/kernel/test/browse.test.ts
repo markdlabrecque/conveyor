@@ -31,8 +31,8 @@ const TICKET = { id: "GL-7", title: "t", body: "", comments: [], labels: [], pri
 
 /** The shots a version gives for the support page: the pictures of its side. */
 const shots = (side: "before" | "after", extra: Partial<Shot> = {}): Shot[] => [
-  { page: "support", view: "desktop", png: fixture(`support-${side}`), status: 200, failedHosts: [], offline: false, ...extra },
-  { page: "support", view: "phone", png: fixture(`phone-${side}`), status: 200, failedHosts: [], offline: false, ...extra },
+  { page: "support", view: "desktop", png: fixture(`support-${side}`), failedHosts: [], offline: false, ...extra },
+  { page: "support", view: "phone", png: fixture(`phone-${side}`), failedHosts: [], offline: false, ...extra },
 ];
 const started = (side: Shot[]): Browsed => ({ started: true, reason: "", shots: side, notes: [] });
 const failed = (reason: string): Browsed => ({ started: false, reason, shots: [], notes: [] });
@@ -43,8 +43,12 @@ interface Setup {
   plan?: unknown;
   implement?: unknown;
   before?: Browsed | Error;
-  after?: Browsed;
-  fix?: boolean;
+  after?: Browsed | Error;
+  /** The old version's workspace cannot be made, such as setup failing on it. */
+  baseFails?: Error;
+  /** The browse of this side never answers until the step's own budget ends it. */
+  hangs?: "before" | "after";
+  budgetMs?: number;
   browser?: boolean;
   /** What the project's .env.e2e holds. */
   env?: string;
@@ -69,6 +73,7 @@ async function scenario(setup: Setup = {}) {
       browse: async (request: BrowseRequest) => {
         requests.push({ side, request });
         order.push(side);
+        if (setup.hangs === side) await new Promise((_, reject) => request.signal?.addEventListener("abort", () => reject(request.signal!.reason)));
         if (result instanceof Error) throw result;
         return result;
       },
@@ -78,9 +83,12 @@ async function scenario(setup: Setup = {}) {
   const artifacts = new Artifacts(dir);
   const run: BrowserRun = {
     runId: "r-1", settings: SETTINGS, ticket: TICKET, plan: setup.plan === undefined ? { pages: PAGES, points: ["The table shows a Tier column"] } : setup.plan,
-    implement: setup.implement ?? null, baseCommit: base, head, repository: repo, artifacts, signal: new AbortController().signal, fix: setup.fix ?? true,
+    implement: setup.implement ?? null, baseCommit: base, head, repository: repo, artifacts, signal: new AbortController().signal, ...(setup.budgetMs && { budgetMs: setup.budgetMs }),
     workspace: workspace("after", setup.after ?? started(shots("after"))),
-    makeBase: async () => workspace("before", setup.before ?? started(shots("before"))),
+    makeBase: async () => {
+      if (setup.baseFails) throw setup.baseFails;
+      return workspace("before", setup.before ?? started(shots("before")));
+    },
   };
   const done = await runBrowser(run);
   const stored = () => (existsSync(join(dir, "runs", "r-1", "artifacts")) ? readdirSync(join(dir, "runs", "r-1", "artifacts")) : []);
@@ -145,7 +153,7 @@ test("an old version that does not start leaves the new pictures alone, with the
 });
 
 test("an old version whose workspace cannot be made counts as one that does not start", async () => {
-  const run = await scenario({ before: new Error("docker: no space left on device") });
+  const run = await scenario({ baseFails: new Error("docker: no space left on device") });
   assert.equal(run.output.outcome, "base-failed");
   assert.match(run.output.reason, /no space left on device/);
 });
@@ -157,9 +165,23 @@ test("only the new version failing to start fails the step, for the fixer, with 
   assert.match(run.output.reason, /SyntaxError in app\/page\.tsx/);
 });
 
-test("after a rework the same failure is reported and delivered, not sent to the fixer again", async () => {
-  const run = await scenario({ after: failed("exit 1"), fix: false });
-  assert.deepEqual([run.status, run.output.broken, run.output.outcome], ["succeeded", true, "new-failed"]);
+test("a fault of the browser on the new version is not the change's: not verified, with the true reason, never the fixer's", async () => {
+  const run = await scenario({ after: new Error("docker run failed (125): no space left on device") });
+  assert.deepEqual([run.status, run.output.outcome, run.output.broken], ["succeeded", "not-verified", false]);
+  assert.match(run.output.reason, /no space left on device/);
+  assert.deepEqual(run.output.pictures, []);
+});
+
+test("a fault of the browser on the old version is not an old version that did not start", async () => {
+  const run = await scenario({ before: new Error("docker run failed (125): no space left on device") });
+  assert.deepEqual([run.output.outcome, run.order.includes("after")], ["not-verified", false]);
+});
+
+test("a step that outlasts its own budget ends as not verified, with the old app's workspace removed", async () => {
+  const run = await scenario({ hangs: "after", budgetMs: 150 });
+  assert.deepEqual([run.status, run.output.outcome, run.output.broken], ["succeeded", "not-verified", false]);
+  assert.match(run.output.line, /ran out of its time/);
+  assert.ok(run.order.includes("before gone"));
 });
 
 test("when neither version starts the run is delivered, saying it was not verified in a browser", async () => {

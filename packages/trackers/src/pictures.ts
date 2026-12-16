@@ -20,11 +20,14 @@ const VIEW_TITLE = { desktop: "Desktop, 1280 px wide", phone: "Phone, 390 px wid
 type Read = (artifact: string) => Promise<Buffer>;
 type Upload = NonNullable<Forge["upload"]>;
 
+/** All uploads of one delivery share this, well inside the delivery step's 5 minutes: a picture that is late is left out, never the branch. */
+export const UPLOAD_BUDGET_MS = 90_000;
+
 const safe = (text: string) => text.replace(/[^A-Za-z0-9._-]+/g, "-").slice(0, 80);
 
 /** The browser step's last result as the text a delivery or a revision carries. */
 export async function postPictures(
-  output: BrowserOutput | null | undefined, read: Read, forge: { upload?: Upload }, label: string, options: { heading?: string } = {},
+  output: BrowserOutput | null | undefined, read: Read, forge: { upload?: Upload }, label: string, options: { heading?: string; budgetMs?: number } = {},
 ): Promise<Posted> {
   if (!output || output.outcome === "not-set") return NO_PICTURES;
   const agents: string[] = [];
@@ -36,6 +39,7 @@ export async function postPictures(
     return { line: "Pictures of the change were taken, but this forge has no way to hold them.", section: [], agents };
   }
   const posted = new Map<Picture, { before?: string; after?: string }>();
+  const until = Date.now() + (options.budgetMs ?? UPLOAD_BUDGET_MS);
   for (const picture of output.pictures) {
     const urls: { before?: string; after?: string } = {};
     for (const side of ["before", "after"] as const) {
@@ -45,7 +49,15 @@ export async function postPictures(
         const bytes = await read(ref.artifact);
         const checked = checkPng(bytes);
         if (!checked.ok) throw new Error(checked.reason);
-        urls[side] = (await forge.upload({ name: `${safe(label)}-${safe(picture.page)}-${picture.view}-${side}.png`, bytes })).url;
+        const left = until - Date.now();
+        if (left <= 0) throw new Error("the time for uploads was used up");
+        let timer: NodeJS.Timeout | undefined;
+        const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("the upload was too slow")), left); });
+        try {
+          urls[side] = (await Promise.race([forge.upload({ name: `${safe(label)}-${safe(picture.page)}-${picture.view}-${side}.png`, bytes }), late])).url;
+        } finally {
+          clearTimeout(timer);
+        }
       } catch (error) {
         agents.push(`The ${side} picture of ${picture.page} (${picture.view}) was not posted: ${(error as Error).message.split("\n")[0]!.slice(0, 200)}`);
       }
@@ -60,7 +72,7 @@ export async function postPictures(
     return [
       ...(picture.caption ? [picture.caption, ""] : []),
       "| Before | After |", "| --- | --- |",
-      `| ${picture.state === "after-only" ? "The old version did not start." : cell(urls.before, "Before")} | ${cell(urls.after, "After")} |`, "",
+      `| ${picture.state === "after-only" ? (output.outcome === "base-failed" ? "The old version did not start." : "The old version gave no picture of this page.") : cell(urls.before, "Before")} | ${cell(urls.after, "After")} |`, "",
     ];
   };
   const pageBlock = (name: string, open: boolean): string[] => {

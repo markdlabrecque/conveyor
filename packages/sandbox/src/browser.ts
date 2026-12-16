@@ -7,7 +7,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { browserTimeoutMs, durationMs, MAX_PICTURE_BYTES, VIEWS, type BrowserSettings, type BrowseRequest, type Browsed, type Shot } from "@foundry/kernel";
+import { browserTimeoutMs, MAX_PICTURE_BYTES, VIEWS, type BrowserSettings, type BrowseRequest, type Browsed, type Shot } from "@foundry/kernel";
 import { docker, tryDocker } from "./docker.ts";
 import { IMAGE_LABEL } from "./images.ts";
 
@@ -26,7 +26,7 @@ for (const [view, size] of Object.entries(request.views)) {
   const contexts = {};
   const failed = new Set();
   const context = async (signedIn) => {
-    if (contexts[signedIn]) return contexts[signedIn];
+    if (signedIn in contexts) return contexts[signedIn];
     const made = await open();
     made.on("requestfailed", (r) => { try { const host = new URL(r.url()).hostname; if (host !== origin.hostname) failed.add(host); } catch {} });
     if (signedIn) {
@@ -52,13 +52,13 @@ for (const [view, size] of Object.entries(request.views)) {
     failed.clear();
     const tab = await made.newPage();
     try {
-      const answer = await tab.goto(origin.origin + page.address, { waitUntil: "load", timeout: 90000 });
+      await tab.goto(origin.origin + page.address, { waitUntil: "load", timeout: 90000 });
       await tab.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => {});
       await tab.waitForTimeout(1500);
       const text = await tab.innerText("body").catch(() => "");
       const png = await tab.screenshot({ fullPage: true, animations: "disabled", caret: "hide", style: "nextjs-portal{display:none!important}" });
       if (png.length > request.maxBytes) { out({ t: "note", text: page.name + " " + view + ": the picture weighs " + png.length + " bytes, over the cap" }); continue; }
-      out({ t: "shot", page: page.name, view, status: answer ? answer.status() : null, failedHosts: [...failed], offline: offline.some((p) => p.test(text)), png: png.toString("base64") });
+      out({ t: "shot", page: page.name, view, failedHosts: [...failed], offline: offline.some((p) => p.test(text)), png: png.toString("base64") });
     } catch (error) {
       out({ t: "note", text: page.name + " " + view + ": " + String(error.message).split("\\n")[0] });
     } finally {
@@ -141,7 +141,7 @@ async function photograph(host: Host, image: string, request: BrowseRequest, sig
     origin: `http://localhost:${settings.port}`, pages: request.pages, signIn: request.signIn, offline: settings.offline ?? [],
     maxBytes: MAX_PICTURE_BYTES, views: Object.fromEntries(Object.entries(VIEWS).map(([view, width]) => [view, { width, height: view === "phone" ? 844 : 800 }])),
   });
-  const budget = AbortSignal.any([signal, AbortSignal.timeout(Math.max(120_000, (durationMs("10m") ?? 600_000)))]);
+  const budget = AbortSignal.any([signal, AbortSignal.timeout(600_000)]);
   try {
     const ran = await tryDocker([
       "run", "--rm", "--interactive", "--name", name, ...host.labels, ...host.confined, "--user", "1000:1000", "--read-only",
@@ -149,7 +149,12 @@ async function photograph(host: Host, image: string, request: BrowseRequest, sig
       // The app container's network: no address of its own and no way out but that container's.
       "--network", `container:${host.container}`,
       "--entrypoint", "node", image, "--input-type=module", "--eval", SCRIPT,
-    ], { input: body, signal: budget, stdoutFile: file });
+    ], { input: body, signal: budget, stdoutFile: file }).catch((error) => {
+      // The step's own signal ending is not ours to absorb. Only this container's own 10 minutes are: the pictures it
+      // had taken stay, and the rest is said to be missing, since a slow browser says nothing about the app.
+      signal.throwIfAborted();
+      return { code: 124, stdout: "", stderr: `the browser was stopped after 10 minutes (${(error as Error).message})` };
+    });
     const shots: Shot[] = [];
     const notes: string[] = [];
     let internet = false;
@@ -164,7 +169,7 @@ async function photograph(host: Host, image: string, request: BrowseRequest, sig
       if (event.t === "net") internet = event.internet === true;
       else if (event.t === "note") notes.push(String(event.text));
       else if (event.t === "shot") {
-        shots.push({ page: event.page, view: event.view, png: Buffer.from(event.png, "base64"), status: event.status ?? null, failedHosts: event.failedHosts ?? [], offline: event.offline === true });
+        shots.push({ page: event.page, view: event.view, png: Buffer.from(event.png, "base64"), failedHosts: event.failedHosts ?? [], offline: event.offline === true });
       }
     }
     if (internet) throw new Error("the browser container reached the internet, which no container may");

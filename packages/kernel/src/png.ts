@@ -1,7 +1,7 @@
 // PNG files as the browser step handles them: checked before they are posted, compared, and cropped to the first
 // difference. Only what Playwright's screenshots use is decoded (8-bit grey, RGB or RGBA, no interlacing); a file
 // that is a PNG but of another kind is posted as it is and never cropped.
-import { deflateSync, inflateSync } from "node:zlib";
+import { deflateSync, inflateSync, crc32 } from "node:zlib";
 
 const SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
@@ -9,15 +9,6 @@ const SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 export const MAX_PICTURE_BYTES = 8 * 1024 * 1024;
 
 export interface Raster { width: number; height: number; /** RGBA, row by row. */ data: Buffer }
-
-function crc32(bytes: Buffer): number {
-  let crc = ~0;
-  for (const byte of bytes) {
-    crc ^= byte;
-    for (let k = 0; k < 8; k++) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
-  }
-  return ~crc >>> 0;
-}
 
 function chunks(file: Buffer): { type: string; data: Buffer }[] | null {
   if (file.length < 33 || !file.subarray(0, 8).equals(SIGNATURE)) return null;
@@ -57,6 +48,7 @@ const CHANNELS: { [colorType: number]: number } = { 0: 1, 2: 3, 4: 2, 6: 4 };
 
 /** Null when the file is not a PNG this module reads. */
 export function decode(file: Buffer): Raster | null {
+  if (file.length > MAX_PICTURE_BYTES) return null;
   const parts = chunks(file);
   const header = parts?.[0];
   if (!parts || header?.type !== "IHDR") return null;
@@ -65,13 +57,14 @@ export function decode(file: Buffer): Raster | null {
   const [depth, colorType, , , interlace] = [header.data[8]!, header.data[9]!, header.data[10]!, header.data[11]!, header.data[12]!];
   const channels = CHANNELS[colorType];
   if (depth !== 8 || !channels || interlace !== 0 || width * height > 120_000_000) return null;
+  const stride = width * channels;
   let raw: Buffer;
   try {
-    raw = inflateSync(Buffer.concat(parts.filter((p) => p.type === "IDAT").map((p) => p.data)));
+    // The header's own size is all the data may hold: a file that inflates to more is not read, not buffered.
+    raw = inflateSync(Buffer.concat(parts.filter((p) => p.type === "IDAT").map((p) => p.data)), { maxOutputLength: (stride + 1) * height });
   } catch {
     return null;
   }
-  const stride = width * channels;
   if (raw.length !== (stride + 1) * height) return null;
   const rows = Buffer.alloc(stride * height);
   for (let y = 0; y < height; y++) {

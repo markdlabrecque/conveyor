@@ -795,7 +795,7 @@ export class Engine {
         try {
           const done = await runBrowser({
             runId, settings, ticket: manifest.ticket, plan: given.plan ?? null, implement: (given.implement ?? given.revise) ?? null, baseCommit, head,
-            repository: workspace.repository, workspace, signal, artifacts: this.artifacts, fix: step.fix !== false,
+            repository: workspace.repository, workspace, signal, artifacts: this.artifacts,
             makeBase: async (commit) => {
               const second = await this.#executor.prepare({
                 runId: `${runId}-before`, project: bundle.project.id, dir: join(this.#dataDir, "runs", runId, "before"), repo: bundle.project.repo,
