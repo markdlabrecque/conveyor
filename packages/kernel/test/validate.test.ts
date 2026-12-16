@@ -183,3 +183,8 @@ test("foundryPlaywright is a boolean", () => {
   assert.equal(withBrowser({ ...GOOD_BROWSER, foundryPlaywright: true }), "");
   assert.match(withBrowser({ ...GOOD_BROWSER, foundryPlaywright: "yes" }), /foundryPlaywright is true or false/);
 });
+
+test("optionalHosts is a list of host names", () => {
+  assert.equal(withBrowser({ ...GOOD_BROWSER, optionalHosts: ["fonts.bunny.net"] }), "");
+  assert.match(withBrowser({ ...GOOD_BROWSER, optionalHosts: "fonts.bunny.net" }), /optionalHosts must be a list of host names/);
+});

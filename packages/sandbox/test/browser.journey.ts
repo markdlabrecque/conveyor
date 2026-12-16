@@ -68,3 +68,30 @@ test("a new version that does not start is reported as broken, and an old one th
   assert.equal(neither.outcome, "not-verified");
   assert.deepEqual([...containers(brokenId), ...containers(neitherId)], []);
 });
+
+// Intent: FOUN-48 piece 3 - Seymour's pages ask a font host for fonts they do not need; that request failing must not make
+// the picture say an outside service was down, while a host the project did not name still does.
+test("a failed request to a host the project calls optional is no offline state, and one to any other host is", { timeout: 15 * 60_000 }, async () => {
+  const page = (host: string) => `
+const http = require("node:http");
+http.createServer((req, res) => {
+  res.setHeader("content-type", "text/html");
+  res.end("<!doctype html><link rel='stylesheet' href='https://${host}/css'><body style='font:20px sans-serif'><h1>Find a user</h1></body>");
+}).listen(3000);
+`;
+  const dir = mkdtempSync(join(tmpdir(), "foundry-browser-app-"));
+  git(dir, "init", "--quiet", "--initial-branch=main");
+  write(dir, { "server.js": page("fonts.test.invalid"), "package-lock.json": LOCK });
+  commitAll(dir, "chore: start");
+  const base = git(dir, "rev-parse", "HEAD");
+  write(dir, { "server.js": page("fonts.test.invalid").replace("Find a user", "Find a user by email") });
+  commitAll(dir, "feat: show the lookup by email");
+  const head = git(dir, "rev-parse", "HEAD");
+  const pages = [{ address: "/", name: "home", signIn: false }];
+  const asked = await browse({ repository: dir, settings: SETTINGS, environment: env, pages }, base, head);
+  const optional = await browse({ repository: dir, settings: { ...SETTINGS, optionalHosts: ["fonts.test.invalid"] }, environment: env, pages }, base, head);
+  assert.match(asked.output.pictures[0]!.caption, /An outside service was not reachable/);
+  assert.equal(optional.output.outcome, "verified");
+  assert.deepEqual(optional.output.pictures.map((p) => p.caption), ["", ""]);
+  assert.deepEqual([...containers(asked.id), ...containers(optional.id)], []);
+});

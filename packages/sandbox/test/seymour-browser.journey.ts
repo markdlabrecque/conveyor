@@ -80,6 +80,7 @@ test("Seymour's Updated date commits give the article editor pair on a played Gi
   // The pair, as the pull request links it: by commit, on the pictures branch.
   const shown = [...body.matchAll(/!\[(Before|After)\]\((http[^)]+)\)/g)].map((m) => ({ side: m[1]!, url: m[2]! }));
   assert.deepEqual(shown.map((s) => s.side), ["Before", "After", "Before", "After"], "a pair at 1280 and a pair at 390 px");
+  assert.doesNotMatch(body, /outside service/, "a font host that cannot be reached is no offline state");
   assert.match(body, /<details open><summary>Desktop, 1280 px wide<\/summary>/);
   const sizes: { side: string; width: number; height: number }[] = [];
   for (const { side, url } of shown) {

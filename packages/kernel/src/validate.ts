@@ -358,7 +358,7 @@ function validateTracking(at: string, tracking: unknown): string[] {
   return errors;
 }
 
-const BROWSER_KEYS = ["start", "prepare", "port", "ready", "startTimeout", "signIn", "visible", "image", "playwright", "foundryPlaywright", "offline", "tests", "ticketChecks", "suite", "unmet"];
+const BROWSER_KEYS = ["start", "prepare", "port", "ready", "startTimeout", "signIn", "visible", "image", "playwright", "foundryPlaywright", "offline", "optionalHosts", "tests", "ticketChecks", "suite", "unmet"];
 const STRINGS = (v: unknown) => Array.isArray(v) && v.every((t) => typeof t === "string" && t);
 
 /** The browser step's settings. The image is named by its digest, and its tag must carry the version the lockfile holds. */
@@ -380,6 +380,7 @@ function validateBrowser(at: string, browser: unknown): string[] {
     error(`image must name the Playwright ${b.playwright} image by its digest (...:v${b.playwright}-...@sha256:...)`);
   }
   if (b.foundryPlaywright !== undefined && typeof b.foundryPlaywright !== "boolean") error("foundryPlaywright is true or false");
+  if (b.optionalHosts !== undefined && !STRINGS(b.optionalHosts)) error("optionalHosts must be a list of host names");
   if (b.offline !== undefined) {
     if (!STRINGS(b.offline)) error("offline must be a list of regular expressions");
     else for (const pattern of b.offline) { try { new RegExp(pattern); } catch { error(`offline has "${pattern}", which is not a regular expression`); } }

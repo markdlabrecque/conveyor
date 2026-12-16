@@ -58,6 +58,8 @@ export default project("seymour", {
     image: "mcr.microsoft.com/playwright:v1.59.1-noble@sha256:b0ab6f3cb99aa7803adbc14d9027ec1785fc6e433b97e134e0f8fe61683b6b53",
     playwright: "1.59.1",
     foundryPlaywright: true,
+    // Its layout asks the font host for fonts; the page is whole without them, so a failed request is no offline state.
+    optionalHosts: ["fonts.bunny.net"],
   },
   workflow: "ticket-to-merge-request-browser",
 });

@@ -17,6 +17,7 @@ import { chromium } from "/pw/node_modules/playwright/index.mjs";
 const request = JSON.parse(await new Promise((resolve) => { let text = ""; process.stdin.on("data", (c) => (text += c)); process.stdin.on("end", () => resolve(text)); }));
 const out = (line) => process.stdout.write(JSON.stringify(line) + "\\n");
 const origin = new URL(request.origin);
+const optional = new Set(request.optionalHosts);
 const offline = request.offline.map((p) => new RegExp(p, "i"));
 const internet = await fetch("https://example.com/", { signal: AbortSignal.timeout(3000) }).then(() => true, () => false);
 out({ t: "net", internet });
@@ -54,7 +55,7 @@ for (const [view, size] of Object.entries(request.pictures === false ? {} : requ
   const context = async (signedIn) => {
     if (signedIn in contexts) return contexts[signedIn];
     const made = await open();
-    made.on("requestfailed", (r) => { try { const host = new URL(r.url()).hostname; if (host !== origin.hostname) failed.add(host); } catch {} });
+    made.on("requestfailed", (r) => { try { const host = new URL(r.url()).hostname; if (host !== origin.hostname && !optional.has(host)) failed.add(host); } catch {} });
     if (signedIn) {
       const page = await made.newPage();
       try {
@@ -169,7 +170,7 @@ async function photograph(host: Host, image: string, request: BrowseRequest, sig
   await mkdir(dir, { recursive: true });
   const file = join(dir, "out.jsonl");
   const body = JSON.stringify({
-    origin: `http://localhost:${settings.port}`, pages: request.pages, signIn: request.signIn, offline: settings.offline ?? [],
+    origin: `http://localhost:${settings.port}`, pages: request.pages, signIn: request.signIn, offline: settings.offline ?? [], optionalHosts: settings.optionalHosts ?? [],
     maxBytes: MAX_PICTURE_BYTES, views: Object.fromEntries(Object.entries(VIEWS).map(([view, width]) => [view, { width, height: view === "phone" ? 844 : 800 }])),
   });
   const budget = AbortSignal.any([signal, AbortSignal.timeout(600_000)]);
