@@ -56,15 +56,15 @@ test("the old and the new app are photographed in a confined browser, and nothin
     for (const ref of [picture.before!, picture.after!]) assert.equal(checkPng(await artifacts.readBytes(id, ref.artifact)).ok, true);
   }
   assert.ok(output.pictures.every((p) => p.before!.width === p.after!.width && p.after!.height <= 900));
-  assert.deepEqual(containers(), [], "a container was left behind");
+  assert.deepEqual(containers(id), [], "a container was left behind");
 });
 
 test("a new version that does not start is reported as broken, and an old one that does not start is not", { timeout: 15 * 60_000 }, async () => {
   const source = app();
-  const { output: broken } = await run(source, source.head, source.broken);
+  const { output: broken, id: brokenId } = await run(source, source.head, source.broken);
   assert.equal(broken.outcome, "new-failed");
   assert.equal(broken.broken, true);
-  const { output: neither } = await run(source, source.broken, source.alsoBroken);
+  const { output: neither, id: neitherId } = await run(source, source.broken, source.alsoBroken);
   assert.equal(neither.outcome, "not-verified");
-  assert.deepEqual(containers(), []);
+  assert.deepEqual([...containers(brokenId), ...containers(neitherId)], []);
 });

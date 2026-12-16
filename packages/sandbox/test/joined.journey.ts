@@ -2,8 +2,8 @@
 // real GitLab client to a merge request, with only the GitLab host and the model played and nothing posted live. The
 // Registry's commits 3fbc7236 and d1e8b895 (merge request 289) give the support lookup pair in the merge request text; an
 // app that does not start in the new version reaches the fixer for 2 rounds; one that starts in neither is delivered saying
-// so; a change to nothing visible gets one line; no container network of these runs reaches the internet; replay calls no
-// model and posts nothing again. The Registry cannot be broken sensibly on demand, so the three other cases use a tiny
+// so; a change to nothing visible gets one line; only a run's egress proxy stands on a network that is not internal; replay
+// calls no model and posts nothing again. The Registry cannot be broken sensibly on demand, so the three other cases use a tiny
 // node server as the app.
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
@@ -44,15 +44,15 @@ const EXIT = (code: number) => `process.exit(${code});\n`;
  * one cannot be read afterwards. A browser container shares its app's network, so it shows none of its own.
  */
 function watchNetworks() {
-  const seen = new Map<string, { networks: string[]; internal: boolean[] }>();
+  const seen = new Map<string, { run: string; networks: string[]; internal: boolean[] }>();
   const internal = new Map<string, boolean>();
   let busy = false;
   const timer = setInterval(async () => {
     if (busy) return;
     busy = true;
     try {
-      const names = (await run("docker", ["ps", "--all", "--filter", "label=foundry.run", "--format", "{{.Names}}"])).stdout.split("\n").filter(Boolean);
-      for (const name of names) {
+      const names = (await run("docker", ["ps", "--all", "--filter", "label=foundry.run", "--format", '{{.Names}} {{index .Labels "foundry.run"}}'])).stdout.split("\n").filter(Boolean).map((line) => line.split(" ") as [string, string]);
+      for (const [name, label] of names) {
         if (seen.has(name)) continue;
         const networks = (await run("docker", ["inspect", name, "--format", "{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}"]).catch(() => ({ stdout: "" }))).stdout.split(/\s+/).filter(Boolean);
         if (!networks.length) continue;
@@ -61,20 +61,20 @@ function watchNetworks() {
           const flag = (await run("docker", ["network", "inspect", network, "--format", "{{.Internal}}"]).catch(() => ({ stdout: "" }))).stdout.trim();
           if (flag) internal.set(network, flag === "true");
         }
-        seen.set(name, { networks, internal: networks.map((n) => internal.get(n) ?? false) });
+        seen.set(name, { run: label, networks, internal: networks.map((n) => internal.get(n) ?? false) });
       }
     } finally { busy = false; }
   }, 200);
-  return { stop: () => { clearInterval(timer); return seen; } };
+  return { seen, stop: () => clearInterval(timer) };
 }
-type Networks = ReturnType<ReturnType<typeof watchNetworks>["stop"]>;
+type Networks = ReturnType<typeof watchNetworks>["seen"];
 
-/** What a run left in Docker, named with when it was made and what owns it, so that a leftover can be traced. */
-const nothingLeft = async () => {
-  const left = containers();
+/** What this run left in Docker, with when it was made and what owns it; the installed service may have runs of its own beside it. */
+const nothingLeft = async (runId: string) => {
+  const left = containers(runId);
   if (!left.length) return;
   const detail = (await run("docker", ["ps", "--all", "--filter", "label=foundry.run", "--format", "{{.Names}} {{.Status}} created {{.CreatedAt}} {{.Labels}}"])).stdout;
-  assert.fail(`left behind:\n${detail}`);
+  assert.fail(`left behind by ${runId}:\n${detail}`);
 };
 
 const waitMs = 40 * 60_000;
@@ -95,7 +95,15 @@ const adapt = (repository: () => string, environment: string) => (made: { factor
 };
 
 async function through(options: { repository: () => string; environment: string; settings: string; play: Parameters<typeof played>[1] }) {
-  const networks = watchNetworks();
+  const watcher = watchNetworks();
+  try {
+    return await drive(options, watcher.seen);
+  } finally {
+    watcher.stop();
+  }
+}
+
+async function drive(options: Parameters<typeof through>[0], seen: Networks) {
   const executor = new DockerExecutor({ cacheDir: mkdtempSync(join(tmpdir(), "foundry-joined-cache-")) });
   const t = await played("gitlab", options.play, ["alice"], undefined, options.settings, undefined, { executor, repo: adapt(options.repository, options.environment), waitMs });
   const engineRun = t.start();
@@ -103,7 +111,7 @@ async function through(options: { repository: () => string; environment: string;
   t.say("alice", `/foundry approve ${t.plan()}`);
   await engineRun.tick();
   const [row] = await engineRun.runs();
-  return { t, engineRun, row: row!, networks: networks.stop() };
+  return { t, engineRun, row: row!, networks: new Map([...seen].filter(([, c]) => c.run === row!.runId || c.run.startsWith(`${row!.runId}-`))) };
 }
 
 /** Only a run's egress proxy may stand on a network that is not internal; every other container is on internal ones alone. */
@@ -156,7 +164,7 @@ test("the Registry's support lookup change becomes a merge request with the pair
   assert.equal(t.model.calls.length, calls, "replay called the model");
   assert.equal(t.hosted.merges.length, 1);
   assert.equal(t.hosted.uploads.size, uploads, "replay uploaded again");
-  await nothingLeft();
+  await nothingLeft(row.runId);
 });
 
 test("an app that stops in the new version reaches the fixer for 2 rounds, then a person", { timeout }, async () => {
@@ -170,7 +178,7 @@ test("an app that stops in the new version reaches the fixer for 2 rounds, then 
   assert.equal(t.model.calls.filter((c) => c.agent === "fixer").length, 2);
   assert.equal(t.hosted.merges.length, 0);
   internetless(networks);
-  await nothingLeft();
+  await nothingLeft(row.runId);
 });
 
 test("an app that starts in neither version is delivered, saying it was not verified in a browser", { timeout }, async () => {
@@ -185,7 +193,7 @@ test("an app that starts in neither version is delivered, saying it was not veri
   assert.match(description, /Not verified in a browser: neither the old nor the new version started\./);
   assert.equal(t.hosted.uploads.size, 0);
   internetless(networks);
-  await nothingLeft();
+  await nothingLeft(row.runId);
 });
 
 test("a change that shows in no file of a page gets one line and no pictures", { timeout }, async () => {
@@ -201,5 +209,5 @@ test("a change that shows in no file of a page gets one line and no pictures", {
   assert.doesNotMatch(description, /\*\*Before and after\*\*/);
   assert.equal(t.hosted.uploads.size, 0);
   internetless(networks);
-  await nothingLeft();
+  await nothingLeft(row.runId);
 });

@@ -31,5 +31,5 @@ test("merge request 289's two commits give the support lookup pair", { skip: !pr
     for (const ref of [picture.before!, picture.after!]) assert.equal(checkPng(await artifacts.readBytes(id, ref.artifact)).ok, true);
     assert.ok(picture.after!.height <= 900);
   }
-  assert.deepEqual(containers(), []);
+  assert.deepEqual(containers(id), []);
 });

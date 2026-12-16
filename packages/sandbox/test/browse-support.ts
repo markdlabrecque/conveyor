@@ -7,7 +7,10 @@ import { Artifacts, runBrowser, parseTicket, type BrowserOutput, type BrowserSet
 import { DockerExecutor } from "@foundry/sandbox";
 import { docker } from "./support.ts";
 
-export const containers = () => docker("ps", "--all", "--filter", "label=foundry.run", "--format", "{{.Names}}").split("\n").filter(Boolean);
+/** The containers a run left, which are those labelled with its id or `<id>-before`: another engine on this computer has runs of its own. */
+export const containers = (runId: string) => docker("ps", "--all", "--filter", "label=foundry.run", "--format", '{{.Names}} {{index .Labels "foundry.run"}}')
+  .split("\n").filter(Boolean).map((line) => line.split(" ") as [string, string])
+  .filter(([, label]) => label === runId || label.startsWith(`${runId}-`)).map(([name]) => name);
 
 export async function browse(options: { repository: string; settings: BrowserSettings; environment: Environment; pages: BrowsePage[]; egress?: string[]; cacheDir?: string; minutes?: number }, from: string, to: string): Promise<{ output: BrowserOutput; artifacts: Artifacts; id: string }> {
   const dataDir = mkdtempSync(join(tmpdir(), "foundry-browser-data-"));
