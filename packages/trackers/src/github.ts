@@ -2,8 +2,9 @@
 // token is sent to GitHub alone, never into a run's container, a command line,
 // the journal or a post.
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
-  type ChangeCommit, type ChangeRequest, type FailedCheck, type Forge, type ReviewForge, type ReviewThread, type TicketComment,
+  checkPng, type ChangeCommit, type ChangeRequest, type FailedCheck, type Forge, type ReviewForge, type ReviewThread, type TicketComment,
   type CommentReactions, type TicketSource, type TrackedTicket,
 } from "@foundry/kernel";
 import { isFoundryCommand } from "./commands.ts";
@@ -20,6 +21,8 @@ export interface GitHubOptions {
   /** Where GitHub's API and git are. Not read from factory/, so that no definition can send the token elsewhere. */
   api?: string;
   remote?: string;
+  /** Where GitHub's pages are, which a picture's link points at. */
+  web?: string;
 }
 
 export const REPOSITORY = /^[A-Za-z0-9-]+\/(?!\.\.?$)[A-Za-z0-9._-]+$/;
@@ -54,6 +57,7 @@ class Client {
   #app: GitHubApp | undefined;
   #api: string;
   #remote: string;
+  #web: string;
 
   constructor(options: GitHubOptions) {
     this.repository = options.repository;
@@ -62,7 +66,10 @@ class Client {
     this.#app = options.app;
     this.#api = options.api ?? "https://api.github.com";
     this.#remote = options.remote ?? `https://github.com/${options.repository}.git`;
+    this.#web = options.web ?? "https://github.com";
   }
+
+  get web(): string { return this.#web; }
 
   /** Why the repository cannot be used, or null. */
   async problem(): Promise<string | null> {
@@ -330,6 +337,9 @@ async function post(client: Client, path: string, body: string, key: string): Pr
   await client.request("POST", path, { body: `${body}\n${mark}\n` });
 }
 
+/** The branch that holds the pictures. */
+export const EVIDENCE_BRANCH = "foundry-evidence";
+
 const KEY = /\n*<!-- foundry-key: (\S+) -->\s*$/;
 
 export class GitHubForge implements Forge, ReviewForge {
@@ -350,6 +360,53 @@ export class GitHubForge implements Forge, ReviewForge {
       repository: client.repository, remote: client.remote, git: (cwd, ...args) => client.git(cwd, ...args),
       defaultBranch: async () => (await client.repo()).default_branch,
     });
+  }
+
+  /**
+   * GitHub documents its image upload only for a person's OAuth or classic token, and Foundry signs in as an app. A
+   * picture is instead a file of a branch that shares no history with the code, is never merged, and starts no CI: its
+   * first commit has no parent, and every commit says `[skip ci]`. Only a checked PNG is written. The link names the
+   * commit, so the picture stays what it was; it opens for whoever may read the repository, which is everyone on a public
+   * one and nobody else on a private one. The same bytes are written once: a delivery tried again finds
+   * its pictures there and pushes nothing.
+   */
+  async upload(file: { name: string; bytes: Buffer }): Promise<{ url: string }> {
+    const checked = checkPng(file.bytes);
+    if (!checked.ok) throw new Error(`not a PNG within the size cap: ${checked.reason}`);
+    // Named by its bytes alone: the same picture of a revision, a retry or another ticket is one file.
+    const path = `pictures/${createHash("sha256").update(file.bytes).digest("hex").slice(0, 32)}.png`;
+    const client = this.#client;
+    const branch = EVIDENCE_BRANCH;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const head = await client.request<{ object: { sha: string } }>("GET", `/git/ref/heads/${branch}`).then((r) => r.object.sha, (error) => {
+        if ((error as GitHubError).status === 404) return null;
+        throw error;
+      });
+      const link = (commit: string) => ({ url: `${client.web}/${client.repository}/blob/${commit}/${path}?raw=true` });
+      if (head) {
+        const there = await client.request("GET", `/contents/${path}?ref=${head}`).then(() => true, (error) => {
+          if ((error as GitHubError).status === 404) return false;
+          throw error;
+        });
+        if (there) return link(head);
+      }
+      const blob = await client.request<{ sha: string }>("POST", "/git/blobs", { content: file.bytes.toString("base64"), encoding: "base64" });
+      const base = head ? (await client.request<{ tree: { sha: string } }>("GET", `/git/commits/${head}`)).tree.sha : undefined;
+      const tree = await client.request<{ sha: string }>("POST", "/git/trees", { ...(base && { base_tree: base }), tree: [{ path, mode: "100644", type: "blob", sha: blob.sha }] });
+      const commit = await client.request<{ sha: string }>("POST", "/git/commits", {
+        message: `Picture ${path}\n\n[skip ci]`, tree: tree.sha, parents: head ? [head] : [],
+      });
+      try {
+        // Never forced: a branch that moved meanwhile is read again and built on.
+        if (head) await client.request("PATCH", `/git/refs/heads/${branch}`, { sha: commit.sha, force: false });
+        else await client.request("POST", "/git/refs", { ref: `refs/heads/${branch}`, sha: commit.sha });
+      } catch (error) {
+        if ((error as GitHubError).status === 422 && attempt < 3) continue;
+        throw error;
+      }
+      return link(commit.sha);
+    }
+    throw new Error("the pictures branch kept moving");
   }
 
   /** Never overwrites: a branch that holds other commits stays as it is. */

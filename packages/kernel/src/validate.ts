@@ -358,10 +358,10 @@ function validateTracking(at: string, tracking: unknown): string[] {
   return errors;
 }
 
-const BROWSER_KEYS = ["start", "prepare", "port", "ready", "startTimeout", "signIn", "visible", "image", "playwright", "offline", "tests", "ticketChecks", "suite", "unmet"];
+const BROWSER_KEYS = ["start", "prepare", "port", "ready", "startTimeout", "signIn", "visible", "image", "playwright", "foundryPlaywright", "offline", "optionalHosts", "tests", "ticketChecks", "suite", "unmet"];
 const STRINGS = (v: unknown) => Array.isArray(v) && v.every((t) => typeof t === "string" && t);
 
-/** The browser step's settings. The image is named by its digest, and its tag must carry the version the lockfile holds. */
+/** The browser step's settings. The image is named by its digest, and its tag must carry the version in `playwright`: the lockfile's, unless `foundryPlaywright` is set. */
 function validateBrowser(at: string, browser: unknown): string[] {
   if (browser === undefined) return [];
   const errors: string[] = [];
@@ -375,10 +375,12 @@ function validateBrowser(at: string, browser: unknown): string[] {
   if (typeof b.ready !== "string" || !b.ready.startsWith("/") || b.ready.startsWith("//")) error("ready must be a path below the app, such as /login");
   if (b.startTimeout !== undefined && durationMs(b.startTimeout) === null) error("startTimeout is not a duration");
   if (!STRINGS(b.visible) || !b.visible.length) error("needs a list of visible paths");
-  if (typeof b.playwright !== "string" || !/^\d+\.\d+\.\d+$/.test(b.playwright)) error("playwright is the version the lockfile holds, such as 1.59.1");
+  if (typeof b.playwright !== "string" || !/^\d+\.\d+\.\d+$/.test(b.playwright)) error("playwright is a version such as 1.59.1: the lockfile's, unless foundryPlaywright is set");
   else if (typeof b.image !== "string" || !b.image.includes(`:v${b.playwright}`) || !/@sha256:[0-9a-f]{64}$/.test(b.image)) {
     error(`image must name the Playwright ${b.playwright} image by its digest (...:v${b.playwright}-...@sha256:...)`);
   }
+  if (b.foundryPlaywright !== undefined && typeof b.foundryPlaywright !== "boolean") error("foundryPlaywright is true or false");
+  if (b.optionalHosts !== undefined && !STRINGS(b.optionalHosts)) error("optionalHosts must be a list of host names");
   if (b.offline !== undefined) {
     if (!STRINGS(b.offline)) error("offline must be a list of regular expressions");
     else for (const pattern of b.offline) { try { new RegExp(pattern); } catch { error(`offline has "${pattern}", which is not a regular expression`); } }

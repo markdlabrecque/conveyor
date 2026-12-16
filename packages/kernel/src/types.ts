@@ -101,10 +101,14 @@ export interface BrowserSettings {
   visible: string[];
   /** The Playwright image, named by its digest. */
   image: string;
-  /** The Playwright version the project's lockfile holds, which the image must be. */
+  /** The Playwright version the image must be: the one the project's lockfile holds, unless `foundryPlaywright` is set. */
   playwright: string;
+  /** The project has no Playwright of its own, so its lockfile is not compared and Foundry's `playwright` is used as it is. */
+  foundryPlaywright?: boolean;
   /** Text that a page shows when an outside service was not reachable, as regular expressions. */
   offline?: string[];
+  /** Outside hosts that a page asks for without needing them, such as a font host: a request to one that fails does not make the page an offline state. */
+  optionalHosts?: string[];
   /**
    * The project's own browser tests, run as an ordinary gate on both versions: `run` starts from the repository root with
    * the app already up (E2E_BASE_URL) and the browser reachable (PW_TEST_CONNECT_WS_ENDPOINT), with retries off, and writes a

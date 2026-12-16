@@ -157,7 +157,7 @@ test("a step that revises another needs that step, an agent with the same output
 });
 
 // Intent: FOUN-48 piece 1 - the browser step's settings are checked when definitions load: the image is named by the
-// digest of the Playwright version the lockfile holds, and the sign-in names where its values come from.
+// digest of the Playwright version `playwright` names, and the sign-in names where its values come from.
 const GOOD_BROWSER = {
   start: "node app.js", port: 3002, ready: "/login", visible: ["app/**"], playwright: "1.59.1",
   image: `mcr.microsoft.com/playwright:v1.59.1-noble@sha256:${"ab".repeat(32)}`,
@@ -176,4 +176,15 @@ test("a browser image that is not the locked version's digest is refused", () =>
 test("a browser setting without visible paths, or with a sign-in that has no source for its values, is refused", () => {
   assert.match(withBrowser({ ...GOOD_BROWSER, visible: [] }), /needs a list of visible paths/);
   assert.match(withBrowser({ ...GOOD_BROWSER, signIn: { at: "/login", fields: [{ selector: "#pw", env: "PASSWORD" }], submit: "button" } }), /reads env names from a file, which it does not name/);
+});
+
+// Intent: FOUN-48 piece 3 - a project with no Playwright of its own says so with a yes or no, nothing else.
+test("foundryPlaywright is a boolean", () => {
+  assert.equal(withBrowser({ ...GOOD_BROWSER, foundryPlaywright: true }), "");
+  assert.match(withBrowser({ ...GOOD_BROWSER, foundryPlaywright: "yes" }), /foundryPlaywright is true or false/);
+});
+
+test("optionalHosts is a list of host names", () => {
+  assert.equal(withBrowser({ ...GOOD_BROWSER, optionalHosts: ["fonts.bunny.net"] }), "");
+  assert.match(withBrowser({ ...GOOD_BROWSER, optionalHosts: "fonts.bunny.net" }), /optionalHosts must be a list of host names/);
 });
