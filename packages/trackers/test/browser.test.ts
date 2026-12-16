@@ -97,7 +97,7 @@ describe("the browser step on a played GitLab", () => {
     assert.equal(first!.state, "delivered");
     const order = await stepOrder(run);
     assert.ok(order.indexOf("verify") < order.indexOf("browse") && order.indexOf("browse") < order.indexOf("review"), order.join(" "));
-    assert.deepEqual(browsers.started, ["old:true", "new:true", "old:true", "new:true"], "one app at a time, the old one first, and again after the review");
+    assert.deepEqual(browsers.started, ["old:true", "new:true"], "one app at a time, the old one first, and not again when the review changed nothing");
     assert.deepEqual(t.hosted.refusals ?? [], []);
 
     const description: string = t.hosted.merges[0].description;
@@ -147,7 +147,7 @@ describe("the browser step on a played GitLab", () => {
     const browsers = new Browsers();
     // The first look shows nothing different; only the look after the rework shows the change.
     browsers.looks = (nth) => (nth === 1 ? "before" : "after");
-    const { t, run } = await delivered(browsers, { blocking: [["The slug is not trimmed."]] });
+    const { t, run } = await delivered(browsers, { blocking: [["The slug is not trimmed."]], writes: [FIXED, REVISED] });
     t.say("alice", `/foundry approve ${t.plan()}`);
     await run.tick();
     assert.equal((await run.runs())[0]!.state, "delivered");
@@ -160,7 +160,7 @@ describe("the browser step on a played GitLab", () => {
 
   test("a new version that does not start after a rework goes to the fixer for 2 rounds, then to a person", async () => {
     const browsers = new Browsers((_, nth) => nth === 1);
-    const { t, run } = await delivered(browsers, { blocking: [["The slug is not trimmed."]] });
+    const { t, run } = await delivered(browsers, { blocking: [["The slug is not trimmed."]], writes: [FIXED, REVISED] });
     t.say("alice", `/foundry approve ${t.plan()}`);
     await run.tick();
     assert.equal((await run.runs())[0]!.state, "needs_person");

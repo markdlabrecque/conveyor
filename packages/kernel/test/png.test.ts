@@ -60,7 +60,7 @@ test("only a whole PNG within the size cap passes", () => {
   assert.equal(MAX_PICTURE_BYTES, 8 * 1024 * 1024);
 });
 
-// Review finding: the browser container runs Chromium on pages an agent wrote, so its pictures are untrusted until checked.
+// The browser container runs Chromium on pages an agent wrote, so its pictures are untrusted until checked.
 // What this pins is the answer; the bound on memory while inflating is maxOutputLength in decode, which no test can see.
 test("a picture whose data is far larger than its header says is not read, and one that matches is", () => {
   const chunk = (type: string, data: Buffer) => {

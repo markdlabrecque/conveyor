@@ -7,7 +7,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { browserTimeoutMs, MAX_PICTURE_BYTES, VIEWS, type BrowserSettings, type BrowseRequest, type Browsed, type Shot } from "@foundry/kernel";
+import { abortable, browserTimeoutMs, MAX_PICTURE_BYTES, VIEWS, type BrowserSettings, type BrowseRequest, type Browsed, type Shot } from "@foundry/kernel";
 import { docker, tryDocker } from "./docker.ts";
 import { IMAGE_LABEL } from "./images.ts";
 
@@ -98,7 +98,7 @@ const POLL = `const u=process.argv[1],end=Date.now()+Number(process.argv[2]);(as
 export async function browse(host: Host, request: BrowseRequest, signal: AbortSignal): Promise<Browsed> {
   const { settings } = request;
   const none = (reason: string, notes: string[] = []): Browsed => ({ started: false, reason, shots: [], notes });
-  const image = await browserImage(settings);
+  const image = await abortable(browserImage(settings), signal);
   const app: { log: string; exited: number | null | undefined; child?: ChildProcessWithoutNullStreams } = { log: "", exited: undefined };
   try {
     for (const command of settings.prepare ?? []) {

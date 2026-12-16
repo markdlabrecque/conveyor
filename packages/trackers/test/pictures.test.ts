@@ -84,7 +84,7 @@ describe("the pictures a change request shows", () => {
     assert.match(failed.section.join("\n"), /The old version did not start\./);
   });
 
-  test("uploads that hang use one shared budget, and the pictures not posted by then are left out, not waited for", async () => {
+  test("uploads that hang use one shared budget, and the pictures not posted by then are left out, not waited for", { timeout: 5_000 }, async () => {
     let calls = 0;
     const started = Date.now();
     const posted = await postPictures(output([

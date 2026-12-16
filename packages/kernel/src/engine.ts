@@ -785,7 +785,7 @@ export class Engine {
           const output: BrowserOutput = { outcome: "not-set", line: "", broken: false, pages: [], pictures: [], reason: "", notes: [] };
           return { status: "succeeded", output: asOutput(output) };
         }
-        const given = (input.inputs ?? {}) as { plan?: Json; implement?: Json; revise?: Json };
+        const given = (input.inputs ?? {}) as { plan?: Json; implement?: Json; revise?: Json; browse?: Json };
         // A revision is compared with the commit the change request was first made on, when this computer holds it.
         let baseCommit = manifest.baseCommit;
         const original = manifest.ticket.revise?.originalBase;
@@ -795,7 +795,7 @@ export class Engine {
         try {
           const done = await runBrowser({
             runId, settings, ticket: manifest.ticket, plan: given.plan ?? null, implement: (given.implement ?? given.revise) ?? null, baseCommit, head,
-            repository: workspace.repository, workspace, signal, artifacts: this.artifacts,
+            repository: workspace.repository, workspace, signal, artifacts: this.artifacts, earlier: (given.browse ?? null) as BrowserOutput | null,
             makeBase: async (commit) => {
               const second = await this.#executor.prepare({
                 runId: `${runId}-before`, project: bundle.project.id, dir: join(this.#dataDir, "runs", runId, "before"), repo: bundle.project.repo,

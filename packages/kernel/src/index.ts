@@ -40,7 +40,7 @@ export { daysLeft, TOKEN_RENEW_DAYS, TOKEN_WARN_DAYS, tokenLine, backoff, BACKOF
 export type { HealthFile, TokenHealth, PollHealth, Queue } from "./health.ts";
 export { clean } from "./retention.ts";
 export type { Cleaned, ImageInfo, ImageStore, Retention } from "./retention.ts";
-export { asOutput, browserTimeoutMs, browsingText, lockedPlaywright, MAX_PAGES, pagesOf, parseEnvFile, runBrowser, VIEWS } from "./browse.ts";
+export { abortable, asOutput, browserTimeoutMs, browsingText, lockedPlaywright, MAX_PAGES, pagesOf, parseEnvFile, runBrowser, VIEWS } from "./browse.ts";
 export type { BrowsePage, BrowserOutput, BrowserRun, BrowseRequest, Browsed, Outcome, Picture, Ref, Shot, View } from "./browse.ts";
 export { checkPng, crop, cropRows, CROP, decode, differ, encode, MAX_PICTURE_BYTES } from "./png.ts";
 export type { Difference as PictureDifference, PngCheck, Raster } from "./png.ts";

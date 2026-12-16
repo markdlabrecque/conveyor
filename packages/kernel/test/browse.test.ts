@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { Artifacts } from "../src/artifacts.ts";
-import { type Browsed, type BrowseRequest, type BrowserRun, type Shot, pagesOf, parseEnvFile, runBrowser } from "../src/browse.ts";
+import { type Browsed, type BrowserOutput, type BrowseRequest, type BrowserRun, type Shot, pagesOf, parseEnvFile, runBrowser } from "../src/browse.ts";
 import type { Workspace } from "../src/executor.ts";
 import { decode } from "../src/png.ts";
 import type { BrowserSettings } from "../src/types.ts";
@@ -49,6 +49,12 @@ interface Setup {
   /** The browse of this side never answers until the step's own budget ends it. */
   hangs?: "before" | "after";
   budgetMs?: number;
+  /** The old version's workspace is still being made when the step's budget ends. */
+  baseHangs?: boolean;
+  /** What the old workspace waits for before it is made. */
+  baseGate?: Promise<void>;
+  earlier?: BrowserOutput | null;
+  disposed?: string[];
   browser?: boolean;
   /** What the project's .env.e2e holds. */
   env?: string;
@@ -83,10 +89,14 @@ async function scenario(setup: Setup = {}) {
   const artifacts = new Artifacts(dir);
   const run: BrowserRun = {
     runId: "r-1", settings: SETTINGS, ticket: TICKET, plan: setup.plan === undefined ? { pages: PAGES, points: ["The table shows a Tier column"] } : setup.plan,
-    implement: setup.implement ?? null, baseCommit: base, head, repository: repo, artifacts, signal: new AbortController().signal, ...(setup.budgetMs && { budgetMs: setup.budgetMs }),
+    implement: setup.implement ?? null, baseCommit: base, head, repository: repo, artifacts, signal: new AbortController().signal, ...(setup.budgetMs && { budgetMs: setup.budgetMs }), earlier: setup.earlier,
     workspace: workspace("after", setup.after ?? started(shots("after"))),
     makeBase: async () => {
       if (setup.baseFails) throw setup.baseFails;
+      if (setup.baseHangs) {
+        await setup.baseGate;
+        return { dispose: async () => void setup.disposed?.push("late base") } as unknown as Workspace;
+      }
       return workspace("before", setup.before ?? started(shots("before")));
     },
   };
@@ -182,6 +192,28 @@ test("a step that outlasts its own budget ends as not verified, with the old app
   assert.deepEqual([run.status, run.output.outcome, run.output.broken], ["succeeded", "not-verified", false]);
   assert.match(run.output.line, /ran out of its time/);
   assert.ok(run.order.includes("before gone"));
+});
+
+test("an old version still being made when the budget ends ends the step as not verified, and the workspace that arrives late is removed", { timeout: 5_000 }, async () => {
+  const disposed: string[] = [];
+  let release!: () => void;
+  const baseGate = new Promise<void>((resolve) => (release = resolve));
+  const run = await scenario({ baseHangs: true, baseGate, budgetMs: 100, disposed });
+  assert.deepEqual([run.status, run.output.outcome], ["succeeded", "not-verified"]);
+  assert.match(run.output.line, /ran out of its time/);
+  assert.deepEqual(run.requests, [], "no app was started");
+  release();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.deepEqual(disposed, ["late base"]);
+});
+
+test("a second look at the commit the first look saw is that look again, and at another commit is a new look", async () => {
+  const first = await scenario();
+  const same = await scenario({ earlier: first.output });
+  assert.deepEqual([same.requests.length, same.output.outcome, same.output.pictures.length], [0, "verified", 2]);
+  assert.deepEqual(same.output, first.output);
+  const other = await scenario({ earlier: { ...first.output, head: "0".repeat(40) } });
+  assert.equal(other.requests.length, 2);
 });
 
 test("when neither version starts the run is delivered, saying it was not verified in a browser", async () => {

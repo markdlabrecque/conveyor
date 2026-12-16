@@ -10,7 +10,7 @@ export function outputSchema(step: StepDef, lock: McpLock | null): Schema | null
     case "gate": return object({ passed: { type: "boolean" }, results: { type: "array" }, failures: { type: "array" }, failingTests: { type: "array" }, preexisting: { type: "array" }, unchecked: { type: "array" }, unstable: { type: "array" }, askProtected: { type: "array" }, rules: { type: "object" } });
     case "human": return object({ choice: { type: "string", enum: step.choices }, comment: { type: "string" } });
     case "deliver": return object({ url: { type: "string" }, branch: { type: "string" } });
-    case "browser": return object({ outcome: { type: "string" }, line: { type: "string" }, broken: { type: "boolean" }, pages: { type: "array" }, pictures: { type: "array" }, reason: { type: "string" }, notes: { type: "array" } });
+    case "browser": return object({ outcome: { type: "string" }, head: { type: "string" }, line: { type: "string" }, broken: { type: "boolean" }, pages: { type: "array" }, pictures: { type: "array" }, reason: { type: "string" }, notes: { type: "array" } });
     case "agent": return step.out ?? null;
     // A tool with no output schema hands on its text.
     case "mcp": return step.out ?? lock?.servers?.[step.server]?.tools?.[step.tool]?.outputSchema ?? object({ text: { type: "string" } });

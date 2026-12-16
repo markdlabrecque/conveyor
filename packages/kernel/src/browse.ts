@@ -59,6 +59,8 @@ export type Outcome = "not-set" | "no-visible-change" | "no-page" | "verified" |
 /** What the step hands on: all of it names, counts and artifact ids, never a picture's bytes. */
 export interface BrowserOutput {
   outcome: Outcome;
+  /** The commit this was looked at on: a later look at the same commit is this one again. */
+  head?: string;
   /** The one line a person is told when there are no pictures to show, or what to say beside them. */
   line: string;
   /** Only the new version did not start: the fixer's to repair. */
@@ -149,6 +151,8 @@ export interface BrowserRun {
   workspace: Workspace;
   /** A workspace of its own on a commit, with the project's setup run: the old version. */
   makeBase(commit: string): Promise<Workspace>;
+  /** The step's last result in this run, when there is one: the same commit is not looked at twice. */
+  earlier?: BrowserOutput | null;
   artifacts: Artifacts;
   signal: AbortSignal;
   /** How long the step may spend in all, before it ends as not verified; below the step's own limit, so that a run is never lost to it. */
@@ -159,6 +163,22 @@ export interface BrowserRun {
 export const BROWSER_BUDGET_MS = 20 * 60_000;
 
 const tail = (text: string, length = 1500) => (text.length > length ? text.slice(-length) : text);
+
+/** The work's answer, or the signal's reason when that comes first; an answer that arrives later is given to `late`, so that nothing it made is left. */
+export function abortable<T>(work: Promise<T>, signal: AbortSignal, late: (value: T) => void = () => {}): Promise<T> {
+  if (signal.aborted) {
+    work.then(late, () => {});
+    return Promise.reject(signal.reason);
+  }
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => {
+      work.then(late, () => {});
+      reject(signal.reason);
+    };
+    signal.addEventListener("abort", stop, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
+  });
+}
 
 const result = (output: Partial<BrowserOutput> & Pick<BrowserOutput, "outcome" | "line">): BrowserOutput => ({
   broken: false, pages: [], pictures: [], reason: "", notes: [], ...output,
@@ -217,8 +237,9 @@ async function credentials(run: BrowserRun, pages: BrowsePage[], notes: string[]
 }
 
 export async function runBrowser(run: BrowserRun): Promise<{ status: "succeeded" | "failed"; output: BrowserOutput }> {
-  const done = (output: BrowserOutput) => ({ status: (output.broken ? "failed" : "succeeded") as "succeeded" | "failed", output });
+  const done = (output: BrowserOutput) => ({ status: (output.broken ? "failed" : "succeeded") as "succeeded" | "failed", output: { ...output, head: run.head } });
   const { settings } = run;
+  if (run.earlier?.head === run.head) return done(run.earlier);
   const outer = run.signal;
   const signal = AbortSignal.any([outer, AbortSignal.timeout(run.budgetMs ?? BROWSER_BUDGET_MS)]);
   const notes: string[] = [];
@@ -252,9 +273,9 @@ export async function runBrowser(run: BrowserRun): Promise<{ status: "succeeded"
     let base: Workspace | undefined;
     try {
       try {
-        base = await run.makeBase(run.baseCommit);
+        base = await abortable(run.makeBase(run.baseCommit), signal, (late) => void late.dispose().catch(() => {}));
       } catch (error) {
-        outer.throwIfAborted();
+        signal.throwIfAborted();
         base = undefined;
         before = { started: false, reason: (error as Error).message, shots: [], notes: [] };
       }

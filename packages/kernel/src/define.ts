@@ -160,7 +160,7 @@ export function withBrowser(base: Workflow, id: string, options: { reads: string
     browse: browser({ in: options.reads, timeout: "25m" }),
     fixBrowse: options.fix,
     recheckBrowse: gate(projectGates, { timeout: "10m" }),
-    rebrowse: { ...browser({ in: options.reads, timeout: "25m" }), revises: "browse" },
+    rebrowse: { ...browser({ in: [...options.reads, "browse"], timeout: "25m" }), revises: "browse" },
     fixRebrowse: options.fix,
     recheckRebrowse: gate(projectGates, { timeout: "10m" }),
   };
