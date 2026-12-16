@@ -2,13 +2,13 @@
 // cases) in two commits that differ in one prompt, and a played model whose work
 // depends on that prompt: with the line "Check the edges" in the implementer's
 // prompt it makes the real change, without it a change that passes its own tests.
-import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, cpSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AgentBackend, Executor, Json, RunSpec, Workspace } from "@foundry/kernel";
 import { LocalExecutor } from "@foundry/kernel";
 import { commitAll, git } from "../../kernel/test/support.ts";
+import { scratch } from "../../kernel/test/scratch.ts";
 
 export { commitAll, git };
 
@@ -18,8 +18,7 @@ export const EDGES = "Check the edges: try the inputs a first reading misses.";
 export interface Made { base: string; factory: string; data: string; a: string; b: string }
 
 export function factoryWithTwoPrompts(options: { change?: (factory: string) => void } = {}): Made {
-  const base = mkdtempSync(join(tmpdir(), "foundry-bench-"));
-  process.on("exit", () => rmSync(base, { recursive: true, force: true }));
+  const base = scratch("bench");
   const factory = join(base, "factory-repo");
   mkdirSync(join(factory, "factory"), { recursive: true });
   cpSync(join(ROOT, "factory"), join(factory, "factory"), { recursive: true });

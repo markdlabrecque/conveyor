@@ -4,10 +4,9 @@
 // writes has a place to stay.
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdir, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { abortable, browserTimeoutMs, parseJunit, MAX_PICTURE_BYTES, VIEWS, type BrowserSettings, type BrowseRequest, type Browsed, type CheckResult, type Shot, type TestRun } from "@foundry/kernel";
+import { abortable, browserTimeoutMs, parseJunit, tempFolder, MAX_PICTURE_BYTES, VIEWS, type BrowserSettings, type BrowseRequest, type Browsed, type CheckResult, type Shot, type TestRun } from "@foundry/kernel";
 import { docker, tryDocker } from "./docker.ts";
 import { IMAGE_LABEL } from "./images.ts";
 
@@ -166,8 +165,7 @@ export async function browse(host: Host, request: BrowseRequest, signal: AbortSi
 async function photograph(host: Host, image: string, request: BrowseRequest, signal: AbortSignal, appLog: string): Promise<Browsed> {
   const { settings } = request;
   const name = `foundry-${host.runId}-browser-${randomBytes(3).toString("hex")}`;
-  const dir = join(tmpdir(), `foundry-browser-${randomBytes(6).toString("hex")}`);
-  await mkdir(dir, { recursive: true });
+  const dir = tempFolder("browser");
   const file = join(dir, "out.jsonl");
   const body = JSON.stringify({
     origin: `http://localhost:${settings.port}`, pages: request.pages, signIn: request.signIn, offline: settings.offline ?? [], optionalHosts: settings.optionalHosts ?? [],
@@ -329,8 +327,7 @@ out({ t: "checks", results: Object.values(results) });
 
 async function runCheckFiles(host: Host, image: string, request: BrowseRequest, signal: AbortSignal, notes: string[]): Promise<CheckResult[]> {
   const name = `foundry-${host.runId}-checks-${randomBytes(3).toString("hex")}`;
-  const dir = join(tmpdir(), `foundry-checks-${randomBytes(6).toString("hex")}`);
-  await mkdir(dir, { recursive: true });
+  const dir = tempFolder("checks");
   const file = join(dir, "out.jsonl");
   const body = JSON.stringify({ origin: `http://localhost:${request.settings.port}`, signIn: request.signIn, files: request.checks!.files, only: request.checks!.only });
   const budget = AbortSignal.any([signal, AbortSignal.timeout(300_000)]);

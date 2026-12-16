@@ -6,8 +6,7 @@
 // cases, git, the gates, the local forge and the hidden checks are real; only the
 // model is played, by a function of the implementer's prompt.
 import assert from "node:assert/strict";
-import { appendFileSync, mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { before, test } from "node:test";
@@ -15,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import { git as kernelGit, loadDefinitions, SqliteJournal } from "@foundry/kernel";
 import { ceiling, compareBench, loadCases, materialize, runBench, savedResults, ticketCeiling, type TrialResult } from "@foundry/bench";
 import { EDGES, factoryWithTwoPrompts, filesHolding, git, playedBench, spyExecutor, type Seen } from "./support.ts";
+import { scratch } from "../../kernel/test/scratch.ts";
 
 const CLI = fileURLToPath(new URL("../../cli/src/foundry.ts", import.meta.url));
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
@@ -30,11 +30,11 @@ test("the eleven cases are pinned, small and cover the kinds of ticket the plan 
   assert.deepEqual(
     cases.filter((c) => c.expect.state === "needs_person").map((c) => c.id), ["cannot-be-met", "needs-question"],
   );
-  const scratch = mkdtempSync(join(tmpdir(), "foundry-bench-pins-"));
+  const copies = scratch("bench-pins");
   for (const c of cases) {
     // The pinned commit is what the files make, on any computer.
-    assert.equal(await materialize(c, join(scratch, c.id)), c.base, `${c.id} is not pinned`);
-    assert.equal(git(join(scratch, c.id), "rev-list", "--count", "HEAD"), "1");
+    assert.equal(await materialize(c, join(copies, c.id)), c.base, `${c.id} is not pinned`);
+    assert.equal(git(join(copies, c.id), "rev-list", "--count", "HEAD"), "1");
   }
 });
 

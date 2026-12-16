@@ -3,8 +3,7 @@
 // that fails to start while the old one does goes to the fixer. The repository is real git and the pictures are real
 // screenshots of merge request 289; only the browser is played, as a workspace that answers with them.
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { Artifacts } from "../src/artifacts.ts";
@@ -14,6 +13,7 @@ import { parseJunit } from "../src/junit.ts";
 import { decode } from "../src/png.ts";
 import type { BrowserSettings } from "../src/types.ts";
 import { commitAll, git, write } from "./support.ts";
+import { scratch } from "./scratch.ts";
 
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/browser/${name}.png`, import.meta.url));
 
@@ -68,8 +68,7 @@ interface Setup {
 }
 
 async function scenario(setup: Setup = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "foundry-browse-"));
-  process.on("exit", () => rmSync(dir, { recursive: true, force: true }));
+  const dir = scratch("browse");
   const repo = join(dir, "repo");
   write(repo, { "package-lock.json": LOCK("1.59.1"), "app/page.tsx": "old\n", "docs/readme.md": "old\n" });
   git(dir, "init", "--quiet", "--initial-branch=main", repo);

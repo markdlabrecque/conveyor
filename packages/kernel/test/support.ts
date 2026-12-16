@@ -1,9 +1,9 @@
 // A factory repository and its two target repositories, made on disk with real git.
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, watch, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cpSync, existsSync, mkdirSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { scratch } from "./scratch.ts";
 
 const CLI = fileURLToPath(new URL("../../cli/src/foundry.ts", import.meta.url));
 
@@ -50,9 +50,7 @@ export interface Sandbox {
 }
 
 export function sandbox(): Sandbox {
-  const base = mkdtempSync(join(tmpdir(), "foundry-test-"));
-  // Not a test hook: one registered inside a `before` hook runs as soon as that hook ends.
-  process.on("exit", () => rmSync(base, { recursive: true, force: true }));
+  const base = scratch("test");
   const repo = (name: string, files: { [path: string]: string }) => {
     const dir = join(base, name);
     mkdirSync(dir);

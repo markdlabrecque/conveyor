@@ -1,10 +1,9 @@
 // A run's image: the environment's own image, by digest or Dockerfile, with a
 // shared layer that adds git and a pinned Claude Code.
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
-import type { Environment, ImageStore } from "@foundry/kernel";
+import { tempFolder, type Environment, type ImageStore } from "@foundry/kernel";
 import { docker, tryDocker } from "./docker.ts";
 
 /** On every image Foundry builds: the only images a cleanup may remove. */
@@ -35,7 +34,7 @@ async function pin(reference: string): Promise<string> {
 
 /** Builds with no context files, so a build reads nothing from this computer. */
 async function build(dockerfile: string, repository: string): Promise<string> {
-  const temp = await mkdtemp(join(tmpdir(), "foundry-build-"));
+  const temp = tempFolder("build");
   try {
     const idFile = join(temp, "id");
     await docker(["buildx", "build", "--builder", "default", "--provenance=false", "--load", "--label", IMAGE_LABEL, "--iidfile", idFile, "-"], { input: dockerfile });

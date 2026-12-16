@@ -4,14 +4,12 @@
 // first difference, and every container is gone afterwards. A new version that does not
 // start is told apart from an old one that does.
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { test } from "node:test";
 import { checkPng, environment, type BrowserSettings } from "@foundry/kernel";
 import { DockerExecutor } from "@foundry/sandbox";
 import { commitAll, git, write } from "../../kernel/test/support.ts";
 import { browse, containers } from "./browse-support.ts";
+import { scratch } from "../../kernel/test/scratch.ts";
 
 const IMAGE = "mcr.microsoft.com/playwright:v1.59.1-noble@sha256:b0ab6f3cb99aa7803adbc14d9027ec1785fc6e433b97e134e0f8fe61683b6b53";
 const SETTINGS: BrowserSettings = {
@@ -27,7 +25,7 @@ http.createServer((req, res) => {
 `;
 
 function app() {
-  const dir = mkdtempSync(join(tmpdir(), "foundry-browser-app-"));
+  const dir = scratch("browser-app");
   git(dir, "init", "--quiet", "--initial-branch=main");
   write(dir, { "server.js": server("Find a user", "black"), "package-lock.json": LOCK });
   commitAll(dir, "chore: start");
@@ -79,7 +77,7 @@ http.createServer((req, res) => {
   res.end("<!doctype html><link rel='stylesheet' href='https://${host}/css'><body style='font:20px sans-serif'><h1>Find a user</h1></body>");
 }).listen(3000);
 `;
-  const dir = mkdtempSync(join(tmpdir(), "foundry-browser-app-"));
+  const dir = scratch("browser-app");
   git(dir, "init", "--quiet", "--initial-branch=main");
   write(dir, { "server.js": page("fonts.test.invalid"), "package-lock.json": LOCK });
   commitAll(dir, "chore: start");

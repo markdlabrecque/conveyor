@@ -7,13 +7,14 @@
 // node server as the app.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { checkPng, replay } from "@foundry/kernel";
 import { commitAll, git, write } from "../../trackers/test/support.ts";
 import { internetless, keep, nothingLeft, through, timeout } from "./joined-support.ts";
+import { scratch } from "../../kernel/test/scratch.ts";
 
 const IMAGE = "mcr.microsoft.com/playwright:v1.59.1-noble@sha256:b0ab6f3cb99aa7803adbc14d9027ec1785fc6e433b97e134e0f8fe61683b6b53";
 const REGISTRY = process.env.REGISTRY_REPOSITORY ?? join(homedir(), ".config/infinitary/fleet/Affinity-Client-Registry");
@@ -33,7 +34,7 @@ const SETTINGS = (start: string, port: number, ready: string, visible: string[])
   `browser: { start: ${JSON.stringify(start)}, port: ${port}, ready: ${JSON.stringify(ready)}, visible: ${JSON.stringify(visible)}, image: ${JSON.stringify(IMAGE)}, playwright: "1.59.1", startTimeout: "1m" },`;
 
 const sample = (base: string) => {
-  const dir = mkdtempSync(join(tmpdir(), "foundry-joined-app-"));
+  const dir = scratch("joined-app");
   git(dir, "init", "--quiet", "--initial-branch=main");
   write(dir, { "server.js": base, "package-lock.json": LOCK, "src/slug.js": "export const slug = (t) => t;\n" });
   commitAll(dir, "chore: the app");
@@ -51,7 +52,7 @@ test("the Registry's support lookup change becomes a merge request with the pair
   const { t, engineRun, row, networks } = await through({
     environment: "registry", settings: `browser: ${JSON.stringify(registry.browser)},`,
     repository: () => {
-      const dir = mkdtempSync(join(tmpdir(), "foundry-joined-registry-"));
+      const dir = scratch("joined-registry");
       git(tmpdir(), "clone", "--quiet", "--no-hardlinks", REGISTRY, dir);
       git(dir, "checkout", "--quiet", "-B", "main", BASE);
       return dir;

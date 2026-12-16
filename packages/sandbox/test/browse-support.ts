@@ -1,11 +1,11 @@
 // The browser step on real Docker, shared by the journeys beside it: the old and the new commit are each made a run
 // container, and the step is run as the engine runs it.
-import { mkdirSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { Artifacts, runBrowser, parseTicket, type BrowserOutput, type BrowserSettings, type BrowsePage, type Environment } from "@foundry/kernel";
 import { DockerExecutor } from "@foundry/sandbox";
 import { docker } from "./support.ts";
+import { scratch } from "../../kernel/test/scratch.ts";
 
 /** The containers a run left, which are those labelled with its id or `<id>-before`: another engine on this computer has runs of its own. */
 export const containers = (runId: string) => docker("ps", "--all", "--filter", "label=foundry.run", "--format", '{{.Names}} {{.Label "foundry.run"}}')
@@ -13,8 +13,8 @@ export const containers = (runId: string) => docker("ps", "--all", "--filter", "
   .filter(([, label]) => label === runId || label.startsWith(`${runId}-`)).map(([name]) => name);
 
 export async function browse(options: { repository: string; settings: BrowserSettings; environment: Environment; pages: BrowsePage[]; egress?: string[]; cacheDir?: string; minutes?: number }, from: string, to: string): Promise<{ output: BrowserOutput; artifacts: Artifacts; id: string }> {
-  const dataDir = mkdtempSync(join(tmpdir(), "foundry-browser-data-"));
-  const executor = new DockerExecutor({ cacheDir: options.cacheDir ?? mkdtempSync(join(tmpdir(), "foundry-cache-")) });
+  const dataDir = scratch("browser-data");
+  const executor = new DockerExecutor({ cacheDir: options.cacheDir ?? scratch("cache") });
   const env = options.environment;
   const described = await executor.describe?.(env);
   const prepare = async (runId: string, commit: string) => {

@@ -1,12 +1,12 @@
 // The sample project with this repository's own factory/, made on disk with real git.
-import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { parseTicket, type AgentBackend, type Json, type Ticket, type Workspace } from "@foundry/kernel";
 import { sample } from "../../../examples/setup.mjs";
 import { commitAll, git, write } from "../../kernel/test/support.ts";
+import { scratch } from "../../kernel/test/scratch.ts";
 
 export { commitAll, git, write };
 
@@ -32,8 +32,7 @@ export function configure(made: { factory: string }, lines: string): void {
 }
 
 export function box(): { base: string; factory: string; data: string; repo: string; forge: string } {
-  const base = mkdtempSync(join(tmpdir(), "foundry-ticket-"));
-  process.on("exit", () => rmSync(base, { recursive: true, force: true }));
+  const base = scratch("ticket");
   const factory = join(base, "factory-repo");
   const data = join(base, "data");
   mkdirSync(data);

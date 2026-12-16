@@ -43,6 +43,8 @@ npm run foundry -- export <workflow>
 
 `--factory` names the git repository holding `factory/`. `--help` lists every option.
 
+Temporary folders are in `foundry-tmp-<pid>-…` under the system's temporary folder. Each process, a test too (`scratch` in `packages/kernel/test/scratch.ts`), removes its own when it ends; the next Foundry process removes those of a killed one.
+
 A ticket file:
 
 ```json

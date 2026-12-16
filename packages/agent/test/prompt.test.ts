@@ -1,12 +1,12 @@
 // Intent: the agent step's goal: "a prompt file rendered as a strict template"
 // and "pass the target repository's instruction files explicitly".
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { commitAll, git, write } from "../../kernel/test/support.ts";
 import { checks, instructions, readOnlyChecks, renderPrompt } from "../src/prompt.ts";
+import { scratch } from "../../kernel/test/scratch.ts";
 
 const input = {
   ticket: { id: "AG-2", title: "Trim spaces", labels: ["bug"] },
@@ -37,7 +37,7 @@ test("an agent is told the gate commands and the services beside it", () => {
 });
 
 test("the instruction files come from the base commit, a linked one once", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "foundry-told-"));
+  const dir = scratch("told");
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const repo = join(dir, "repo");
   mkdirSync(repo);

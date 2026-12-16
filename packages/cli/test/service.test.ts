@@ -37,11 +37,12 @@ test("only the named credentials are read", () => {
 // Intent: piece 4 of Foundry's third plan - the data folder is outside any checkout,
 // install refuses one inside a git worktree, and moves an existing .foundry when asked.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { repoPath } from "@foundry/kernel";
 import { dataDirectory, install, moveExisting, worktreeAround } from "../src/service.ts";
+import { scratch } from "../../kernel/test/scratch.ts";
 
 test("the data folder is under XDG_DATA_HOME, or ~/.local/share", () => {
   const before = process.env.XDG_DATA_HOME;
@@ -60,7 +61,7 @@ test("a project path under ./.foundry/mirrors/ lives in the data folder, any oth
 });
 
 test("install refuses a data folder inside a git worktree before it changes anything", async () => {
-  const checkout = mkdtempSync(join(tmpdir(), "foundry-wt-"));
+  const checkout = scratch("wt");
   try {
     execFileSync("git", ["init", "--quiet"], { cwd: checkout });
     const data = join(checkout, ".foundry");
@@ -75,7 +76,7 @@ test("install refuses a data folder inside a git worktree before it changes anyt
 });
 
 test("an existing .foundry moves to the data folder, and never over a journal", () => {
-  const base = mkdtempSync(join(tmpdir(), "foundry-move-"));
+  const base = scratch("move");
   try {
     mkdirSync(join(base, "old", ".foundry"), { recursive: true });
     writeFileSync(join(base, "old", ".foundry", "journal.sqlite"), "journal");

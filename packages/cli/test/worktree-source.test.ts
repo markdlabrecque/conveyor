@@ -2,16 +2,16 @@
 // worktree does not strand upgrade, and status compares with the main checkout's main branch.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { sourceOf, versionLines } from "../src/service.ts";
+import { scratch } from "../../kernel/test/scratch.ts";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { encoding: "utf8" }).trim();
 
 test("a linked worktree names its main checkout, which outlives it; status compares with main", async () => {
-  const base = realpathSync(mkdtempSync(join(tmpdir(), "foundry-wt-")));
+  const base = realpathSync(scratch("wt"));
   try {
     const main = join(base, "main");
     mkdirSync(main);

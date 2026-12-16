@@ -1,12 +1,11 @@
 // Intent: the project-setup piece's "the change request lists added and changed packages", and "memory limits
 // settable per service" being validated.
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { changedFolders, dependencyChanges, describeChanges, environment, validate, type Definitions } from "@foundry/kernel";
 import { commitAll, git, write } from "./support.ts";
+import { scratch } from "./scratch.ts";
 
 const lock = (packages: { [name: string]: string }) => JSON.stringify({
   lockfileVersion: 3,
@@ -14,7 +13,7 @@ const lock = (packages: { [name: string]: string }) => JSON.stringify({
 });
 
 test("a lockfile that adds is-odd and moves is-number lists both", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "foundry-deps-"));
+  const dir = scratch("deps");
   git(dir, "init", "--quiet", "--initial-branch=main");
   write(dir, { "package-lock.json": lock({ "is-number": "5.0.0", "left-pad": "1.3.0" }), "package.json": '{"dependencies":{"left-pad":"1.3.0"}}' });
   const base = commitAll(dir, "chore: start");
@@ -26,7 +25,7 @@ test("a lockfile that adds is-odd and moves is-number lists both", async () => {
 });
 
 test("a Cargo.lock and a composer.lock name their packages", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "foundry-deps-"));
+  const dir = scratch("deps");
   git(dir, "init", "--quiet", "--initial-branch=main");
   write(dir, { "Cargo.lock": '[[package]]\nname = "serde"\nversion = "1.0.200"\n', "composer.lock": JSON.stringify({ packages: [{ name: "psr/log", version: "3.0.0" }] }) });
   const base = commitAll(dir, "chore: start");

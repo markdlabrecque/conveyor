@@ -2,14 +2,14 @@
 // stood on watched while it ran, and what a run must leave behind.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { DockerExecutor } from "@foundry/sandbox";
 import { played } from "../../trackers/test/harness.ts";
 import { commitAll } from "../../trackers/test/support.ts";
 import { containers } from "./browse-support.ts";
+import { scratch } from "../../kernel/test/scratch.ts";
 
 export const run = promisify(execFile);
 const EVIDENCE = process.env.JOURNEY_EVIDENCE;
@@ -83,7 +83,7 @@ export async function through(options: { repository: () => string; environment: 
 }
 
 async function drive(options: Parameters<typeof through>[0], seen: Networks) {
-  const executor = new DockerExecutor({ cacheDir: options.cache ?? mkdtempSync(join(tmpdir(), "foundry-joined-cache-")) });
+  const executor = new DockerExecutor({ cacheDir: options.cache ?? scratch("joined-cache") });
   const t = await played(options.host ?? "gitlab", options.play, ["alice"], undefined, options.settings, undefined, { executor, repo: adapt(options.repository, options.environment), waitMs });
   const engineRun = t.start();
   await engineRun.tick();

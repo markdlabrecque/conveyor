@@ -34,6 +34,7 @@ export type { TestReport, TestStatus } from "./junit.ts";
 export * from "./dependencies.ts";
 export { baseWarning, checkProject, formatCheck, MERGED_LOOKED_AT } from "./check.ts";
 export type { CheckReport, GateReport } from "./check.ts";
+export { sweepTemp, tempFolder } from "./temp.ts";
 export { acquire, LockHeld, lockPath, readHolder } from "./lock.ts";
 export type { Holder } from "./lock.ts";
 export { daysLeft, TOKEN_RENEW_DAYS, TOKEN_WARN_DAYS, tokenLine, backoff, BACKOFF_FROM, diskUsed, formatBytes, healthLine, healthPath, queue, readHealth, writeHealth } from "./health.ts";

@@ -1,13 +1,13 @@
 // Loads factory/ at one git commit into plain data. The files are TypeScript and
 // run once, here; nothing they export keeps a function.
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { registerHooks } from "node:module";
-import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { assertPlain, canonical } from "./canonical.ts";
 import { git, revParse } from "./git.ts";
+import { tempFolder } from "./temp.ts";
 import type { AgentDef, Definitions, McpLock, Workflow } from "./types.ts";
 
 export interface Loaded {
@@ -28,7 +28,7 @@ function hookKernelImport(): void {
 }
 
 export async function loadDefinitions(root: string, options: { commit?: string; dirty?: boolean } = {}): Promise<Loaded> {
-  const temp = await mkdtemp(join(tmpdir(), "foundry-defs-"));
+  const temp = tempFolder("defs");
   try {
     let commit: string | null = null;
     if (options.dirty) {

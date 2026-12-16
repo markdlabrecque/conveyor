@@ -2,16 +2,15 @@
 // test files, binary or large files, size limits and likely secrets are found from the diff alone; a
 // project sets each rule to block, warn or off, and the validator checks the rule names. Real git.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { evaluate, redact, validate, type Definitions, type RuleSettings } from "@foundry/kernel";
 import { commitAll, git, write } from "./support.ts";
+import { scratch } from "./scratch.ts";
 
 function repo(files: { [path: string]: string }) {
-  const dir = mkdtempSync(join(tmpdir(), "foundry-rules-"));
-  process.on("exit", () => rmSync(dir, { recursive: true, force: true }));
+  const dir = scratch("rules");
   git(dir, "init", "--quiet", "--initial-branch=main");
   write(dir, files);
   const base = commitAll(dir, "chore: start");

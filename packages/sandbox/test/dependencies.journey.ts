@@ -5,14 +5,14 @@
 // another host is refused; gates reach nothing; a service's memory limit is settable.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { checkProject, command, environment, formatCheck, project } from "@foundry/kernel";
 import { DockerExecutor } from "@foundry/sandbox";
 import { commitAll, git, write } from "../../kernel/test/support.ts";
 import { docker, manifest, outputs, reason, runGraph, sandbox, useEnvironment } from "./support.ts";
+import { scratch } from "../../kernel/test/scratch.ts";
 
 const PROBE = `fetch("https://registry.npmjs.org/", { signal: AbortSignal.timeout(5000) }).then(() => "network", () => "offline")
   .then((seen) => require("fs").writeFileSync(__dirname + "/marker", seen));\n`;
@@ -20,14 +20,14 @@ const PROBE_PACKAGE = JSON.stringify({ name: "probe", version: "1.0.0", scripts:
 
 /** A package.json and the lockfile npm writes for it from the real registry. */
 function manifestAndLock(dependencies: { [name: string]: string }, files: { [path: string]: string } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "foundry-lock-"));
+  const dir = scratch("lock");
   write(dir, { ...files, "package.json": JSON.stringify({ name: "app", version: "1.0.0", dependencies }) });
   execFileSync("npm", ["install", "--package-lock-only", "--ignore-scripts", "--no-audit", "--no-fund"], { cwd: dir, stdio: "ignore" });
   return { "package.json": readFileSync(join(dir, "package.json"), "utf8"), "package-lock.json": readFileSync(join(dir, "package-lock.json"), "utf8") };
 }
 
 function npmApp(gates: { name: string; run: string }[]) {
-  const dir = mkdtempSync(join(tmpdir(), "foundry-npm-app-"));
+  const dir = scratch("npm-app");
   git(dir, "init", "--quiet", "--initial-branch=main");
   write(dir, {
     ...manifestAndLock({ "is-odd": "3.0.1" }),
@@ -42,10 +42,10 @@ function npmApp(gates: { name: string; run: string }[]) {
 const options = (dir: string) => ({ dir, rounds: 3 });
 
 test("a sample with real npm dependencies passes the check, and a second run installs from the cache", async () => {
-  const cacheDir = mkdtempSync(join(tmpdir(), "foundry-cache-"));
+  const cacheDir = scratch("cache");
   const executor = new DockerExecutor({ cacheDir });
   const { env, project } = npmApp([{ name: "test", run: "node --test" }, { name: "style", run: "true" }]);
-  const dir = mkdtempSync(join(tmpdir(), "foundry-check-"));
+  const dir = scratch("check");
 
   const first = await checkProject({ executor, project, environment: env, id: `check-a-${process.pid}`, ...options(dir) });
   assert.equal(first.ready, true, formatCheck(first));
@@ -62,14 +62,14 @@ test("a sample with real npm dependencies passes the check, and a second run ins
 });
 
 test("a project is not ready when a gate fails, varies or tries the network; no run can reach it", async () => {
-  const executor = new DockerExecutor({ cacheDir: mkdtempSync(join(tmpdir(), "foundry-cache-")) });
+  const executor = new DockerExecutor({ cacheDir: scratch("cache") });
   const { env, project } = npmApp([
     { name: "fails", run: "exit 3" },
     // Passes the first time and fails after: the flag file stays in the container.
     { name: "varies", run: "test ! -e /tmp/flag; code=$?; touch /tmp/flag; exit $code" },
     { name: "online", run: 'node -e \'fetch("https://registry.npmjs.org/").then(() => process.exit(0), () => process.exit(1))\'' },
   ]);
-  const report = await checkProject({ executor, project, environment: env, id: `check-c-${process.pid}`, dir: mkdtempSync(join(tmpdir(), "foundry-check-")) });
+  const report = await checkProject({ executor, project, environment: env, id: `check-c-${process.pid}`, dir: scratch("check") });
   assert.equal(report.ready, false);
   const by = Object.fromEntries(report.gates.map((g) => [g.name, g]));
   assert.deepEqual([by.fails!.failing, by.fails!.varying], [true, false]);

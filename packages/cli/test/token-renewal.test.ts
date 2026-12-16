@@ -3,14 +3,14 @@
 // GitLab is played here by a small server; the credential store is the real systemd-creds, in a scratch folder.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { tokenLine } from "@foundry/kernel";
 import { credentialStore } from "../src/service.ts";
 import { renewToken, TokenWatch } from "../src/token-renewal.ts";
+import { scratch } from "../../kernel/test/scratch.ts";
 
 const available = spawnSync("systemd-creds", ["--version"]).status === 0;
 const OLD = "glpat-OLD-8f3a91c27d5e40b1";
@@ -39,13 +39,12 @@ async function gitlab(expires: string) {
   return { url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, seen, live: () => live, close: () => (server.closeAllConnections(), server.close()) };
 }
 
-const scratch = () => mkdtempSync(join(tmpdir(), "foundry-renew-"));
 const parts = (g: Awaited<ReturnType<typeof gitlab>>, store: ReturnType<typeof credentialStore>, held: { token: string }) => ({
   server: g.url, current: () => held.token, adopt: (t: string) => void (held.token = t), store, now: () => NOW, pause: async () => {},
 });
 
 test("from 10 days before expiry the token is rotated, stored, read back and used; before that it is left", { skip: !available && "no systemd-creds" }, async () => {
-  const dir = scratch();
+  const dir = scratch("renew");
   const g = await gitlab(day(11));
   try {
     const store = credentialStore("gitlab-token", dir);
@@ -70,7 +69,7 @@ test("from 10 days before expiry the token is rotated, stored, read back and use
 });
 
 test("a restart or a kill after the rotation finds the new token in the store", { skip: !available && "no systemd-creds" }, async () => {
-  const dir = scratch();
+  const dir = scratch("renew");
   const g = await gitlab(day(5));
   try {
     const store = credentialStore("gitlab-token", dir);
@@ -88,7 +87,7 @@ test("a restart or a kill after the rotation finds the new token in the store", 
 });
 
 test("a credential folder that cannot be written stops before rotating", { skip: !available && "no systemd-creds" }, async () => {
-  const dir = scratch();
+  const dir = scratch("renew");
   const g = await gitlab(day(5));
   try {
     // A file where the folder should be.
@@ -106,7 +105,7 @@ test("a credential folder that cannot be written stops before rotating", { skip:
 });
 
 test("a store that fails after the rotation keeps the new token in memory and writes it when it can", { skip: !available && "no systemd-creds" }, async () => {
-  const dir = scratch();
+  const dir = scratch("renew");
   const g = await gitlab(day(5));
   try {
     const real = credentialStore("gitlab-token", dir);
@@ -131,7 +130,7 @@ test("a store that fails after the rotation keeps the new token in memory and wr
 });
 
 test("a failed rotation or expiry read names the cause, never a token, and rotates nothing more", { skip: !available && "no systemd-creds" }, async () => {
-  const dir = scratch();
+  const dir = scratch("renew");
   const g = await gitlab(day(5));
   try {
     const store = credentialStore("gitlab-token", dir);
@@ -156,7 +155,7 @@ test("the status line warns from 14 days before expiry and says when it expired"
 
 test("foundry service credential gitlab-token --renew rotates the stored token and prints no token", { skip: !available && "no systemd-creds" }, async () => {
   const { execFile } = await import("node:child_process");
-  const dir = scratch();
+  const dir = scratch("renew");
   const g = await gitlab(day(200));
   try {
     const store = credentialStore("gitlab-token", join(dir, "credentials"));

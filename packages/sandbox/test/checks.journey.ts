@@ -4,8 +4,7 @@
 // text that newly overlaps is measured; no container is left behind. The project's tests are a stand-in command that
 // only proves the wiring (a real suite needs Playwright in the app's image, which the project's own setup brings).
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { Artifacts, environment, parseTicket, runBrowser, runChecks, type BrowserSettings } from "@foundry/kernel";
@@ -14,6 +13,7 @@ import { commitAll, git, write } from "../../kernel/test/support.ts";
 import { lostBrowser } from "../src/browser.ts";
 import { containers } from "./browse-support.ts";
 import { docker } from "./support.ts";
+import { scratch } from "../../kernel/test/scratch.ts";
 
 const IMAGE = "mcr.microsoft.com/playwright:v1.59.1-noble@sha256:b0ab6f3cb99aa7803adbc14d9027ec1785fc6e433b97e134e0f8fe61683b6b53";
 const REPORT = "junit.xml";
@@ -43,7 +43,7 @@ test("the page shows the tier", async ({ page }) => {
 `;
 
 test("tests, checks and measurements run on both versions, and nothing is left running", { timeout: 20 * 60_000 }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), "foundry-checks-app-"));
+  const dir = scratch("checks-app");
   git(dir, "init", "--quiet", "--initial-branch=main");
   write(dir, { "server.js": page("<h1>Retainers</h1>"), "package-lock.json": LOCK });
   commitAll(dir, "chore: start");
@@ -52,8 +52,8 @@ test("tests, checks and measurements run on both versions, and nothing is left r
   commitAll(dir, "feat: show the tier");
   const head = git(dir, "rev-parse", "HEAD");
 
-  const data = mkdtempSync(join(tmpdir(), "foundry-checks-data-"));
-  const executor = new DockerExecutor({ cacheDir: mkdtempSync(join(tmpdir(), "foundry-cache-")) });
+  const data = scratch("checks-data");
+  const executor = new DockerExecutor({ cacheDir: scratch("cache") });
   const env = environment("node-24", { image: "node:24-slim", setup: [], egress: [], limits: { cpus: 2, memoryMb: 2048, pids: 512 } });
   const described = await executor.describe?.(env);
   const prepare = async (runId: string, commit: string) => {

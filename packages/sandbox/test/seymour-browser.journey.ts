@@ -7,7 +7,7 @@
 // put on both: what the pair shows is then the field alone. Skipped where Seymour's clone is not on this computer.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -15,6 +15,7 @@ import { checkPng, decode, replay } from "@foundry/kernel";
 import { GitHubForge } from "@foundry/trackers";
 import { commitAll, git, write } from "../../trackers/test/support.ts";
 import { internetless, keep, nothingLeft, through, timeout } from "./joined-support.ts";
+import { scratch } from "../../kernel/test/scratch.ts";
 
 const SEYMOUR = process.env.SEYMOUR_REPOSITORY ?? join(homedir(), ".config/infinitary/fleet/seymour");
 const BASE = "89c2409";
@@ -61,7 +62,7 @@ test("Seymour's Updated date commits give the article editor pair on a played Gi
   const { t, engineRun, row, networks } = await through({
     host: "github", environment: "seymour", settings: `browser: ${JSON.stringify(seymour.browser)},`, cache: process.env.JOURNEY_CACHE,
     repository: () => {
-      const dir = mkdtempSync(join(tmpdir(), "foundry-joined-seymour-"));
+      const dir = scratch("joined-seymour");
       git(tmpdir(), "clone", "--quiet", "--no-hardlinks", SEYMOUR, dir);
       git(dir, "checkout", "--quiet", "-B", "main", BASE);
       write(dir, { "database/seeders/mod.rs": SEEDER });
