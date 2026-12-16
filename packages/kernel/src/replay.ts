@@ -14,7 +14,22 @@ export interface Difference {
   changed: string[];
 }
 
-export interface Replay { runId: string; executions: number; difference: Difference | null }
+export interface Replay {
+  runId: string;
+  executions: number;
+  difference: Difference | null;
+  /**
+   * Set when a run differs from its own recorded definitions and ticket. Nothing but Foundry's code can then have
+   * changed, so only the version that recorded the run can replay it. `commit` is the one its definitions came from.
+   */
+  recordedByAnother?: { commit: string | null };
+}
+
+/**
+ * Parts of a step's input that Foundry began to give after runs had been recorded without them. A recording without
+ * one is compared without it. `allowedProtected` repeats what a gate's and a delivery's `rules` hold, compared there.
+ */
+const ADDED_INPUTS = ["allowedProtected"];
 
 export async function replay(engine: Engine, runId: string, definitions?: Definitions): Promise<Replay> {
   const manifest = await engine.manifest(runId);
@@ -23,7 +38,10 @@ export async function replay(engine: Engine, runId: string, definitions?: Defini
   const records = history(events);
   const flow = definitions ? definitions.workflows[manifest.workflow] : bundle.workflow;
   const project = definitions ? definitions.projects[manifest.project] : bundle.project;
-  const done = (difference: Difference | null): Replay => ({ runId, executions: records.length, difference });
+  const done = (difference: Difference | null): Replay => ({
+    runId, executions: records.length, difference,
+    ...(difference && !definitions && { recordedByAnother: { commit: manifest.definitions.commit } }),
+  });
   const differs = (execution: number, step: string | null, reason: string, changed: string[] = []) =>
     done({ execution, step, reason, changed });
   if (!flow) return differs(1, null, `workflow "${manifest.workflow}" no longer exists`);
@@ -41,8 +59,9 @@ export async function replay(engine: Engine, runId: string, definitions?: Defini
     } catch (error) {
       return { execution, step, reason: (error as Error).message, changed: [] };
     }
-    if (hashOf(input) === started.payload.inputHash) return null;
     const recorded = started.payload.input as { [k: string]: Json };
+    for (const key of ADDED_INPUTS) if (!(key in recorded)) delete input[key];
+    if (hashOf(input) === started.payload.inputHash) return null;
     const changed = [...new Set([...Object.keys(input), ...Object.keys(recorded)])]
       .filter((key) => canonical(input[key]) !== canonical(recorded[key]));
     return { execution, step, reason: `step "${step}" would be given a different input`, changed };

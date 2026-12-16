@@ -713,6 +713,10 @@ async function main(): Promise<number> {
       }
       const { execution, reason, changed } = result.difference;
       console.log(`${first}: differs at execution ${execution}: ${reason}${changed.length ? ` (${changed.join(", ")})` : ""}`);
+      if (result.recordedByAnother) {
+        const { commit } = result.recordedByAnother;
+        console.log(`${first}: compared with its own recorded definitions, so Foundry itself has changed since; replaying it needs the version that recorded it${commit ? ` (its definitions are from commit ${commit})` : ""}`);
+      }
       return 1;
     }
     case "project": {

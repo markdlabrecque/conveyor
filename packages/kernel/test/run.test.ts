@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { SqliteJournal } from "@foundry/kernel";
 import { commitAll, git, runsIn, sandbox, SLUG_BROKEN, SLUG_FIXED, write, type Sandbox } from "./support.ts";
@@ -132,6 +133,24 @@ test("replay executes no step and reports the first differing step after a workf
   const longer = commitAll(box.factory, "chore: add a step");
   assert.match(box.cli(["replay", run.id, "--definitions", longer]).out, /goes on to "note" after the recorded end/);
   assert.equal(readFileSync(marks, "utf8"), "implement\n");
+});
+
+test("a replay that differs from the run's own definitions says the version that recorded it is needed", () => {
+  const box = sandbox();
+  box.scripts("true");
+  const run = start(box, "greeter", box.ticket("GR-11"));
+  const commit = git(box.factory, "rev-parse", "HEAD");
+  // As another version of Foundry would have recorded it: one part of the input that this version does not give.
+  const db = new DatabaseSync(join(box.data, "journal.sqlite"));
+  db.exec("DROP TRIGGER events_no_update");
+  db.prepare(`UPDATE events SET payload = json_set(payload, '$.input.older', 1, '$.inputHash', 'older')
+    WHERE run_id = ? AND type = 'step.started' AND step_id = 'implement'`).run(run.id);
+  db.close();
+  const own = box.cli(["replay", run.id]);
+  assert.equal(own.code, 1);
+  assert.match(own.out, /differs at execution 3: step "implement" would be given a different input \(older\)/);
+  assert.match(own.out, new RegExp(`needs the version that recorded it \\(its definitions are from commit ${commit}\\)`));
+  assert.doesNotMatch(box.cli(["replay", run.id, "--definitions", commit]).out, /version that recorded it/, "definitions that were named may be what differs");
 });
 
 test("a run loads factory/ from a commit; uncommitted files need --dirty and mark the run unpinned", async () => {

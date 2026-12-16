@@ -7,7 +7,7 @@
 // Replay calls no model. The factory, engine, git and gates are real; tracker and model are played.
 import assert from "node:assert/strict";
 import { before, describe, test } from "node:test";
-import { replay } from "@foundry/kernel";
+import { hashOf, replay } from "@foundry/kernel";
 import { isFoundryCommand } from "@foundry/trackers";
 import { played } from "./harness.ts";
 
@@ -47,6 +47,34 @@ for (const kind of ["github", "gitlab"] as const) {
       const calls = t.model.calls.length;
       assert.deepEqual((await replay(run.engine, (await run.runs())[0]!.runId)).difference, null);
       assert.equal(t.model.calls.length, calls, "replay called the model");
+    });
+
+    test("a run recorded before agents were given the allowed files replays the same; any other change names the version needed", async () => {
+      const t = await played(kind, LISTED, ["alice"], "thumbs-up");
+      const run = t.start();
+      await run.tick();
+      t.react("alice");
+      await run.tick();
+      const { runId } = (await run.runs())[0]!;
+      const events = await run.engine.store.events(runId);
+      const given = events.filter((e) => e.type === "step.started" && "allowedProtected" in e.payload.input).map((e) => e.step);
+      assert.deepEqual(given, ["implement", "review"]);
+      // The journal as it would read had each step's input been built the way `edit` leaves it.
+      const recorded = (edit: (input: any) => void) => {
+        run.engine.store.events = async () => structuredClone(events).map((e) => {
+          if (e.type !== "step.started") return e;
+          edit(e.payload.input);
+          return { ...e, payload: { ...e.payload, inputHash: hashOf(e.payload.input) } };
+        });
+        return replay(run.engine, runId);
+      };
+      const older = await recorded((input) => void delete input.allowedProtected);
+      assert.deepEqual(older.difference, null);
+      assert.equal(older.recordedByAnother, undefined);
+      const other = await recorded((input) => void (input.allowedProtected &&= ["CLAUDE.md"]));
+      assert.deepEqual([other.difference?.step, other.difference?.changed], ["implement", ["allowedProtected"]]);
+      const manifest = await run.engine.manifest(runId);
+      assert.deepEqual(other.recordedByAnother, { commit: manifest.definitions.commit });
     });
 
     test("the approve command allows the listed files too, and its own allow lines go on working", async () => {
