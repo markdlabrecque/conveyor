@@ -289,7 +289,7 @@ export async function runBrowser(run: BrowserRun): Promise<{ status: "succeeded"
     if (!run.workspace.browse) {
       return done(result({ outcome: "not-verified", pages, line: "Not verified in a browser: this run has no browser.", reason: "the executor has no browser" }));
     }
-    for (const commit of [run.baseCommit, run.head]) {
+    for (const commit of settings.foundryPlaywright ? [] : [run.baseCommit, run.head]) {
       const locked = await lockedPlaywright(run.repository, commit);
       if (locked !== settings.playwright) {
         const reason = `the project locks Playwright ${locked ?? "nowhere"} and the browser is ${settings.playwright}`;

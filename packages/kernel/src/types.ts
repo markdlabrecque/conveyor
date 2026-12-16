@@ -103,6 +103,8 @@ export interface BrowserSettings {
   image: string;
   /** The Playwright version the project's lockfile holds, which the image must be. */
   playwright: string;
+  /** The project has no Playwright of its own, so its lockfile is not compared and Foundry's `playwright` is used as it is. */
+  foundryPlaywright?: boolean;
   /** Text that a page shows when an outside service was not reachable, as regular expressions. */
   offline?: string[];
   /**

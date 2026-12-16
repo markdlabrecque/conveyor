@@ -3,6 +3,10 @@
 import { project } from "@foundry/kernel";
 
 const db = "DATABASE_URL=postgres://postgres:password@db:5432/laravel";
+// The browser step's app: the run's own db service, and a local environment, since .env.example's APP_ENV is local.
+// Every command of the step names these itself, so no value comes from a file a change could edit.
+const app = `${db} APP_ENV=local APP_DEBUG=false`;
+const seymour = "target/debug/seymour";
 
 export default project("seymour", {
   repo: "./.foundry/mirrors/seymour.git",
@@ -27,5 +31,33 @@ export default project("seymour", {
     { name: "deny", run: "cargo deny --locked --offline check bans licenses sources" },
     { name: "test", run: `${db} cargo test --locked --offline` },
   ],
-  workflow: "ticket-to-merge-request",
+  // The change is looked at in a browser. Each version runs in a run container of its own, so its db service is fresh;
+  // migrate:fresh and the default seeder, which gives the same demo content every time (no network, no random text),
+  // make the old and the new version comparable. The test account is the seeded one. Seymour has no browser tests and no
+  // Playwright in its lockfile, so Foundry's own Playwright 1.59.1 is used. Pictures go to the foundry-evidence branch
+  // of the repository (see GitHubForge.upload), so they are public where the repository is.
+  browser: {
+    prepare: [
+      "npm run --silent build",
+      "cargo build --locked --offline",
+      "cp .env.example .env",
+      `${app} ${seymour} key:generate`,
+      `${app} ${seymour} migrate:fresh`,
+      `${app} ${seymour} db:seed`,
+    ],
+    start: `${app} exec ${seymour}`,
+    port: 8000,
+    ready: "/up",
+    startTimeout: "4m",
+    signIn: {
+      at: "/login",
+      fields: [{ selector: 'input[name="email"]', value: "test@example.com" }, { selector: 'input[name="password"]', value: "password" }],
+      submit: 'button[type="submit"]',
+    },
+    visible: ["resources/**", "public/**", "src/**"],
+    image: "mcr.microsoft.com/playwright:v1.59.1-noble@sha256:b0ab6f3cb99aa7803adbc14d9027ec1785fc6e433b97e134e0f8fe61683b6b53",
+    playwright: "1.59.1",
+    foundryPlaywright: true,
+  },
+  workflow: "ticket-to-merge-request-browser",
 });

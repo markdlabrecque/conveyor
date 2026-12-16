@@ -2,6 +2,7 @@
 // issues, labels, comments and pull requests, and the repository itself served
 // by git's own HTTP backend. Both refuse a request without the token.
 import { execFileSync, spawn } from "node:child_process";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { createPublicKey, createVerify, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -83,7 +84,7 @@ export async function standIn(gitRoot: string, app?: StandInApp) {
   /** Every API request, by path. */
   const asked: string[] = [];
   /** Set to lose the repository, as a token without access to it does: every route answers 404. */
-  const state = { lost: false, staleList: null as number[] | null, refuseLabels: false, refuseChecks: false, refuseThreads: false };
+  const state = { lost: false, staleList: null as number[] | null, refuseLabels: false, refuseChecks: false, refuseThreads: false, /** Another writer moves the pictures' branch just before the next update of it, which is refused. */ raceOnce: false };
   let url = "";
   let nextComment = 1000;
 
@@ -109,6 +110,66 @@ export async function standIn(gitRoot: string, app?: StandInApp) {
     head: { ref: p.head, sha: headOf(p) }, base: { ref: p.base }, state: p.state, merged_at: p.merged ? "2026-01-01T00:00:00Z" : null,
   });
 
+  /** Every commit made through the git data routes: its message, and whether it has a parent. */
+  const dataCommits: { sha: string; message: string; parents: string[] }[] = [];
+  /** A read whose failure is an answer, not noise. */
+  const quiet = (...args: string[]) => execFileSync("git", ["-C", bare, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  const raw = (input: Buffer | string | undefined, ...args: string[]) =>
+    execFileSync("git", ["-C", bare, ...args], { encoding: "utf8", input, env: { ...process.env, GIT_AUTHOR_NAME: "foundry-play[bot]", GIT_AUTHOR_EMAIL: "bot@example.com", GIT_COMMITTER_NAME: "foundry-play[bot]", GIT_COMMITTER_EMAIL: "bot@example.com" } }).trim();
+
+  /** GitHub's git data and contents routes, which hold the pictures' branch: blobs, trees, commits, refs, and a file at a ref. */
+  function gitData(method: string, rest: string, query: URLSearchParams, body: any): [number, unknown] | null {
+    const missing: [number, unknown] = [404, { message: "Not Found" }];
+    const ref = /^\/git\/ref\/(heads\/.+)$/.exec(rest);
+    if (ref && method === "GET") {
+      try { return [200, { object: { sha: quiet("rev-parse", "--verify", `refs/${ref[1]}`) } }]; } catch { return missing; }
+    }
+    const commit = /^\/git\/commits\/([0-9a-f]{40})$/.exec(rest);
+    if (commit && method === "GET") {
+      try { return [200, { tree: { sha: quiet("rev-parse", `${commit[1]}^{tree}`) } }]; } catch { return missing; }
+    }
+    if (rest === "/git/blobs" && method === "POST") {
+      return [201, { sha: raw(Buffer.from(body.content, body.encoding === "base64" ? "base64" : "utf8"), "hash-object", "-w", "--stdin") }];
+    }
+    if (rest === "/git/trees" && method === "POST") {
+      const index = join(gitRoot, `index-${randomBytes(4).toString("hex")}`);
+      const env = { ...process.env, GIT_INDEX_FILE: index };
+      try {
+        if (body.base_tree) execFileSync("git", ["-C", bare, "read-tree", body.base_tree], { env });
+        for (const entry of body.tree) execFileSync("git", ["-C", bare, "update-index", "--add", "--cacheinfo", `${entry.mode},${entry.sha},${entry.path}`], { env });
+        return [201, { sha: execFileSync("git", ["-C", bare, "write-tree"], { env, encoding: "utf8" }).trim() }];
+      } finally { rmSync(index, { force: true }); }
+    }
+    if (rest === "/git/commits" && method === "POST") {
+      const made = raw(undefined, "commit-tree", body.tree, ...body.parents.flatMap((p: string) => ["-p", p]), "-m", body.message);
+      dataCommits.push({ sha: made, message: body.message, parents: body.parents });
+      return [201, { sha: made }];
+    }
+    if (rest === "/git/refs" && method === "POST") {
+      if (sh("for-each-ref", body.ref)) return [422, { message: "Reference already exists" }];
+      sh("update-ref", body.ref, body.sha);
+      return [201, {}];
+    }
+    const patch = /^\/git\/refs\/(heads\/.+)$/.exec(rest);
+    if (patch && method === "PATCH") {
+      let old: string;
+      try { old = quiet("rev-parse", "--verify", `refs/${patch[1]}`); } catch { return missing; }
+      if (state.raceOnce) {
+        state.raceOnce = false;
+        sh("update-ref", `refs/${patch[1]}`, raw(undefined, "commit-tree", `${old}^{tree}`, "-p", old, "-m", "another writer"));
+        return [422, { message: "Update is not a fast forward" }];
+      }
+      try { quiet("merge-base", "--is-ancestor", old, body.sha); } catch { return [422, { message: "Update is not a fast forward" }]; }
+      sh("update-ref", `refs/${patch[1]}`, body.sha);
+      return [200, {}];
+    }
+    const file = /^\/contents\/(.+)$/.exec(rest);
+    if (file && method === "GET") {
+      try { quiet("cat-file", "-e", `${query.get("ref")}:${decodeURIComponent(file[1]!)}`); return [200, { type: "file" }]; } catch { return missing; }
+    }
+    return null;
+  }
+
   function api(method: string, path: string, query: URLSearchParams, body: any): [number, unknown] {
     asked.push(path);
     const missing: [number, unknown] = [404, { message: "Not Found" }];
@@ -129,6 +190,8 @@ export async function standIn(gitRoot: string, app?: StandInApp) {
     if (method !== "GET") writes.push(`${method} ${rest}`);
     const page = <T>(all: T[]) => all.slice((Number(query.get("page") ?? 1) - 1) * 100).slice(0, 100);
     if (rest === "") return [200, { default_branch: "main" }];
+    const data = gitData(method, rest, query, body);
+    if (data) return data;
     if (rest === "/issues") {
       const wanted = query.get("labels")!;
       const listed = state.staleList
@@ -262,8 +325,9 @@ export async function standIn(gitRoot: string, app?: StandInApp) {
   server.unref();
   url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   return {
-    options: { repository: REPO, ...(app ? {} : { token: TOKEN }), api: url, remote: `${url}/git/pilot.git` },
+    options: { repository: REPO, ...(app ? {} : { token: TOKEN }), api: url, remote: `${url}/git/pilot.git`, web: url },
     issued,
+    dataCommits,
     issues, issue, say, pulls, writes, labels, asked, state, leaked,
     /** A person puts a label on the issue, which the issue's events then say. */
     addLabel: (i: StandInIssue, login: keyof typeof USERS, name: string, at = Date.now()) => {
@@ -302,6 +366,8 @@ export async function standIn(gitRoot: string, app?: StandInApp) {
     },
     /** What is in the played repository. */
     git: sh,
+    /** A file's bytes as git holds them, undecoded. */
+    raw: (spec: string) => execFileSync("git", ["-C", bare, "cat-file", "blob", spec]),
     close: () => new Promise((resolve) => server.close(resolve)),
   };
 }

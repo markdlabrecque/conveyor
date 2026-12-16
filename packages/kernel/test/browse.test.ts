@@ -60,6 +60,7 @@ interface Setup {
   browser?: boolean;
   /** What the project's .env.e2e holds. */
   env?: string;
+  settings?: Partial<BrowserSettings>;
 }
 
 async function scenario(setup: Setup = {}) {
@@ -90,7 +91,7 @@ async function scenario(setup: Setup = {}) {
   } as unknown as Workspace);
   const artifacts = new Artifacts(dir);
   const run: BrowserRun = {
-    runId: "r-1", settings: SETTINGS, ticket: TICKET, plan: setup.plan === undefined ? { pages: PAGES, points: ["The table shows a Tier column"] } : setup.plan,
+    runId: "r-1", settings: { ...SETTINGS, ...setup.settings }, ticket: TICKET, plan: setup.plan === undefined ? { pages: PAGES, points: ["The table shows a Tier column"] } : setup.plan,
     implement: setup.implement ?? null, baseCommit: base, head, repository: repo, artifacts, signal: new AbortController().signal, ...(setup.budgetMs && { budgetMs: setup.budgetMs }), earlier: setup.earlier && { ...setup.earlier, head: setup.earlier.head === OTHER ? OTHER : head },
     workspace: workspace("after", setup.after ?? started(shots("after"))),
     makeBase: async () => {
@@ -234,6 +235,16 @@ test("a browser of another version than the lockfile's, or none at all, is not v
   assert.deepEqual(other.requests, []);
   const none = await scenario({ browser: false });
   assert.match(none.output.line, /this run has no browser/);
+});
+
+// Intent: FOUN-48 piece 3 - Seymour has no browser tests and so no Playwright in its lockfile; Foundry's own version is
+// used and the lockfile is not compared, where Registry's must match.
+test("a project with no Playwright of its own is photographed with Foundry's version, whatever its lockfile holds", async () => {
+  const run = await scenario({ lock: LOCK("1.58.2"), settings: { foundryPlaywright: true } });
+  assert.equal(run.output.outcome, "verified", run.output.reason);
+  assert.equal(run.requests.length, 2);
+  const none = await scenario({ lock: "{}", settings: { foundryPlaywright: true } });
+  assert.equal(none.output.outcome, "verified");
 });
 
 test("a file that is not a PNG is left out with a note, and the rest is delivered", async () => {

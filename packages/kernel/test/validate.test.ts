@@ -177,3 +177,9 @@ test("a browser setting without visible paths, or with a sign-in that has no sou
   assert.match(withBrowser({ ...GOOD_BROWSER, visible: [] }), /needs a list of visible paths/);
   assert.match(withBrowser({ ...GOOD_BROWSER, signIn: { at: "/login", fields: [{ selector: "#pw", env: "PASSWORD" }], submit: "button" } }), /reads env names from a file, which it does not name/);
 });
+
+// Intent: FOUN-48 piece 3 - a project with no Playwright of its own says so with a yes or no, nothing else.
+test("foundryPlaywright is a boolean", () => {
+  assert.equal(withBrowser({ ...GOOD_BROWSER, foundryPlaywright: true }), "");
+  assert.match(withBrowser({ ...GOOD_BROWSER, foundryPlaywright: "yes" }), /foundryPlaywright is true or false/);
+});
