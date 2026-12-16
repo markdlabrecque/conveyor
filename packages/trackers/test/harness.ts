@@ -14,7 +14,7 @@ const closers: (() => Promise<unknown>)[] = [];
 after(async () => void (await Promise.all(closers.map((close) => close()))));
 
 /** One played tracker, in the same terms for both. */
-export async function played(kind: "github" | "gitlab", play: Play, approving: string[] | null = ["alice"], approval?: "thumbs-up" | "plain-words", settings?: string, protectedOk?: "typed", extra: { executor?: Executor; repo?: (made: ReturnType<typeof box>) => void } = {}) {
+export async function played(kind: "github" | "gitlab", play: Play, approving: string[] | null = ["alice"], approval?: "thumbs-up" | "plain-words", settings?: string, protectedOk?: "typed", extra: { executor?: Executor; repo?: (made: ReturnType<typeof box>) => void; waitMs?: number } = {}) {
   const made = box();
   if (approving) approvers(made, approving, approval, protectedOk);
   if (settings) configure(made, settings);
@@ -76,7 +76,7 @@ export async function played(kind: "github" | "gitlab", play: Play, approving: s
       : run.state !== "queued" && run.state !== "running";
     const once = async () => {
       await intake.tick();
-      const deadline = Date.now() + 30_000;
+      const deadline = Date.now() + (extra.waitMs ?? 30_000);
       while ((await Promise.all((await runs()).map(atRest))).includes(false)) {
         assert.ok(Date.now() < deadline, "timed out");
         await new Promise((resolve) => setTimeout(resolve, 20));

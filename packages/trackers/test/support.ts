@@ -1,10 +1,10 @@
 // The sample project with this repository's own factory/, made on disk with real git.
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
-import { parseTicket, type AgentBackend, type Json, type Ticket } from "@foundry/kernel";
+import { parseTicket, type AgentBackend, type Json, type Ticket, type Workspace } from "@foundry/kernel";
 import { sample } from "../../../examples/setup.mjs";
 import { commitAll, git, write } from "../../kernel/test/support.ts";
 
@@ -81,6 +81,31 @@ export interface Play {
 /** What a revision leaves: underscores count as separators too. */
 export const REVISED = FIXED.replace("/\\s+/g", "/[\\s_]+/g");
 
+/**
+ * Leaves a file in a workspace whose folder is on this computer, or, in a container's, through a command in it: base64 in
+ * chunks, because one argument of a command may not pass 128 KB.
+ */
+async function put(workspace: Workspace, path: string, text: string | null): Promise<void> {
+  const signal = new AbortController().signal;
+  if (existsSync(workspace.dir)) {
+    const file = join(workspace.dir, path);
+    if (text === null) rmSync(file, { force: true });
+    else {
+      mkdirSync(join(file, ".."), { recursive: true });
+      writeFileSync(file, text);
+    }
+    return;
+  }
+  const quoted = JSON.stringify(path);
+  if (text === null) return void (await workspace.run(`rm -f ${quoted}`, signal));
+  await workspace.run(`mkdir -p "$(dirname ${quoted})" && : > ${quoted}`, signal);
+  const encoded = Buffer.from(text).toString("base64");
+  for (let at = 0; at < encoded.length; at += 60_000) {
+    const done = await workspace.run(`printf %s ${encoded.slice(at, at + 60_000)} | base64 -d >> ${quoted}`, signal);
+    if (done.exitCode !== 0) throw new Error(`could not write ${path}: ${done.output}`);
+  }
+}
+
 /** The model, played in the run's own directory: a plan, a change to src/slug.js and a review. */
 export function playedModel(play: Play) {
   const calls: { agent: string; input: { [k: string]: any } }[] = [];
@@ -94,7 +119,7 @@ export function playedModel(play: Play) {
       await play.before?.(agent.name);
       if (agent.name === "reviser") {
         const list = play.revises ?? [REVISED];
-        writeFileSync(join(workspace.dir, "src/slug.js"), list[Math.min(revisions++, list.length - 1)]!);
+        await put(workspace, "src/slug.js", list[Math.min(revisions++, list.length - 1)]!);
         return { usage, output: { summary: "Handled the review.\nMore words.", tests_added: [], notes: [] } };
       }
       if (agent.name === "planner") {
@@ -122,15 +147,8 @@ export function playedModel(play: Play) {
       if (play.hangs) await new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
       const list = play.writes ?? [FIXED];
       const call = writes;
-      writeFileSync(join(workspace.dir, "src/slug.js"), list[Math.min(writes++, list.length - 1)]!);
-      for (const [path, text] of Object.entries(play.alsoWrites?.[call] ?? {})) {
-        const file = join(workspace.dir, path);
-        if (text === null) rmSync(file, { force: true });
-        else {
-          mkdirSync(join(file, ".."), { recursive: true });
-          writeFileSync(file, text);
-        }
-      }
+      await put(workspace, "src/slug.js", list[Math.min(writes++, list.length - 1)]!);
+      for (const [path, text] of Object.entries(play.alsoWrites?.[call] ?? {})) await put(workspace, path, text);
       return {
         usage,
         output: { summary: "Slugs no longer keep extra spaces.", tests_added: [], notes: [], ...(play.implementPages ? { pages: play.implementPages } : {}) },
