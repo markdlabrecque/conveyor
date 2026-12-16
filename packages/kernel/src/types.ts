@@ -45,15 +45,17 @@ interface StepBase {
    * re-plan that a loop runs: a step runs once in a flow, and later steps read the plan by its id.
    */
   revises?: string;
+  /** An agent step whose error ends nothing: later steps read its result as null. */
+  optional?: boolean;
 }
 export type StepDef = StepBase & (
   | { kind: "command"; run: string }
   | { kind: "gate"; gates: GateCommand[] | { from: "project" }; record?: "baseline" }
-  | { kind: "agent"; agent: AgentDef; in: string[]; out?: Schema; /** The input, a browser step's output, whose pictures the agent is shown with its prompt. */ pictures?: string }
+  | { kind: "agent"; agent: AgentDef; in: string[]; out?: Schema; /** The input, a browser step's output, whose pictures the agent is shown with its prompt. */ pictures?: string; }
   | { kind: "mcp"; server: string; tool: string; args: { [key: string]: Json }; out?: Schema }
   | { kind: "human"; question: string; choices: string[] }
   | { kind: "deliver"; in: string[] }
-  | { kind: "browser"; in: string[]; checks?: boolean }
+  | { kind: "browser"; in: string[]; checks?: boolean; /** Takes a second look at checks that failed, in a session of its own. */ judge?: AgentDef }
 );
 export type StepKind = StepDef["kind"];
 
@@ -63,7 +65,7 @@ export type RunState = "queued" | "running" | "waiting" | "parked" | EndState;
 
 export type FlowNode =
   | string
-  | { loop: { step: string; onFail: string[]; max?: number; until?: Condition; asks?: Ask[] } }
+  | { loop: { step: string; onFail: string[]; max?: number; until?: Condition; asks?: Ask[]; /** Ends the run as needing a person with rounds still left. */ giveUp?: Condition } }
   | { branch: { on: string; cases: { [value: string]: FlowNode[] }; else?: FlowNode[] } }
   | { stop: Exclude<EndState, "delivered"> };
 

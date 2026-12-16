@@ -2,7 +2,7 @@
 // it, the new one as it ends. Shared by the browser step's tests on a played GitLab and a played GitHub.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { LocalExecutor, type BrowseRequest, type Browsed, type CheckResult, type Executor, type Measure, type TestRun, type Workspace } from "@foundry/kernel";
+import { LocalExecutor, type BrowseRequest, type Browsed, type CheckFile, type CheckResult, type Executor, type Measure, type TestRun, type Workspace } from "@foundry/kernel";
 import { commitAll, write } from "./support.ts";
 
 const fixture = (name: string) => readFileSync(new URL(`../../kernel/test/fixtures/browser/${name}.png`, import.meta.url));
@@ -21,7 +21,7 @@ export class Browsers implements Executor {
   /** What the project's tests did, by side and by how many looks the new version has had; unset: they are not run. */
   tests?: (side: "old" | "new", nth: number, source: string) => TestRun;
   /** What each ticket check did on an app of the given side; `nth` counts the new version's runs of checks. */
-  checks?: (side: "old" | "new", nth: number, source: string, names: string[]) => CheckResult[];
+  checks?: (side: "old" | "new", nth: number, source: string, names: string[], files: CheckFile[]) => CheckResult[];
   /** What the pages measure of themselves, by side. */
   measure?: (side: "old" | "new", view: string) => Measure | undefined;
   newChecks = 0;
@@ -50,7 +50,7 @@ export class Browsers implements Executor {
             const side2 = old ? "old" : "new";
             if (request.checks) {
               const names = request.checks.only ?? request.checks.files.map((f) => f.name);
-              return { started: true, reason: "", shots: [], notes: [], checks: this.checks?.(side2, old ? 0 : ++this.newChecks, source, names) ?? [] };
+              return { started: true, reason: "", shots: [], notes: [], checks: this.checks?.(side2, old ? 0 : ++this.newChecks, source, names, request.checks.files) ?? [] };
             }
             return {
               started: true, reason: "", notes: [],

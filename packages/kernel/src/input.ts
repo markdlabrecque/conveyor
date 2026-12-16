@@ -8,9 +8,11 @@ export function stepInput(flow: Workflow, project: Project, ticket: Ticket, hist
   const step = flow.steps[id]!;
   const outputs: { [k: string]: Json } = {};
   for (const record of history) {
-    outputs[record.step] = record.output;
+    // A step that may fail hands on nothing when it does, not even a result that was not fit.
+    const output = record.status === "error" && flow.steps[record.step]?.optional ? null : record.output;
+    outputs[record.step] = output;
     const revised = flow.steps[record.step]?.revises;
-    if (revised) outputs[revised] = record.output;
+    if (revised) outputs[revised] = output;
   }
   // The run's patch so far: it comes from the workspace, so the caller reads it.
   const source = { ...outputs, ticket: ticket as unknown as Json, ...(diff !== undefined && { diff }) };

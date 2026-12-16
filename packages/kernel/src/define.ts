@@ -21,7 +21,7 @@ export function gate(gates: GateCommand[] | { from: "project" }, options: StepOp
   return compact({ kind: "gate" as const, gates, ...options });
 }
 
-export function agent(definition: AgentDef, options: StepOptions & { in?: string[]; out?: Schema; pictures?: string } = {}): StepDef {
+export function agent(definition: AgentDef, options: StepOptions & { in?: string[]; out?: Schema; pictures?: string; optional?: boolean } = {}): StepDef {
   // The backend stops the agent at its minutes; the step's timeout is the backstop behind that.
   const timeout = options.timeout ?? (definition.limits?.minutes ? `${Math.ceil(definition.limits.minutes) + 1}m` : undefined);
   return compact({ kind: "agent" as const, agent: definition, ...options, in: options.in ?? [], timeout });
@@ -36,7 +36,7 @@ export function human(question: string, options: StepOptions & { choices?: strin
 }
 
 /** Looks at the change in a browser. A new version that does not start fails the step, which a loop sends to the fixer. */
-export function browser(options: StepOptions & { in?: string[]; checks?: boolean } = {}): StepDef {
+export function browser(options: StepOptions & { in?: string[]; checks?: boolean; judge?: AgentDef } = {}): StepDef {
   return compact({ kind: "browser" as const, ...options, in: options.in ?? [] });
 }
 
@@ -45,9 +45,9 @@ export function deliver(options: StepOptions & { in?: string[] } = {}): StepDef 
 }
 export const openChangeRequest = deliver;
 
-export function loop(step: string, options: { onFail: string | string[]; max?: number; until?: Condition; asks?: Ask[] }): FlowNode {
+export function loop(step: string, options: { onFail: string | string[]; max?: number; until?: Condition; asks?: Ask[]; giveUp?: Condition }): FlowNode {
   const onFail = typeof options.onFail === "string" ? [options.onFail] : [...options.onFail];
-  return { loop: compact({ step, onFail, max: options.max, until: options.until, asks: options.asks }) };
+  return { loop: compact({ step, onFail, max: options.max, until: options.until, asks: options.asks, giveUp: options.giveUp }) };
 }
 
 export function branch(on: string, cases: { [value: string]: FlowNode[] }, options: { else?: FlowNode[] } = {}): FlowNode {
@@ -152,9 +152,13 @@ export function mcpServer(name: string, spec: Omit<McpServer, "type" | "name">):
  * reworked the code. Each time, a new version that does not start goes to `fix` and the gates, up to 2 rounds, and then
  * to a person. `reads` are the steps whose output the browser step is given; `fix` is the fixer's step.
  */
-export function withBrowser(base: Workflow, id: string, options: { reads: string[]; fix: StepDef; checker?: StepDef; fixChecks?: StepDef }): Workflow {
-  const again = (step: string, fix: string, recheck: string): FlowNode =>
-    loop(step, { onFail: [fix, recheck], max: 2, until: { field: `${step}.broken`, op: "eq", value: false } });
+export function withBrowser(base: Workflow, id: string, options: { reads: string[]; fix: StepDef; checker?: StepDef; fixChecks?: StepDef; judge?: AgentDef }): Workflow {
+  const again = (step: string, fix: string, recheck: string, checks = false): FlowNode =>
+    loop(step, {
+      onFail: [fix, recheck], max: 2, until: { field: `${step}.broken`, op: "eq", value: false },
+      // A fix that changed no file leaves nothing for another round to find.
+      ...(checks && { giveUp: { field: `${step}.stuck`, op: "eq" as const, value: true } }),
+    });
   const steps: { [id: string]: StepDef } = {
     ...base.steps,
     browse: browser({ in: options.reads, timeout: "25m" }),
@@ -170,10 +174,10 @@ export function withBrowser(base: Workflow, id: string, options: { reads: string
   if (checked) {
     Object.assign(steps, {
       writeChecks: options.checker,
-      checks: browser({ in: [...options.reads, "browse", "writeChecks?"], checks: true, timeout: "25m" }),
+      checks: browser({ in: [...options.reads, "browse", "writeChecks?", "checks?"], checks: true, judge: options.judge, timeout: "40m" }),
       fixChecks: options.fixChecks,
       recheckChecks: gate(projectGates, { timeout: "10m" }),
-      rechecks: { ...browser({ in: [...options.reads, "browse", "writeChecks?", "checks?"], checks: true, timeout: "25m" }), revises: "checks" },
+      rechecks: { ...browser({ in: [...options.reads, "browse", "writeChecks?", "checks?"], checks: true, judge: options.judge, timeout: "40m" }), revises: "checks" },
       fixRechecks: options.fixChecks,
       recheckRechecks: gate(projectGates, { timeout: "10m" }),
     });
@@ -182,7 +186,7 @@ export function withBrowser(base: Workflow, id: string, options: { reads: string
   return workflow(id, {
     steps,
     flow: base.flow.flatMap((node): FlowNode[] =>
-      loops(node, "verify") ? [node, again("browse", "fixBrowse", "recheckBrowse"), ...(checked ? [branch("browse.outcome", { verified: ["writeChecks", again("checks", "fixChecks", "recheckChecks")] }, { else: [] })] : [])]
-        : loops(node, "review") ? [node, again("rebrowse", "fixRebrowse", "recheckRebrowse"), ...(checked ? [branch("browse.outcome", { verified: [again("rechecks", "fixRechecks", "recheckRechecks")] }, { else: [] })] : [])] : [node]),
+      loops(node, "verify") ? [node, again("browse", "fixBrowse", "recheckBrowse"), ...(checked ? [branch("browse.outcome", { verified: ["writeChecks", again("checks", "fixChecks", "recheckChecks", true)] }, { else: [] })] : [])]
+        : loops(node, "review") ? [node, again("rebrowse", "fixRebrowse", "recheckRebrowse"), ...(checked ? [branch("browse.outcome", { verified: [again("rechecks", "fixRechecks", "recheckRechecks", true)] }, { else: [] })] : [])] : [node]),
   });
 }

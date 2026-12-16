@@ -1,0 +1,79 @@
+{
+ "from": "Affinity Client Registry #301: the checker's own checks (its heading check cut to the heading, as one check tests one point), a correction written by hand, and what each did on 938d835 and 0e94ac78 in Foundry's sandbox.",
+ "points": [
+  "The section is headed \"Manage workspace\"",
+  "The button reads \"Edit workspace\"",
+  "Neither of them says \"project\"",
+  "Clicking the button opens the edit page"
+ ],
+ "checks": [
+  {
+   "name": "heading-alone",
+   "point": 1,
+   "already": true,
+   "source": "import { test, expect } from \"@playwright/test\";\n\ntest(\"heading-alone\", async ({ page }) => {\n  await page.goto(\"/clients/acme-corp/workspaces/acme-website\");\n  const heading = page.getByRole(\"heading\", { name: \"Manage workspace\", exact: true });\n  await expect(heading).toBeVisible();\n});\n",
+   "old": {
+    "status": "passed",
+    "message": ""
+   },
+   "new": {
+    "status": "passed",
+    "message": ""
+   }
+  },
+  {
+   "name": "edit-workspace-button",
+   "point": 2,
+   "already": false,
+   "source": "import { test, expect } from \"@playwright/test\";\n\ntest(\"the button beside the status toggle reads 'Edit workspace'\", async ({ page }) => {\n  await page.goto(\"/clients/acme-corp/workspaces/acme-website\");\n  const heading = page.getByRole(\"heading\", { name: \"Manage workspace\", exact: true });\n  await expect(heading).toBeVisible();\n  const controls = heading.locator(\"xpath=following-sibling::div[1]\");\n  const button = controls.locator('a[href$=\"/clients/acme-corp/workspaces/acme-website/edit\"]');\n  await expect(button).toHaveCount(1);\n  await expect(button).toHaveText(\"Edit workspace\");\n});\n",
+   "old": {
+    "status": "failed",
+    "message": "Error: expect(locator).toHaveText(expected) failed\n\nLocator:  getByRole('heading', { name: 'Manage workspace', exact: true }).locator('xpath=following-sibling::div[1]').locator('a[href$=\"/clients/acme-corp/workspaces/acme-website/edit\"]')\nExpected: \"Edit workspace\"\nReceived: \"Edit project\"\nTimeout:  5000ms\n\nCall log:\n  - Expect \"toHaveText\" with timeout 5000ms\n  - waiting for getByRole('heading', { name: 'Manage workspace', exact: true }).locator('xpath=following-sibling::div[1]').locator('a[href$=\"/clients/acme-corp/workspaces/acme-website/edit\"]')\n    9 \u00d7 locator resolved to <a class=\"btn-se"
+   },
+   "new": {
+    "status": "passed",
+    "message": ""
+   }
+  },
+  {
+   "name": "labels-do-not-say-project",
+   "point": 3,
+   "already": false,
+   "source": "import { test, expect } from \"@playwright/test\";\n\ntest(\"neither the management heading nor the edit button says 'project'\", async ({ page }) => {\n  await page.goto(\"/clients/acme-corp/workspaces/acme-website\");\n  await expect(page.getByRole(\"heading\", { name: \"Manage workspace\", exact: true })).toBeVisible();\n  await expect(page.getByRole(\"link\", { name: \"Edit workspace\", exact: true })).toBeVisible();\n  await expect(page.getByText(/Edit project/i)).toHaveCount(0);\n  await expect(page.getByText(/Manage project/i)).toHaveCount(0);\n  const editLink = page.locator('a[href$=\"/clients/acme-corp/workspaces/acme-website/edit\"]');\n  await expect(editLink).toHaveCount(1);\n  await expect(editLink).not.toContainText(/project/i);\n});\n",
+   "old": {
+    "status": "failed",
+    "message": "Error: expect(locator).toBeVisible() failed\n\nLocator: getByRole('link', { name: 'Edit workspace', exact: true })\nExpected: visible\nTimeout: 5000ms\nError: element(s) not found\n\nCall log:\n  - Expect \"toBeVisible\" with timeout 5000ms\n  - waiting for getByRole('link', { name: 'Edit workspace', exact: true })\n"
+   },
+   "new": {
+    "status": "failed",
+    "message": "Error: expect(locator).toHaveCount(expected) failed\n\nLocator:  locator('a[href$=\"/clients/acme-corp/workspaces/acme-website/edit\"]')\nExpected: 1\nReceived: 2\nTimeout:  5000ms\n\nCall log:\n  - Expect \"toHaveCount\" with timeout 5000ms\n  - waiting for locator('a[href$=\"/clients/acme-corp/workspaces/acme-website/edit\"]')\n    9 \u00d7 locator resolved to 2 elements\n      - unexpected value \"2\"\n"
+   }
+  },
+  {
+   "name": "edit-workspace-opens-edit-page",
+   "point": 4,
+   "already": false,
+   "source": "import { test, expect } from \"@playwright/test\";\n\ntest(\"clicking 'Edit workspace' opens the workspace's edit page\", async ({ page }) => {\n  await page.goto(\"/clients/acme-corp/workspaces/acme-website\");\n  await page.getByRole(\"link\", { name: \"Edit workspace\", exact: true }).click();\n  await expect(page).toHaveURL(/\\/clients\\/acme-corp\\/workspaces\\/acme-website\\/edit\\/?$/);\n  await expect(page.getByRole(\"heading\", { level: 1, name: \"Edit Workspace\" })).toBeVisible();\n});\n",
+   "old": {
+    "status": "failed",
+    "message": "Test timeout of 30000ms exceeded."
+   },
+   "new": {
+    "status": "passed",
+    "message": ""
+   }
+  }
+ ],
+ "corrected": {
+  "name": "labels-do-not-say-project",
+  "source": "import { test, expect } from \"@playwright/test\";\n\ntest(\"labels-corrected\", async ({ page }) => {\n  await page.goto(\"/clients/acme-corp/workspaces/acme-website\");\n  const heading = page.getByRole(\"heading\", { name: \"Manage workspace\", exact: true });\n  await expect(heading).toBeVisible();\n  const section = heading.locator(\"xpath=..\");\n  await expect(section.getByRole(\"link\", { name: /^Edit / })).toHaveCount(1);\n  await expect(section.getByRole(\"link\", { name: /^Edit / })).not.toContainText(/project/i);\n});\n",
+  "old": {
+   "status": "failed",
+   "message": "Error: expect(locator).not.toContainText(expected) failed\n\nLocator: getByRole('heading', { name: 'Manage workspace', exact: true }).locator('..').getByRole('link', { name: /^Edit / })\nExpected pattern: not /project/i\nReceived string: \"Edit project\"\nTimeout: 5000ms\n\nCall log:\n  - Expect \"not toContainText\" with timeout 5000ms\n  - waiting for getByRole('heading', { name: 'Manage workspace', exact: true }).locator('..').getByRole('link', { name: /^Edit / })\n    9 \u00d7 locator resolved to <a class=\"btn-secondary\" href=\"/clients/acme-corp/workspaces/acme-website/edit\">Edit project</a>\n      - unexpect"
+  },
+  "new": {
+   "status": "passed",
+   "message": ""
+  }
+ }
+}

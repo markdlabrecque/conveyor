@@ -13,8 +13,8 @@ export interface Posted {
   agents: string[];
   /** One line each for the ticket checks and the browser tests, for the list of facts. */
   facts?: string[];
-  /** Ticket checks that were still failing when delivery was opened: said first, above the pictures. */
-  unmet?: string[];
+  /** The points that are not met, and those that could not be checked, with why: said first, above the pictures. */
+  open?: string[];
 }
 
 export const NO_PICTURES: Posted = { line: "", section: [], agents: [] };
@@ -33,7 +33,7 @@ const safe = (text: string) => text.replace(/[^A-Za-z0-9._-]+/g, "-").slice(0, 8
  * What the browser tests and the ticket checks say: one line each for the list of facts, and the rest for agents. A check that
  * passes before the change is listed as already true and never counted as proof; an unstable one is listed and blocks nothing.
  */
-export function checkText(output: BrowserOutput | null | undefined, checks: ChecksOutput | null | undefined): { facts: string[]; agents: string[]; unmet: string[] } {
+export function checkText(output: BrowserOutput | null | undefined, checks: ChecksOutput | null | undefined): { facts: string[]; agents: string[]; open: string[] } {
   const facts: string[] = [];
   const agents: string[] = [];
   const tests = output?.tests;
@@ -46,19 +46,23 @@ export function checkText(output: BrowserOutput | null | undefined, checks: Chec
     for (const t of tests.lost ?? []) agents.push(`Browser test not judged, the browser was lost: ${t}`);
     if (tests.uncompared) agents.push("Browser tests: the old version's tests were not read, so no failure was charged to the change.");
   }
-  const unmet: string[] = [];
-  if (checks && checks.outcome === "ran") {
-    facts.push(`Ticket checks: ${checks.line}`);
-    for (const r of checks.results) {
-      const word = { proof: "fails before, passes after", "already-true": "already true before, so not counted as proof", failed: "failing", unstable: "unstable, blocks nothing" }[r.standing];
-      agents.push(`Ticket check ${r.name}: ${word}${r.message ? ` (${r.message.split("\n")[0]!.slice(0, 200)})` : ""}`);
-    }
-    unmet.push(...checks.unmet);
-    for (const f of checks.faults) agents.push(`Ticket check, visual fault named: ${f}`);
-  } else if (checks && checks.line) facts.push(`Ticket checks: ${checks.line}`);
+  const open: string[] = [];
+  if (checks?.line) facts.push(`${checks.of === "points" ? "Ticket points" : "Ticket checks"}: ${checks.line.replace(/\.$/, "")}.`);
+  const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+  for (const [verdict, title] of [["not-met", "Not met"], ["could-not-check", "Could not check"]] as const) {
+    const found = (checks?.points ?? []).filter((p) => p.verdict === verdict);
+    if (found.length) open.push(`**${title}**`, "", ...found.map((p) => `- ${oneLine(p.text)}: ${oneLine(p.reason)}`), "");
+  }
+  for (const r of checks?.results ?? []) {
+    const word = { proof: "fails before, passes after", "already-true": "already true before", failed: "failing", unstable: "unstable, blocks nothing", unchecked: "could not be checked" }[r.standing];
+    const said = r.why || r.message.split("\n")[0]!.slice(0, 200);
+    agents.push(`Ticket check ${r.name}${r.point ? ` (point ${r.point})` : ""}: ${word}${said ? ` (${said})` : ""}`);
+  }
+  for (const c of checks?.corrections ?? []) agents.push(`Ticket check ${c.name} was corrected: ${c.why} Both texts are in the run's artifacts, ${c.original} as written and ${c.corrected} as corrected.`);
+  for (const f of checks?.faults ?? []) agents.push(`Ticket check, visual fault named: ${f}`);
   for (const m of output?.measured ?? []) agents.push(`Measured, new in this change: ${m.page} (${m.view}): ${m.detail}`);
   for (const note of checks?.notes ?? []) agents.push(`Ticket checks note: ${note.slice(0, 300)}`);
-  return { facts, agents, unmet };
+  return { facts, agents, open };
 }
 
 /** The browser step's last result as the text a delivery or a revision carries. */
@@ -67,8 +71,8 @@ export async function postPictures(
 ): Promise<Posted> {
   const posted = await postPicturesOnly(output, read, forge, label, options);
   const extra = checkText(output, options.checks);
-  if (!extra.facts.length && !extra.agents.length && !extra.unmet.length) return posted;
-  return { ...posted, facts: extra.facts, unmet: extra.unmet, agents: [...posted.agents, ...extra.agents] };
+  if (!extra.facts.length && !extra.agents.length && !extra.open.length) return posted;
+  return { ...posted, facts: extra.facts, open: extra.open, agents: [...posted.agents, ...extra.agents] };
 }
 
 async function postPicturesOnly(

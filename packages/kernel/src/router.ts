@@ -39,7 +39,8 @@ export function route(flow: Workflow, history: readonly StepRecord[]): Decision 
     latest[step] = record.output;
     const revised = flow.steps[step]?.revises;
     if (revised) latest[revised] = record.output;
-    if (record.status === "error") throw new Halt({ type: "end", state: "failed", reason: `step "${step}" could not run` });
+    // A step whose work is only evidence may fail without losing the run.
+    if (record.status === "error" && !flow.steps[step]?.optional) throw new Halt({ type: "end", state: "failed", reason: `step "${step}" could not run` });
     return record;
   };
   const ordinary = (record: StepRecord) => {
@@ -54,7 +55,7 @@ export function route(flow: Workflow, history: readonly StepRecord[]): Decision 
       if (typeof node === "string") ordinary(take(node));
       else if ("stop" in node) throw new Halt({ type: "end", state: node.stop, reason: "the workflow stops here" });
       else if ("loop" in node) {
-        const { step, onFail, max, until, asks } = node.loop;
+        const { step, onFail, max, until, asks, giveUp } = node.loop;
         // A gate that failed only where a person must say yes asks them first, and spends no round: a yes runs the gate
         // again, a no (asked once per question) leaves the failure to the fixer as before.
         const declined = new Set<string>();
@@ -79,6 +80,9 @@ export function route(flow: Workflow, history: readonly StepRecord[]): Decision 
           // A person's gate that went unanswered is not a verdict to repair.
           if (record.status === "failed" && flow.steps[step]?.kind === "human") ordinary(record);
           if (record.status === "succeeded" && (!until || holds(until, latest))) break;
+          if (giveUp && holds(giveUp, latest)) {
+            throw new Halt({ type: "end", state: "needs_person", reason: `"${step}" still fails and the last fix changed nothing` });
+          }
           if (round >= max!) {
             throw new Halt({ type: "end", state: "needs_person", reason: `"${step}" still fails after ${max} rounds` });
           }

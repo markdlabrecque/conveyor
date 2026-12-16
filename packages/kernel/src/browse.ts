@@ -11,7 +11,7 @@ import { newlyMeasured } from "./checks.ts";
 import { judge, UNNAMED } from "./gates.ts";
 import type { TestReport } from "./junit.ts";
 import { checkPng, crop, cropRows, decode, differ, encode } from "./png.ts";
-import { matchesPaths } from "./rules.ts";
+import { matchesPaths, redact } from "./rules.ts";
 import type { BrowserSettings, Json, Ticket } from "./types.ts";
 
 export const MAX_PAGES = 4;
@@ -55,6 +55,8 @@ export interface Shot {
   /** The page showed one of the project's offline texts. */
   offline: boolean;
   measure?: Measure;
+  /** The page's accessibility text, with its links. */
+  text?: string;
 }
 
 export interface Browsed {
@@ -99,7 +101,15 @@ export interface BrowserOutput {
   measured?: Measured[];
   /** The project's tests: what failed that the old version passed, and what was left out as old or unsteady. */
   tests?: TestsOutcome;
+  /** Each page's accessibility text on both versions: what the checker and the second look read, as data. */
+  text?: PageText[];
 }
+
+export interface PageText { page: string; before?: string; after?: string }
+export const MAX_PAGE_TEXT = 6000;
+
+/** Text a page or a check gave, capped and with likely secrets replaced. */
+export const pageText = (text: string): string => redact(text.length > MAX_PAGE_TEXT ? `${text.slice(0, MAX_PAGE_TEXT)}\n[cut]` : text);
 
 export interface TestsOutcome {
   ran: boolean;
@@ -361,8 +371,13 @@ export async function runBrowser(run: BrowserRun): Promise<{ status: "succeeded"
     if (!pictures.length) {
       return done(result({ outcome: "not-verified", pages: shown, notes, line: "Not verified in a browser: no page gave a picture.", reason: tail(after.reason) }));
     }
+    const text = shown.flatMap((page): PageText[] => {
+      const of = (side: Browsed) => side.shots.find((s) => s.page === page.name && s.text)?.text;
+      const [was, now] = [of(before), of(after)];
+      return was || now ? [{ page: page.name, ...(was && { before: pageText(was) }), ...(now && { after: pageText(now) }) }] : [];
+    });
     // A new test failure goes to the fixer as a version that does not start does; the pictures stay for the person.
-    const extra = { tests, measured, ...(tests?.failing.length && { broken: true, reason: `tests failed that passed before: ${tests.failing.map((f) => f.test).join(", ")}` }) };
+    const extra = { tests, measured, ...(text.length && { text }), ...(tests?.failing.length && { broken: true, reason: `tests failed that passed before: ${tests.failing.map((f) => f.test).join(", ")}` }) };
     if (!before.started) {
       return done(result({
         outcome: "base-failed", pages: shown, pictures, notes, ...extra, reason: extra.reason ?? tail(before.reason),
@@ -385,7 +400,7 @@ export async function runBrowser(run: BrowserRun): Promise<{ status: "succeeded"
  * A test that never had a browser: the connection could not be made, or the browser had gone before the test had a page to
  * open. A closed page later in a test is not this: the change may have closed it, and the rerun tells.
  */
-const NO_BROWSER = /\bbrowserType\.connect\b|\bbrowser(?:\.newContext|Context\.newPage): .*\bclosed\b/;
+export const NO_BROWSER = /\bbrowserType\.(?:connect|launch)\b|\bbrowser(?:\.newContext|Context\.newPage): .*\bclosed\b/;
 
 /** At most this many runs of the new version's tests: two to confirm a failure, and one more for a run that lost its browser. */
 const MAX_LOOKS = 3;

@@ -123,12 +123,13 @@ async function readFactory(factory: string): Promise<Definitions> {
 
   async function resolveWorkflow(flow: Workflow) {
     for (const step of Object.values(flow.steps ?? {})) {
-      if (step?.kind !== "agent" || !step.agent) continue;
-      await prompts(step.agent);
-      const known = defs.agents[step.agent.name];
-      if (!known) defs.agents[step.agent.name] = step.agent;
-      else if (canonical(known) !== canonical(step.agent)) {
-        defs.loadErrors.push(`workflow "${flow.id}": agent "${step.agent.name}" is defined twice`);
+      const agent = step?.kind === "agent" ? step.agent : step?.kind === "browser" ? step.judge : undefined;
+      if (!agent) continue;
+      await prompts(agent);
+      const known = defs.agents[agent.name];
+      if (!known) defs.agents[agent.name] = agent;
+      else if (canonical(known) !== canonical(agent)) {
+        defs.loadErrors.push(`workflow "${flow.id}": agent "${agent.name}" is defined twice`);
       }
     }
   }

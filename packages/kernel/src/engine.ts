@@ -13,7 +13,7 @@ import {
 } from "./dependencies.ts";
 import { asOutput, picturesFor, runBrowser, type BrowserOutput } from "./browse.ts";
 import { acceptChecks, keepChecks } from "./checks.ts";
-import { runChecks } from "./ticket-checks.ts";
+import { runChecks, SECOND_LOOK, type ChecksOutput } from "./ticket-checks.ts";
 import { git, revParse } from "./git.ts";
 import { repoPath } from "./repo-path.ts";
 import { parseJunit, type TestReport, type TestStatus } from "./junit.ts";
@@ -230,7 +230,8 @@ export class Engine {
     }
     const missing = this.#missing(workflow);
     if (missing.length) throw new Error(missing.join("\n"));
-    const servers = Object.values(workflow.steps).flatMap((s) => (s.kind === "mcp" ? [s.server] : s.kind === "agent" ? s.agent.mcp : []));
+    const agentsOf = Object.values(workflow.steps).flatMap((s) => (s.kind === "agent" ? [s.agent] : s.kind === "browser" && s.judge ? [s.judge] : []));
+    const servers = [...Object.values(workflow.steps).flatMap((s) => (s.kind === "mcp" ? [s.server] : [])), ...agentsOf.flatMap((a) => a.mcp)];
     const mcp = Object.fromEntries([...new Set(servers)].sort().map((name) => [name, definitions.mcp[name]!]));
     const stale = servers.length ? ((await this.#backends.mcp?.check(Object.values(mcp), definitions.lock)) ?? []) : [];
     if (stale.length) throw new ValidationError(stale);
@@ -255,7 +256,7 @@ export class Engine {
       project: project.id,
       ...((await this.#executor.describe?.(bundle.environment)) ?? { image: null, claudeCode: null }),
       baseCommit: await revParse(repo, request.base ?? project.branch ?? "HEAD"),
-      agents: Object.fromEntries(Object.values(workflow.steps).flatMap((s) => (s.kind === "agent" ? [[s.agent.name, s.agent.model]] : []))),
+      agents: Object.fromEntries(agentsOf.map((a) => [a.name, a.model])),
       mcpLockHash: definitions.lock ? hashOf(definitions.lock) : null,
       ticket,
       ticketHash: hashOf(ticket),
@@ -293,7 +294,7 @@ export class Engine {
 
   #missing(workflow: Workflow): string[] {
     return Object.entries(workflow.steps)
-      .filter(([, s]) => (s.kind === "agent" || s.kind === "mcp" || s.kind === "deliver") && !this.#backends[s.kind])
+      .filter(([, s]) => ((s.kind === "agent" || s.kind === "mcp" || s.kind === "deliver") && !this.#backends[s.kind]) || (s.kind === "browser" && s.judge && !this.#backends.agent))
       .map(([id, s]) => `step "${id}" is of kind ${s.kind}, which this engine cannot run yet`);
   }
 
@@ -813,19 +814,43 @@ export class Engine {
         try {
           if (step.checks) {
             // Run again after a rework only when the rework changed the code: the same commit is not judged twice.
-            const earlier = step.revises ? (given.checks as { head?: string; broken?: boolean } | null) : null;
-            if (earlier && earlier.head === head && !earlier.broken) return { status: "succeeded", output: earlier as Json };
-            // The checks are the checker's: kept in an artifact and the journal, never in the working copy, and handed to the browser container alone.
+            const earlier = (given.checks ?? null) as ChecksOutput | null;
+            if (step.revises && earlier && earlier.head === head && !earlier.broken) return { status: "succeeded", output: earlier as unknown as Json };
+            // The checks are the checker's: kept in artifacts and the journal, never in the working copy, and handed to the browser container alone.
             const written = (given as { writeChecks?: Json }).writeChecks ?? null;
-            const { checks, rejected } = acceptChecks(written);
+            // Results are by approved point where the step takes a second look; a run recorded before that goes by check names.
+            const listed = step.judge ? (given.plan as { points?: unknown } | null | undefined)?.points : undefined;
+            const points = Array.isArray(listed) ? listed.filter((p): p is string => typeof p === "string" && p.trim() !== "") : [];
+            const { checks, rejected } = acceptChecks(written, points.length);
             const named = ((written as { faults?: unknown } | null)?.faults ?? []) as unknown[];
             const faults = step.revises ? [] : named.filter((f): f is string => typeof f === "string" && f.trim() !== "").slice(0, 10);
             const artifact = checks.length ? await keepChecks(this.artifacts, runId, checks) : undefined;
+            const judge = step.judge;
             const done = await runChecks({
               runId, settings, ticket: manifest.ticket, baseCommit, head, workspace, signal, artifacts: this.artifacts, makeBase,
-              checks, faults, round: visit, ...(artifact && { artifact }),
+              checks, faults, points, earlier, unwritten: step.judge !== undefined && written === null, round: visit, ...(artifact && { artifact }),
+              ...(judge && {
+                secondLook: async (asked: Json, stop: AbortSignal) => {
+                  // The session reads the change as committed, without what the app left in the tree.
+                  await workspace.reset(head);
+                  const diff = redact(await workspace.diff(manifest.baseCommit, head));
+                  const pictures = await picturesFor(this.artifacts, runId, given.browse);
+                  return this.#backends.agent!.run({
+                    ...context, signal: stop, agent: judge, schema: SECOND_LOOK, lock: bundle.lock,
+                    input: { definition: judge as unknown as Json, ticket: manifest.ticket as unknown as Json, inputs: { points, diff, checks: asked, pages: ((given.browse as BrowserOutput | null)?.text ?? []) as unknown as Json } },
+                    servers: judge.mcp.map((name) => bundle.mcp[name]!),
+                    gates: gatesOf(bundle), services: bundle.environment.services ?? [],
+                    ...(bundle.environment.packages && { packages: bundle.environment.packages }),
+                    ...(pictures.length && { pictures }),
+                  });
+                },
+              }),
             });
-            return { status: done.status, output: { ...done.output, notes: [...done.output.notes, ...rejected.map((r) => `a check was left out: ${r}`)] } as unknown as Json };
+            const artifacts = done.transcript === undefined ? undefined : { transcript: await this.artifacts.write(runId, done.transcript) };
+            return {
+              status: done.status, output: { ...done.output, notes: [...done.output.notes, ...rejected.map((r) => `a check was left out: ${r}`)] } as unknown as Json,
+              ...(done.usage && { usage: done.usage }), ...(artifacts && { artifacts }),
+            };
           }
           const done = await runBrowser({
             runId, settings, ticket: manifest.ticket, plan: given.plan ?? null, implement: (given.implement ?? given.revise) ?? null, baseCommit, head,

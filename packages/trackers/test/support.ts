@@ -74,7 +74,9 @@ export interface Play {
   pages?: { address: string; name: string; signIn: boolean }[];
   implementPages?: { address: string; name: string; signIn: boolean }[];
   /** The ticket checks the checker writes, and the visual faults it names. Without them it writes none. */
-  checks?: { name: string; source: string }[];
+  checks?: { name: string; source: string; point?: number; already?: boolean }[];
+  /** The second look's answers to the checks it is asked about. Without it, the page is wrong every time. */
+  judge?: (asked: { name: string }[]) => { name: string; verdict: string; reason: string; source?: string }[];
   faults?: string[];
   /** Runs when an agent is called, before it answers. */
   before?: (agent: string) => void | Promise<void>;
@@ -144,6 +146,11 @@ export function playedModel(play: Play) {
         };
       }
       if (agent.name === "checker") return { usage, output: { checks: (play.checks ?? []) as Json, faults: play.faults ?? [], notes: [] } };
+      if (agent.name === "judge") {
+        const asked = (input.inputs as any).checks as { name: string }[];
+        const answers = play.judge?.(asked) ?? asked.map((c) => ({ name: c.name, verdict: "page-wrong", reason: "The page does not show it." }));
+        return { usage, output: { checks: answers as unknown as Json } };
+      }
       if (agent.name === "reviewer") {
         return { usage, output: { blocking: play.blocking?.[reviews++] ?? [], notes: ["Reads well."] } };
       }

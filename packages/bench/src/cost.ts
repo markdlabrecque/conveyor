@@ -34,10 +34,11 @@ export function ticketCeiling(workflow: Workflow): { usd: number; minutes: numbe
   const counts = executions(workflow.flow);
   const agents: AgentCost[] = [];
   for (const [step, def] of Object.entries(workflow.steps)) {
-    if (def.kind !== "agent") continue;
+    const agent = def.kind === "agent" ? def.agent : def.kind === "browser" ? def.judge : undefined;
+    if (!agent) continue;
     const runs = counts.get(step) ?? 0;
-    const limit = def.agent.limits ?? { usd: 0, minutes: 0, turns: 0 };
-    agents.push({ step, agent: def.agent.name, model: def.agent.model, runs, limitUsd: limit.usd, usd: runs * limit.usd, minutes: runs * limit.minutes });
+    const limit = agent.limits ?? { usd: 0, minutes: 0, turns: 0 };
+    agents.push({ step, agent: agent.name, model: agent.model, runs, limitUsd: limit.usd, usd: runs * limit.usd, minutes: runs * limit.minutes });
   }
   return { usd: agents.reduce((s, a) => s + a.usd, 0), minutes: agents.reduce((s, a) => s + a.minutes, 0), agents };
 }

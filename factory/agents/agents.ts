@@ -26,6 +26,11 @@ export const fixer = defineAgent("fixer", {
 export const checker = defineAgent("checker", {
   model: "claude-opus-5-5", prompt: file("checker.md"), tools: read, limits: { turns: 30, usd: 2, minutes: 10 },
 });
+// Takes the second look at a ticket check that failed: whether the page or the check is wrong. A session of its own, which
+// sees neither the implementer's notes nor the fixer's and cannot change a file.
+export const judge = defineAgent("judge", {
+  model: "claude-opus-5-5", prompt: file("judge.md"), tools: read, limits: { turns: 20, usd: 1, minutes: 5 },
+});
 export const reviewer = defineAgent("reviewer", {
   model: "claude-sonnet-5-5", prompt: file("reviewer.md"), tools: read, limits: { turns: 30, usd: 2, minutes: 10 },
 });

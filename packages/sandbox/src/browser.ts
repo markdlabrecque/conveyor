@@ -6,7 +6,7 @@ import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { abortable, browserTimeoutMs, parseJunit, tempFolder, MAX_PICTURE_BYTES, VIEWS, type BrowserSettings, type BrowseRequest, type Browsed, type CheckResult, type Shot, type TestRun } from "@foundry/kernel";
+import { abortable, browserTimeoutMs, parseJunit, tempFolder, MAX_PAGE_TEXT, MAX_PICTURE_BYTES, VIEWS, type BrowserSettings, type BrowseRequest, type Browsed, type CheckResult, type Shot, type TestRun } from "@foundry/kernel";
 import { docker, tryDocker } from "./docker.ts";
 import { IMAGE_LABEL } from "./images.ts";
 
@@ -83,9 +83,10 @@ for (const [view, size] of Object.entries(request.pictures === false ? {} : requ
       await tab.waitForTimeout(1500);
       const text = await tab.innerText("body").catch(() => "");
       const measured = await tab.evaluate(measure).catch(() => undefined);
+      const said = view === "desktop" ? await tab.locator("body").ariaSnapshot().catch(() => "") : "";
       const png = await tab.screenshot({ fullPage: true, animations: "disabled", caret: "hide", style: "nextjs-portal{display:none!important}" });
       if (png.length > request.maxBytes) { out({ t: "note", text: page.name + " " + view + ": the picture weighs " + png.length + " bytes, over the cap" }); continue; }
-      out({ t: "shot", page: page.name, view, failedHosts: [...failed], offline: offline.some((p) => p.test(text)), measure: measured, png: png.toString("base64") });
+      out({ t: "shot", page: page.name, view, failedHosts: [...failed], offline: offline.some((p) => p.test(text)), measure: measured, ...(said && { text: said.slice(0, request.maxText) }), png: png.toString("base64") });
     } catch (error) {
       out({ t: "note", text: page.name + " " + view + ": " + String(error.message).split("\\n")[0] });
     } finally {
@@ -169,7 +170,7 @@ async function photograph(host: Host, image: string, request: BrowseRequest, sig
   const file = join(dir, "out.jsonl");
   const body = JSON.stringify({
     origin: `http://localhost:${settings.port}`, pages: request.pages, signIn: request.signIn, offline: settings.offline ?? [], optionalHosts: settings.optionalHosts ?? [],
-    maxBytes: MAX_PICTURE_BYTES, views: Object.fromEntries(Object.entries(VIEWS).map(([view, width]) => [view, { width, height: view === "phone" ? 844 : 800 }])),
+    maxBytes: MAX_PICTURE_BYTES, maxText: MAX_PAGE_TEXT + 1, views: Object.fromEntries(Object.entries(VIEWS).map(([view, width]) => [view, { width, height: view === "phone" ? 844 : 800 }])),
   });
   const budget = AbortSignal.any([signal, AbortSignal.timeout(600_000)]);
   try {
@@ -199,7 +200,7 @@ async function photograph(host: Host, image: string, request: BrowseRequest, sig
       if (event.t === "net") internet = event.internet === true;
       else if (event.t === "note") notes.push(String(event.text));
       else if (event.t === "shot") {
-        shots.push({ page: event.page, view: event.view, png: Buffer.from(event.png, "base64"), failedHosts: event.failedHosts ?? [], offline: event.offline === true, ...(event.measure && { measure: event.measure }) });
+        shots.push({ page: event.page, view: event.view, png: Buffer.from(event.png, "base64"), failedHosts: event.failedHosts ?? [], offline: event.offline === true, ...(event.measure && { measure: event.measure }), ...(typeof event.text === "string" && { text: event.text }) });
       }
     }
     if (internet) throw new Error("the browser container reached the internet, which no container may");
@@ -275,7 +276,7 @@ async function runTests(host: Host, image: string, tests: { run: string; report:
 const CHECKS_SCRIPT = `
 import { chromium } from "/pw/node_modules/playwright/index.mjs";
 import { spawn } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 const request = JSON.parse(await new Promise((resolve) => { let text = ""; process.stdin.on("data", (c) => (text += c)); process.stdin.on("end", () => resolve(text)); }));
 const out = (line) => process.stdout.write(JSON.stringify(line) + "\\n");
 const dir = "/pw/checks";
@@ -294,42 +295,61 @@ if (request.signIn) {
     await context.storageState({ path: "/tmp/state.json" });
     state = "/tmp/state.json";
     await browser.close();
-  } catch (error) { out({ t: "note", text: "the test sign-in did not work for the checks (" + String(error.message).split("\\n")[0] + ")" }); }
+  } catch (error) {
+    out({ t: "note", text: "the test sign-in did not work for the checks (" + String(error.message).split("\\n")[0] + ")" });
+    for (const name of request.only ?? request.files.map((f) => f.name)) out({ t: "check", result: { name, status: "failed", message: "", notRun: "sign-in" } });
+    process.exit(0);
+  }
 }
 for (const file of request.files) writeFileSync(dir + "/" + file.name + ".spec.mjs", file.source);
 writeFileSync(dir + "/playwright.config.mjs", "export default " + JSON.stringify({
-  testDir: dir, testMatch: "*.spec.mjs", retries: 0, workers: 1, timeout: 30000, reporter: [["json", { outputFile: "/tmp/report.json" }]],
+  testDir: dir, testMatch: "*.spec.mjs", outputDir: "/tmp/results", retries: 0, workers: 1, timeout: 30000, reporter: [["json", { outputFile: "/tmp/report.json" }]],
   use: { baseURL: origin, viewport: { width: 1280, height: 800 }, locale: "en-CA", timezoneId: "America/Vancouver", reducedMotion: "reduce", ...(state && { storageState: state }) },
 }));
-const only = request.only ?? request.files.map((f) => f.name);
-const child = spawn("node", ["/pw/node_modules/@playwright/test/cli.js", "test", "--config", dir + "/playwright.config.mjs", ...only.map((n) => n + ".spec.mjs")], { stdio: ["ignore", "ignore", "pipe"], cwd: dir });
-let err = "";
-child.stderr.on("data", (c) => (err += c));
-await new Promise((resolve) => child.on("close", resolve));
-const results = {};
-try {
+const plain = (text) => String(text).replace(/\\u001b\\[[0-9;]*m/g, "");
+// Of Playwright's own account of a failure, only what the page said: the rest of the file asks its reader to do things.
+const pageOf = (result) => {
+  const found = (result.attachments ?? []).find((a) => a.name === "error-context");
+  if (!found) return "";
+  try {
+    const text = found.path ? readFileSync(found.path, "utf8") : Buffer.from(found.body, "base64").toString("utf8");
+    return /# Page snapshot\\s+\`\`\`yaml\\n([\\s\\S]*?)\\n\`\`\`/.exec(text)?.[1]?.slice(0, request.maxText) ?? "";
+  } catch { return ""; }
+};
+// One run to a check: one that cannot be read as a test, or that takes the runner down, leaves the others' results alone.
+for (const name of request.only ?? request.files.map((f) => f.name)) {
+  rmSync("/tmp/report.json", { force: true });
+  const child = spawn("node", ["/pw/node_modules/@playwright/test/cli.js", "test", "--config", dir + "/playwright.config.mjs", "/" + name + "\\.spec\\.mjs$"], { stdio: ["ignore", "ignore", "pipe"], cwd: dir });
+  let err = "";
+  child.stderr.on("data", (c) => (err += c));
+  await new Promise((resolve) => child.on("close", resolve));
+  let report;
+  try { report = JSON.parse(readFileSync("/tmp/report.json", "utf8")); } catch {
+    out({ t: "note", text: name + ": the check gave no report: " + err.trim().slice(-300) });
+    out({ t: "check", result: { name, status: "failed", message: plain(err.trim().slice(-300)), notRun: "stopped" } });
+    continue;
+  }
+  const tests = [];
   const walk = (suite) => {
-    for (const spec of suite.specs ?? []) {
-      const name = String(spec.file).replace(/\\.spec\\.mjs$/, "").split("/").pop();
-      const tests = spec.tests ?? [];
-      const bad = tests.flatMap((t) => t.results ?? []).find((r) => r.status === "failed" || r.status === "timedOut" || r.status === "interrupted");
-      const status = bad ? "failed" : tests.every((t) => t.status === "skipped") ? "skipped" : "passed";
-      const was = results[name];
-      if (!was || (was.status !== "failed" && status === "failed")) results[name] = { name, status, message: bad ? String(bad.error?.message ?? bad.status).replace(/\\u001b\\[[0-9;]*m/g, "").slice(0, 600) : "" };
-    }
+    for (const spec of suite.specs ?? []) tests.push(...(spec.tests ?? []));
     for (const s of suite.suites ?? []) walk(s);
   };
-  for (const s of JSON.parse(readFileSync("/tmp/report.json", "utf8")).suites ?? []) walk(s);
-} catch { out({ t: "note", text: "the checks gave no report: " + err.trim().slice(-300) }); }
-for (const name of only) if (!results[name]) results[name] = { name, status: "failed", message: "the check did not run: " + err.trim().slice(-300) };
-out({ t: "checks", results: Object.values(results) });
+  for (const s of report.suites ?? []) walk(s);
+  const bad = tests.flatMap((t) => t.results ?? []).find((r) => r.status === "failed" || r.status === "timedOut" || r.status === "interrupted");
+  if (!tests.length) {
+    const why = plain(report.errors?.[0]?.message ?? (err.trim() || "no test was found in it")).slice(0, 600);
+    out({ t: "check", result: { name, status: "failed", message: why, notRun: "compile" } });
+  } else if (bad) {
+    out({ t: "check", result: { name, status: "failed", message: plain(bad.error?.message ?? bad.status).slice(0, 600), page: pageOf(bad) } });
+  } else out({ t: "check", result: { name, status: tests.every((t) => t.status === "skipped") ? "skipped" : "passed", message: "" } });
+}
 `;
 
 async function runCheckFiles(host: Host, image: string, request: BrowseRequest, signal: AbortSignal, notes: string[]): Promise<CheckResult[]> {
   const name = `foundry-${host.runId}-checks-${randomBytes(3).toString("hex")}`;
   const dir = tempFolder("checks");
   const file = join(dir, "out.jsonl");
-  const body = JSON.stringify({ origin: `http://localhost:${request.settings.port}`, signIn: request.signIn, files: request.checks!.files, only: request.checks!.only });
+  const body = JSON.stringify({ origin: `http://localhost:${request.settings.port}`, signIn: request.signIn, files: request.checks!.files, only: request.checks!.only, maxText: MAX_PAGE_TEXT + 1 });
   const budget = AbortSignal.any([signal, AbortSignal.timeout(300_000)]);
   try {
     // The checks arrive on stdin and live in a memory-backed folder: the container has no project file and keeps nothing.
@@ -342,19 +362,17 @@ async function runCheckFiles(host: Host, image: string, request: BrowseRequest, 
       signal.throwIfAborted();
       return { code: 124, stdout: "", stderr: `the checks were stopped after 5 minutes (${(error as Error).message})` };
     });
-    let results: CheckResult[] | undefined;
+    const results = new Map<string, CheckResult>();
     for (const line of (await readFile(file, "utf8").catch(() => "")).split("\n")) {
       try {
-        const event = JSON.parse(line) as { t: string; text?: string; results?: CheckResult[] };
+        const event = JSON.parse(line) as { t: string; text?: string; result?: CheckResult };
         if (event.t === "note") notes.push(String(event.text));
-        else if (event.t === "checks") results = event.results;
+        else if (event.t === "check" && event.result) results.set(event.result.name, event.result);
       } catch { /* a line that is not ours */ }
     }
-    if (!results) {
-      notes.push(`the checks gave no answer (exit code ${ran.code}): ${ran.stderr.trim().slice(-300)}`);
-      return (request.checks!.only ?? request.checks!.files.map((f) => f.name)).map((n) => ({ name: n, status: "failed" as const, message: "the check did not run" }));
-    }
-    return results;
+    const asked = request.checks!.only ?? request.checks!.files.map((f) => f.name);
+    if (asked.some((n) => !results.has(n))) notes.push(`the checks did not all answer (exit code ${ran.code}): ${ran.stderr.trim().slice(-300)}`);
+    return asked.map((n) => results.get(n) ?? { name: n, status: "failed" as const, message: "", notRun: "stopped" as const });
   } finally {
     await tryDocker(["rm", "--force", name]);
     await rm(dir, { recursive: true, force: true });

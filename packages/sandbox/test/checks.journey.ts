@@ -112,3 +112,47 @@ test("a browser container that was refused processes, ran out of memory or stopp
     for (const name of names) docker("rm", "--force", name);
   }
 });
+
+// Intent: FOUN-70's approved plan - a check that does not compile never affects another; a failed sign-in is not a failure
+// of the page; and the second look and the checker are given each page's text with its links, from a failed check only
+// what the page said and none of what Playwright's own account asks of its reader.
+test("each check runs on its own, a refused sign-in runs none, and the page's text comes with a failure", { timeout: 20 * 60_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "foundry-checks-app-"));
+  git(dir, "init", "--quiet", "--initial-branch=main");
+  write(dir, { "server.js": page("<h1>Retainers</h1><a href=/edit>Edit project</a>"), "package-lock.json": LOCK });
+  commitAll(dir, "chore: start");
+  const head = git(dir, "rev-parse", "HEAD");
+  const data = mkdtempSync(join(tmpdir(), "foundry-checks-data-"));
+  const executor = new DockerExecutor({ cacheDir: mkdtempSync(join(tmpdir(), "foundry-cache-")) });
+  const env = environment("node-24", { image: "node:24-slim", setup: [], egress: [], limits: { cpus: 2, memoryMb: 2048, pids: 512 } });
+  const described = await executor.describe?.(env);
+  const id = `checks-own-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
+  const workspace = await executor.prepare({ runId: id, project: "checks-journey", dir: data, repo: dir, baseCommit: head, environment: env, image: described?.image ?? null });
+  const spec = (body: string) => `import { test, expect } from "@playwright/test";\ntest("x", async ({ page }) => {\n  await page.goto("/");\n  ${body}\n});\n`;
+  // "tier" is a part of the name "other-tier": each name runs its own file alone.
+  const files = [
+    { name: "tier", source: spec('await expect(page.getByRole("heading", { name: "Retainers" })).toBeVisible();') },
+    { name: "broken", source: spec("await expect(page.getByText(;") },
+    { name: "other-tier", source: spec('await expect(page.getByRole("link", { name: "Edit workspace" })).toBeVisible({ timeout: 1000 });') },
+  ];
+  const signal = AbortSignal.timeout(15 * 60_000);
+  try {
+    await workspace.setup?.();
+    const request = { settings: { ...SETTINGS, tests: undefined }, pages: [{ name: "home", address: "/", signIn: false }], signIn: null, signal };
+    const seen = await workspace.browse!(request, signal);
+    assert.match(seen.shots.find((s) => s.view === "desktop")!.text!, /link "Edit project"[\s\S]*\/url: \/edit/);
+
+    const ran = (await workspace.browse!({ ...request, pages: [], pictures: false, checks: { files } }, signal)).checks!;
+    assert.deepEqual(ran.map((r) => [r.name, r.status, r.notRun]), [["tier", "passed", undefined], ["broken", "failed", "compile"], ["other-tier", "failed", undefined]]);
+    assert.match(ran[1]!.message, /SyntaxError/);
+    assert.match(ran[2]!.page!, /link "Edit project"/);
+    assert.doesNotMatch(ran[2]!.page!, /Instructions|Explain why|Error details/);
+
+    const refused = { at: "/", fields: [{ selector: "input[name=email]", value: "a@example.com" }], submit: "button" };
+    const unsigned = (await workspace.browse!({ ...request, pages: [], pictures: false, signIn: refused, checks: { files: files.slice(0, 1) } }, AbortSignal.timeout(5 * 60_000))).checks!;
+    assert.deepEqual(unsigned.map((r) => [r.name, r.notRun]), [["tier", "sign-in"]]);
+  } finally {
+    await workspace.dispose();
+  }
+  assert.deepEqual(containers(id), [], "a container was left behind");
+});

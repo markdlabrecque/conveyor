@@ -3,7 +3,7 @@
 // version newly measures (text over text, sideways scroll) is listed, and nothing the old version already had.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { acceptChecks, newlyMeasured, stand } from "../src/checks.ts";
+import { acceptChecks, byPoint, countLine, newlyMeasured, stand, type Standing } from "../src/checks.ts";
 import type { Shot } from "../src/browse.ts";
 
 const ok = (name: string, status: "passed" | "failed" | "skipped", message = "") => ({ name, status, message });
@@ -58,4 +58,42 @@ test("a column heading that newly overlaps another, and a page that newly scroll
     { page: "retainers", view: "phone", kind: "sideways", detail: "the page scrolls sideways" },
   ]);
   assert.deepEqual(newlyMeasured(after, after), []);
+});
+
+// Intent: FOUN-70's approved plan - one check tests one approved point, results are by point and the worst counts (not met,
+// could not check, met, already true), a point with no check or an unstable one could not be checked, and a run that was
+// lost is no failure of the page.
+const line = (point: number, standing: Standing, message = "", why?: string) => ({ name: `c${point}-${standing}`, point, standing, message, ...(why && { why }) });
+
+test("a point takes the worst of its checks, and a point no check tests could not be checked", () => {
+  const found = byPoint(["a", "b", "c", "d", "e"], [
+    line(1, "proof"), line(1, "failed", "not there", "The page shows the old words."),
+    line(2, "proof"), line(2, "unstable"),
+    line(3, "already-true"), line(3, "proof"),
+    line(4, "already-true"),
+  ], "No check was written for this point.");
+  assert.deepEqual(found.map((p) => [p.text, p.verdict, p.reason]), [
+    ["a", "not-met", "The page shows the old words."],
+    ["b", "could-not-check", "Its check failed once and then passed."],
+    ["c", "met", ""],
+    ["d", "already-true", ""],
+    ["e", "could-not-check", "No check was written for this point."],
+  ]);
+  assert.equal(countLine(found), "2 of 5 met (1 by this change, 1 already true before); 1 not met, 2 could not check");
+});
+
+test("without approved points each check is its own result", () => {
+  assert.deepEqual(byPoint([], [line(0, "proof")], "").map((p) => [p.text, p.verdict]), [["c0-proof", "met"]]);
+});
+
+test("a check whose run was lost is unchecked, on the first run or the second", () => {
+  const lost = { ...ok("a", "failed"), notRun: "sign-in" as const };
+  assert.deepEqual(stand(ok("a", "passed"), lost, undefined), { name: "a", standing: "unchecked", message: "The test sign-in did not work." });
+  assert.equal(stand(ok("a", "failed"), ok("a", "failed", "x"), { ...ok("a", "failed"), notRun: "stopped" })?.standing, "unchecked");
+});
+
+test("with approved points, a check names one of them or is left out", () => {
+  const got = acceptChecks({ checks: [{ name: "one", source: SOURCE, point: 2, already: true }, { name: "none", source: SOURCE }, { name: "far", source: SOURCE, point: 3 }] }, 2);
+  assert.deepEqual(got.checks.map((c) => [c.name, c.point, c.already]), [["one", 2, true]]);
+  assert.deepEqual(got.rejected, ["none: it names no approved point", "far: it names no approved point"]);
 });

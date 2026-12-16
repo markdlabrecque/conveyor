@@ -9,6 +9,7 @@ const MODEL_ID = /^claude-(?:[a-z]+(?:-\d{1,2}){1,2}|\d(?:-\d)?-[a-z]+)(?:-\d{8}
 const HOST = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/;
 const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,98}[A-Za-z0-9])?$/;
 const SERVICE = /^[a-z][a-z0-9-]{0,30}$/;
+const SECOND_LOOK_GIVEN = ["inputs", "points", "diff", "checks", "pages"];
 const KINDS = ["command", "gate", "agent", "mcp", "human", "deliver", "browser"];
 /** Tools that start further agents, whose turns the step's limit would not count. */
 const SUBAGENT_TOOLS = ["Agent", "Task", "Workflow"];
@@ -174,7 +175,7 @@ export function validateWorkflow(flow: Workflow, definitions: Definitions): stri
         if (!["needs_person", "failed", "cancelled"].includes(node.stop)) error(`a run cannot stop as "${node.stop}"`);
         stopped = true;
       } else if ("loop" in node) {
-        const { step, onFail, max, until, asks } = node.loop;
+        const { step, onFail, max, until, asks, giveUp } = node.loop;
         if (!Number.isInteger(max) || max! < 1) error(`the loop on "${step}" has no max`);
         if (!Array.isArray(onFail) || !onFail.length) error(`the loop on "${step}" has nothing to run when it fails`);
         enter(step, done);
@@ -202,6 +203,7 @@ export function validateWorkflow(flow: Workflow, definitions: Definitions): stri
           if (until.field.startsWith("ticket.")) error(`the loop on "${step}" can only read a step's result`);
           reference(until.field, done, `the loop on "${step}"`);
         }
+        if (giveUp) reference(giveUp.field, done, `the loop on "${step}"`);
       } else if ("branch" in node) {
         const { on, cases } = node.branch;
         // Routing reads step results only, so that replay needs nothing else.
@@ -264,9 +266,9 @@ function checkStep(id: string, step: StepDef, definitions: Definitions, report: 
   if (step.kind === "gate" && Array.isArray(step.gates) && !step.gates.length) error("has no gate commands");
   if (step.kind === "gate" && Array.isArray(step.gates)) for (const problem of gateProblems(step.gates)) error(problem);
   if (step.kind === "human" && !step.choices?.length) error("has no choices");
-  if (step.kind === "agent") {
-    const agent = step.agent;
-    if (!agent) return error("has no agent");
+  if (step.kind === "agent" && !step.agent) return error("has no agent");
+  const agent = step.kind === "agent" ? step.agent : step.kind === "browser" ? step.judge : undefined;
+  if (agent) {
     if (!MODEL_ID.test(agent.model ?? "")) error(`uses "${agent.model}", which is not a full model id`);
     const { turns, usd, minutes } = agent.limits ?? {};
     if (![turns, usd, minutes].every((n) => typeof n === "number" && n > 0)) error(`runs agent "${agent.name}" without limits of turns, usd and minutes`);
@@ -275,7 +277,13 @@ function checkStep(id: string, step: StepDef, definitions: Definitions, report: 
       if (SUBAGENT_TOOLS.includes(tool)) error(`runs agent "${agent.name}" with the tool "${tool}", whose turns the limit cannot count`);
       if (!/^[A-Za-z]+$/.test(tool)) error(`runs agent "${agent.name}" with "${tool}", which is not a built-in tool's name; MCP tools come from its "mcp" list`);
     }
-    if (!step.out) error("has no output schema");
+    if (step.kind === "agent" && !step.out) error("has no output schema");
+    // The second look's prompt reads the ticket and what the engine hands it, and nothing of the run besides.
+    if (step.kind === "browser") {
+      for (const path of templatePaths(agent.prompt?.text ?? "")) {
+        if (!SECOND_LOOK_GIVEN.includes(path) && !path.startsWith("ticket.")) error(`runs agent "${agent.name}", whose prompt reads "{{${path}}}", which a second look is not given`);
+      }
+    }
     for (const name of agent.mcp ?? []) server(name);
   }
   if (step.kind === "agent" || step.kind === "mcp") {

@@ -41,12 +41,12 @@ export { daysLeft, TOKEN_RENEW_DAYS, TOKEN_WARN_DAYS, tokenLine, backoff, BACKOF
 export type { HealthFile, TokenHealth, PollHealth, Queue } from "./health.ts";
 export { clean } from "./retention.ts";
 export type { Cleaned, ImageInfo, ImageStore, Retention } from "./retention.ts";
-export { abortable, asOutput, browserTimeoutMs, browsingText, lockedPlaywright, MAX_PAGES, pagesOf, parseEnvFile, runBrowser, VIEWS } from "./browse.ts";
-export type { Measure, TestRun, TestsOutcome, BrowsePage, BrowserOutput, BrowserRun, BrowseRequest, Browsed, Outcome, Picture, Ref, Shot, View } from "./browse.ts";
+export { abortable, asOutput, browserTimeoutMs, browsingText, lockedPlaywright, MAX_PAGE_TEXT, MAX_PAGES, pagesOf, parseEnvFile, runBrowser, VIEWS } from "./browse.ts";
+export type { Measure, TestRun, TestsOutcome, BrowsePage, BrowserOutput, BrowserRun, BrowseRequest, Browsed, Outcome, PageText, Picture, Ref, Shot, View } from "./browse.ts";
 export { checkPng, crop, cropRows, CROP, decode, differ, encode, MAX_PICTURE_BYTES } from "./png.ts";
 export type { Difference as PictureDifference, PngCheck, Raster } from "./png.ts";
 export { matchesPaths } from "./rules.ts";
-export { acceptChecks, CHECK_ROUNDS, keepChecks, MAX_CHECKS, newlyMeasured, stand } from "./checks.ts";
-export type { CheckerOutput, CheckFile, CheckLine, CheckResult, Measured, Standing } from "./checks.ts";
-export { runChecks } from "./ticket-checks.ts";
-export type { ChecksOutput, ChecksRun } from "./ticket-checks.ts";
+export { acceptChecks, byPoint, CHECK_ROUNDS, countLine, keepChecks, MAX_CHECKS, newlyMeasured, stand } from "./checks.ts";
+export type { CheckerOutput, CheckFile, CheckLine, CheckResult, Measured, PointLine, Standing, Verdict } from "./checks.ts";
+export { runChecks, SECOND_LOOK } from "./ticket-checks.ts";
+export type { ChecksDone, ChecksOutput, ChecksRun } from "./ticket-checks.ts";

@@ -88,8 +88,8 @@ export function changeText(runId: string, ticket: { id: string }, input: { [k: s
     ...(pictures.line ? [`- Browser: ${pictures.line}`] : []),
     ...(pictures.facts ?? []).map((f) => `- ${f}`),
     "",
-    // Checks the ticket asked for that are still failing: said first, with the picture right after.
-    ...(pictures.unmet?.length ? [`**Not met:** ${pictures.unmet.map((n) => `\`${n}\``).join(", ")}`, ""] : []),
+    // What the ticket asked for and is not met, or was not checked: said first, with the picture right after.
+    ...(pictures.open ?? []),
     ...(pictures.section.length ? [...pictures.section, ""] : []),
     "<details><summary>For agents</summary>",
     "",
