@@ -51,7 +51,7 @@ function watchNetworks() {
     if (busy) return;
     busy = true;
     try {
-      const names = (await run("docker", ["ps", "--all", "--filter", "label=foundry.run", "--format", '{{.Names}} {{index .Labels "foundry.run"}}'])).stdout.split("\n").filter(Boolean).map((line) => line.split(" ") as [string, string]);
+      const names = (await run("docker", ["ps", "--all", "--filter", "label=foundry.run", "--format", '{{.Names}} {{.Label "foundry.run"}}'])).stdout.split("\n").filter(Boolean).map((line) => line.split(" ") as [string, string]);
       for (const [name, label] of names) {
         if (seen.has(name)) continue;
         const networks = (await run("docker", ["inspect", name, "--format", "{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}"]).catch(() => ({ stdout: "" }))).stdout.split(/\s+/).filter(Boolean);

@@ -8,7 +8,7 @@ import { DockerExecutor } from "@foundry/sandbox";
 import { docker } from "./support.ts";
 
 /** The containers a run left, which are those labelled with its id or `<id>-before`: another engine on this computer has runs of its own. */
-export const containers = (runId: string) => docker("ps", "--all", "--filter", "label=foundry.run", "--format", '{{.Names}} {{index .Labels "foundry.run"}}')
+export const containers = (runId: string) => docker("ps", "--all", "--filter", "label=foundry.run", "--format", '{{.Names}} {{.Label "foundry.run"}}')
   .split("\n").filter(Boolean).map((line) => line.split(" ") as [string, string])
   .filter(([, label]) => label === runId || label.startsWith(`${runId}-`)).map(([name]) => name);
 
