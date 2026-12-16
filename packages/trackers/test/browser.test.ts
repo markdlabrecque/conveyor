@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { before, describe, test } from "node:test";
-import { LocalExecutor, replay, type BrowseRequest, type Browsed, type Executor, type Workspace } from "@foundry/kernel";
+import { LocalExecutor, parseJunit, replay, type BrowseRequest, type Browsed, type CheckResult, type Executor, type Measure, type TestRun, type Workspace } from "@foundry/kernel";
 import { played } from "./harness.ts";
 import { BROKEN, FIXED, REVISED, commitAll, git, write } from "./support.ts";
 
@@ -27,6 +27,13 @@ class Browsers implements Executor {
   readonly bases: string[] = [];
   /** Which picture the new version shows on its nth look, when it is not always the finished one. */
   looks: (nth: number) => "before" | "after" = () => "after";
+  /** What the project's tests did, by side and by how many looks the new version has had; unset: they are not run. */
+  tests?: (side: "old" | "new", nth: number, source: string) => TestRun;
+  /** What each ticket check did on an app of the given side; `nth` counts the new version's runs of checks. */
+  checks?: (side: "old" | "new", nth: number, source: string, names: string[]) => CheckResult[];
+  /** What the pages measure of themselves, by side. */
+  measure?: (side: "old" | "new", view: string) => Measure | undefined;
+  newChecks = 0;
   readonly #local = new LocalExecutor();
   readonly newVersion: (source: string, nth: number) => boolean;
   readonly oldVersion: boolean;
@@ -49,10 +56,16 @@ class Browsers implements Executor {
             const nth = this.started.filter((s) => s.startsWith("new")).length;
             const side = old ? "before" : this.looks(nth);
             if (!ok) return { started: false, reason: "the app exited with code 1", shots: [], notes: [] };
+            const side2 = old ? "old" : "new";
+            if (request.checks) {
+              const names = request.checks.only ?? request.checks.files.map((f) => f.name);
+              return { started: true, reason: "", shots: [], notes: [], checks: this.checks?.(side2, old ? 0 : ++this.newChecks, source, names) ?? [] };
+            }
             return {
               started: true, reason: "", notes: [],
+              ...(request.tests && this.tests && { tests: this.tests(side2, nth, source) }),
               shots: request.pages.flatMap((page) => (["desktop", "phone"] as const).map((view) => ({
-                page: page.name, view, status: 200, failedHosts: [], offline: false,
+                page: page.name, view, status: 200, failedHosts: [], offline: false, ...(this.measure?.(old ? "old" : "new", view) && { measure: this.measure(old ? "old" : "new", view) }),
                 png: fixture(`${view === "desktop" ? "support" : "phone"}-${side}`),
               }))),
             };
@@ -78,6 +91,7 @@ async function delivered(browsers: Browsers, play: Parameters<typeof played>[1] 
   const t = await played("gitlab", { points: ["A support person finds a user by email"], pages: PAGES, ...play }, ["alice"], undefined, settings, undefined, { executor: browsers, repo: prepared });
   const run = t.start();
   await run.tick();
+  if (process.env.DBG) console.log("WARN", run.warnings);
   return { t, run };
 }
 const stepOrder = async (run: { events: () => Promise<{ type: string; step?: string | null }[]> }) =>
@@ -208,5 +222,188 @@ describe("the browser step on a played GitLab", () => {
     assert.match(t.ours().at(-1)!, /!\[After\]\(.*\/uploads\//);
     assert.equal(browsers.bases.at(-1), originalBase, "the old pictures came from the commit the change request was first made on");
     assert.notEqual(browsers.bases.at(-1), t.head(t.branch), "not from the branch's own tip");
+  });
+});
+
+// Intent: FOUN-48 piece 2 - after the pictures, the project's own tests run as an ordinary gate on both versions and a new
+// failure goes to the fixer; the ticket's checks, written by a checker that never sees the implementer's notes, run on both
+// versions, and what passes before the change is not proof. The model and the host are played, and so is the browser: it
+// answers as a Registry run measured it (55 tests, 4 failing before: T12-03, 09, 11 and 12, as AFCR-32 records).
+const OLD_FAILURES = ["T12-03", "T12-09", "T12-11", "T12-12"];
+const junit = (failing: string[]): TestRun => {
+  const names = [...Array.from({ length: 50 }, (_, i) => `T${String(i + 1).padStart(2, "0")}-01 passes`), ...OLD_FAILURES.map((n) => `${n} fails`), "T99-01 skipped"];
+  const cases = names.map((name) => {
+    const bad = failing.some((id) => name.startsWith(id)) || (failing.includes("T05-01") && name.startsWith("T05-01"));
+    return `<testcase classname="e2e/suite.spec.ts" name="${name}">${bad ? '<failure message="expected 1 to be 2"/>' : name.includes("skipped") ? "<skipped/>" : ""}</testcase>`;
+  });
+  const report = parseJunit(`<testsuites><testsuite name="e2e" tests="${names.length}">${cases.join("")}</testsuite></testsuites>`);
+  return { exitCode: failing.length ? 1 : 0, output: "", report };
+};
+const GOOD = (name: string) => ({
+  name, source: `import { test, expect } from "@playwright/test";\ntest("${name}", async ({ page }) => {\n  await page.goto("/support");\n  await expect(page.getByText("Tier")).toBeVisible();\n});\n`,
+});
+const result = (name: string, status: "passed" | "failed", message = ""): CheckResult => ({ name, status, message });
+const SECRET_NOTE = "Slugs no longer keep extra spaces.";
+const TESTS = 'tests: { run: "npx playwright test --retries=0 --reporter=junit", report: { format: "junit", path: "results/junit.xml" } }';
+const withSettings = (extra: string) => SETTINGS.replace('playwright: "1.59.1" }', `playwright: "1.59.1", ${extra} }`);
+const approve = async (t: { say: (l: "alice", b: string) => void; plan: () => string }, run: { tick: () => Promise<void> }) => {
+  t.say("alice", `/foundry approve ${t.plan()}`);
+  await run.tick();
+};
+
+describe("the project's tests and the ticket's checks in the browser step", () => {
+  test("the four tests that already failed on the old version are not charged, and the line says so", async () => {
+    const browsers = new Browsers();
+    browsers.tests = () => junit(OLD_FAILURES);
+    const { t, run } = await delivered(browsers, {}, withSettings(TESTS));
+    await approve(t, run);
+    assert.equal((await run.runs())[0]!.state, "delivered");
+    assert.equal(t.model.calls.filter((c) => c.agent === "fixer").length, 0);
+    const description: string = t.hosted.merges[0].description;
+    assert.match(description, /- Browser tests: 50 passed, 0 new failures, 4 already failing before\./);
+    assert.ok(description.indexOf("Browser tests:") < description.indexOf("<details><summary>For agents</summary>"));
+    assert.match(description, /Browser test already failing before: e2e\/suite\.spec\.ts > T12-09 fails/);
+    assert.equal(browsers.requests.find((r) => r.tests)!.tests!.report, "results/junit.xml");
+  });
+
+  test("a test that fails on the new version and passed before goes to the fixer; the fixed code ends the run delivered", async () => {
+    const browsers = new Browsers();
+    // The implementer's first version passes the gates but breaks T05-01 in the browser; the fixer's does not.
+    browsers.tests = (side, _nth, source) => junit(side === "new" && source !== FIXED ? [...OLD_FAILURES, "T05-01"] : OLD_FAILURES);
+    const { t, run } = await delivered(browsers, { writes: [REVISED, FIXED] }, withSettings(TESTS));
+    await approve(t, run);
+    assert.equal((await run.runs())[0]!.state, "delivered");
+    assert.equal(t.model.calls.filter((c) => c.agent === "fixer").length, 1);
+    const fixer = t.model.calls.find((c) => c.agent === "fixer")!;
+    assert.match(JSON.stringify(fixer.input.inputs.browse), /tests failed that passed before: e2e\/suite\.spec\.ts > T05-01/);
+    assert.match(t.hosted.merges[0].description, /- Browser tests: 50 passed, 0 new failures/);
+  });
+
+  test("a new failure that no fix removes stops the run, as a failed gate does", async () => {
+    const browsers = new Browsers();
+    browsers.tests = (side) => junit(side === "new" ? [...OLD_FAILURES, "T05-01"] : OLD_FAILURES);
+    const { t, run } = await delivered(browsers, {}, withSettings(TESTS));
+    await approve(t, run);
+    assert.equal((await run.runs())[0]!.state, "needs_person");
+    assert.equal(t.model.calls.filter((c) => c.agent === "fixer").length, 2);
+    assert.equal(t.pulls(), 0);
+    assert.match(t.ours().at(-1)!, /tests failed that passed before: .*T05-01/);
+  });
+
+  test("a failure that does not come back on a fresh app is unstable and blocks nothing", async () => {
+    const browsers = new Browsers();
+    let looks = 0;
+    browsers.tests = (side) => junit(side === "new" && ++looks === 1 ? [...OLD_FAILURES, "T05-01"] : OLD_FAILURES);
+    const { t, run } = await delivered(browsers, {}, withSettings(TESTS));
+    await approve(t, run);
+    assert.equal((await run.runs())[0]!.state, "delivered");
+    assert.equal(t.model.calls.filter((c) => c.agent === "fixer").length, 0);
+    assert.match(t.hosted.merges[0].description, /1 unstable/);
+  });
+
+  test("a check that passes on the old version is listed as already true, not as proof; a failure that does not repeat is unstable", async () => {
+    const browsers = new Browsers();
+    browsers.checks = (side, nth) => [
+      result("shows-tier", side === "old" ? "failed" : "passed"),
+      result("page-loads", "passed"),
+      // The first run of the new version fails it, and so does the first run of the step again after the review's rework.
+      result("flaky", side === "new" && (nth === 1 || nth === 3) ? "failed" : "passed", "timed out"),
+    ];
+    const { t, run } = await delivered(browsers, { checks: [GOOD("shows-tier"), GOOD("page-loads"), GOOD("flaky")] });
+    await approve(t, run);
+    assert.equal((await run.runs())[0]!.state, "delivered");
+    assert.equal(t.model.calls.filter((c) => c.agent === "fixer").length, 0, "an unstable check goes to no one");
+    const description: string = t.hosted.merges[0].description;
+    assert.match(description, /- Ticket checks: 1 of 3 ticket checks fail before the change and pass after it; 1 already true before; 1 unstable\./);
+    assert.ok(description.indexOf("Ticket checks:") < description.indexOf("<details><summary>For agents</summary>"));
+    assert.match(description, /Ticket check page-loads: already true before, so not counted as proof/);
+    assert.match(description, /Ticket check flaky: unstable, blocks nothing/);
+    // The old version and the new one each had the checks once, and the failure was run again on a fresh app of the new one.
+    assert.deepEqual(browsers.requests.filter((r) => r.checks).map((r) => r.checks!.only ?? "all"), ["all", "all", ["flaky"]]);
+  });
+
+  test("a check that fails on the new version twice reaches the fixer, whose fix ends the run delivered", async () => {
+    const browsers = new Browsers();
+    browsers.checks = (side, _n, source) => [result("shows-tier", side === "old" || source !== FIXED ? "failed" : "passed", "Tier column not visible")];
+    const { t, run } = await delivered(browsers, { checks: [GOOD("shows-tier")], writes: [REVISED, FIXED] });
+    await approve(t, run);
+    assert.equal((await run.runs())[0]!.state, "delivered");
+    assert.equal(t.model.calls.filter((c) => c.agent === "fixer").length, 1);
+    const fixer = t.model.calls.find((c) => c.agent === "fixer")!;
+    assert.match(JSON.stringify(fixer.input.inputs.checks), /shows-tier: Tier column not visible/);
+    assert.match(t.hosted.merges[0].description, /- Ticket checks: 1 of 1 ticket checks fail before the change and pass after it\./);
+  });
+
+  test("a check still failing after 2 rounds opens the merge request with 'Not met' above the picture", async () => {
+    const browsers = new Browsers();
+    browsers.checks = (side) => [result("shows-tier", "failed", "Tier column not visible")];
+    const { t, run } = await delivered(browsers, { checks: [GOOD("shows-tier")] });
+    await approve(t, run);
+    assert.equal((await run.runs())[0]!.state, "delivered");
+    assert.equal(t.model.calls.filter((c) => c.agent === "fixer").length, 2, "2 rounds, and the rework changed nothing so the checks were not judged again");
+    const description: string = t.hosted.merges[0].description;
+    assert.match(description, /\*\*Not met:\*\* `shows-tier`/);
+    assert.ok(description.indexOf("**Not met:**") < description.indexOf("**Before and after**"));
+  });
+
+  test("with unmet set to stop, a check still failing after 2 rounds ends the run needing a person, with the reason", async () => {
+    const browsers = new Browsers();
+    browsers.checks = () => [result("shows-tier", "failed", "Tier column not visible")];
+    const { t, run } = await delivered(browsers, { checks: [GOOD("shows-tier")] }, withSettings('unmet: "stop"'));
+    await approve(t, run);
+    assert.equal((await run.runs())[0]!.state, "needs_person");
+    assert.equal(t.pulls(), 0);
+    assert.match(t.ours().at(-1)!, /shows-tier: Tier column not visible/);
+  });
+
+  test("the checker's visual fault goes to the fixer once, and text that newly overlaps is in the measured list it is given", async () => {
+    const browsers = new Browsers();
+    // The new version puts the Tier heading over the Maintained heading on a wide screen, as merge request 289's column did.
+    browsers.measure = (side, view) => (side === "new" && view === "desktop" ? { sideways: false, overlaps: ['"Maintained" over "Tier"'] } : { sideways: false, overlaps: [] });
+    browsers.checks = () => [result("shows-tier", "passed")];
+    const { t, run } = await delivered(browsers, { checks: [GOOD("shows-tier")], faults: ["The Tier heading sits over the Maintained heading."] });
+    await approve(t, run);
+    assert.equal((await run.runs())[0]!.state, "delivered");
+    const checker = t.model.calls.find((c) => c.agent === "checker")!;
+    assert.deepEqual(checker.input.inputs.browse.measured, [{ page: "support", view: "desktop", kind: "overlap", detail: '"Maintained" over "Tier"' }]);
+    const fixer = t.model.calls.filter((c) => c.agent === "fixer");
+    assert.equal(fixer.length, 1, "named once, and the fix is its answer");
+    assert.match(JSON.stringify(fixer[0]!.input), /visual fault: The Tier heading sits over the Maintained heading/);
+    assert.match(t.hosted.merges[0].description, /Measured, new in this change: support \(desktop\): "Maintained" over "Tier"/);
+  });
+
+  test("the checker never sees the implementer's notes, and no check is in the working copy or in what another agent is given", async () => {
+    const browsers = new Browsers();
+    browsers.checks = () => [result("shows-tier", "failed", "x")];
+    const check = GOOD("shows-tier");
+    const { t, run } = await delivered(browsers, { checks: [check] });
+    await approve(t, run);
+    const checker = t.model.calls.find((c) => c.agent === "checker")!;
+    assert.deepEqual(Object.keys(checker.input.inputs).sort(), ["browse", "diff", "plan"], "the plan, the diff and the browser findings; never implement");
+    assert.equal(checker.input.inputs.implement, undefined);
+    assert.doesNotMatch(JSON.stringify(checker.input), new RegExp(SECRET_NOTE));
+    for (const call of t.model.calls.filter((c) => c.agent !== "checker")) {
+      assert.doesNotMatch(JSON.stringify(call.input), /@playwright\/test/, `${call.agent} was given the checks' code`);
+    }
+    // The checks reached the browser only as a request; the worktree has no file of theirs.
+    assert.ok(browsers.requests.filter((r) => r.checks).every((r) => r.checks!.files[0]!.source === check.source));
+    assert.equal(t.hosted.git("ls-tree", "-r", "--name-only", t.branch).split("\n").filter((f: string) => /\.spec\.[mc]?[jt]s$/.test(f)).length, 0, "no check file is on the branch");
+    assert.doesNotMatch(t.hosted.git("show", `${t.branch}:src/slug.js`), /playwright/);
+  });
+
+  test("a check that is not fit to run is left out, and one more fresh check is never written by the implementer", async () => {
+    const browsers = new Browsers();
+    browsers.checks = () => [];
+    const { t, run } = await delivered(browsers, { checks: [{ name: "reaches-out", source: 'import fs from "node:fs";\ntest("x", async () => {});' }] });
+    await approve(t, run);
+    assert.equal((await run.runs())[0]!.state, "delivered");
+    assert.deepEqual(browsers.requests.filter((r) => r.checks), [], "nothing was run");
+  });
+
+  test("nothing visible changed: no checker is called", async () => {
+    const browsers = new Browsers();
+    const { t, run } = await delivered(browsers, { checks: [GOOD("shows-tier")] }, SETTINGS.replace('["src/**"]', '["app/**"]'));
+    await approve(t, run);
+    assert.equal(t.model.calls.filter((c) => c.agent === "checker").length, 0);
   });
 });

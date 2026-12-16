@@ -57,6 +57,16 @@ export default project("registry", {
     image: "mcr.microsoft.com/playwright:v1.59.1-noble@sha256:b0ab6f3cb99aa7803adbc14d9027ec1785fc6e433b97e134e0f8fe61683b6b53",
     playwright: "1.59.1",
     offline: ["couldn.t be read from GitLab", "Couldn.t read GitLab"],
+    // The suite runs in the app's container against the app that is up (E2E_BASE_URL) and the browser container
+    // (PW_TEST_CONNECT_WS_ENDPOINT), retries off, so that the comparison with the old version and the rerun decide.
+    // The app starts fresh each time, so its fake data is as it begins. On the old version four tests fail (T12-03, 09, 11, 12).
+    tests: {
+      run: "PLAYWRIGHT_JUNIT_OUTPUT_FILE=node_modules/.foundry/e2e-junit.xml bash scripts/e2e-env.sh npx playwright test --retries=0 --reporter=junit",
+      report: { format: "junit", path: "node_modules/.foundry/e2e-junit.xml" },
+    },
+    // The ticket's checks are used once, as evidence; one still failing after 2 rounds opens the merge request with "Not met".
+    ticketChecks: "evidence",
+    unmet: "open",
   },
   workflow: "ticket-to-merge-request-browser",
 });

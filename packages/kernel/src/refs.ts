@@ -38,14 +38,20 @@ export function render(value: Json, source: { [k: string]: Json }): Json {
   return value;
 }
 
-/** Every `step.field` or `ticket.field` a step reads. */
+/**
+ * Every `step.field` or `ticket.field` a step reads. A name in `in` ending in `?` is read when its step has run and is
+ * null when it has not, such as a step in one arm of a branch.
+ */
 export function stepReferences(step: StepDef): string[] {
   switch (step.kind) {
     case "agent":
     case "browser":
-    case "deliver": return step.in ?? [];
+    case "deliver": return (step.in ?? []).map((path) => path.replace(/\?$/, ""));
     case "mcp": return templatePaths(step.args ?? {});
     case "human": return templatePaths(step.question ?? "");
     default: return [];
   }
 }
+
+/** Whether a step reads this path only if its step has run. */
+export const isOptional = (step: StepDef, path: string): boolean => "in" in step && (step.in ?? []).includes(`${path}?`);

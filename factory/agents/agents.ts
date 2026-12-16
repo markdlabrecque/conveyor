@@ -21,6 +21,11 @@ export const implementer = defineAgent("implementer", {
 export const fixer = defineAgent("fixer", {
   model: "claude-opus-5-5", prompt: file("fixer.md"), tools: write, limits: { turns: 40, usd: 3, minutes: 20 },
 });
+// Writes the ticket's browser checks in a session of its own, from the ticket, the approved points, the code and the browser
+// step's findings; it never sees the implementer's notes and cannot change a file. $2 and 10 minutes at most.
+export const checker = defineAgent("checker", {
+  model: "claude-opus-5-5", prompt: file("checker.md"), tools: read, limits: { turns: 30, usd: 2, minutes: 10 },
+});
 export const reviewer = defineAgent("reviewer", {
   model: "claude-sonnet-5-5", prompt: file("reviewer.md"), tools: read, limits: { turns: 30, usd: 2, minutes: 10 },
 });

@@ -2,7 +2,7 @@
 // the size cap, uploads it to the project from this computer, and writes the short section: the first page's desktop
 // pair open, its phone pair folded, the rest for agents. A picture that cannot be posted is left out and said so; it
 // never stops a delivery.
-import { checkPng, type BrowserOutput, type Forge, type Picture } from "@foundry/kernel";
+import { checkPng, type BrowserOutput, type ChecksOutput, type Forge, type Picture } from "@foundry/kernel";
 
 export interface Posted {
   /** A line for the list of facts, when there are no pictures to show or something to say beside them. */
@@ -11,6 +11,10 @@ export interface Posted {
   section: string[];
   /** What goes inside For agents: the other pages and the reasons. */
   agents: string[];
+  /** One line each for the ticket checks and the browser tests, for the list of facts. */
+  facts?: string[];
+  /** Ticket checks that were still failing when delivery was opened: said first, above the pictures. */
+  unmet?: string[];
 }
 
 export const NO_PICTURES: Posted = { line: "", section: [], agents: [] };
@@ -25,8 +29,48 @@ export const UPLOAD_BUDGET_MS = 90_000;
 
 const safe = (text: string) => text.replace(/[^A-Za-z0-9._-]+/g, "-").slice(0, 80);
 
+/**
+ * What the browser tests and the ticket checks say: one line each for the list of facts, and the rest for agents. A check that
+ * passes before the change is listed as already true and never counted as proof; an unstable one is listed and blocks nothing.
+ */
+export function checkText(output: BrowserOutput | null | undefined, checks: ChecksOutput | null | undefined): { facts: string[]; agents: string[]; unmet: string[] } {
+  const facts: string[] = [];
+  const agents: string[] = [];
+  const tests = output?.tests;
+  if (tests?.ran) {
+    const { counts } = tests;
+    facts.push(`Browser tests: ${counts.passed} passed, ${tests.failing.length} new failures${tests.preexisting.length ? `, ${tests.preexisting.length} already failing before` : ""}${tests.unstable.length ? `, ${tests.unstable.length} unstable` : ""}.`);
+    for (const f of tests.failing) agents.push(`Browser test failing now, passing before: ${f.test}${f.message ? ` (${f.message.split("\n")[0]!.slice(0, 200)})` : ""}`);
+    for (const t of tests.preexisting) agents.push(`Browser test already failing before: ${t}`);
+    for (const t of tests.unstable) agents.push(`Browser test unstable (failed once, then differed): ${t}`);
+    if (tests.uncompared) agents.push("Browser tests: the old version's tests were not read, so no failure was charged to the change.");
+  }
+  const unmet: string[] = [];
+  if (checks && checks.outcome === "ran") {
+    facts.push(`Ticket checks: ${checks.line}`);
+    for (const r of checks.results) {
+      const word = { proof: "fails before, passes after", "already-true": "already true before, so not counted as proof", failed: "failing", unstable: "unstable, blocks nothing" }[r.standing];
+      agents.push(`Ticket check ${r.name}: ${word}${r.message ? ` (${r.message.split("\n")[0]!.slice(0, 200)})` : ""}`);
+    }
+    unmet.push(...checks.unmet);
+    for (const f of checks.faults) agents.push(`Ticket check, visual fault named: ${f}`);
+  } else if (checks && checks.line) facts.push(`Ticket checks: ${checks.line}`);
+  for (const m of output?.measured ?? []) agents.push(`Measured, new in this change: ${m.page} (${m.view}): ${m.detail}`);
+  for (const note of checks?.notes ?? []) agents.push(`Ticket checks note: ${note.slice(0, 300)}`);
+  return { facts, agents, unmet };
+}
+
 /** The browser step's last result as the text a delivery or a revision carries. */
 export async function postPictures(
+  output: BrowserOutput | null | undefined, read: Read, forge: { upload?: Upload }, label: string, options: { heading?: string; budgetMs?: number; checks?: ChecksOutput | null } = {},
+): Promise<Posted> {
+  const posted = await postPicturesOnly(output, read, forge, label, options);
+  const extra = checkText(output, options.checks);
+  if (!extra.facts.length && !extra.agents.length && !extra.unmet.length) return posted;
+  return { ...posted, facts: extra.facts, unmet: extra.unmet, agents: [...posted.agents, ...extra.agents] };
+}
+
+async function postPicturesOnly(
   output: BrowserOutput | null | undefined, read: Read, forge: { upload?: Upload }, label: string, options: { heading?: string; budgetMs?: number } = {},
 ): Promise<Posted> {
   if (!output || output.outcome === "not-set") return NO_PICTURES;

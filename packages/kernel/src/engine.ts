@@ -12,6 +12,8 @@ import {
   changedDependencyFiles, changedFolders, lockedFolders, CONFIG_FILES, dependencyChanges, DependencyStop, describeChanges, REGISTRY_PRESET, stageCommands,
 } from "./dependencies.ts";
 import { asOutput, runBrowser, type BrowserOutput } from "./browse.ts";
+import { acceptChecks, keepChecks } from "./checks.ts";
+import { runChecks } from "./ticket-checks.ts";
 import { git, revParse } from "./git.ts";
 import { repoPath } from "./repo-path.ts";
 import { parseJunit, type TestReport, type TestStatus } from "./junit.ts";
@@ -785,30 +787,46 @@ export class Engine {
           const output: BrowserOutput = { outcome: "not-set", line: "", broken: false, pages: [], pictures: [], reason: "", notes: [] };
           return { status: "succeeded", output: asOutput(output) };
         }
-        const given = (input.inputs ?? {}) as { plan?: Json; implement?: Json; revise?: Json; browse?: Json };
+        const given = (input.inputs ?? {}) as { plan?: Json; implement?: Json; revise?: Json; browse?: Json; writeChecks?: Json; checks?: Json };
         // A revision is compared with the commit the change request was first made on, when this computer holds it.
         let baseCommit = manifest.baseCommit;
         const original = manifest.ticket.revise?.originalBase;
         if (original && original !== baseCommit) {
           baseCommit = await git(workspace.repository, "fetch", "--quiet", "--no-tags", bundle.project.repo, original).then(() => original, () => baseCommit);
         }
+        const makeBase = async (commit: string) => {
+          const second = await this.#executor.prepare({
+            runId: `${runId}-before`, project: bundle.project.id, dir: join(this.#dataDir, "runs", runId, "before"), repo: bundle.project.repo,
+            baseCommit: commit, environment: bundle.environment, image: manifest.image, ...(bundle.project.egress && { egress: bundle.project.egress }),
+          });
+          try {
+            await second.setup?.();
+          } catch (error) {
+            await second.dispose().catch(() => {});
+            throw error;
+          }
+          return second;
+        };
         try {
+          if (step.checks) {
+            // Run again after a rework only when the rework changed the code: the same commit is not judged twice.
+            const earlier = step.revises ? (given.checks as { head?: string; broken?: boolean } | null) : null;
+            if (earlier && earlier.head === head && !earlier.broken) return { status: "succeeded", output: earlier as Json };
+            // The checks are the checker's: kept in an artifact and the journal, never in the working copy, and handed to the browser container alone.
+            const written = (given as { writeChecks?: Json }).writeChecks ?? null;
+            const { checks, rejected } = acceptChecks(written);
+            const named = ((written as { faults?: unknown } | null)?.faults ?? []) as unknown[];
+            const faults = step.revises ? [] : named.filter((f): f is string => typeof f === "string" && f.trim() !== "").slice(0, 10);
+            const artifact = checks.length ? await keepChecks(this.artifacts, runId, checks) : undefined;
+            const done = await runChecks({
+              runId, settings, ticket: manifest.ticket, baseCommit, head, workspace, signal, artifacts: this.artifacts, makeBase,
+              checks, faults, round: visit, ...(artifact && { artifact }),
+            });
+            return { status: done.status, output: { ...done.output, notes: [...done.output.notes, ...rejected.map((r) => `a check was left out: ${r}`)] } as unknown as Json };
+          }
           const done = await runBrowser({
             runId, settings, ticket: manifest.ticket, plan: given.plan ?? null, implement: (given.implement ?? given.revise) ?? null, baseCommit, head,
-            repository: workspace.repository, workspace, signal, artifacts: this.artifacts, earlier: (given.browse ?? null) as BrowserOutput | null,
-            makeBase: async (commit) => {
-              const second = await this.#executor.prepare({
-                runId: `${runId}-before`, project: bundle.project.id, dir: join(this.#dataDir, "runs", runId, "before"), repo: bundle.project.repo,
-                baseCommit: commit, environment: bundle.environment, image: manifest.image, ...(bundle.project.egress && { egress: bundle.project.egress }),
-              });
-              try {
-                await second.setup?.();
-              } catch (error) {
-                await second.dispose().catch(() => {});
-                throw error;
-              }
-              return second;
-            },
+            repository: workspace.repository, workspace, signal, artifacts: this.artifacts, earlier: (given.browse ?? null) as BrowserOutput | null, makeBase,
           });
           return { status: done.status, output: asOutput(done.output) };
         } finally {

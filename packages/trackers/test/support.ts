@@ -74,6 +74,9 @@ export interface Play {
   points?: string[];
   pages?: { address: string; name: string; signIn: boolean }[];
   implementPages?: { address: string; name: string; signIn: boolean }[];
+  /** The ticket checks the checker writes, and the visual faults it names. Without them it writes none. */
+  checks?: { name: string; source: string }[];
+  faults?: string[];
   /** Runs when an agent is called, before it answers. */
   before?: (agent: string) => void | Promise<void>;
 }
@@ -141,6 +144,7 @@ export function playedModel(play: Play) {
           output: { summary: `Plan again, given: ${said}`, steps: ["Change slug()", "Add a test"], files: ["src/slug.js"], risks: [], needs_input: false },
         };
       }
+      if (agent.name === "checker") return { usage, output: { checks: (play.checks ?? []) as Json, faults: play.faults ?? [], notes: [] } };
       if (agent.name === "reviewer") {
         return { usage, output: { blocking: play.blocking?.[reviews++] ?? [], notes: ["Reads well."] } };
       }
