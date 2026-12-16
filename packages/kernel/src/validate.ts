@@ -1,5 +1,5 @@
 import { canonical, durationMs } from "./canonical.ts";
-import { stepReferences, templatePaths } from "./refs.ts";
+import { isOptional, stepReferences, templatePaths } from "./refs.ts";
 import { MODES, RULES } from "./rules.ts";
 import { outputSchema, schemaError } from "./schema.ts";
 import type { Definitions, FlowNode, Schema, StepDef, Workflow } from "./types.ts";
@@ -147,7 +147,10 @@ export function validateWorkflow(flow: Workflow, definitions: Definitions): stri
     use(id);
     const step = flow.steps[id];
     if (!step) return;
-    for (const path of stepReferences(step)) reference(path, done, `step "${id}"`);
+    for (const path of stepReferences(step)) {
+      if (isOptional(step, path) && flow.steps[path.split(".")[0]!]) continue;
+      reference(path, done, `step "${id}"`);
+    }
     if (step.kind !== "agent") return;
     // The prompt is a strict template: it reads the ticket and what the step is given, nothing else.
     for (const path of templatePaths(step.agent?.prompt?.text ?? "")) {
@@ -355,7 +358,7 @@ function validateTracking(at: string, tracking: unknown): string[] {
   return errors;
 }
 
-const BROWSER_KEYS = ["start", "prepare", "port", "ready", "startTimeout", "signIn", "visible", "image", "playwright", "offline"];
+const BROWSER_KEYS = ["start", "prepare", "port", "ready", "startTimeout", "signIn", "visible", "image", "playwright", "offline", "tests", "ticketChecks", "suite", "unmet"];
 const STRINGS = (v: unknown) => Array.isArray(v) && v.every((t) => typeof t === "string" && t);
 
 /** The browser step's settings. The image is named by its digest, and its tag must carry the version the lockfile holds. */
@@ -380,6 +383,12 @@ function validateBrowser(at: string, browser: unknown): string[] {
     if (!STRINGS(b.offline)) error("offline must be a list of regular expressions");
     else for (const pattern of b.offline) { try { new RegExp(pattern); } catch { error(`offline has "${pattern}", which is not a regular expression`); } }
   }
+  if (b.tests !== undefined && (typeof b.tests?.run !== "string" || !b.tests.run.trim() || b.tests.report?.format !== "junit" || typeof b.tests.report?.path !== "string")) {
+    error("tests needs run (a command) and report (junit, with a path)");
+  }
+  if (b.ticketChecks !== undefined && b.ticketChecks !== "evidence" && b.ticketChecks !== "keep") error('ticketChecks is "evidence" or "keep"');
+  if (b.unmet !== undefined && b.unmet !== "open" && b.unmet !== "stop") error('unmet is "open" or "stop"');
+  if (b.ticketChecks === "keep" && (typeof b.suite !== "string" || !b.suite.trim() || b.suite.startsWith("/") || b.suite.includes(".."))) error("keeping ticket checks needs suite, a folder of the repository");
   if (b.signIn !== undefined) {
     const s = b.signIn;
     if (!s || typeof s.at !== "string" || !s.at.startsWith("/") || typeof s.submit !== "string" || !Array.isArray(s.fields) || !s.fields.length

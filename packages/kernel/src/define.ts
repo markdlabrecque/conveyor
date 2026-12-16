@@ -36,7 +36,7 @@ export function human(question: string, options: StepOptions & { choices?: strin
 }
 
 /** Looks at the change in a browser. A new version that does not start fails the step, which a loop sends to the fixer. */
-export function browser(options: StepOptions & { in?: string[] } = {}): StepDef {
+export function browser(options: StepOptions & { in?: string[]; checks?: boolean } = {}): StepDef {
   return compact({ kind: "browser" as const, ...options, in: options.in ?? [] });
 }
 
@@ -152,7 +152,7 @@ export function mcpServer(name: string, spec: Omit<McpServer, "type" | "name">):
  * reworked the code. Each time, a new version that does not start goes to `fix` and the gates, up to 2 rounds, and then
  * to a person. `reads` are the steps whose output the browser step is given; `fix` is the fixer's step.
  */
-export function withBrowser(base: Workflow, id: string, options: { reads: string[]; fix: StepDef }): Workflow {
+export function withBrowser(base: Workflow, id: string, options: { reads: string[]; fix: StepDef; checker?: StepDef; fixChecks?: StepDef }): Workflow {
   const again = (step: string, fix: string, recheck: string): FlowNode =>
     loop(step, { onFail: [fix, recheck], max: 2, until: { field: `${step}.broken`, op: "eq", value: false } });
   const steps: { [id: string]: StepDef } = {
@@ -164,11 +164,25 @@ export function withBrowser(base: Workflow, id: string, options: { reads: string
     fixRebrowse: options.fix,
     recheckRebrowse: gate(projectGates, { timeout: "10m" }),
   };
+  // Ticket checks: written once by a checker agent from the ticket, the approved points, the code and the pictures, never
+  // from the implementer's notes; run after the first look, and again on what the review's rework left.
+  const checked = options.checker && options.fixChecks;
+  if (checked) {
+    Object.assign(steps, {
+      writeChecks: options.checker,
+      checks: browser({ in: [...options.reads, "browse", "writeChecks?"], checks: true, timeout: "25m" }),
+      fixChecks: options.fixChecks,
+      recheckChecks: gate(projectGates, { timeout: "10m" }),
+      rechecks: { ...browser({ in: [...options.reads, "browse", "writeChecks?", "checks?"], checks: true, timeout: "25m" }), revises: "checks" },
+      fixRechecks: options.fixChecks,
+      recheckRechecks: gate(projectGates, { timeout: "10m" }),
+    });
+  }
   const loops = (node: FlowNode, step: string) => typeof node === "object" && "loop" in node && node.loop.step === step;
   return workflow(id, {
     steps,
     flow: base.flow.flatMap((node): FlowNode[] =>
-      loops(node, "verify") ? [node, again("browse", "fixBrowse", "recheckBrowse")]
-        : loops(node, "review") ? [node, again("rebrowse", "fixRebrowse", "recheckRebrowse")] : [node]),
+      loops(node, "verify") ? [node, again("browse", "fixBrowse", "recheckBrowse"), ...(checked ? [branch("browse.outcome", { verified: ["writeChecks", again("checks", "fixChecks", "recheckChecks")] }, { else: [] })] : [])]
+        : loops(node, "review") ? [node, again("rebrowse", "fixRebrowse", "recheckRebrowse"), ...(checked ? [branch("browse.outcome", { verified: [again("rechecks", "fixRechecks", "recheckRechecks")] }, { else: [] })] : [])] : [node]),
   });
 }

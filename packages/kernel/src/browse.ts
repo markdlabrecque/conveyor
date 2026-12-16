@@ -5,6 +5,10 @@ import type { Artifacts } from "./artifacts.ts";
 import { durationMs } from "./canonical.ts";
 import type { Workspace } from "./executor.ts";
 import { git } from "./git.ts";
+import type { CheckFile, CheckResult, Measured } from "./checks.ts";
+import { newlyMeasured } from "./checks.ts";
+import { judge, settle } from "./gates.ts";
+import type { TestReport } from "./junit.ts";
 import { checkPng, crop, cropRows, decode, differ, encode } from "./png.ts";
 import { matchesPaths } from "./rules.ts";
 import type { BrowserSettings, Json, Ticket } from "./types.ts";
@@ -20,8 +24,20 @@ export interface BrowseRequest {
   pages: BrowsePage[];
   /** The test account's values, read from the project's own file; null when no page needs one. */
   signIn: { at: string; fields: { selector: string; value: string }[]; submit: string } | null;
+  /** Take the pictures (default) and measure each page for overlapping text and sideways scroll. False: only the tests or the checks run. */
+  pictures?: boolean;
+  /** The project's tests, run in the app's container once the app is up: `run` and where its JUnit report is written. */
+  tests?: { run: string; report: string };
+  /** Ticket checks, run in the browser container against the app. Only the named ones when `only` is given. */
+  checks?: { files: CheckFile[]; only?: string[] };
   signal?: AbortSignal;
 }
+
+/** What a page measured of itself: text that sits over other text, and whether it scrolls sideways. */
+export interface Measure { sideways: boolean; overlaps: string[] }
+
+/** What the project's test command did. */
+export interface TestRun { exitCode: number; output: string; report: TestReport | null }
 
 export interface Shot {
   page: string;
@@ -31,6 +47,7 @@ export interface Shot {
   failedHosts: string[];
   /** The page showed one of the project's offline texts. */
   offline: boolean;
+  measure?: Measure;
 }
 
 export interface Browsed {
@@ -40,6 +57,8 @@ export interface Browsed {
   shots: Shot[];
   /** What the browser run noticed and went on from, such as a page that did not load. */
   notes: string[];
+  tests?: TestRun;
+  checks?: CheckResult[];
 }
 
 export interface Ref { artifact: string; width: number; height: number; bytes: number }
@@ -69,6 +88,20 @@ export interface BrowserOutput {
   pictures: Picture[];
   reason: string;
   notes: string[];
+  /** What the new version shows that the old one did not: newly overlapping text, sideways scroll. */
+  measured?: Measured[];
+  /** The project's tests: what failed that the old version passed, and what was left out as old or unsteady. */
+  tests?: TestsOutcome;
+}
+
+export interface TestsOutcome {
+  ran: boolean;
+  failing: { test: string; message: string }[];
+  preexisting: string[];
+  unstable: string[];
+  /** The old version's tests could not be read, so a failure could not be told from an old one. */
+  uncompared: boolean;
+  counts: { passed: number; failed: number; skipped: number };
 }
 
 const ADDRESS = /^\/(?!\/)[\w\-.~!$&'()*+,;=:@%/?#[\]]{0,299}$/;
@@ -223,7 +256,7 @@ async function pictureOf(run: BrowserRun, page: BrowsePage, view: View, before: 
   return { page: page.name, view, state: "changed", before: a, after: b, caption };
 }
 
-async function credentials(run: BrowserRun, pages: BrowsePage[], notes: string[]): Promise<BrowseRequest["signIn"]> {
+export async function credentials(run: Pick<BrowserRun, "settings" | "workspace" | "signal">, pages: BrowsePage[], notes: string[]): Promise<BrowseRequest["signIn"]> {
   const need = pages.some((p) => p.signIn);
   const sign = run.settings.signIn;
   if (!need || !sign) return null;
@@ -266,7 +299,7 @@ export async function runBrowser(run: BrowserRun): Promise<{ status: "succeeded"
     const signIn = await credentials(run, pages, notes);
     const shown = pages.filter((p) => !p.signIn || signIn);
     if (!shown.length) return done(result({ outcome: "not-verified", pages, notes, line: "Not verified in a browser: no page could be reached without a test sign-in." }));
-    const request: BrowseRequest = { settings, pages: shown, signIn, signal };
+    const request: BrowseRequest = { settings, pages: shown, signIn, signal, ...(settings.tests && { tests: { run: settings.tests.run, report: settings.tests.report.path } }) };
 
     // One app at a time: the old version, then the new one. Only an app that cannot be made or does not come up counts as
     // not started; a fault of the browser itself is not the change's, so it ends the step as not verified.
@@ -288,6 +321,8 @@ export async function runBrowser(run: BrowserRun): Promise<{ status: "succeeded"
     const after = await run.workspace.browse(request, signal);
     outer.throwIfAborted();
     notes.push(...before.notes, ...after.notes);
+    const tests = after.started && settings.tests ? await judgeTests(run, request, before, after, signal, notes) : undefined;
+    const measured = before.started ? newlyMeasured(before.shots, after.shots) : [];
 
     if (!before.started && !after.started) {
       return done(result({
@@ -317,14 +352,16 @@ export async function runBrowser(run: BrowserRun): Promise<{ status: "succeeded"
     if (!pictures.length) {
       return done(result({ outcome: "not-verified", pages: shown, notes, line: "Not verified in a browser: no page gave a picture.", reason: tail(after.reason) }));
     }
+    // A new test failure goes to the fixer as a version that does not start does; the pictures stay for the person.
+    const extra = { tests, measured, ...(tests?.failing.length && { broken: true, reason: `tests failed that passed before: ${tests.failing.map((f) => f.test).join(", ")}` }) };
     if (!before.started) {
       return done(result({
-        outcome: "base-failed", pages: shown, pictures, notes, reason: tail(before.reason),
+        outcome: "base-failed", pages: shown, pictures, notes, ...extra, reason: extra.reason ?? tail(before.reason),
         line: "The old version did not start, so only the new pictures are shown.",
       }));
     }
     return done(result({
-      outcome: "verified", pages: shown, pictures, notes,
+      outcome: "verified", pages: shown, pictures, notes, ...extra,
       line: pictures.every((p) => p.state === "same") ? "No visible difference." : "",
     }));
   } catch (error) {
@@ -333,6 +370,38 @@ export async function runBrowser(run: BrowserRun): Promise<{ status: "succeeded"
     const why = signal.aborted ? "the step ran out of its time" : (error as Error).message.split("\n")[0]!;
     return done(result({ outcome: "not-verified", notes, reason: why, line: `Not verified in a browser: ${why}` }));
   }
+}
+
+/**
+ * The project's tests as an ordinary gate: the new version's failures are read against the old version's, then run again on
+ * a fresh app, so that only what fails both times and passed before is charged to the change. Nothing is charged when the
+ * old version's tests could not be read: a failure cannot then be told from an old one.
+ */
+async function judgeTests(run: BrowserRun, request: BrowseRequest, before: Browsed, after: Browsed, signal: AbortSignal, notes: string[]): Promise<TestsOutcome> {
+  const tally = (report: TestReport | null) => {
+    const values = Object.values(report?.tests ?? {});
+    return { passed: values.filter((v) => v === "passed").length, failed: values.filter((v) => v === "failed").length, skipped: values.filter((v) => v === "skipped").length };
+  };
+  const now = after.tests;
+  const empty = (uncompared: boolean): TestsOutcome => ({ ran: Boolean(now), failing: [], preexisting: [], unstable: [], uncompared, counts: tally(now?.report ?? null) });
+  if (!now) return empty(false);
+  const was = before.started ? before.tests : undefined;
+  const baseline = was ? { failed: was.exitCode !== 0, ...(was.report && { tests: was.report.tests }) } : null;
+  const first = judge(now, baseline);
+  if (!first.charged.length) return { ...empty(false), preexisting: first.preexisting };
+  if (!baseline) {
+    notes.push("the old version's tests were not read, so a failing test could not be told from an old one");
+    return empty(true);
+  }
+  // The same code once more, on an app started fresh with its fake data as it was.
+  const again = (await run.workspace.browse!({ ...request, pictures: false }, signal)).tests;
+  const second = again ? judge(again, baseline) : first;
+  const settled = settle(first, second);
+  return {
+    ran: true, uncompared: false, counts: tally(now.report),
+    failing: settled.charged.map((test) => ({ test, message: (again?.report ?? now.report)?.messages[test] ?? now.report?.messages[test] ?? "" })),
+    preexisting: first.preexisting, unstable: settled.unstable,
+  };
 }
 
 export const browserTimeoutMs = (settings: BrowserSettings): number => durationMs(settings.startTimeout ?? "4m") ?? 240_000;

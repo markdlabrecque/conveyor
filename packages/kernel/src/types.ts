@@ -53,7 +53,7 @@ export type StepDef = StepBase & (
   | { kind: "mcp"; server: string; tool: string; args: { [key: string]: Json }; out?: Schema }
   | { kind: "human"; question: string; choices: string[] }
   | { kind: "deliver"; in: string[] }
-  | { kind: "browser"; in: string[] }
+  | { kind: "browser"; in: string[]; checks?: boolean }
 );
 export type StepKind = StepDef["kind"];
 
@@ -105,6 +105,17 @@ export interface BrowserSettings {
   playwright: string;
   /** Text that a page shows when an outside service was not reachable, as regular expressions. */
   offline?: string[];
+  /**
+   * The project's own browser tests, run as an ordinary gate on both versions: `run` starts from the repository root with
+   * the app already up (E2E_BASE_URL) and the browser reachable (PW_TEST_CONNECT_WS_ENDPOINT), with retries off, and writes a
+   * JUnit report at `report`. The app starts fresh each time, so its fake data is reset.
+   */
+  tests?: { run: string; report: GateReport };
+  /** What happens to the ticket's own checks: "evidence" uses them once (default); "keep" also adds them to `suite`, the project's own suite folder, in the same change request. */
+  ticketChecks?: "evidence" | "keep";
+  suite?: string;
+  /** A ticket check that still fails after 2 fix rounds: "open" delivers with "Not met" (default); "stop" ends the run needing a person. */
+  unmet?: "open" | "stop";
 }
 
 /**

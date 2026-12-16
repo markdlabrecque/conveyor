@@ -4,7 +4,7 @@
 import { execFile } from "node:child_process";
 import { NO_PICTURES, postPictures, type Posted } from "./pictures.ts";
 import {
-  dependencyChanges, describeChanges, git, noDependencyChanges, type DependencyChanges, type BrowserOutput, type Deliverer, type Delivery, type DeliveryRequest, type Forge, type Json, type Project, type TrackingSettings,
+  dependencyChanges, describeChanges, git, noDependencyChanges, type DependencyChanges, type BrowserOutput, type ChecksOutput, type Deliverer, type Delivery, type DeliveryRequest, type Forge, type Json, type Project, type TrackingSettings,
 } from "@foundry/kernel";
 
 const slug = (text: string, length: number) =>
@@ -86,7 +86,10 @@ export function changeText(runId: string, ticket: { id: string }, input: { [k: s
     ...(skipped.length ? [`- Tests newly skipped: ${skipped.length}`] : []),
     ...(dependencies && !noDependencyChanges(dependencies) ? [`- Packages: ${describeChanges(dependencies)}`] : []),
     ...(pictures.line ? [`- Browser: ${pictures.line}`] : []),
+    ...(pictures.facts ?? []).map((f) => `- ${f}`),
     "",
+    // Checks the ticket asked for that are still failing: said first, with the picture right after.
+    ...(pictures.unmet?.length ? [`**Not met:** ${pictures.unmet.map((n) => `\`${n}\``).join(", ")}`, ""] : []),
     ...(pictures.section.length ? [...pictures.section, ""] : []),
     "<details><summary>For agents</summary>",
     "",
@@ -199,9 +202,10 @@ export class TicketDeliverer implements Deliverer {
 
   /** The browser step's last result, posted to the project. A picture that cannot be posted is left out and never stops a delivery. */
   async #pictures(request: DeliveryRequest, forge: Forge): Promise<Posted> {
-    const browse = ((request.input.inputs ?? {}) as { browse?: BrowserOutput | null }).browse ?? null;
+    const inputs = (request.input.inputs ?? {}) as { browse?: BrowserOutput | null; checks?: ChecksOutput | null };
+    const browse = inputs.browse ?? null;
     try {
-      return await postPictures(browse, request.picture, forge, request.ticket.id);
+      return await postPictures(browse, request.picture, forge, request.ticket.id, { checks: inputs.checks ?? null });
     } catch (error) {
       return { line: `Pictures were not posted: ${(error as Error).message.split("\n")[0]}`, section: [], agents: [] };
     }

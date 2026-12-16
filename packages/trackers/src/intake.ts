@@ -809,7 +809,7 @@ export function endText(run: RunRow, events: Event[], noun: string = "pull reque
   const finished = events.findLast((e) => e.type === "run.finished")!.payload;
   const steps = history(events);
   const delivery = events.findLast((e) => e.type === "step.finished" && e.payload.kind === "deliver" && e.payload.status === "succeeded");
-  const stopped = finished.stopped?.output as { failures?: string[]; blocking?: string[] } | undefined;
+  const stopped = finished.stopped?.output as { failures?: string[]; blocking?: string[]; reason?: string } | undefined;
   const lines =
     run.state === "delivered" ? [`Foundry opened a ${noun}: ${(delivery?.payload.output as { url: string } | undefined)?.url ?? "none"}`]
     : run.state === "cancelled" ? ["Foundry cancelled this run. Nothing was delivered."]
@@ -817,6 +817,7 @@ export function endText(run: RunRow, events: Event[], noun: string = "pull reque
       "Foundry stopped and needs a person. Nothing was delivered.",
       "",
       ...(stopped?.failures?.length ? [`- Failing gates: ${stopped.failures.join(", ")}`] : []),
+      ...(stopped?.reason ? [`- ${stopped.reason.split("\n")[0]!.slice(0, 300)}`] : []),
       ...(stopped?.blocking ?? []).map((b) => `- Blocking: ${b}`),
     ]
     : ["Foundry's run failed. Nothing was delivered."];
@@ -937,7 +938,7 @@ export function reviseText(run: RunRow, events: Event[], pictures: Posted = NO_P
   const steps = history(events);
   const delivery = events.findLast((e) => e.type === "step.finished" && e.payload.kind === "deliver" && e.payload.status === "succeeded");
   const finished = events.findLast((e) => e.type === "run.finished")!.payload;
-  const stopped = finished.stopped?.output as { failures?: string[]; blocking?: string[] } | undefined;
+  const stopped = finished.stopped?.output as { failures?: string[]; blocking?: string[]; reason?: string } | undefined;
   const summary = (steps.findLast((s) => s.step === "revise")?.output as { summary?: string } | undefined)?.summary ?? "";
   const round = manifest.ticket.revise?.round ?? 0;
   const lines =
