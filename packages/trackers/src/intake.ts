@@ -68,6 +68,22 @@ const told = (events: { type: string }[]): boolean => {
   return end >= 0 && events.slice(end).some((e) => e.type === "ticket.reported");
 };
 
+/** What a scoped label is one of: `stage` for `stage::review`. Null for a label without a scope. */
+const scopeOf = (label: string): string | null => (label.includes("::") ? label.slice(0, label.lastIndexOf("::")) : null);
+
+/**
+ * The scoped labels this project's settings have Foundry add at another moment, in the scope of one added now. They
+ * are named for removal because not every GitLab server replaces them by itself, and GitHub never does. A label of
+ * the same scope that the settings do not add is a person's, and stays.
+ */
+const replacedBy = (project: Project, add: string[]): string[] => {
+  const scopes = new Set(add.map(scopeOf).filter((s) => s !== null));
+  return Object.values(project.tracking?.labels ?? {}).flatMap((change) => change?.add ?? []).filter((l) => !add.includes(l) && scopes.has(scopeOf(l)!));
+};
+
+/** The scoped labels that say a run is under way: they go when it is cancelled or its ticket is closed. */
+const startStages = (project: Project): string[] => (project.tracking?.labels?.start?.add ?? []).filter((l) => scopeOf(l) !== null);
+
 export class Intake {
   #options: IntakeOptions;
   #warn: (message: string) => void;
@@ -215,6 +231,10 @@ export class Intake {
     }
     await each(open, (run: RunRow) => this.#follow(run, project, tracker, loaded));
     await each((await runs()).filter((r) => r.state === "delivered" && !isRevision(r.workflow)), (run: RunRow) => this.#settle(run, project, tracker));
+    if (startStages(project).length) {
+      const latest = new Map((await runs()).filter((r) => !isRevision(r.workflow)).sort((a, b) => a.createdAt - b.createdAt).map((r) => [r.ticket, r]));
+      await each([...latest.values()].filter((r) => r.state === "needs_person" || r.state === "failed"), (run: RunRow) => this.#closed(run, project, tracker));
+    }
     await each(await tracker.source.listReady(tracker.label), (id: string) => this.#take(id, project, tracker, loaded));
   }
 
@@ -475,10 +495,10 @@ export class Intake {
   }
 
   /** Applies a project's own label change for a moment of the run. */
-  async #moment(id: string, moment: "start" | "review" | "merge", project: Project, tracker: Tracker, plus: { add?: string[]; remove?: string[] } = {}): Promise<void> {
+  async #moment(id: string, moment: "start" | "review", labels: string[], project: Project, tracker: Tracker): Promise<void> {
     const change = project.tracking?.labels?.[moment];
-    const add = [...(change?.add ?? []), ...(plus.add ?? [])];
-    const remove = [...(change?.remove ?? []), ...(plus.remove ?? [])].filter((l) => !add.includes(l));
+    const add = change?.add ?? [];
+    const remove = [...new Set([...(change?.remove ?? []), ...replacedBy(project, add)])].filter((l) => labels.includes(l) && !add.includes(l));
     if (add.length || remove.length) await tracker.source.setLabels(id, { add, remove });
   }
 
@@ -497,12 +517,28 @@ export class Intake {
       const merged = outcome.payload.state === "merged";
       const has = (l: string) => found.ticket.labels.includes(l);
       const change = merged ? project.tracking?.labels?.merge : undefined;
-      const add = (change?.add ?? []).filter((l) => !has(l));
-      const remove = [LABELS.review, ...(change?.remove ?? [])].filter((l) => has(l) && !add.includes(l));
+      const wanted = change?.add ?? [];
+      const add = wanted.filter((l) => !has(l));
+      const remove = [...new Set([LABELS.review, ...(change?.remove ?? []), ...replacedBy(project, wanted)])].filter((l) => has(l) && !wanted.includes(l));
       if (add.length || remove.length) await tracker.source.setLabels(run.ticket, { add, remove });
       if (merged && found.open && project.tracking?.closeOnMerge) await tracker.source.close?.(run.ticket);
     }
     await engine.store.append(run.runId, { type: "ticket.settled", payload: { state: outcome.payload.state } });
+  }
+
+  /**
+   * A run that stopped keeps its stage, as a person may retry it. Once its ticket is closed the stage goes, once per
+   * end of the run, so a person who puts it back is not overruled.
+   */
+  async #closed(run: RunRow, project: Project, tracker: Tracker): Promise<void> {
+    const { engine } = this.#options;
+    const events = await engine.store.events(run.runId);
+    if (!told(events) || events.slice(events.findLastIndex((e) => e.type === "run.finished")).some((e) => e.type === "ticket.closed")) return;
+    const found = await tracker.source.get(run.ticket);
+    if (found?.open) return;
+    const remove = startStages(project).filter((l) => found?.ticket.labels.includes(l));
+    if (remove.length) await tracker.source.setLabels(run.ticket, { add: [], remove });
+    await engine.store.append(run.runId, { type: "ticket.closed", payload: { state: run.state } });
   }
 
   async #markWaiting(id: string, labels: string[], tracker: Tracker): Promise<void> {
@@ -537,9 +573,10 @@ export class Intake {
       const has = (l: string) => found.ticket.labels.includes(l);
       await tracker.source.setLabels(run.ticket, {
         add: end && !has(end) ? [end] : [],
-        remove: [tracker.label, LABELS.running, LABELS.review, LABELS.needsPerson, LABELS.approval].filter((l) => l !== end && has(l)),
+        remove: [tracker.label, LABELS.running, LABELS.review, LABELS.needsPerson, LABELS.approval, ...(run.state === "cancelled" ? startStages(project) : [])]
+          .filter((l) => l !== end && has(l)),
       });
-      if (run.state === "delivered") await this.#moment(run.ticket, "review", project, tracker);
+      if (run.state === "delivered") await this.#moment(run.ticket, "review", found.ticket.labels, project, tracker);
     }
     await engine.store.append(run.runId, { type: "ticket.reported", payload: { state: run.state } });
   }
@@ -752,7 +789,7 @@ export class Intake {
     const runId = await engine.createRun({ loaded, root, project: project.id, ticket });
     scheduler.submit(runId);
     await this.#markRunning(id, found.ticket.labels, tracker);
-    await this.#moment(id, "start", project, tracker);
+    await this.#moment(id, "start", found.ticket.labels, project, tracker);
   }
 }
 

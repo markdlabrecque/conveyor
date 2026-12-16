@@ -12,8 +12,8 @@ export default project("registry", {
   approvers: ["mark"],
   approval: "thumbs-up",
   // Its AGENTS.md: a merge request is titled "docs: #211 subject", the type taken from the issue's label, never chosen by
-  // a model. The issue's stage is a scoped label, so each one replaces the one before. The issue stays open after a merge,
-  // for the release. The label names in `types` are the registry's type labels; one it lacks falls to chore.
+  // a model. Foundry takes off the stage it set before; a stage a person set, such as stage::ready, stays. The issue
+  // stays open after a merge, for the release. The label names in `types` are the registry's type labels; one it lacks falls to chore.
   tracking: {
     title: {
       pattern: "{type}: #{number} {subject}",

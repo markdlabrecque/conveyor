@@ -73,7 +73,11 @@ export interface Workflow {
   flow: FlowNode[];
 }
 
-/** Labels added to and removed from an issue at a moment of its run. A scoped GitLab label (`stage::review`) replaces its siblings itself. */
+/**
+ * Labels added to and removed from an issue at a moment of its run. Adding a scoped label (`stage::review`) also removes
+ * the labels of its scope that the project's other moments add, so those need no `remove`. A scoped label of `start`
+ * goes when the run is cancelled, or when the issue of a stopped run is closed.
+ */
 export interface LabelChange { add?: string[]; remove?: string[] }
 
 export interface TrackingSettings {

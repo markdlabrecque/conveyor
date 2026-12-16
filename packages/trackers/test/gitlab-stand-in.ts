@@ -109,11 +109,8 @@ export async function standIn(gitRoot: string) {
       }
       if (method === "PUT") {
         const split = (s: string) => s.split(",").filter(Boolean);
-        // A scoped label (`stage::review`) replaces the others of its scope, as GitLab does.
-        const scope = (l: string) => (l.includes("::") ? l.slice(0, l.indexOf("::")) : null);
-        const added = split(body.add_labels ?? "");
-        const replaced = (l: string) => scope(l) !== null && added.some((a) => a !== l && scope(a) === scope(l));
-        found.labels = [...new Set([...found.labels.filter((l) => !split(body.remove_labels ?? "").includes(l) && !replaced(l)), ...added])];
+        // A scoped label (`stage::review`) is added beside the others of its scope, as seen on git.affinitybridge.com.
+        found.labels = [...new Set([...found.labels.filter((l) => !split(body.remove_labels ?? "").includes(l)), ...split(body.add_labels ?? "")])];
         if (body.state_event === "close") found.state = "closed";
       }
       return [200, found];

@@ -2,7 +2,9 @@
 // retried run is not cancelled by the next poll; a reaction on an approve command does not void it, a real edit
 // does; a merge or close takes foundry:review off the issue, also for an outcome recorded before that was done;
 // a project's title pattern, stage labels and close-on-merge are followed; a restart posts and labels nothing
-// twice; replay calls no model. The factory, the engine and git are the real ones; the tracker and model are played.
+// twice; replay calls no model. FOUN-47: an issue carries one stage label of Foundry's after each step, none after a
+// cancel or a close, and a person's labels stay, on trackers that replace no scoped label. The factory, the engine
+// and git are the real ones; the tracker and model are played.
 import assert from "node:assert/strict";
 import { before, describe, test } from "node:test";
 import { loadDefinitions, replay, validate } from "@foundry/kernel";
@@ -12,11 +14,11 @@ import { played } from "./harness.ts";
 before(() => void delete process.env.NODE_TEST_CONTEXT);
 
 const TITLE = "{ pattern: \"{type}: #{number} {subject}\", types: { bug: \"fix\", feature: \"feat\" }, fallback: \"chore\" }";
-// On GitLab a scoped label replaces its siblings itself; GitHub has no scopes, so there the earlier stage is named.
-const settings = (kind: "github" | "gitlab", close: boolean) => `tracking: { title: ${TITLE}, closeOnMerge: ${close}, labels: {
-    start: { add: ["stage::building"] },
-    review: { add: ["stage::review"]${kind === "github" ? ', remove: ["stage::building"]' : ""} },
-    merge: { add: ["stage::ready-to-release"]${kind === "github" ? ', remove: ["stage::review"]' : ""} } } },`;
+// The Registry's stages. `remove` names a label that Foundry does not set itself.
+const settings = (close: boolean) => `tracking: { title: ${TITLE}, closeOnMerge: ${close}, labels: {
+    start: { add: ["stage::building"], remove: ["stage::triage"] }, review: { add: ["stage::review"] }, merge: { add: ["stage::ready-to-release"] } } },`;
+/** The labels people had put on Registry issue 263 when its run started. */
+const PERSONS = ["feature", "priority::next", "risk::data", "stage::ready"];
 const noun = (kind: string) => (kind === "gitlab" ? "merge request" : "pull request");
 
 for (const kind of ["github", "gitlab"] as const) {
@@ -63,19 +65,19 @@ for (const kind of ["github", "gitlab"] as const) {
     });
 
     test("a merge takes foundry:review off, follows the project's settings, and a restart changes and posts nothing", async () => {
-      const t = await played(kind, {}, ["alice"], undefined, settings(kind, true));
-      t.issue.labels.push("bug");
+      const t = await played(kind, {}, ["alice"], undefined, settings(true));
+      t.issue.labels.push("bug", "stage::ready");
       const run = t.start();
       await run.tick();
-      assert.deepEqual(t.labels(), ["bug", "foundry:approval", "stage::building"]);
+      assert.deepEqual(t.labels(), ["bug", "foundry:approval", "stage::building", "stage::ready"]);
       t.say("alice", `/foundry approve ${t.plan()}`);
       await run.tick();
       assert.equal((t.hosted.merges ?? t.hosted.pulls)[0].title, "fix: #7 Slugs keep extra spaces as dashes");
-      assert.deepEqual(t.labels(), ["bug", "foundry:review", "stage::review"]);
+      assert.deepEqual(t.labels(), ["bug", "foundry:review", "stage::ready", "stage::review"]);
       assert.match(t.ours().at(-1)!, new RegExp(`^Foundry opened a ${noun(kind)}: `));
       t.finish("merged");
       await run.tick();
-      assert.deepEqual(t.labels(), ["bug", "stage::ready-to-release"]);
+      assert.deepEqual(t.labels(), ["bug", "stage::ready", "stage::ready-to-release"]);
       assert.equal(t.issue.state, "closed");
 
       const comments = t.ours().length;
@@ -91,9 +93,11 @@ for (const kind of ["github", "gitlab"] as const) {
     });
 
     test("without close-on-merge the issue stays open; a close unmerged takes foundry:review off and no merge label on", async () => {
-      const kept = await played(kind, {}, ["alice"], undefined, settings(kind, false));
+      const kept = await played(kind, {}, ["alice"], undefined, settings(false));
+      kept.issue.labels.push("stage::triage");
       const run = kept.start();
       await run.tick();
+      assert.deepEqual(kept.labels(), ["foundry:approval", "stage::building"]);
       kept.say("alice", `/foundry approve ${kept.plan()}`);
       await run.tick();
       kept.finish("merged");
@@ -101,7 +105,7 @@ for (const kind of ["github", "gitlab"] as const) {
       assert.notEqual(kept.issue.state, "closed");
       assert.deepEqual(kept.labels(), ["stage::ready-to-release"]);
 
-      const closed = await played(kind, {}, ["alice"], undefined, settings(kind, true));
+      const closed = await played(kind, {}, ["alice"], undefined, settings(true));
       const second = closed.start();
       await second.tick();
       closed.say("alice", `/foundry approve ${closed.plan()}`);
@@ -110,6 +114,40 @@ for (const kind of ["github", "gitlab"] as const) {
       await second.tick();
       assert.deepEqual(closed.labels(), ["stage::review"]);
       assert.notEqual(closed.issue.state, "closed");
+    });
+
+    test("a cancelled run, and a run whose issue is closed, take stage::building off and leave a person's labels", async () => {
+      for (const how of ["cancel", "close"]) {
+        const t = await played(kind, {}, ["alice"], undefined, settings(false));
+        t.issue.labels.push(...PERSONS);
+        const run = t.start();
+        await run.tick();
+        assert.deepEqual(t.labels(), [...PERSONS, "foundry:approval", "stage::building"].sort());
+        if (how === "cancel") t.say("alice", "/foundry cancel");
+        else t.issue.state = "closed";
+        await run.tick();
+        assert.equal((await run.runs())[0]!.state, "cancelled");
+        assert.deepEqual(t.labels(), PERSONS, how);
+      }
+    });
+
+    test("a stopped run keeps stage::building until its issue is closed, and one put back afterwards stays", async () => {
+      const t = await played(kind, {}, ["alice"], undefined, settings(false));
+      t.issue.labels.push(...PERSONS);
+      const run = t.start();
+      for (const reason of ["one", "two", "three"]) {
+        await run.tick();
+        t.say("alice", `/foundry reject ${reason}`);
+      }
+      await run.tick();
+      assert.equal((await run.runs())[0]!.state, "needs_person");
+      assert.deepEqual(t.labels(), [...PERSONS, "foundry:needs-person", "stage::building"].sort());
+      t.issue.state = "closed";
+      await run.tick();
+      assert.deepEqual(t.labels(), [...PERSONS, "foundry:needs-person"].sort());
+      t.issue.labels.push("stage::building");
+      await run.tick();
+      assert.ok(t.labels().includes("stage::building"));
     });
 
     test("a ticket whose outcome was recorded before the label was removed is repaired once", async () => {
