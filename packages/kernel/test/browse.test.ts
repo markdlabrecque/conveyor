@@ -25,6 +25,8 @@ const SETTINGS: BrowserSettings = {
   visible: ["app/**", "components/**"],
   image: `mcr.microsoft.com/playwright:v1.59.1-noble@sha256:${"a".repeat(64)}`, playwright: "1.59.1",
 };
+/** An earlier look made on another commit than the one the scenario's step is at. */
+const OTHER = "0".repeat(40);
 const LOCK = (version: string) => JSON.stringify({ packages: { "node_modules/@playwright/test": { version } } });
 const PAGES = [{ address: "/support?q=soylent", name: "support", signIn: true }];
 const TICKET = { id: "GL-7", title: "t", body: "", comments: [], labels: [], priority: 3 };
@@ -89,7 +91,7 @@ async function scenario(setup: Setup = {}) {
   const artifacts = new Artifacts(dir);
   const run: BrowserRun = {
     runId: "r-1", settings: SETTINGS, ticket: TICKET, plan: setup.plan === undefined ? { pages: PAGES, points: ["The table shows a Tier column"] } : setup.plan,
-    implement: setup.implement ?? null, baseCommit: base, head, repository: repo, artifacts, signal: new AbortController().signal, ...(setup.budgetMs && { budgetMs: setup.budgetMs }), earlier: setup.earlier,
+    implement: setup.implement ?? null, baseCommit: base, head, repository: repo, artifacts, signal: new AbortController().signal, ...(setup.budgetMs && { budgetMs: setup.budgetMs }), earlier: setup.earlier && { ...setup.earlier, head: setup.earlier.head === OTHER ? OTHER : head },
     workspace: workspace("after", setup.after ?? started(shots("after"))),
     makeBase: async () => {
       if (setup.baseFails) throw setup.baseFails;
@@ -212,7 +214,7 @@ test("a second look at the commit the first look saw is that look again, and at 
   const same = await scenario({ earlier: first.output });
   assert.deepEqual([same.requests.length, same.output.outcome, same.output.pictures.length], [0, "verified", 2]);
   assert.deepEqual(same.output, first.output);
-  const other = await scenario({ earlier: { ...first.output, head: "0".repeat(40) } });
+  const other = await scenario({ earlier: { ...first.output, head: OTHER } });
   assert.equal(other.requests.length, 2);
 });
 
@@ -259,4 +261,19 @@ test("pages: at most 4, only paths below the app, the implementer corrects them 
 
 test("a .env file is read as KEY=value lines", () => {
   assert.deepEqual(parseEnvFile("# comment\nA=1\nexport B='two words'\n\nC=\"3\"\n  D = x\n"), { A: "1", B: "two words", C: "3" });
+});
+
+test("a reason keeps the words that say how the app ended, though its log is long", async () => {
+  const log = "x".repeat(1500);
+  const run = await scenario({ after: failed(`the app stopped with exit code 137: ${log}`) });
+  assert.match(run.output.reason, /^the app stopped with exit code 137:/);
+  assert.ok(run.output.reason.length < 1700);
+  assert.ok(run.output.reason.endsWith("x".repeat(100)));
+});
+
+test("a look that found the new version broken is made again at the same commit", async () => {
+  const first = await scenario({ after: failed("the app stopped with exit code 1") });
+  assert.equal(first.output.broken, true);
+  const again = await scenario({ earlier: first.output });
+  assert.deepEqual([again.requests.length, again.output.outcome], [2, "verified"]);
 });

@@ -162,7 +162,8 @@ export interface BrowserRun {
 /** The step's own limit is 25 minutes (see the browser workflows); the rest is for the engine to stop and reset the tree. */
 export const BROWSER_BUDGET_MS = 20 * 60_000;
 
-const tail = (text: string, length = 1500) => (text.length > length ? text.slice(-length) : text);
+/** The end of a reason, with its opening words kept: they say how the app ended, such as its exit code or that it never answered. */
+const tail = (text: string, length = 1500) => (text.length > length ? `${text.slice(0, 120)} [...] ${text.slice(-(length - 120))}` : text);
 
 /** The work's answer, or the signal's reason when that comes first; an answer that arrives later is given to `late`, so that nothing it made is left. */
 export function abortable<T>(work: Promise<T>, signal: AbortSignal, late: (value: T) => void = () => {}): Promise<T> {
@@ -239,7 +240,7 @@ async function credentials(run: BrowserRun, pages: BrowsePage[], notes: string[]
 export async function runBrowser(run: BrowserRun): Promise<{ status: "succeeded" | "failed"; output: BrowserOutput }> {
   const done = (output: BrowserOutput) => ({ status: (output.broken ? "failed" : "succeeded") as "succeeded" | "failed", output: { ...output, head: run.head } });
   const { settings } = run;
-  if (run.earlier?.head === run.head) return done(run.earlier);
+  if (run.earlier && !run.earlier.broken && run.earlier.head === run.head) return done(run.earlier);
   const outer = run.signal;
   const signal = AbortSignal.any([outer, AbortSignal.timeout(run.budgetMs ?? BROWSER_BUDGET_MS)]);
   const notes: string[] = [];
