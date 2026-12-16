@@ -157,7 +157,7 @@ test("a step that revises another needs that step, an agent with the same output
 });
 
 // Intent: FOUN-48 piece 1 - the browser step's settings are checked when definitions load: the image is named by the
-// digest of the Playwright version the lockfile holds, and the sign-in names where its values come from.
+// digest of the Playwright version `playwright` names, and the sign-in names where its values come from.
 const GOOD_BROWSER = {
   start: "node app.js", port: 3002, ready: "/login", visible: ["app/**"], playwright: "1.59.1",
   image: `mcr.microsoft.com/playwright:v1.59.1-noble@sha256:${"ab".repeat(32)}`,

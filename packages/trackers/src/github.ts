@@ -362,7 +362,6 @@ export class GitHubForge implements Forge, ReviewForge {
     });
   }
 
-  /** Never overwrites: a branch that holds other commits stays as it is. */
   /**
    * GitHub documents its image upload only for a person's OAuth or classic token, and Foundry signs in as an app. A
    * picture is instead a file of a branch that shares no history with the code, is never merged, and starts no CI: its
@@ -410,6 +409,7 @@ export class GitHubForge implements Forge, ReviewForge {
     throw new Error("the pictures branch kept moving");
   }
 
+  /** Never overwrites: a branch that holds other commits stays as it is. */
   async pushBranch(push: { repository: string; commit: string; branch: string }): Promise<void> {
     await this.#client.git(push.repository, "push", "--quiet", this.#client.remote, `${push.commit}:refs/heads/${push.branch}`);
   }

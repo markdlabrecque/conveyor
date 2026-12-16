@@ -101,7 +101,7 @@ export interface BrowserSettings {
   visible: string[];
   /** The Playwright image, named by its digest. */
   image: string;
-  /** The Playwright version the project's lockfile holds, which the image must be. */
+  /** The Playwright version the image must be: the one the project's lockfile holds, unless `foundryPlaywright` is set. */
   playwright: string;
   /** The project has no Playwright of its own, so its lockfile is not compared and Foundry's `playwright` is used as it is. */
   foundryPlaywright?: boolean;

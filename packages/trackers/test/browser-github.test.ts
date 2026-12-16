@@ -160,7 +160,11 @@ describe("Seymour's ticket checks on a played GitHub", () => {
     assert.match(body, /- Ticket checks: 1 of 1 ticket checks fail before the change and pass after it\./);
     assert.doesNotMatch(body, /Browser tests|Project tests/i);
     assert.equal(links(body).length, 4);
-    assert.equal(t.hosted.git("ls-tree", "-r", "--name-only", t.branch).split("\n").filter((f: string) => /\.spec\./.test(f)).length, 0, "the check is not on the branch");
+    const [row] = await run.runs();
+    const kept = (await run.events()).find((e) => e.type === "step.finished" && e.step === "checks")!.payload as { output: { artifact: string } };
+    assert.ok((await run.engine.artifacts.read(row!.runId, kept.output.artifact)).includes(GOOD("shows-updated").source), "the check is kept in the run's artifacts");
+    const files: string[] = t.hosted.git("ls-tree", "-r", "--name-only", t.branch).split("\n");
+    assert.deepEqual(files.filter((f) => t.hosted.git("show", `${t.branch}:${f}`).includes('test("shows-updated"')), [], "no file on the branch holds the check");
     assert.deepEqual(browsers.requests.filter((r) => r.checks).map((r) => r.checks!.only ?? "all"), ["all", "all"], "once on each version");
   });
 
