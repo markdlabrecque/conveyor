@@ -42,6 +42,7 @@ export function render(value: Json, source: { [k: string]: Json }): Json {
 export function stepReferences(step: StepDef): string[] {
   switch (step.kind) {
     case "agent":
+    case "browser":
     case "deliver": return step.in ?? [];
     case "mcp": return templatePaths(step.args ?? {});
     case "human": return templatePaths(step.question ?? "");

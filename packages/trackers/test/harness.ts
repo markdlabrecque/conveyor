@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { after } from "node:test";
-import { Engine, Scheduler, SqliteJournal, type Project, type RunRow } from "@foundry/kernel";
+import { Engine, Scheduler, SqliteJournal, type Executor, type Project, type RunRow } from "@foundry/kernel";
 import { GitHubForge, GitHubTickets, GitLabForge, GitLabTickets, Intake, TicketDeliverer } from "@foundry/trackers";
 import { standIn as github } from "./github-stand-in.ts";
 import { standIn as gitlab } from "./gitlab-stand-in.ts";
@@ -14,10 +14,11 @@ const closers: (() => Promise<unknown>)[] = [];
 after(async () => void (await Promise.all(closers.map((close) => close()))));
 
 /** One played tracker, in the same terms for both. */
-export async function played(kind: "github" | "gitlab", play: Play, approving: string[] | null = ["alice"], approval?: "thumbs-up" | "plain-words", settings?: string, protectedOk?: "typed") {
+export async function played(kind: "github" | "gitlab", play: Play, approving: string[] | null = ["alice"], approval?: "thumbs-up" | "plain-words", settings?: string, protectedOk?: "typed", extra: { executor?: Executor; repo?: (made: ReturnType<typeof box>) => void } = {}) {
   const made = box();
   if (approving) approvers(made, approving, approval, protectedOk);
   if (settings) configure(made, settings);
+  extra.repo?.(made);
   git(made.base, "clone", "--quiet", "--bare", made.repo, join(made.base, "pilot.git"));
   const hosted = kind === "github" ? await github(made.base) : await gitlab(made.base);
   closers.push(hosted.close);
@@ -57,7 +58,7 @@ export async function played(kind: "github" | "gitlab", play: Play, approving: s
   };
   const start = () => {
     const engine = new Engine({
-      store: new SqliteJournal(journal), dataDir: made.data,
+      store: new SqliteJournal(journal), dataDir: made.data, executor: extra.executor,
       backends: { agent: model.backend, deliver: new TicketDeliverer(() => sources().forge) },
     });
     const scheduler = new Scheduler(engine);

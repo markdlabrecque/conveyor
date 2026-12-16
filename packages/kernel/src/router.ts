@@ -45,7 +45,7 @@ export function route(flow: Workflow, history: readonly StepRecord[]): Decision 
   const ordinary = (record: StepRecord) => {
     if (record.status !== "failed") return;
     const kind = flow.steps[record.step]?.kind;
-    const state = kind === "gate" || kind === "human" || kind === "deliver" ? "needs_person" : "failed";
+    const state = kind === "gate" || kind === "human" || kind === "deliver" || kind === "browser" ? "needs_person" : "failed";
     throw new Halt({ type: "end", state, reason: `step "${record.step}" failed` });
   };
 

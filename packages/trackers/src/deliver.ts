@@ -2,8 +2,9 @@
 // and a change request with a short summary for people and the run's record,
 // collapsed, for agents. It runs on this computer; the run's container cannot push.
 import { execFile } from "node:child_process";
+import { NO_PICTURES, postPictures, type Posted } from "./pictures.ts";
 import {
-  dependencyChanges, describeChanges, git, noDependencyChanges, type DependencyChanges, type Deliverer, type Delivery, type DeliveryRequest, type Forge, type Json, type Project, type TrackingSettings,
+  dependencyChanges, describeChanges, git, noDependencyChanges, type DependencyChanges, type BrowserOutput, type Deliverer, type Delivery, type DeliveryRequest, type Forge, type Json, type Project, type TrackingSettings,
 } from "@foundry/kernel";
 
 const slug = (text: string, length: number) =>
@@ -44,7 +45,7 @@ const list = (items: unknown): string[] => (Array.isArray(items) ? items.map(Str
 const section = (title: string, items: string[]) => (items.length ? [`**${title}**`, "", ...items.map((i) => `- ${i}`), ""] : []);
 
 /** The description of a change request, from what the deliver step is given. */
-export function changeText(runId: string, ticket: { id: string }, input: { [k: string]: Json }, dependencies?: DependencyChanges): string {
+export function changeText(runId: string, ticket: { id: string }, input: { [k: string]: Json }, dependencies?: DependencyChanges, pictures: Posted = NO_PICTURES): string {
   const given = (input.inputs ?? {}) as { [k: string]: any };
   const plan = given.plan ?? {};
   const change = given.implement ?? {};
@@ -84,11 +85,14 @@ export function changeText(runId: string, ticket: { id: string }, input: { [k: s
     ...(removed.length ? [`- Tests removed since the base commit: ${removed.length}`] : []),
     ...(skipped.length ? [`- Tests newly skipped: ${skipped.length}`] : []),
     ...(dependencies && !noDependencyChanges(dependencies) ? [`- Packages: ${describeChanges(dependencies)}`] : []),
+    ...(pictures.line ? [`- Browser: ${pictures.line}`] : []),
     "",
+    ...(pictures.section.length ? [...pictures.section, ""] : []),
     "<details><summary>For agents</summary>",
     "",
     `Run: ${runId}`,
     "",
+    ...(pictures.agents.length ? [...pictures.agents, ""] : []),
     "**Plan**",
     "",
     String(plan.summary ?? "None."),
@@ -184,12 +188,23 @@ export class TicketDeliverer implements Deliverer {
       throw new Error(`${branch} already has a change request from another run`);
     }
     const title = changeTitle(project, ticket);
+    const pictures = await this.#pictures(request, forge);
     const commit = await squash(workspace.repository, baseCommit, head, `${title}\n\nTicket ${ticketRef(ticket.id)}, run ${runId}.`);
     await forge.pushBranch({ repository: workspace.repository, commit, branch });
     const made = await forge.openChangeRequest({
-      branch, title, key, body: changeText(runId, ticket, input, await dependencyChanges(workspace.repository, baseCommit, head)), ...(project.branch && { base: project.branch }),
+      branch, title, key, body: changeText(runId, ticket, input, await dependencyChanges(workspace.repository, baseCommit, head), pictures), ...(project.branch && { base: project.branch }),
     });
     return { url: made.url, branch: made.branch, text: `# ${made.title}\n\n${made.body}` };
+  }
+
+  /** The browser step's last result, posted to the project. A picture that cannot be posted is left out and never stops a delivery. */
+  async #pictures(request: DeliveryRequest, forge: Forge): Promise<Posted> {
+    const browse = ((request.input.inputs ?? {}) as { browse?: BrowserOutput | null }).browse ?? null;
+    try {
+      return await postPictures(browse, request.picture, forge, request.ticket.id);
+    } catch (error) {
+      return { line: `Pictures were not posted: ${(error as Error).message.split("\n")[0]}`, section: [], agents: [] };
+    }
   }
 
   /**

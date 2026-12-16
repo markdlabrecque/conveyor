@@ -11,7 +11,8 @@ import { judge, settle } from "./gates.ts";
 import {
   changedDependencyFiles, changedFolders, lockedFolders, CONFIG_FILES, dependencyChanges, DependencyStop, describeChanges, REGISTRY_PRESET, stageCommands,
 } from "./dependencies.ts";
-import { revParse } from "./git.ts";
+import { asOutput, runBrowser, type BrowserOutput } from "./browse.ts";
+import { git, revParse } from "./git.ts";
 import { repoPath } from "./repo-path.ts";
 import { parseJunit, type TestReport, type TestStatus } from "./junit.ts";
 import { stepInput } from "./input.ts";
@@ -772,10 +773,48 @@ export class Engine {
         }
         const request = {
           ...context, key, input: { ...input, ruleFindings: asJson(rules) }, ticket: manifest.ticket, project: bundle.project, baseCommit: manifest.baseCommit, head,
+          picture: (artifact: string) => this.artifacts.readBytes(runId, artifact),
         };
         const delivery = (await deliverer.find(request)) ?? (await deliverer.deliver(request));
         const artifacts = delivery.text === undefined ? undefined : { request: await this.artifacts.write(runId, delivery.text) };
         return { status: "succeeded", output: { url: delivery.url, branch: delivery.branch }, ...(artifacts && { artifacts }) };
+      }
+      case "browser": {
+        const settings = bundle.project.browser;
+        if (!settings) {
+          const output: BrowserOutput = { outcome: "not-set", line: "", broken: false, pages: [], pictures: [], reason: "", notes: [] };
+          return { status: "succeeded", output: asOutput(output) };
+        }
+        const given = (input.inputs ?? {}) as { plan?: Json; implement?: Json; revise?: Json };
+        // A revision is compared with the commit the change request was first made on, when this computer holds it.
+        let baseCommit = manifest.baseCommit;
+        const original = manifest.ticket.revise?.originalBase;
+        if (original && original !== baseCommit) {
+          baseCommit = await git(workspace.repository, "fetch", "--quiet", "--no-tags", bundle.project.repo, original).then(() => original, () => baseCommit);
+        }
+        try {
+          const done = await runBrowser({
+            runId, settings, ticket: manifest.ticket, plan: given.plan ?? null, implement: (given.implement ?? given.revise) ?? null, baseCommit, head,
+            repository: workspace.repository, workspace, signal, artifacts: this.artifacts, fix: step.fix !== false,
+            makeBase: async (commit) => {
+              const second = await this.#executor.prepare({
+                runId: `${runId}-before`, project: bundle.project.id, dir: join(this.#dataDir, "runs", runId, "before"), repo: bundle.project.repo,
+                baseCommit: commit, environment: bundle.environment, image: manifest.image, ...(bundle.project.egress && { egress: bundle.project.egress }),
+              });
+              try {
+                await second.setup?.();
+              } catch (error) {
+                await second.dispose().catch(() => {});
+                throw error;
+              }
+              return second;
+            },
+          });
+          return { status: done.status, output: asOutput(done.output) };
+        } finally {
+          // The app wrote files into the tree; only what the run changed stays.
+          await workspace.reset(head).catch(() => {});
+        }
       }
       case "human":
         throw new Error("a human step is answered, not run");

@@ -187,6 +187,19 @@ export async function standIn(gitRoot: string) {
     });
   }
 
+  /** Files put into the project's uploads, by the address GitLab gives them. */
+  const uploads = new Map<string, { name: string; bytes: Buffer }>();
+  const refuseUploads = { code: 0 };
+  /** The file of a multipart form with one part. */
+  const filePart = (body: Buffer, contentType: string) => {
+    const boundary = Buffer.from(`--${/boundary=(.+)$/.exec(contentType)?.[1] ?? ""}`);
+    const start = body.indexOf(boundary);
+    const head = body.indexOf("\r\n\r\n", start);
+    const end = body.indexOf(Buffer.concat([Buffer.from("\r\n"), boundary]), head);
+    const name = /filename="([^"]+)"/.exec(body.subarray(start, head).toString("latin1"))?.[1] ?? "file";
+    return { name, bytes: body.subarray(head + 4, end) };
+  };
+
   const server = createServer((request, response) => {
     const { pathname, searchParams, search } = new URL(request.url!, "http://stand-in");
     // The project's clone address is its path; the bare repository on disk is named for its last part.
@@ -194,6 +207,13 @@ export async function standIn(gitRoot: string) {
     const chunks: Buffer[] = [];
     request.on("data", (chunk) => chunks.push(chunk));
     request.on("end", () => {
+      if (request.method === "POST" && pathname === `/api/v4/projects/${encodeURIComponent(PROJECT)}/uploads` && request.headers["private-token"] === TOKEN) {
+        if (refuseUploads.code) return void response.writeHead(refuseUploads.code, { "content-type": "application/json" }).end(JSON.stringify({ message: "refused" }));
+        const file = filePart(Buffer.concat(chunks), String(request.headers["content-type"]));
+        const path = `/uploads/${(uploads.size + 1).toString(16).padStart(32, "0")}/${file.name}`;
+        uploads.set(path, file);
+        return void response.writeHead(201, { "content-type": "application/json" }).end(JSON.stringify({ alt: file.name, url: path, full_path: `/${PROJECT}${path}`, markdown: `![${file.name}](${path})` }));
+      }
       const [status, answer] = request.headers["private-token"] === TOKEN
         ? api(request.method!, pathname, searchParams, chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined)
         : [401, { message: "401 Unauthorized" }];
@@ -206,7 +226,7 @@ export async function standIn(gitRoot: string) {
   url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   return {
     options: { repository: PROJECT, token: TOKEN, server: url },
-    issues, issue, say, merges, refusals, labels, asked, state,
+    issues, issue, say, merges, refusals, labels, asked, state, uploads, refuseUploads,
     /** A person puts a label on the issue, which the issue's resource label events then say. */
     addLabel: (i: StandInIssue, login: keyof typeof USERS, name: string, at = Date.now()) => {
       i.labels = [...new Set([...i.labels, name])];

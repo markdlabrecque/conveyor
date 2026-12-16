@@ -1,4 +1,5 @@
 // What a step is given. Replay rebuilds it from recorded outputs and compares.
+import { browsingText } from "./browse.ts";
 import { allowedPaths, protectedFiles } from "./rules.ts";
 import { lookup, render, stepReferences, templatePaths } from "./refs.ts";
 import type { Ask, FlowNode, Json, Project, RuleSettings, StepRecord, Ticket, Workflow } from "./types.ts";
@@ -33,6 +34,7 @@ export function stepInput(flow: Workflow, project: Project, ticket: Ticket, hist
       if (output.tests) input.baselineTests = output.tests;
     }
   }
+  if (step.kind === "browser") input.inputs = Object.fromEntries(stepReferences(step).map((path) => [path, lookup(source, path) ?? null]));
   if (step.kind === "agent" || step.kind === "deliver") {
     input.ticket = source.ticket;
     // Which protected files a person has allowed, so that an agent is told in plain words what that does and does not mean.
@@ -63,7 +65,7 @@ export function stepInput(flow: Workflow, project: Project, ticket: Ticket, hist
     // The plan's files that are protected paths, found by code with the rules' own matcher: a question may show them.
     const files = (outputs.plan as { files?: string[] } | null | undefined)?.files;
     const found = protectedFiles((project.rules ?? {}) as RuleSettings, Array.isArray(files) ? files : []);
-    input.question = render(step.question, { ...source, protected: { files: found.length ? found.join(", ") : "none" } });
+    input.question = render(step.question, { ...source, protected: { files: found.length ? found.join(", ") : "none" }, browsing: { text: browsingText(project, outputs.plan) } });
   }
   return input;
 }

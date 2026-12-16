@@ -7,9 +7,10 @@ import { existsSync } from "node:fs";
 import { appendFile, chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import {
-  alive, git, patch, processStart, revParse, type CommandResult, type Environment, type Executor, type RunSpec, type Service,
+  alive, git, patch, processStart, revParse, type BrowseRequest, type Browsed, type CommandResult, type Environment, type Executor, type RunSpec, type Service,
   type Workspace,
 } from "@foundry/kernel";
+import { browse } from "./browser.ts";
 import { docker, lines, tryDocker, type DockerResult } from "./docker.ts";
 import { CLAUDE_CODE_VERSION, ensureImage, NODE_IMAGE, runImage } from "./images.ts";
 
@@ -536,6 +537,14 @@ class ContainerWorkspace implements SandboxWorkspace {
     } finally {
       await rm(file, { force: true });
     }
+  }
+
+  /** Starts the project's app here and photographs its pages in a browser container that shares this container's network. */
+  browse(request: BrowseRequest, signal: AbortSignal): Promise<Browsed> {
+    return browse({
+      runId: this.#run.runId, container: this.container, labels: labels(this.#run.runId), confined,
+      run: (command, stop) => this.run(command, stop), spawn: (args) => this.spawn(args), restart: () => this.restart(),
+    }, request, signal);
   }
 
   spawn(args: string[], env: { [name: string]: string } = {}): ChildProcessWithoutNullStreams {

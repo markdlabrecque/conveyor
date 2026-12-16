@@ -4,11 +4,12 @@
 // restarted process neither starts nor tells anything twice.
 import { resolve } from "node:path";
 import {
-  BACKOFF_FROM, backoff, git, hashOf, history, loadDefinitions, protectedFiles, repoPath, type ChangeRequest, type Engine, type Event, type Forge, type GateRow,
+  BACKOFF_FROM, backoff, git, pagesOf, type BrowserOutput, type Json, hashOf, history, loadDefinitions, protectedFiles, repoPath, type ChangeRequest, type Engine, type Event, type Forge, type GateRow,
   type PollHealth, type Project, type ReviewForge, type RunRow, type Scheduler, type Ticket, type TicketComment, type TicketSource,
 } from "@foundry/kernel";
 import { meansCommand, parseCommand, readCommands, readTrusted, type Given } from "./commands.ts";
 import { branchName, FOUNDRY_EMAIL } from "./deliver.ts";
+import { postPictures, NO_PICTURES, type Posted } from "./pictures.ts";
 import { changeDiff, isRevision, MAX_REVISIONS, mergeConflicts, reviseBody } from "./revise.ts";
 
 export interface Tracker {
@@ -564,7 +565,13 @@ export class Intake {
     const found = await tracker.source.get(run.ticket);
     if (found) {
       if (isRevision(run.workflow)) {
-        await tracker.source.comment(run.ticket, reviseText(run, events) + mention(project), key);
+        const browse = history(events).findLast((r) => r.step === "browse" || r.step === "rebrowse")?.output as BrowserOutput | undefined;
+        // A picture that cannot be posted is left out; the comment about the revision is still made.
+        const pictures = run.state !== "delivered" || !browse ? NO_PICTURES : await postPictures(
+          browse, (artifact) => engine.artifacts.readBytes(run.runId, artifact), tracker.forge, `${run.ticket}-${run.runId}`,
+          { heading: "Before and after, compared with the original base" },
+        ).catch((error: Error) => ({ ...NO_PICTURES, line: `Pictures were not posted: ${error.message.split("\n")[0]}` }));
+        await tracker.source.comment(run.ticket, reviseText(run, events, pictures) + mention(project), key);
         await engine.store.append(run.runId, { type: "ticket.reported", payload: { state: run.state } });
         return;
       }
@@ -735,7 +742,10 @@ export class Intake {
     const base = (await git(mirror, "rev-parse", "--verify", `refs/heads/${change.base}^{commit}`)).trim();
     const conflicts = await mergeConflicts(mirror, head, base);
     const original = (await engine.manifest(run.runId)).ticket;
-    const plan = history(await engine.store.events(run.runId)).findLast((r) => ["plan", "refine", "replan"].includes(r.step) && r.status === "succeeded")?.output;
+    const past = history(await engine.store.events(run.runId));
+    const plan = past.findLast((r) => ["plan", "refine", "replan"].includes(r.step) && r.status === "succeeded")?.output;
+    const implemented = past.findLast((r) => r.step === "implement" && r.status === "succeeded")?.output;
+    const pages = project.browser ? pagesOf(plan, implemented) : [];
     // A refused read of the checks must not stop a revision: it goes on without them, and says so.
     let checksUnread: string | undefined;
     const checks = await tracker.forge.failedChecks({ ...change, headSha: head }).catch((error: Error) => {
@@ -749,11 +759,12 @@ export class Intake {
     });
     const ticket: Ticket = {
       id: original.id, title: original.title, body, comments: [], labels: original.labels, priority: original.priority,
-      branch: change.branch, revise: { head, round, command, ...(conflicts && { merge: base }), ...(checksUnread && { checksUnread }) },
+      branch: change.branch,
+      revise: { head, round, command, originalBase: (await engine.manifest(run.runId)).baseCommit, ...(pages.length && { pages: pages as unknown as Json[] }), ...(conflicts && { merge: base }), ...(checksUnread && { checksUnread }) },
     };
     return engine.createRun({
       loaded, root, project: project.id, ticket, base: head,
-      workflow: conflicts ? "revise-and-merge-base" : "revise-merge-request",
+      workflow: `${conflicts ? "revise-and-merge-base" : "revise-merge-request"}${project.browser ? "-browser" : ""}`,
     });
   }
 
@@ -883,6 +894,8 @@ export function askText(run: RunRow, gate: GateRow, commands: boolean, base?: st
     : question ? "Foundry has a question." : unlisted ? "Foundry stopped: the change touches protected files the plan did not list." : "Foundry needs the plan approved.",
     "",
     ...lines.slice(0, 2).map((l) => shortened(l, 300)),
+    // The acceptance points and the pages to photograph are part of what the thumbs-up approves.
+    ...lines.filter((l) => /^(Acceptance points|Pages to look at in a browser): /.test(l)).map((l) => shortened(l, 400)),
     ...(files.length ? [
       "", `Protected files this plan lists: ${files.map((f) => `\`${f}\``).join(", ")}.`,
       ...(protect!.typed
@@ -919,7 +932,7 @@ async function branchExists(mirror: string, branch: string): Promise<boolean> {
 }
 
 /** The short comment a revision's end leaves on its ticket. */
-export function reviseText(run: RunRow, events: Event[]): string {
+export function reviseText(run: RunRow, events: Event[], pictures: Posted = NO_PICTURES): string {
   const manifest = events[0]!.payload.manifest as { ticket: Ticket };
   const steps = history(events);
   const delivery = events.findLast((e) => e.type === "step.finished" && e.payload.kind === "deliver" && e.payload.status === "succeeded");
@@ -939,7 +952,9 @@ export function reviseText(run: RunRow, events: Event[]): string {
   const unread = manifest.ticket.revise?.checksUnread;
   if (unread) lines.push(`Foundry could not read the failed checks (${unread}), so this revision was made without them.`);
   return [
-    ...lines, "", "<details><summary>For agents</summary>", "", `Run: ${run.runId}`, `State: ${run.state}`, `Workflow: ${run.workflow}`, "",
+    ...lines, ...(pictures.line ? [`Browser: ${pictures.line}`] : []), ...(pictures.section.length ? ["", ...pictures.section] : []),
+    "", "<details><summary>For agents</summary>", "", `Run: ${run.runId}`, `State: ${run.state}`, `Workflow: ${run.workflow}`, "",
+    ...(pictures.agents.length ? [...pictures.agents, ""] : []),
     ...steps.map((s) => `- ${s.step}: ${s.status}`), "", "</details>", "",
   ].join("\n");
 }

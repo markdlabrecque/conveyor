@@ -53,6 +53,7 @@ export type StepDef = StepBase & (
   | { kind: "mcp"; server: string; tool: string; args: { [key: string]: Json }; out?: Schema }
   | { kind: "human"; question: string; choices: string[] }
   | { kind: "deliver"; in: string[] }
+  | { kind: "browser"; in: string[]; /** False: a new version that does not start is reported, never sent to the fixer. */ fix?: boolean }
 );
 export type StepKind = StepDef["kind"];
 
@@ -71,6 +72,39 @@ export interface Workflow {
   id: string;
   steps: { [id: string]: StepDef };
   flow: FlowNode[];
+}
+
+/**
+ * How a project's app is started and looked at in a browser, so that a change that shows on a page can be shown as
+ * a picture of the old version beside the new one. The app runs in the run's container with no network; the browser
+ * is a container of its own that shares only that container's network.
+ */
+export interface BrowserSettings {
+  /** Starts the app and keeps running, from the repository root, such as "bash scripts/e2e-env.sh bash scripts/e2e-server.sh". */
+  start: string;
+  /** Commands run once before the app is started, with no network, such as a build the app needs. */
+  prepare?: string[];
+  port: number;
+  /** An address, below the app's own origin, that answers once the app is ready. */
+  ready: string;
+  /** How long the app may take to answer at `ready`. Default 4 minutes. */
+  startTimeout?: string;
+  /** The test account a page that needs a sign-in uses. Its values are read from a file of the repository, never from a person's account. */
+  signIn?: {
+    at: string;
+    /** A file of the repository that holds KEY=value lines, such as .env.e2e. */
+    file?: string;
+    fields: { selector: string; value?: string; /** A name in `file`. */ env?: string }[];
+    submit: string;
+  };
+  /** Paths that count as visible: a change to none of them is not looked at in a browser. `*` stays in a folder, `**` crosses folders. */
+  visible: string[];
+  /** The Playwright image, named by its digest. */
+  image: string;
+  /** The Playwright version the project's lockfile holds, which the image must be. */
+  playwright: string;
+  /** Text that a page shows when an outside service was not reachable, as regular expressions. */
+  offline?: string[];
 }
 
 /**
@@ -126,6 +160,8 @@ export interface Project {
    */
   noPlanReviewLabel?: string;
   rules?: RuleSettings;
+  /** Looks at the change in a browser, before and after. Without it no run starts an app. */
+  browser?: BrowserSettings;
   /** How the project's tickets and change requests are kept: the change request's title, the issue's labels, what a merge does. */
   tracking?: TrackingSettings;
   /**
@@ -208,7 +244,7 @@ export interface Ticket {
   /** The branch a delivery goes to, when it is not the one the ticket's id and title name. Set by Foundry, never read from a tracker. */
   branch?: string;
   /** Set when the run revises a change request that was delivered: the branch head it starts from, and a commit to merge in. */
-  revise?: { head: string; merge?: string; round: number; /** The comment that asked for it, so that a restart never starts it twice. */ command?: string; /** Why the failed checks could not be read, when they could not. */ checksUnread?: string };
+  revise?: { head: string; /** The commit the change request was first made on, which the pictures of a revision are compared with. */ originalBase?: string; /** The pages the first run looked at, as it named them. */ pages?: Json[]; merge?: string; round: number; /** The comment that asked for it, so that a restart never starts it twice. */ command?: string; /** Why the failed checks could not be read, when they could not. */ checksUnread?: string };
 }
 
 export interface Usage { inputTokens: number; outputTokens: number; costUsd: number; turns: number }

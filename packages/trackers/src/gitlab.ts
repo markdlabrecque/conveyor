@@ -116,6 +116,20 @@ class Client {
     return (text ? JSON.parse(text) : null) as T;
   }
 
+  /** A file added to the project's uploads, which a description or a note can show. */
+  async upload(name: string, bytes: Buffer): Promise<{ url: string }> {
+    const form = new FormData();
+    form.append("file", new Blob([new Uint8Array(bytes)], { type: "image/png" }), name);
+    const response = await fetch(`${this.#server}/api/v4/projects/${encodeURIComponent(this.repository)}/uploads`, {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(60_000), headers: { "private-token": this.#token, "user-agent": "foundry" }, body: form,
+    });
+    const text = await response.text();
+    if (!response.ok) throw new GitLabError(`GitLab POST ${this.repository}/uploads: ${response.status}`, response.status, text.slice(0, 200));
+    const url = (JSON.parse(text) as { url?: string }).url;
+    if (typeof url !== "string" || !url.startsWith("/uploads/")) throw new GitLabError(`GitLab POST ${this.repository}/uploads: no upload address in the answer`, 502);
+    return { url };
+  }
+
   /** A plain-text answer, such as a job's trace. */
   async text(path: string): Promise<string> {
     const response = await fetch(`${this.#server}/api/v4/projects/${encodeURIComponent(this.repository)}${path}`, {
@@ -318,6 +332,10 @@ export class GitLabForge implements Forge, ReviewForge {
       repository: client.repository, remote: client.remote, git: (cwd, ...args) => client.git(cwd, ...args),
       defaultBranch: async () => (await client.project()).default_branch,
     });
+  }
+
+  upload(file: { name: string; bytes: Buffer }): Promise<{ url: string }> {
+    return this.#client.upload(file.name, file.bytes);
   }
 
   /** Never overwrites: a branch that holds other commits stays as it is. */

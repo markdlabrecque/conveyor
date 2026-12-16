@@ -9,7 +9,7 @@ const MODEL_ID = /^claude-(?:[a-z]+(?:-\d{1,2}){1,2}|\d(?:-\d)?-[a-z]+)(?:-\d{8}
 const HOST = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/;
 const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,98}[A-Za-z0-9])?$/;
 const SERVICE = /^[a-z][a-z0-9-]{0,30}$/;
-const KINDS = ["command", "gate", "agent", "mcp", "human", "deliver"];
+const KINDS = ["command", "gate", "agent", "mcp", "human", "deliver", "browser"];
 /** Tools that start further agents, whose turns the step's limit would not count. */
 const SUBAGENT_TOOLS = ["Agent", "Task", "Workflow"];
 /** Names a prompt or an "in" list gives a meaning of its own, so no step may take them. */
@@ -67,6 +67,7 @@ export function validate(definitions: Definitions): string[] {
     if (project.noPlanReviewLabel !== undefined && (typeof project.noPlanReviewLabel !== "string" || !/^[^,\s][^,]{0,49}$/.test(project.noPlanReviewLabel))) errors.push(`${at}: noPlanReviewLabel must be one label name`);
     if (project.protectedOk !== undefined && !["thumbs-up", "typed"].includes(project.protectedOk)) errors.push(`${at}: protectedOk is "thumbs-up" or "typed"`);
     errors.push(...validateRules(at, project.rules));
+    errors.push(...validateBrowser(at, project.browser));
     for (const problem of gateProblems(project.gates ?? [])) errors.push(`${at}: ${problem}`);
     if (!definitions.environments[project.environment]) errors.push(`${at}: environment "${project.environment}" does not exist`);
     for (const name of new Set([project.workflow, ...Object.values(project.labels ?? {})])) {
@@ -94,8 +95,9 @@ export function validateWorkflow(flow: Workflow, definitions: Definitions): stri
     if (step?.revises === undefined) continue;
     const target = flow.steps[step.revises];
     if (!target || step.revises === id) error(`step "${id}" revises "${step.revises}", which is not another step of the workflow`);
+    else if (step.kind === "browser" && target.kind === "browser") continue;
     else if (step.kind !== "agent" || target.kind !== "agent" || canonical(step.out ?? null) !== canonical(target.out ?? null)) {
-      error(`step "${id}" revises "${step.revises}", and both must be agent steps with the same output schema`);
+      error(`step "${id}" revises "${step.revises}", and both must be agent steps with the same output schema, or both browser steps`);
     }
   }
 
@@ -118,6 +120,7 @@ export function validateWorkflow(flow: Workflow, definitions: Definitions): stri
     }
     // The plan's protected files, found by code: a question may read them.
     if (source === "protected" && fields.join(".") === "files" && flow.steps[from.match(/step "([^"]+)"/)?.[1] ?? ""]?.kind === "human") return null;
+    if (source === "browsing" && fields.join(".") === "text" && flow.steps[from.match(/step "([^"]+)"/)?.[1] ?? ""]?.kind === "human") return null;
     // The patch of the run so far, which only an agent or a delivery can be given.
     if (source === "diff" && !fields.length) {
       const kind = flow.steps[from.match(/step "([^"]+)"/)?.[1] ?? ""]?.kind;
@@ -349,5 +352,40 @@ function validateTracking(at: string, tracking: unknown): string[] {
     }
   }
   if (t.closeOnMerge !== undefined && typeof t.closeOnMerge !== "boolean") errors.push(`${at}: tracking.closeOnMerge is true or false`);
+  return errors;
+}
+
+const BROWSER_KEYS = ["start", "prepare", "port", "ready", "startTimeout", "signIn", "visible", "image", "playwright", "offline"];
+const STRINGS = (v: unknown) => Array.isArray(v) && v.every((t) => typeof t === "string" && t);
+
+/** The browser step's settings. The image is named by its digest, and its tag must carry the version the lockfile holds. */
+function validateBrowser(at: string, browser: unknown): string[] {
+  if (browser === undefined) return [];
+  const errors: string[] = [];
+  const error = (text: string) => errors.push(`${at}: browser ${text}`);
+  if (!browser || typeof browser !== "object" || Array.isArray(browser)) return [`${at}: browser must be an object`];
+  const b = browser as { [k: string]: any };
+  for (const key of Object.keys(b)) if (!BROWSER_KEYS.includes(key)) error(`has an unknown setting "${key}"`);
+  if (typeof b.start !== "string" || !b.start.trim()) error("needs a start command");
+  if (b.prepare !== undefined && !STRINGS(b.prepare)) error("prepare must be a list of commands");
+  if (!Number.isInteger(b.port) || b.port < 1 || b.port > 65535) error("needs a port");
+  if (typeof b.ready !== "string" || !b.ready.startsWith("/") || b.ready.startsWith("//")) error("ready must be a path below the app, such as /login");
+  if (b.startTimeout !== undefined && durationMs(b.startTimeout) === null) error("startTimeout is not a duration");
+  if (!STRINGS(b.visible) || !b.visible.length) error("needs a list of visible paths");
+  if (typeof b.playwright !== "string" || !/^\d+\.\d+\.\d+$/.test(b.playwright)) error("playwright is the version the lockfile holds, such as 1.59.1");
+  else if (typeof b.image !== "string" || !b.image.includes(`:v${b.playwright}`) || !/@sha256:[0-9a-f]{64}$/.test(b.image)) {
+    error(`image must name the Playwright ${b.playwright} image by its digest (...:v${b.playwright}-...@sha256:...)`);
+  }
+  if (b.offline !== undefined) {
+    if (!STRINGS(b.offline)) error("offline must be a list of regular expressions");
+    else for (const pattern of b.offline) { try { new RegExp(pattern); } catch { error(`offline has "${pattern}", which is not a regular expression`); } }
+  }
+  if (b.signIn !== undefined) {
+    const s = b.signIn;
+    if (!s || typeof s.at !== "string" || !s.at.startsWith("/") || typeof s.submit !== "string" || !Array.isArray(s.fields) || !s.fields.length
+      || s.fields.some((f: any) => typeof f?.selector !== "string" || (typeof f.value !== "string") === (typeof f.env !== "string"))) {
+      error("signIn needs at (a path), fields (a selector and a value or an env name each) and submit");
+    } else if (s.fields.some((f: any) => f.env !== undefined) && typeof s.file !== "string") error("signIn reads env names from a file, which it does not name");
+  }
   return errors;
 }

@@ -35,6 +35,11 @@ export function human(question: string, options: StepOptions & { choices?: strin
   return compact({ kind: "human" as const, question, ...options, choices: options.choices ?? ["approve", "reject"] });
 }
 
+/** Looks at the change in a browser. `fix: false` reports a new version that does not start without sending it to the fixer. */
+export function browser(options: StepOptions & { in?: string[]; fix?: boolean } = {}): StepDef {
+  return compact({ kind: "browser" as const, ...options, in: options.in ?? [] });
+}
+
 export function deliver(options: StepOptions & { in?: string[] } = {}): StepDef {
   return compact({ kind: "deliver" as const, ...options, in: options.in ?? [] });
 }

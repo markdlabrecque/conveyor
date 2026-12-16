@@ -18,3 +18,5 @@ Return a whole new plan, not a patch of the old one:
 - files: the files to change or add.
 - risks: what could go wrong, or an empty list.
 - needs_input: true only when the ticket still cannot be built without an answer from a person. Then put the question in question.
+- points: when the change shows on a page, the acceptance points: what a person looking at the result should be able to see, one short sentence each. Otherwise an empty list.
+- pages: when the change shows on a page, up to 4 pages to photograph, each with address (a path below the app, such as /support?q=soylent, never a full web address), name (a word or two), and signIn (true when the page needs the signed-in test account). Otherwise an empty list.

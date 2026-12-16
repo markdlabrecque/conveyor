@@ -39,5 +39,24 @@ export default project("registry", {
     },
     { name: "build", run: "npm run build" },
   ],
-  workflow: "ticket-to-merge-request",
+  // The change is looked at in a browser: the app is the e2e server of its Playwright harness, and the sign-in is the
+  // fake account in .env.e2e. Playwright 1.59.1 is what its package-lock.json holds; the browser must be the same version.
+  browser: {
+    start: "bash scripts/e2e-env.sh bash scripts/e2e-server.sh",
+    prepare: ["npm run sdk:build"],
+    port: 3002,
+    ready: "/login",
+    startTimeout: "4m",
+    signIn: {
+      at: "/login",
+      file: ".env.e2e",
+      fields: [{ selector: 'input[name="email"]', value: "test@affinitybridge.com" }, { selector: 'input[name="password"]', env: "TEST_AUTH_PASSWORD" }],
+      submit: 'button:has-text("Sign in with test password")',
+    },
+    visible: ["app/**", "components/**", "public/**", "styles/**", "**/*.css", "**/*.tsx"],
+    image: "mcr.microsoft.com/playwright:v1.59.1-noble@sha256:b0ab6f3cb99aa7803adbc14d9027ec1785fc6e433b97e134e0f8fe61683b6b53",
+    playwright: "1.59.1",
+    offline: ["couldn.t be read from GitLab", "Couldn.t read GitLab"],
+  },
+  workflow: "ticket-to-merge-request-browser",
 });

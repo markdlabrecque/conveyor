@@ -130,6 +130,17 @@ One token serves every GitHub project, and one every GitLab project. A project w
 - The token stays in the `serve` process. git gets it through its environment, without this computer's git setup or credential helpers; no run's container sees it.
 - Run one polling process per factory: two would start a run each.
 
+## The browser step
+
+A project with a `browser` setting shows what a change looks like. Its workflow is `ticket-to-merge-request-browser` (and `revise-merge-request-browser`, `revise-and-merge-base-browser` for `/foundry revise`): the standard flow with a `browser` step between `verify` and `review`, and again after a review's rework. Other projects keep the standard workflows and are not changed.
+
+- The planner may add `points` (what a person should be able to do or see, shown in the plan comment) and up to 4 `pages` (address below the app, a name, and whether the test sign-in is needed). The implementer may correct `pages`, never `points`.
+- Settings, in the project file: `start` (the app's command, run from the repository root), `prepare` (commands before it, no network), `port`, `ready` (an address that answers once it is up), `startTimeout`, `signIn` (`at`, a `file` such as `.env.e2e` with the values, `fields`, `submit`), `visible` (paths that show on a page; a change to none of them is not looked at), `image` (the Playwright image **by digest**, with `playwright` the version the lockfile holds at the base and the new commit), `offline` (texts a page shows when an outside service was down).
+- The app runs in a run container as gates do, with no network. The browser is a container of its own that shares that container's network and nothing else: every capability dropped, read-only, no project file and no sign-in. It is built once from the pinned image plus the matching `playwright` npm package (`foundry/browser:<hash>`). The step fails if that container can reach the internet. The old version is a second workspace on the base commit with the same setup and package cache; one app runs at a time.
+- Each page is photographed in full at 1280 and 390 px with animations and the Next.js dev overlay off, then cropped to the first difference. Identical pairs read "No visible difference". Foundry checks every file is a PNG within 8 MiB, uploads it to the GitLab project from this computer, and adds a short "Before and after" section to the merge request: the first page's desktop pair open, the phone pair folded, the rest under For agents. GitHub has no upload, so it gets one line.
+- Cases: nothing visible changed, or visible files changed but no page was named, each give one line and no pictures; an outside service offline is said under the picture; an old version that does not start gives pictures of the new one alone; neither starting is "not verified" and the change is delivered with one line. Only a new version that does not start goes to the `fixer`, up to 2 rounds, then `needs_person`.
+- `/foundry revise` posts fresh pictures in its comment, compared with the commit the change request was first made on. Replay calls no model.
+
 ## Running as a service
 
 `foundry service` runs `foundry serve` as a systemd user unit on Linux. It needs no administrator rights, and restarts on failure. It starts at boot where lingering is on for the user (`loginctl enable-linger`, once).

@@ -6,7 +6,7 @@ import { git, patch, type FailedCheck, type ReviewThread, type Ticket } from "@f
 
 /** The most revisions one change request gets. */
 export const MAX_REVISIONS = 3;
-export const REVISE_WORKFLOWS = ["revise-merge-request", "revise-and-merge-base"];
+export const REVISE_WORKFLOWS = ["revise-merge-request", "revise-and-merge-base", "revise-merge-request-browser", "revise-and-merge-base-browser"];
 export const isRevision = (workflow: string): boolean => REVISE_WORKFLOWS.includes(workflow);
 
 const LOG_TAIL = 3000;

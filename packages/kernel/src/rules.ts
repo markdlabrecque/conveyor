@@ -57,6 +57,12 @@ export function redact(text: string): string {
   return out;
 }
 
+/** Whether a path is named by any of the patterns, by the matcher the rules use. */
+export function matchesPaths(patterns: readonly string[], path: string): boolean {
+  const target = normal(path);
+  return patterns.some((pattern) => glob(pattern).test(target));
+}
+
 const patternsOf = (settings: RuleSettings) => [...DEFAULT_PROTECTED, ...(settings.protectedPaths ?? [])].map(glob);
 
 /** A path as a plan lists it: without the backticks or the note a planner may put after it. */

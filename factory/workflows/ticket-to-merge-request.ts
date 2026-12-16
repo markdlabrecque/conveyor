@@ -9,11 +9,14 @@ const texts = { type: "array", items: text };
 const object = (properties: { [name: string]: Json }, required = Object.keys(properties)): Schema =>
   ({ type: "object", required, properties, additionalProperties: false });
 
+// `pages` are paths below the app, at most 4 are looked at; a project with no browser step ignores both lists.
+export const Pages = { type: "array", items: object({ address: text, name: text, signIn: { type: "boolean" } }) };
 export const Plan = object(
-  { summary: text, steps: texts, files: texts, risks: texts, needs_input: { type: "boolean" }, question: text },
+  { summary: text, steps: texts, files: texts, risks: texts, needs_input: { type: "boolean" }, question: text, points: texts, pages: Pages },
   ["summary", "steps", "files", "risks", "needs_input"],
 );
-export const Change = object({ summary: text, tests_added: texts, notes: texts });
+// The implementer may correct `pages`, never the plan's acceptance points.
+export const Change = object({ summary: text, tests_added: texts, notes: texts, pages: Pages }, ["summary", "tests_added", "notes"]);
 export const Review = object({ blocking: texts, notes: texts });
 
 export default workflow("ticket-to-merge-request", {
@@ -27,7 +30,7 @@ export default workflow("ticket-to-merge-request", {
     refine: agent(refiner, { in: ["plan", "clarify"], out: Plan, revises: "plan", retries: 2, backoff: "30s" }),
     // The human gate: the plan is approved first, and a person reviews the merge request.
     approve: human(
-      "Approve the plan for {{ticket.id}}, {{ticket.title}}?\n{{plan.summary}}\nSteps: {{plan.steps}}\nRisks: {{plan.risks}}\nProtected files this plan lists: {{protected.files}}\nFailing before this change, with no test report to tell old failures from new ones: {{baseline.unchecked}}",
+      "Approve the plan for {{ticket.id}}, {{ticket.title}}?\n{{plan.summary}}\nSteps: {{plan.steps}}\nRisks: {{plan.risks}}\n{{browsing.text}}Protected files this plan lists: {{protected.files}}\nFailing before this change, with no test report to tell old failures from new ones: {{baseline.unchecked}}",
       { timeout: "7d" },
     ),
     // A rejected plan is made again from the reason; later steps read the newest plan as "plan".

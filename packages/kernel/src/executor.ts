@@ -6,6 +6,7 @@ import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { git, revParse } from "./git.ts";
 import { alive, processStart } from "./process.ts";
+import type { BrowseRequest, Browsed } from "./browse.ts";
 import type { Environment } from "./types.ts";
 
 export interface CommandResult { exitCode: number; output: string }
@@ -32,6 +33,11 @@ export interface Workspace {
    * build scripts with no network. Config files that could redirect a registry are taken from `base`.
    */
   fetchDependencies?(fetch: { base: string; commands: { fetch: string; build: string | null }[]; hosts: string[]; configs: string[] }): Promise<void>;
+  /**
+   * Starts the project's app in this workspace and takes the pictures of its pages in a browser of its own, then stops
+   * both. Absent where there is no browser; the browser step then says the change was not verified in one.
+   */
+  browse?(request: BrowseRequest, signal: AbortSignal): Promise<Browsed>;
   /** Runs work on a fresh container and reports its peak memory and the network attempts it made, where known. */
   observe?<T>(work: () => Promise<T>): Promise<{ value: T; peakMb: number | null; network: string[] | null }>;
   /** The decisions the egress proxy has logged so far, by host: how many were allowed. */

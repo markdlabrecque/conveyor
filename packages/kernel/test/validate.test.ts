@@ -155,3 +155,25 @@ test("a step that revises another needs that step, an agent with the same output
   assert.match(errorsAfter((d) => { d.projects["greeter"]!.approvers = ["ok-name", "bad name!"]; }), /approvers must be a list of tracker logins/);
   assert.equal(errorsAfter((d) => { d.projects["greeter"]!.approvers = ["ok-name", "Mark_L"]; }), "");
 });
+
+// Intent: FOUN-48 piece 1 - the browser step's settings are checked when definitions load: the image is named by the
+// digest of the Playwright version the lockfile holds, and the sign-in names where its values come from.
+const GOOD_BROWSER = {
+  start: "node app.js", port: 3002, ready: "/login", visible: ["app/**"], playwright: "1.59.1",
+  image: `mcr.microsoft.com/playwright:v1.59.1-noble@sha256:${"ab".repeat(32)}`,
+};
+const withBrowser = (browser: unknown) => errorsAfter((d) => { Object.values(d.projects)[0]!.browser = browser as any; });
+
+test("a browser setting that holds what the step needs is accepted", () => {
+  assert.equal(withBrowser(GOOD_BROWSER), "");
+});
+
+test("a browser image that is not the locked version's digest is refused", () => {
+  assert.match(withBrowser({ ...GOOD_BROWSER, image: "mcr.microsoft.com/playwright:v1.59.1-noble" }), /image must name the Playwright 1\.59\.1 image by its digest/);
+  assert.match(withBrowser({ ...GOOD_BROWSER, image: `mcr.microsoft.com/playwright:v1.50.0-noble@sha256:${"ab".repeat(32)}` }), /image must name the Playwright 1\.59\.1 image/);
+});
+
+test("a browser setting without visible paths, or with a sign-in that has no source for its values, is refused", () => {
+  assert.match(withBrowser({ ...GOOD_BROWSER, visible: [] }), /needs a list of visible paths/);
+  assert.match(withBrowser({ ...GOOD_BROWSER, signIn: { at: "/login", fields: [{ selector: "#pw", env: "PASSWORD" }], submit: "button" } }), /reads env names from a file, which it does not name/);
+});

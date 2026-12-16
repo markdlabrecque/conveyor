@@ -60,6 +60,8 @@ export type DeliveryRequest = StepContext & {
   baseCommit: string;
   /** The commit to deliver, held in `workspace.repository`. */
   head: string;
+  /** The bytes of a picture the run kept, by the artifact id its result names. */
+  picture(artifact: string): Promise<Buffer>;
 };
 
 export interface Deliverer {
@@ -89,6 +91,8 @@ export interface Forge {
   openChangeRequest(request: Omit<ChangeRequest, "url" | "base"> & { base?: string }): Promise<ChangeRequest>;
   /** Fetches the branch into `repository` as refs/foundry/tip and returns its commit; null when the forge has no such branch. */
   fetchBranch(repository: string, branch: string): Promise<string | null>;
+  /** Puts a file into the project, so that a description or a comment can show it; absent for a forge that cannot. The url is as the forge writes it in text. */
+  upload?(file: { name: string; bytes: Buffer }): Promise<{ url: string }>;
   /** The branches the newest merged change requests went into, newest first. A read; absent for a forge that holds none. */
   recentMergedBases?(limit: number): Promise<string[]>;
 }

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { sha256 } from "./canonical.ts";
@@ -16,6 +17,18 @@ export class Artifacts {
     await mkdir(join(this.dir, "runs", runId, "artifacts"), { recursive: true });
     await writeFile(this.path(runId, name), content);
     return name;
+  }
+
+  /** Pictures and other bytes, named by their sha256 like text. */
+  async writeBytes(runId: string, content: Buffer): Promise<string> {
+    const name = createHash("sha256").update(content).digest("hex");
+    await mkdir(join(this.dir, "runs", runId, "artifacts"), { recursive: true });
+    await writeFile(this.path(runId, name), content);
+    return name;
+  }
+
+  readBytes(runId: string, name: string): Promise<Buffer> {
+    return readFile(this.path(runId, name));
   }
 
   read(runId: string, name: string): Promise<string> {

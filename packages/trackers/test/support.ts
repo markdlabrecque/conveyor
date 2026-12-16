@@ -70,6 +70,10 @@ export interface Play {
   hangs?: boolean;
   /** What the reviser leaves in src/slug.js, call by call. The last one stays. */
   revises?: string[];
+  /** The acceptance points and pages the planner lists, and the pages the implementer corrects them to. */
+  points?: string[];
+  pages?: { address: string; name: string; signIn: boolean }[];
+  implementPages?: { address: string; name: string; signIn: boolean }[];
   /** Runs when an agent is called, before it answers. */
   before?: (agent: string) => void | Promise<void>;
 }
@@ -99,6 +103,8 @@ export function playedModel(play: Play) {
           risks: [], needs_input: play.needsInput !== undefined,
         };
         if (play.needsInput) plan.question = play.needsInput;
+        if (play.points) plan.points = play.points;
+        if (play.pages) plan.pages = play.pages;
         return { usage, output: plan };
       }
       // A plan made again from a person's words: it says which, so that a test sees they arrived.
@@ -125,7 +131,10 @@ export function playedModel(play: Play) {
           writeFileSync(file, text);
         }
       }
-      return { usage, output: { summary: "Slugs no longer keep extra spaces.", tests_added: [], notes: [] } };
+      return {
+        usage,
+        output: { summary: "Slugs no longer keep extra spaces.", tests_added: [], notes: [], ...(play.implementPages ? { pages: play.implementPages } : {}) },
+      };
     },
   };
   return { backend, calls };
