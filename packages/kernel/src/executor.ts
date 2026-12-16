@@ -54,6 +54,8 @@ export interface RunSpec {
   dir: string;
   repo: string;
   baseCommit: string;
+  /** A commit the run merges into its base; the workspace holds it too. */
+  merge?: string;
   environment: Environment;
   /** The image the run's manifest pinned; null when the executor uses none. */
   image?: string | null;

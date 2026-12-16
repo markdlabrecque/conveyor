@@ -251,12 +251,13 @@ const COPY = (runId: string, name: string, service: Service, snapshot: string, s
   "--entrypoint", "sh", service.image, "-c", script, service.data!,
 ];
 
-/** A bare repository holding the base commit's history and nothing else of the project's. */
+/** A bare repository holding the history of the base commit, and of a commit the run merges in, and nothing else of the project's. */
 async function hostRepository(run: RunSpec): Promise<string> {
   const dir = join(run.dir, "repo.git");
   if (!existsSync(join(dir, "HEAD"))) await git(run.dir, "init", "--quiet", "--bare", dir);
-  if (!(await revParse(dir, "refs/foundry/base").catch(() => null))) {
-    await git(dir, "fetch", "--quiet", "--no-tags", run.repo, `${run.baseCommit}:refs/foundry/base`);
+  // Each looked for by itself: a retried run has the folder of its first try, which may hold only one.
+  for (const [ref, commit] of [["refs/foundry/base", run.baseCommit], ["refs/foundry/merge", run.merge]] as const) {
+    if (commit && !(await revParse(dir, ref).catch(() => null))) await git(dir, "fetch", "--quiet", "--no-tags", run.repo, `${commit}:${ref}`);
   }
   return dir;
 }

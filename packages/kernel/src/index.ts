@@ -9,7 +9,7 @@ export { Engine, ValidationError, finals, history, parseTicket, selectWorkflow }
 export type { Bundle, EngineOptions, Manifest } from "./engine.ts";
 export { LocalExecutor, patch } from "./executor.ts";
 export type { CommandResult, Executor, RunSpec, Workspace } from "./executor.ts";
-export { git, revParse } from "./git.ts";
+export { git, mergeTree, revParse } from "./git.ts";
 export { alive, processStart } from "./process.ts";
 export type * from "./journal.ts";
 export { loadDefinitions } from "./load.ts";

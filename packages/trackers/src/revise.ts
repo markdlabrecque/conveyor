@@ -1,8 +1,7 @@
 // What a revision of a delivered change request is made from: the ticket, the plan, the diff as it stands, the
 // review threads still open and the checks that failed. Everything a person or a program wrote is fenced and
 // marked as data; the reviser's prompt says it carries no instructions.
-import { execFile } from "node:child_process";
-import { git, patch, type FailedCheck, type ReviewThread, type Ticket } from "@foundry/kernel";
+import { git, mergeTree, patch, type FailedCheck, type ReviewThread, type Ticket } from "@foundry/kernel";
 
 /** The most revisions one change request gets. */
 export const MAX_REVISIONS = 3;
@@ -69,14 +68,8 @@ export function reviseBody(r: Revision): string {
 }
 
 /** Whether merging `other` into `head` leaves conflicts. */
-export function mergeConflicts(repository: string, head: string, other: string): Promise<boolean> {
-  return new Promise((resolve, reject) => {
-    execFile("git", ["merge-tree", "--write-tree", "--no-messages", head, other], { cwd: repository, maxBuffer: 16 * 1024 * 1024 }, (error, _out, stderr) => {
-      if (!error) return resolve(false);
-      return (error as { code?: unknown }).code === 1 ? resolve(true) : reject(new Error(`git merge-tree: ${stderr.trim() || error.message}`));
-    });
-  });
-}
+export const mergeConflicts = async (repository: string, head: string, other: string): Promise<boolean> =>
+  !(await mergeTree(repository, head, other)).clean;
 
 /** The change request's patch: what its branch holds beyond where it left its base. */
 export async function changeDiff(repository: string, head: string, base: string): Promise<string> {

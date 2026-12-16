@@ -342,6 +342,7 @@ export class Engine {
           runId, project: bundle.project.id, dir: join(this.#dataDir, "runs", runId), repo: bundle.project.repo,
           baseCommit: manifest.baseCommit, environment: bundle.environment, image: manifest.image,
           ...(bundle.project.egress && { egress: bundle.project.egress }),
+          ...(manifest.ticket.revise?.merge && { merge: manifest.ticket.revise.merge }),
         }));
         try {
           await this.#stage(runId, "setup", async () => workspace.setup?.());
@@ -729,7 +730,7 @@ export class Engine {
         }
         // The rules read the run's own diff, so no workflow can leave them out of a gate.
         const rules = input.rules && !baseline
-          ? await evaluate(workspace.repository, manifest.baseCommit, head, input.rules as unknown as RuleInput) : undefined;
+          ? await evaluate(workspace.repository, manifest.baseCommit, head, input.rules as unknown as RuleInput, manifest.ticket.revise?.merge) : undefined;
         const ruleFailures = (rules?.blocked ?? []).map((r) => `rule:${r}`);
         const failing = baseline ? failed : [...failures, ...ruleFailures];
         // Only a protected file the plan did not list stops the gate: that is for a person to allow, not for the fixer.
@@ -767,7 +768,7 @@ export class Engine {
         const key = `foundry:${runId}:${id}:${visit}`;
         const deliverer = this.#backends.deliver!;
         // Once more, on exactly what is about to be pushed, so that a later fix cannot skip the rules.
-        const rules = await evaluate(workspace.repository, manifest.baseCommit, head, (input.rules ?? { settings: {}, allowed: [] }) as unknown as RuleInput);
+        const rules = await evaluate(workspace.repository, manifest.baseCommit, head, (input.rules ?? { settings: {}, allowed: [] }) as unknown as RuleInput, manifest.ticket.revise?.merge);
         if (rules.blocked.length) {
           return { status: "failed", output: { passed: false, failures: rules.blocked.map((r) => `rule:${r}`), rules: asJson(rules) } };
         }

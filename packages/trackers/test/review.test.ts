@@ -115,6 +115,8 @@ for (const kind of ["github", "gitlab"] as const) {
       const { t, run } = await delivered(kind, { revises: [FIXED.replace("slug(title)", "slug(title = \"\")")] });
       const first = t.head();
       t.pushAs("main", { "src/slug.js": 'export function slug(title = "") {\n  return title.toLowerCase().replaceAll(" ", "-");\n}\n' }, "fix: default the title");
+      // What else the base branch holds is not the revision's: over the size limit, and with a protected file.
+      t.pushAs("main", { "AGENTS.md": "Use Node 24.\n", ...Object.fromEntries(Array.from({ length: 31 }, (_, n) => [`docs/page-${n}.md`, `Page ${n}.\n`])) }, "docs: add the guide");
       const base = t.head("main");
       await run.tick();
       await run.tick();

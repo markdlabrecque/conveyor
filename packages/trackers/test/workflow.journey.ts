@@ -11,6 +11,7 @@ import { Engine, loadDefinitions, replay, SqliteJournal, type Ticket } from "@fo
 import { DockerExecutor } from "@foundry/sandbox";
 import { LocalForge, TicketDeliverer } from "@foundry/trackers";
 import { CREDENTIAL, withStandIn, type Asked, type Turn } from "../../agent/test/support.ts";
+import { played } from "./harness.ts";
 import { box, BROKEN, FIXED, git, ticket } from "./support.ts";
 
 const structured = (input: object): Turn => ({ tool: "StructuredOutput", input });
@@ -65,4 +66,24 @@ test("a ticket whose tests cannot pass needs a person after two fix rounds, from
   assert.match(end.payload.reason, /"verify" still fails after 2 rounds/);
   assert.match(end.payload.stopped.output.results[0].output, /Release Notes/);
   assert.equal(git(run.made.forge, "branch", "--list", "foundry/*"), "");
+});
+
+// Defect found by the Registry's merge request !288: its revision failed at the merge step with "not something we can
+// merge", because a run's container held the branch's history and not the base branch's new commit.
+test("a conflicting merge request is merged with its base branch in a container, resolved and pushed", async () => {
+  const both = FIXED.replace("slug(title)", 'slug(title = "")');
+  const t = await played("gitlab", { revises: [both] }, ["alice"], undefined, undefined, undefined, { executor: new DockerExecutor({}), waitMs: 5 * 60_000 });
+  const run = t.start();
+  await run.tick();
+  t.say("alice", `/foundry approve ${t.plan()}`);
+  await run.tick();
+  const first = t.head();
+  t.pushAs("main", { "src/slug.js": 'export function slug(title = "") {\n  return title.toLowerCase().replaceAll(" ", "-");\n}\n' }, "fix: default the title");
+  const base = t.head("main");
+  t.say("alice", "/foundry revise");
+  await run.tick();
+  const revision = (await run.runs()).find((r) => r.workflow === "revise-and-merge-base");
+  assert.equal(revision?.state, "delivered", revision?.reason ?? "no revision ran");
+  assert.deepEqual(t.hosted.git("rev-list", "--parents", "-n", "1", t.head()).split(" ").slice(1), [first, base]);
+  assert.equal(t.hosted.git("show", `${t.branch}:src/slug.js`), both.trim());
 });

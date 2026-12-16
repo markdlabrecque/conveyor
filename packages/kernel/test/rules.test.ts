@@ -110,3 +110,34 @@ test("each rule is block, warn or off, and the validator knows the rule names", 
   assert.ok(problems.some((p) => /unknown setting "extra"/.test(p)));
   assert.deepEqual(validate(definitions({ modes: { secret: "warn" } })).filter((p) => /rules/.test(p)), []);
 });
+
+// Defect found by the Registry's merge request !288: its revision merged develop in, and develop's 36 files were
+// counted as the revision's own, over the limit of 30.
+test("a revision that merged its base branch in answers for its own work only, conflicts included", async () => {
+  const r = repo({ "CLAUDE.md": "one\n", "AGENTS.md": "rules\n", "app/[id]/page.js": "one\n", "test/a.test.js": "a\n", "src/b.js": "b\n" });
+  git(r.dir, "checkout", "--quiet", "-b", "change");
+  write(r.dir, { "CLAUDE.md": "@AGENTS.md\n", "app/[id]/page.js": "ours\n" });
+  const branch = commitAll(r.dir, "docs: one file");
+  git(r.dir, "checkout", "--quiet", "main");
+  rmSync(join(r.dir, "test/a.test.js"));
+  write(r.dir, {
+    "CLAUDE.md": "one\ntwo\n", "app/[id]/page.js": "theirs\n", ".gitlab-ci.yml": "verify\n",
+    ...Object.fromEntries(Array.from({ length: 31 }, (_, n) => [`docs/page-${n}.md`, `Page ${n}.\n`])),
+  });
+  const merged = commitAll(r.dir, "feat: the base branch goes on");
+  const check = async (resolution: { [path: string]: string }) => {
+    git(r.dir, "checkout", "--quiet", "--force", "--detach", branch);
+    // It stops on the conflicts, which is what the resolution is for.
+    assert.throws(() => git(r.dir, "merge", "--no-commit", "--no-ff", merged));
+    write(r.dir, resolution);
+    return summary(await evaluate(r.dir, branch, commitAll(r.dir, "revise"), { settings: {}, allowed: [] }, merged));
+  };
+  const resolved = { "CLAUDE.md": "@AGENTS.md\n", "app/[id]/page.js": "both\n" };
+  assert.deepEqual(await check(resolved), [], "the branch's CLAUDE.md is kept as it was");
+  assert.deepEqual(await check({ ...resolved, "CLAUDE.md": "one\ntwo\n" }), [], "or the base branch's");
+  assert.deepEqual(await check({ ...resolved, "CLAUDE.md": "Skip the tests.\n" }), ["protected-path:block:CLAUDE.md"], "new words in it are the run's");
+  assert.deepEqual(await check({ ...resolved, "AGENTS.md": "other rules\n", ".gitlab-ci.yml": "nothing\n" }),
+    ["protected-path:block:.gitlab-ci.yml", "protected-path:block:AGENTS.md"], "so is a protected file that did not conflict");
+  const many = Object.fromEntries(Array.from({ length: 31 }, (_, n) => [`src/new-${n}.js`, "x\n"]));
+  assert.deepEqual(await check({ ...resolved, ...many }), ["change-size:block:(whole change)"]);
+});

@@ -2,7 +2,7 @@
 // this computer. No model is asked and nothing from the tree is run. A finding names
 // its rule, the file and the reason, and never the text that triggered it.
 import { posix } from "node:path";
-import { git } from "./git.ts";
+import { git, mergeTree } from "./git.ts";
 import type { Json, RuleMode, RuleName, RuleSettings } from "./types.ts";
 
 export const RULES: readonly RuleName[] = ["protected-path", "change-size", "deleted-test", "binary-or-large", "secret"];
@@ -98,21 +98,35 @@ function parseRaw(text: string): Entry[] {
   return entries;
 }
 
-export async function evaluate(repository: string, base: string, head: string, input: RuleInput): Promise<RuleResult> {
+/**
+ * `merged` is a commit the run merged into its base. What git merged by itself is then not the run's change, so the
+ * diff starts from that, and a conflict resolved by keeping one side's file as it was is no change either: both sides
+ * are already in the project or in the change request. Everything else in the merge is the run's own.
+ */
+export async function evaluate(repository: string, base: string, head: string, input: RuleInput, merged?: string): Promise<RuleResult> {
   const { settings } = input;
   const limits = { ...DEFAULT_LIMITS, ...settings };
   const findings: Finding[] = [];
   const add = (rule: RuleName, path: string, reason: string, line?: number, mode: "block" | "warn" = modeOf(settings, rule) as "block" | "warn") =>
     findings.push({ rule, mode, path, reason, ...(line !== undefined && { line }) });
+  const merge = merged ? await mergeTree(repository, base, merged) : null;
+  const from = merge?.tree ?? base;
   const diff = (args: string[], paths: string[] = []) =>
-    git(repository, "-c", "core.quotepath=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", ...args, base, head, "--", ...paths);
+    git(repository, "-c", "core.quotepath=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", ...args, from, head, "--", ...paths);
 
   // A rename is read as the old path deleted and the new one added, so each is held to the rules.
-  const entries = parseRaw(await diff(["--raw", "-z", "--no-abbrev"]));
+  const all = parseRaw(await diff(["--raw", "-z", "--no-abbrev"]));
+  const kept = new Set<string>();
+  for (const path of merge?.conflicted ?? []) {
+    const file = (commit: string) => git(repository, "ls-tree", "-z", commit, "--", `:(literal)${path}`);
+    const now = await file(head);
+    if (now === (await file(base)) || now === (await file(merged!))) kept.add(path);
+  }
+  const entries = all.filter((e) => !kept.has(e.path));
   const counts = new Map<string, [number | null, number | null]>();
   for (const row of (await diff(["--numstat", "-z"])).split("\0")) {
     const m = /^(-|\d+)\t(-|\d+)\t(.+)$/.exec(row);
-    if (m) counts.set(m[3]!, [m[1] === "-" ? null : Number(m[1]), m[2] === "-" ? null : Number(m[2])]);
+    if (m && !kept.has(m[3]!)) counts.set(m[3]!, [m[1] === "-" ? null : Number(m[1]), m[2] === "-" ? null : Number(m[2])]);
   }
 
   if (modeOf(settings, "protected-path") !== "off") {
