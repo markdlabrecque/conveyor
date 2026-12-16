@@ -60,6 +60,11 @@ export default project("seymour", {
     foundryPlaywright: true,
     // Its layout asks the font host for fonts; the page is whole without them, so a failed request is no offline state.
     optionalHosts: ["fonts.bunny.net"],
+    // Ticket checks are used once, as evidence, and one still failing after 2 rounds opens the pull request with "Not
+    // met". There is no `tests`: Seymour has no browser tests, and none is added to it. The checks run in Foundry's own
+    // Playwright, which the browser container carries at the pinned version.
+    ticketChecks: "evidence",
+    unmet: "open",
   },
   workflow: "ticket-to-merge-request-browser",
 });

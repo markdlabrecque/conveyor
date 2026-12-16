@@ -7,6 +7,8 @@ import { before, describe, test } from "node:test";
 import { checkPng, crop, decode, encode, replay } from "@foundry/kernel";
 import { GitHubForge } from "@foundry/trackers";
 import { Browsers, PAGES, SETTINGS, prepared } from "./browser-stand-in.ts";
+import seymour from "../../../factory/projects/seymour.ts";
+import { commitAll, write } from "./support.ts";
 import { played } from "./harness.ts";
 
 before(() => void delete process.env.NODE_TEST_CONTEXT);
@@ -117,5 +119,72 @@ describe("the browser step on a played GitHub", () => {
     assert.match(comment, /Before and after/);
     assert.equal(links(comment).length, 4);
     assert.equal(t.hosted.dataCommits.length, commits);
+  });
+});
+
+// Intent: FOUN-48 piece 3 with piece 2 present - Seymour's ticket checks run on a played GitHub with Foundry's own Playwright
+// (Seymour's lockfile holds none that matches), are used once and kept in the run's artifacts, and one still failing after 2
+// rounds opens the pull request with "Not met" above the picture. Seymour has no browser tests, so no tests line is made.
+// The settings are Seymour's own, from factory/projects/seymour.ts.
+const browser = seymour.browser!;
+const SEYMOUR = `browser: ${JSON.stringify({ ...browser, start: "node app.js", prepare: [], visible: ["src/**"], ready: "/" })},`;
+const GOOD = (name: string) => ({
+  name, source: `import { test, expect } from "@playwright/test";\ntest("${name}", async ({ page }) => {\n  await page.goto("/admin/articles/1/edit");\n  await expect(page.getByText("Updated")).toBeVisible();\n});\n`,
+});
+/** The repository's lockfile holds another Playwright than Foundry's: Seymour has none of its own. */
+const otherLock = (made: { repo: string; factory: string }) => {
+  prepared(made);
+  write(made.repo, { "package-lock.json": JSON.stringify({ lockfileVersion: 3, packages: { "node_modules/@playwright/test": { version: "1.58.2" } } }) });
+  commitAll(made.repo, "chore: another Playwright");
+};
+async function checked(browsers: Browsers, play: Parameters<typeof played>[1] = {}) {
+  const t = await played("github", { points: ["An editor sees an Updated date"], pages: PAGES, checks: [GOOD("shows-updated")], ...play }, ["alice"], undefined, SEYMOUR, undefined, { executor: browsers, repo: otherLock });
+  const run = t.start();
+  await run.tick();
+  t.say("alice", `/foundry approve ${t.plan()}`);
+  await run.tick();
+  return { t, run };
+}
+
+describe("Seymour's ticket checks on a played GitHub", () => {
+  test("Seymour's settings use the checks once and open an unmet one, and name no browser tests", () => {
+    assert.deepEqual([browser.ticketChecks, browser.unmet, browser.tests, browser.foundryPlaywright], ["evidence", "open", undefined, true]);
+  });
+
+  test("a check that fails before and passes after is proof in the pull request line, with the pictures beside it and no tests line", async () => {
+    const browsers = new Browsers();
+    browsers.checks = (side) => [{ name: "shows-updated", status: side === "old" ? "failed" : "passed", message: "" }];
+    const { t, run } = await checked(browsers);
+    assert.equal((await run.runs())[0]!.state, "delivered");
+    const body: string = t.hosted.pulls[0].body;
+    assert.match(body, /- Ticket checks: 1 of 1 ticket checks fail before the change and pass after it\./);
+    assert.doesNotMatch(body, /Browser tests|Project tests/i);
+    assert.equal(links(body).length, 4);
+    assert.equal(t.hosted.git("ls-tree", "-r", "--name-only", t.branch).split("\n").filter((f: string) => /\.spec\./.test(f)).length, 0, "the check is not on the branch");
+    assert.deepEqual(browsers.requests.filter((r) => r.checks).map((r) => r.checks!.only ?? "all"), ["all", "all"], "once on each version");
+  });
+
+  test("a check still failing after 2 rounds opens the pull request with Not met above the picture", async () => {
+    const browsers = new Browsers();
+    browsers.checks = () => [{ name: "shows-updated", status: "failed", message: "Updated is not visible" }];
+    const { t, run } = await checked(browsers);
+    assert.equal((await run.runs())[0]!.state, "delivered");
+    assert.equal(t.model.calls.filter((c) => c.agent === "fixer").length, 2);
+    const body: string = t.hosted.pulls[0].body;
+    assert.match(body, /\*\*Not met:\*\* `shows-updated`/);
+    assert.ok(body.indexOf("**Not met:**") < body.indexOf("**Before and after**"));
+    assert.equal(links(body).length, 4);
+  });
+
+  test("replay calls no model and writes nothing again", async () => {
+    const browsers = new Browsers();
+    browsers.checks = (side) => [{ name: "shows-updated", status: side === "old" ? "failed" : "passed", message: "" }];
+    const { t, run } = await checked(browsers);
+    const [row] = await run.runs();
+    const calls = t.model.calls.length;
+    const writes = t.hosted.writes.length;
+    assert.deepEqual((await replay(run.engine, row!.runId)).difference, null);
+    assert.equal(t.model.calls.length, calls);
+    assert.equal(t.hosted.writes.length, writes);
   });
 });
