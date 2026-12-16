@@ -304,13 +304,13 @@ Each error that ends a step attempt is recorded in the journal, on its `step.fin
 
 | class | what it is | what happens |
 | --- | --- | --- |
-| `passing` | the model's service answered 429, 529 or 5xx; the network; a registry; a forge push | tried again after the step's fixed `backoff`, up to its `retries`; for provision and setup, twice, 5 seconds apart |
+| `passing` | the model's service answered 429, 529 or 5xx; the network; a registry; a forge push, and GitLab not seeing the branch just pushed (`400 source_branch does not exist`) | tried again after the step's fixed `backoff`, up to its `retries`; for provision and setup, twice, 5 seconds apart |
 | `limit` | the step's own turns, dollars or minutes; or the subscription's usage limit | the step's own limit ends the step. A usage limit carries a resume time and parks the run |
 | `invalid` | the result did not match its schema | ends the step |
 | `refused` | the step did not run as defined: another model, a missing tool, an MCP server down | ends the step |
 | `engine` | anything else | ends the step |
 
-Only `passing` errors are retried, and only for agent, deliver, mcp, provision and setup steps. The standard workflow gives its agent and deliver steps `retries: 2, backoff: "30s"`. Delivery stays idempotent: it looks up the change request by its key before it pushes, so a push that failed and was retried makes one.
+Only `passing` errors are retried, and only for agent, deliver, mcp, provision and setup steps. The standard workflow gives its agent and deliver steps `retries: 2, backoff: "30s"`. Delivery stays idempotent: it looks up the change request by its key before it pushes, so a push that failed and was retried makes one. Any other 400 from GitLab ends the step at once with its message.
 
 **Usage limits.** A subscription limit parks the run: the step's attempt is recorded as `limit` with the time the limit lifts (what Claude Code reports, plus a minute), the run's state becomes `parked` with that `resumeAt`, and its container is removed. A server started with `foundry serve` looks again at that time and goes on by itself, also after a restart; `foundry run --resume` goes on with parked runs that are due. The parked try's cost is kept, and does not count against the step's `retries`.
 

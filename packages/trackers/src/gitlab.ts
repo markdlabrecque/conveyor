@@ -4,7 +4,7 @@
 import { execFile } from "node:child_process";
 import {
   type ChangeCommit, type ChangeRequest, type FailedCheck, type Forge, type ReviewForge, type ReviewThread, type TicketComment,
-  type CommentReactions, type TicketSource, type TrackedTicket,
+  type CommentReactions, type ErrorClass, type TicketSource, type TrackedTicket,
 } from "@foundry/kernel";
 import { isFoundryCommand } from "./commands.ts";
 import { updateMirror } from "./mirror.ts";
@@ -25,6 +25,8 @@ const TICKET_ID = /^GL-([1-9]\d*)$/;
 const TRUSTED_LEVEL = 30;
 /** Marks what Foundry wrote, so that it is found again and never read as part of a ticket. */
 const MARK = "<!-- foundry-";
+/** GitLab's refusal of a merge request whose branch was pushed a moment ago and is not visible to its API yet. */
+const BRANCH_NOT_VISIBLE = JSON.stringify({ source_branch: ["does not exist"] });
 const LABEL_COLOR = "#1d76db";
 const LABEL_DESCRIPTION = "Foundry starts a run on this issue";
 
@@ -35,9 +37,14 @@ export const gitlabIssueNumber = (id: string): number | null => {
 
 export class GitLabError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  /** GitLab's own words, without the request they answer. */
+  reason: string;
+  /** Set when the error is known to pass by itself; the engine then tries the step again. */
+  errorClass?: ErrorClass;
+  constructor(message: string, status: number, reason = "") {
     super(message);
     this.status = status;
+    this.reason = reason;
   }
 }
 
@@ -104,7 +111,7 @@ class Client {
         const parsed = JSON.parse(text) as { message?: unknown; error?: string };
         message = typeof parsed.message === "string" ? parsed.message : parsed.message ? JSON.stringify(parsed.message) : (parsed.error ?? "");
       } catch { /* not JSON */ }
-      throw new GitLabError(`GitLab ${method} ${this.repository}${path}: ${response.status} ${message}`.trim(), response.status);
+      throw new GitLabError(`GitLab ${method} ${this.repository}${path}: ${response.status} ${message}`.trim(), response.status, message);
     }
     return (text ? JSON.parse(text) : null) as T;
   }
@@ -375,6 +382,10 @@ export class GitLabForge implements Forge, ReviewForge {
     return merge ? change(merge) : null;
   }
 
+  /**
+   * A refusal because the branch just pushed is not visible yet is a passing error, so the deliver step tries
+   * again within its own `retries`; each try looks for the merge request before it opens one.
+   */
   async openChangeRequest(request: Omit<ChangeRequest, "url" | "base"> & { base?: string }): Promise<ChangeRequest> {
     const merge = await this.#client.request<Merge>("POST", "/merge_requests", {
       title: request.title,
@@ -382,6 +393,9 @@ export class GitLabForge implements Forge, ReviewForge {
       target_branch: request.base ?? (await this.#client.project()).default_branch,
       description: `${request.body}\n<!-- foundry-key: ${request.key} -->\n`,
       remove_source_branch: false,
+    }).catch((error: unknown) => {
+      if (error instanceof GitLabError && error.status === 400 && error.reason === BRANCH_NOT_VISIBLE) error.errorClass = "passing";
+      throw error;
     });
     return change(merge);
   }

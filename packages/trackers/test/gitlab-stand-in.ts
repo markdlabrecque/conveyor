@@ -37,6 +37,8 @@ export async function standIn(gitRoot: string) {
   const bare = join(gitRoot, "pilot.git");
   const sh = (...args: string[]) => execFileSync("git", ["-C", bare, ...args], { encoding: "utf8" }).trim();
   const state = { lost: false, refuseChecks: false, refuseThreads: false };
+  /** Answers to the next requests that would open a merge request, in order, in place of opening it. */
+  const refusals: [number, unknown][] = [];
   /** The project's own labels. */
   const labels = new Set<string>();
   /** Every API request, by path. */
@@ -152,6 +154,8 @@ export async function standIn(gitRoot: string) {
       return [200, merges.filter((m) => m.source_branch === query.get("source_branch")).reverse().map(mergeJson)];
     }
     if (rest === "/merge_requests") {
+      const refusal = refusals.shift();
+      if (refusal) return refusal;
       if (merges.some((m) => m.source_branch === body.source_branch)) return [409, { message: ["Another open merge request already exists"] }];
       const made: MergeRecord = {
         iid: 100 + merges.length, title: body.title, description: body.description, source_branch: body.source_branch, target_branch: body.target_branch,
@@ -205,7 +209,7 @@ export async function standIn(gitRoot: string) {
   url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   return {
     options: { repository: PROJECT, token: TOKEN, server: url },
-    issues, issue, say, merges, labels, asked, state,
+    issues, issue, say, merges, refusals, labels, asked, state,
     /** A person puts a label on the issue, which the issue's resource label events then say. */
     addLabel: (i: StandInIssue, login: keyof typeof USERS, name: string, at = Date.now()) => {
       i.labels = [...new Set([...i.labels, name])];

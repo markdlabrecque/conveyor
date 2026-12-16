@@ -6,12 +6,13 @@
 // factory's pilot project, the engine and git are the real ones; GitLab and the
 // model are played.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { Engine, loadDefinitions, Scheduler, SqliteJournal, type Project } from "@foundry/kernel";
 import { GitLabForge, GitLabTickets, Intake, TicketDeliverer } from "@foundry/trackers";
-import { standIn, TOKEN } from "./gitlab-stand-in.ts";
-import { box, git, playedModel, type Play } from "./support.ts";
+import { PROJECT, standIn, TOKEN } from "./gitlab-stand-in.ts";
+import { box, commitAll, git, playedModel, write, type Play } from "./support.ts";
 
 before(() => void delete process.env.NODE_TEST_CONTEXT);
 
@@ -148,4 +149,50 @@ test("an issue whose branch already has a merge request starts no run", async ()
   assert.equal(model.calls.length, 0);
   assert.deepEqual(issue.labels, ["foundry:review"]);
   assert.match(issue.notes[0]!.body, /already has a merge request: \S+\/merge_requests\/3/);
+});
+
+// Intent: a bug. The first delivery of a real ticket failed because GitLab refused the merge request for a branch
+// pushed seconds before. The refusal is the one that server sent, as the run's journal recorded it.
+const NOT_VISIBLE: [number, unknown] = [400, { message: { source_branch: ["does not exist"] } }];
+
+/** A run brought through approval to its delivery, with the workflow's 30 second wait between tries cut short. */
+async function delivering(refusals: [number, unknown][]) {
+  const { made, gitlab, process } = await setup();
+  const file = "factory/workflows/ticket-to-merge-request.ts";
+  const text = readFileSync(join(made.factory, file), "utf8");
+  assert.match(text, /backoff: "30s"/);
+  write(made.factory, { [file]: text.replaceAll('backoff: "30s"', 'backoff: "10ms"') });
+  commitAll(made.factory, "chore: wait less between tries");
+  gitlab.issue(7, TITLE, "slug() should trim.");
+  gitlab.refusals.push(...refusals);
+  const watching = process();
+  await watching.tick();
+  await watching.approve();
+  const [run] = await watching.runs();
+  const tries = (await watching.engine.store.events(run!.runId)).filter((e) => e.type === "step.finished" && e.step === "deliver");
+  return { gitlab, run: run!, tries: tries.map((e) => (e.payload as { error?: string }).error ?? null) };
+}
+const REFUSED = `GitLab POST ${PROJECT}/merge_requests: 400 `;
+
+test("a merge request refused because the pushed branch is not visible yet is tried again, and one is opened", async () => {
+  const { gitlab, run, tries } = await delivering([NOT_VISIBLE]);
+  assert.deepEqual(tries, [`${REFUSED}{"source_branch":["does not exist"]}`, null]);
+  assert.equal(run.state, "delivered");
+  assert.deepEqual(gitlab.merges.map((m) => m.source_branch), [BRANCH]);
+});
+
+test("a branch that never becomes visible fails the run after the step's two retries, with GitLab's message", async () => {
+  const { gitlab, run, tries } = await delivering(Array(5).fill(NOT_VISIBLE));
+  assert.deepEqual(tries, Array(3).fill(`${REFUSED}{"source_branch":["does not exist"]}`));
+  assert.equal(run.state, "failed");
+  assert.equal(gitlab.merges.length, 0);
+});
+
+test("any other 400 fails the run at once with its message, also one that names the branch beside something else", async () => {
+  for (const message of [{ target_branch: ["does not exist"] }, { source_branch: ["does not exist"], title: ["can't be blank"] }]) {
+    const { gitlab, run, tries } = await delivering([[400, { message }]]);
+    assert.deepEqual(tries, [REFUSED + JSON.stringify(message)]);
+    assert.equal(run.state, "failed");
+    assert.equal(gitlab.merges.length, 0);
+  }
 });
