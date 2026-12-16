@@ -307,7 +307,7 @@ implement: agent(implementer, { in: ["plan"], out: Change }),
 ```
 
 - Set `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) or `ANTHROPIC_API_KEY` where foundry runs. The run's proxy adds it; the container sees only a token that opens the route for that step.
-- The prompt is all the agent is told about the ticket: name in it what the agent needs. `AGENTS.md` and `CLAUDE.md` at the root of the target repository are added from the run's base commit. An agent that has `Bash` is also told the workflow's gate commands and the services running beside it, so that it can run the checks itself. No other instruction file, setting, hook or `.mcp.json` of the repository is loaded.
+- The prompt is all the agent is told about the ticket: name in it what the agent needs. `AGENTS.md` and `CLAUDE.md` at the root of the target repository are added from the run's base commit. An agent that has `Bash` is also told the workflow's gate commands and the services running beside it, so that it can run the checks itself. An agent without `Bash` is told the same, and that it cannot run them. No other instruction file, setting, hook or `.mcp.json` of the repository is loaded.
 - An invalid result, or none, is asked for once more in the same session. Then the step fails.
 - A limit that is reached fails the step. A turn is one model response. Dollars are the list price Claude Code reports, also on a subscription, and the response that crosses the limit is still paid. Tools that start further agents are refused, since their turns would not count.
 - An MCP server of an agent runs on your machine, as for `mcp` steps. The agent's calls to it go through the step's own pipes, so the container needs no network and gets no credential of the server.

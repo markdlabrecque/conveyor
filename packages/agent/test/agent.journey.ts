@@ -90,12 +90,19 @@ test("a credential pasted across two lines reaches the model whole", async () =>
   assert.equal(ran.asked[0]!.authorization, `Bearer ${CREDENTIAL}`);
 });
 
-// Intent: the first real run, where the agent reported that a test the gates ran could not be run.
-test("the model is told the run's gate commands when it can run them", async () => {
-  for (const [tools, told] of [[["Read", "Bash"], true], [["Read"], false]] as const) {
+// Intent: the first real run, where the agent reported that a test the gates ran could not be run, and the planner,
+// which can only read, was not told the gates at all.
+test("the model is told the run's gate commands, and whether it can run them", async () => {
+  for (const [tools, told, untold] of [
+    [["Read", "Bash"], "You can run them yourself", "you cannot run commands"],
+    [["Read"], "you cannot run commands", "You can run them yourself"],
+  ] as const) {
     const ran = await run({ turns: [structured({ summary: "Looked." })], spec: { tools: [...tools], gates: [{ name: "probe", run: "test -d /workspace" }] } });
     assert.equal(ran.state, "delivered", ran.finished.error);
-    assert.equal(JSON.stringify(ran.asked[0]!.body).includes("- probe: test -d /workspace"), told);
+    const first = JSON.stringify(ran.asked[0]!.body);
+    assert.ok(first.includes("- probe: test -d /workspace"), `the gate command, with ${tools}`);
+    assert.ok(first.includes(told), `"${told}", with ${tools}`);
+    assert.ok(!first.includes(untold), `not "${untold}", with ${tools}`);
   }
 });
 
