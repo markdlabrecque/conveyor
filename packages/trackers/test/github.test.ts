@@ -232,7 +232,7 @@ test("an issue whose branch already has a pull request starts no run", async () 
 // Intent: piece 6 of the second plan - "repeated poll failures back off and stay
 // visible": the last error and the failure count are kept per project, and a
 // project in back-off is not asked again before it is due.
-test("a failing poll backs off, stays visible, and clears when the tracker answers again", async () => {
+test("a failing poll backs off, stays visible, and clears when the tracker answers again", async (t) => {
   const { made, github, process } = await setup();
   const first = process();
   let asked = 0;
@@ -254,17 +254,20 @@ test("a failing poll backs off, stays visible, and clears when the tracker answe
     intervalMs: 150,
     warn: () => {},
   });
+  // The clock moves only when the test moves it, so how long a tick takes does not matter.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   await intake.tick();
   await intake.tick();
+  t.mock.timers.tick(299);
   await intake.tick();
   assert.equal(asked, 2, "the third tick is inside the back-off after two failures and does not ask");
   const [failing] = intake.health();
   assert.equal(failing!.lastError, "GitHub answered 503");
   assert.equal(failing!.failures, 2);
-  assert.ok(failing!.nextPollAt! - failing!.lastPollAt! >= 300, "the second failure doubles the interval");
+  assert.equal(failing!.nextPollAt! - failing!.lastPollAt!, 300, "the second failure doubles the interval");
 
   broken = false;
-  await new Promise((resolve) => setTimeout(resolve, 350));
+  t.mock.timers.tick(1);
   await intake.tick();
   assert.equal(asked, 3);
   const [ok] = intake.health();

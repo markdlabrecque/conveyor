@@ -264,8 +264,29 @@ test("retry without a step goes on at the step that failed, and a run that did n
 // Intent: "the cap holds the next run", "running ones finish", "the reason is visible in run_list, stats and the web page".
 test("the daily cap starts no new run, lets running ones finish, and says why", async () => {
   const box = recovering();
-  // The stand-in's agents cost 0.08 a run at list price.
-  const { engine, store, create } = library(box);
+  // The stand-in's agents cost 0.08 a run at list price, so the cap is reached only once both runs have spent.
+  // Neither delivers before both have, and the one that delivers last is still running when the third is held,
+  // whichever that is and however slow it is. A third delivery means nothing was held, and lets it go to fail below.
+  const forge = forgeStandIn();
+  const [bothSpent, thirdLookedAt] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  let deliveries = 0;
+  const ordered: Deliverer = {
+    find: forge.find,
+    async deliver(request) {
+      const nth = ++deliveries;
+      if (nth === 2) bothSpent.resolve();
+      if (nth === 3) thirdLookedAt.resolve();
+      await (nth === 1 ? bothSpent : thirdLookedAt).promise;
+      return forge.deliver(request);
+    },
+  };
+  const { engine, store, create } = library(box, { backends: { agent: agentStandIn(), deliver: ordered } });
+  const append = store.append.bind(store);
+  store.append = async (runId, event) => {
+    const appended = await append(runId, event);
+    if (event.type === "run.held") thirdLookedAt.resolve();
+    return appended;
+  };
   const [a, b, c] = [await create("greeter", { id: "CAP-1" }), await create("greeter", { id: "CAP-2" }), await create("greeter", { id: "CAP-3" })];
   const states = await new Scheduler(engine, { concurrency: 2, dailyCapUsd: 0.1 }).drain();
   assert.deepEqual([...states].sort(), [[a, "delivered"], [b, "delivered"]].sort(), "both that had started finished");
