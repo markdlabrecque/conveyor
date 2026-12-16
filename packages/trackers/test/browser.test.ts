@@ -227,6 +227,20 @@ describe("the project's tests and the ticket's checks in the browser step", () =
     assert.match(t.hosted.merges[0].description, /1 unstable/);
   });
 
+  // Intent: FOUN-58 - a lost browser spends no fix round, and the change request says what was not judged.
+  test("tests whose browser was lost on every run are delivered as not judged, with no fix round", async () => {
+    const browsers = new Browsers();
+    browsers.tests = (side) => ({ ...junit(side === "new" ? [...OLD_FAILURES, "T05-01"] : OLD_FAILURES), ...(side === "new" && { lost: "the browser server stopped with exit code 137" }) });
+    const { t, run } = await delivered(browsers, {}, withSettings(TESTS));
+    await approve(t, run);
+    assert.equal((await run.runs())[0]!.state, "delivered");
+    assert.equal(t.model.calls.filter((c) => c.agent === "fixer").length, 0);
+    const description: string = t.hosted.merges[0].description;
+    assert.match(description, /- Browser tests: .* 0 new failures, 4 already failing before, 1 not judged \(the browser was lost\)\./);
+    assert.match(description, /Browser test not judged, the browser was lost: e2e\/suite\.spec\.ts > T05-01/);
+    assert.match(description, /the browser server stopped with exit code 137/);
+  });
+
   test("a check that passes on the old version is listed as already true, not as proof; a failure that does not repeat is unstable", async () => {
     const browsers = new Browsers();
     browsers.checks = (side, nth) => [

@@ -218,6 +218,27 @@ const WS_PORT = 39322;
 const LISTEN = `const net=require("net"),end=Date.now()+Number(process.argv[2]);(function t(){const s=net.connect(Number(process.argv[1]),"127.0.0.1");s.on("connect",()=>{s.destroy();process.exit(0)});s.on("error",()=>{s.destroy();Date.now()<end?setTimeout(t,300):process.exit(1)})})()`;
 
 /**
+ * Playwright opens one browser for each test worker, half as many workers as this computer has processors, and a browser is
+ * about 100 processes and threads and 250 MB (the Registry's tests with 8 workers: 756 and over 2 GB). At a limit a browser
+ * cannot start or is ended, and the tests in it fail through no fault of the app.
+ */
+const PW_PIDS = 4096;
+const PW_MEMORY = "6g";
+
+/** Why the browser server's container cannot be relied on: it stopped, or its own limits ended or refused a process. Read from the container, never from what a test says. */
+export async function lostBrowser(name: string): Promise<string | null> {
+  const state = await tryDocker(["inspect", "--format", "{{.State.Running}} {{.State.ExitCode}}", name]);
+  const [running, code] = state.stdout.trim().split(" ");
+  if (state.code === 0 && running !== "true") return `the browser server stopped with exit code ${code}`;
+  const held = await tryDocker(["exec", name, "sh", "-c", "cat /sys/fs/cgroup/pids.events /sys/fs/cgroup/pids/pids.events 2>/dev/null | sed -n 's/^max /refused /p'; cat /sys/fs/cgroup/memory.events /sys/fs/cgroup/memory/memory.oom_control 2>/dev/null | grep '^oom_kill '; true"]);
+  if (held.code !== 0) return "the browser server's container could not start one more process";
+  const hits = (word: string) => Number(new RegExp(`^${word} (\\d+)$`, "m").exec(held.stdout)?.[1] ?? 0);
+  if (hits("refused")) return `the browser server reached its limit of processes, and ${hits("refused")} were refused`;
+  if (hits("oom_kill")) return `the browser server ran out of memory, and ${hits("oom_kill")} of its processes were ended`;
+  return null;
+}
+
+/**
  * The project's own tests, run as the project runs them but in the app's container, which has the app on its own
  * network: the browser is a container beside it that serves Playwright on that same network, and the test runner
  * connects to it (PW_TEST_CONNECT_WS_ENDPOINT). The app has just been started, so its fake data is as it begins.
@@ -228,20 +249,21 @@ async function runTests(host: Host, image: string, tests: { run: string; report:
   try {
     const server = await tryDocker([
       "run", "--detach", "--name", name, ...host.labels, ...host.confined, "--user", "1000:1000", "--read-only",
-      "--tmpfs", "/tmp:mode=1777,size=512m", "--shm-size", "512m", "--env", "HOME=/tmp", "--memory", "2g", "--memory-swap", "2g", "--pids-limit", "512",
+      "--tmpfs", "/tmp:mode=1777,size=512m", "--shm-size", "512m", "--env", "HOME=/tmp", "--memory", PW_MEMORY, "--memory-swap", PW_MEMORY, "--pids-limit", String(PW_PIDS),
       "--network", `container:${host.container}`,
       "--entrypoint", "node", image, "/pw/node_modules/playwright/cli.js", "run-server", "--port", String(WS_PORT), "--host", "127.0.0.1",
     ], { signal });
     if (server.code !== 0) {
       notes.push(`the browser server for the project's tests did not start: ${server.stderr.trim().slice(-300)}`);
-      return { exitCode: 127, output: "the browser server did not start", report: null };
+      return { exitCode: 127, output: "the browser server did not start", report: null, lost: "the browser server did not start" };
     }
     const up = await host.run(`node -e ${quote(LISTEN)} ${WS_PORT} 30000`, signal);
-    if (up.exitCode !== 0) return { exitCode: 127, output: "the browser server did not answer", report: null };
+    if (up.exitCode !== 0) return { exitCode: 127, output: "the browser server did not answer", report: null, lost: "the browser server did not answer" };
     await host.run(`rm -f -- ${quote(tests.report)}`, signal);
     const ran = await host.run(`PW_TEST_CONNECT_WS_ENDPOINT=ws://127.0.0.1:${WS_PORT}/ E2E_BASE_URL=http://localhost:${port} CI=1 sh -c ${quote(tests.run)}`, budget);
     const text = await host.run(`cat -- ${quote(tests.report)}`, signal);
-    return { exitCode: ran.exitCode, output: ran.output.slice(-8000), report: text.exitCode === 0 ? parseJunit(text.output) : null };
+    const lost = await lostBrowser(name);
+    return { exitCode: ran.exitCode, output: ran.output.slice(-8000), report: text.exitCode === 0 ? parseJunit(text.output) : null, ...(lost && { lost }) };
   } catch (error) {
     signal.throwIfAborted();
     notes.push(`the project's tests were stopped: ${(error as Error).message.split("\n")[0]}`);

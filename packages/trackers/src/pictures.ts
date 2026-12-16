@@ -39,10 +39,11 @@ export function checkText(output: BrowserOutput | null | undefined, checks: Chec
   const tests = output?.tests;
   if (tests?.ran) {
     const { counts } = tests;
-    facts.push(`Browser tests: ${counts.passed} passed, ${tests.failing.length} new failures${tests.preexisting.length ? `, ${tests.preexisting.length} already failing before` : ""}${tests.unstable.length ? `, ${tests.unstable.length} unstable` : ""}.`);
+    facts.push(`Browser tests: ${counts.passed} passed, ${tests.failing.length} new failures${tests.preexisting.length ? `, ${tests.preexisting.length} already failing before` : ""}${tests.unstable.length ? `, ${tests.unstable.length} unstable` : ""}${tests.lost?.length ? `, ${tests.lost.length} not judged (the browser was lost)` : ""}.`);
     for (const f of tests.failing) agents.push(`Browser test failing now, passing before: ${f.test}${f.message ? ` (${f.message.split("\n")[0]!.slice(0, 200)})` : ""}`);
     for (const t of tests.preexisting) agents.push(`Browser test already failing before: ${t}`);
     for (const t of tests.unstable) agents.push(`Browser test unstable (failed once, then differed): ${t}`);
+    for (const t of tests.lost ?? []) agents.push(`Browser test not judged, the browser was lost: ${t}`);
     if (tests.uncompared) agents.push("Browser tests: the old version's tests were not read, so no failure was charged to the change.");
   }
   const unmet: string[] = [];

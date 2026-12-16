@@ -59,9 +59,11 @@ export default project("registry", {
     offline: ["couldn.t be read from GitLab", "Couldn.t read GitLab"],
     // The suite runs in the app's container against the app that is up (E2E_BASE_URL) and the browser container
     // (PW_TEST_CONNECT_WS_ENDPOINT), retries off, so that the comparison with the old version and the rerun decide.
+    // Four workers, as many as the container has processors: Playwright would count this computer's, and the app would
+    // answer too slowly for the tests' own time limits.
     // The app starts fresh each time, so its fake data is as it begins. On the old version four tests fail (T12-03, 09, 11, 12).
     tests: {
-      run: "PLAYWRIGHT_JUNIT_OUTPUT_FILE=node_modules/.foundry/e2e-junit.xml bash scripts/e2e-env.sh npx playwright test --retries=0 --reporter=junit",
+      run: "PLAYWRIGHT_JUNIT_OUTPUT_FILE=node_modules/.foundry/e2e-junit.xml bash scripts/e2e-env.sh npx playwright test --retries=0 --workers=4 --reporter=junit",
       report: { format: "junit", path: "node_modules/.foundry/e2e-junit.xml" },
     },
     // The ticket's checks are used once, as evidence; one still failing after 2 rounds opens the merge request with "Not met".

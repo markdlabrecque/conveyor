@@ -63,6 +63,9 @@ test("the Registry's support lookup change becomes a merge request with the pair
   [...t.hosted.uploads.values()].forEach((file: { bytes: Buffer }, i: number) => keep(`joined-registry-upload-${i}.png`, file.bytes));
   keep("joined-registry-networks.json", JSON.stringify([...networks], null, 1));
   assert.equal(row.state, "delivered", row.reason ?? "");
+  // FOUN-58: the change breaks none of the Registry's tests, so a fix round means the browser was lost and the change charged for it.
+  assert.equal(t.model.calls.filter((c) => c.agent === "fixer").length, 0, "a fix round was spent");
+  assert.doesNotMatch(description, /not judged/);
   assert.match(description, /\*\*Before and after\*\*/);
   assert.match(description, /<details open><summary>Desktop, 1280 px wide<\/summary>[\s\S]*!\[Before\]\(.*\/uploads\/[0-9a-f]{32}\/[^)]*support-desktop-before\.png\)[\s\S]*!\[After\]\(.*support-desktop-after\.png\)/);
   assert.match(description, /<details><summary>Phone, 390 px wide<\/summary>[\s\S]*support-phone-before\.png[\s\S]*support-phone-after\.png/);

@@ -7,7 +7,7 @@ import type { Workspace } from "./executor.ts";
 import { git } from "./git.ts";
 import type { CheckFile, CheckResult, Measured } from "./checks.ts";
 import { newlyMeasured } from "./checks.ts";
-import { judge, settle } from "./gates.ts";
+import { judge, UNNAMED } from "./gates.ts";
 import type { TestReport } from "./junit.ts";
 import { checkPng, crop, cropRows, decode, differ, encode } from "./png.ts";
 import { matchesPaths } from "./rules.ts";
@@ -37,7 +37,13 @@ export interface BrowseRequest {
 export interface Measure { sideways: boolean; overlaps: string[] }
 
 /** What the project's test command did. */
-export interface TestRun { exitCode: number; output: string; report: TestReport | null }
+export interface TestRun {
+  exitCode: number;
+  output: string;
+  report: TestReport | null;
+  /** Why the browser the tests ran in could not be relied on, when it could not: nothing that failed in this run says anything of the change. */
+  lost?: string;
+}
 
 export interface Shot {
   page: string;
@@ -99,6 +105,8 @@ export interface TestsOutcome {
   failing: { test: string; message: string }[];
   preexisting: string[];
   unstable: string[];
+  /** What could not be judged, because the browser was lost rather than the test failed. */
+  lost?: string[];
   /** The old version's tests could not be read, so a failure could not be told from an old one. */
   uncompared: boolean;
   counts: { passed: number; failed: number; skipped: number };
@@ -373,9 +381,19 @@ export async function runBrowser(run: BrowserRun): Promise<{ status: "succeeded"
 }
 
 /**
+ * A test that never had a browser: the connection could not be made, or the browser had gone before the test had a page to
+ * open. A closed page later in a test is not this: the change may have closed it, and the rerun tells.
+ */
+const NO_BROWSER = /\bbrowserType\.connect\b|\bbrowser(?:\.newContext|Context\.newPage): .*\bclosed\b/;
+
+/** At most this many runs of the new version's tests: two to confirm a failure, and one more for a run that lost its browser. */
+const MAX_LOOKS = 3;
+
+/**
  * The project's tests as an ordinary gate: the new version's failures are read against the old version's, then run again on
- * a fresh app, so that only what fails both times and passed before is charged to the change. Nothing is charged when the
- * old version's tests could not be read: a failure cannot then be told from an old one.
+ * a fresh app, so that only what fails twice and passed before is charged to the change. Nothing is charged when the
+ * old version's tests could not be read: a failure cannot then be told from an old one. A failure that came of losing the
+ * browser says nothing of the change, on either version: it is never charged, and what stays untold is named as lost.
  */
 async function judgeTests(run: BrowserRun, request: BrowseRequest, before: Browsed, after: Browsed, signal: AbortSignal, notes: string[]): Promise<TestsOutcome> {
   const tally = (report: TestReport | null) => {
@@ -387,20 +405,46 @@ async function judgeTests(run: BrowserRun, request: BrowseRequest, before: Brows
   if (!now) return empty(false);
   const was = before.started ? before.tests : undefined;
   const baseline = was ? { failed: was.exitCode !== 0, ...(was.report && { tests: was.report.tests }) } : null;
-  const first = judge(now, baseline);
-  if (!first.charged.length) return { ...empty(false), preexisting: first.preexisting };
-  if (!baseline) {
+  const noBrowser = (tests: TestRun, id: string) => Boolean(tests.lost) || NO_BROWSER.test(tests.report?.messages[id] ?? "");
+
+  /** One run of the new version's tests, as far as it can be believed. */
+  const look = (tests: TestRun) => {
+    if (tests.lost) notes.push(`the tests' browser was lost on the new version: ${tests.lost}`);
+    const { charged, preexisting } = judge(tests, baseline);
+    if (tests.lost && !tests.report) return { tests, failed: [], lost: [UNNAMED], preexisting };
+    return { tests, failed: charged.filter((id) => !noBrowser(tests, id)), lost: charged.filter((id) => noBrowser(tests, id)), preexisting };
+  };
+  type Look = ReturnType<typeof look>;
+  const says = ({ tests, failed, lost }: Look, id: string) => {
+    if (failed.includes(id)) return "failed";
+    return lost.includes(id) || (tests.lost && tests.report?.tests[id] !== "passed") ? "nothing" : "passed";
+  };
+
+  if (was?.lost) notes.push(`the tests' browser was lost on the old version: ${was.lost}`);
+  const looks = [look(now)];
+  // Failing now, and on the old version only for want of a browser: whether it failed before is not known.
+  const untold = looks[0]!.preexisting.filter((id) => noBrowser(was!, id));
+  const preexisting = looks[0]!.preexisting.filter((id) => !untold.includes(id));
+  const suspects = () => [...new Set(looks.flatMap((l) => [...l.failed, ...l.lost]))];
+  const count = (id: string, word: string) => looks.filter((l) => says(l, id) === word).length;
+  const open = (id: string) => !count(id, "passed") && count(id, "failed") < 2;
+  if (suspects().length && !baseline) {
     notes.push("the old version's tests were not read, so a failing test could not be told from an old one");
     return empty(true);
   }
   // The same code once more, on an app started fresh with its fake data as it was.
-  const again = (await run.workspace.browse!({ ...request, pictures: false }, signal)).tests;
-  const second = again ? judge(again, baseline) : first;
-  const settled = settle(first, second);
+  while (looks.length < MAX_LOOKS && suspects().some(open)) {
+    const again = (await run.workspace.browse!({ ...request, pictures: false }, signal)).tests;
+    looks.push(again ? look(again) : looks.at(-1)!);
+  }
+  const failing = suspects().filter((id) => !count(id, "passed") && count(id, "failed") >= 2);
+  const lost = [...suspects().filter(open), ...untold];
+  const best = looks.find((l) => !l.lost.length) ?? looks[0]!;
   return {
-    ran: true, uncompared: false, counts: tally(now.report),
-    failing: settled.charged.map((test) => ({ test, message: (again?.report ?? now.report)?.messages[test] ?? now.report?.messages[test] ?? "" })),
-    preexisting: first.preexisting, unstable: settled.unstable,
+    ran: true, uncompared: false, counts: tally(best.tests.report), preexisting,
+    failing: failing.map((test) => ({ test, message: looks.findLast((l) => l.failed.includes(test))!.tests.report?.messages[test] ?? "" })),
+    unstable: suspects().filter((id) => count(id, "failed") && count(id, "passed")),
+    ...(lost.length && { lost }),
   };
 }
 

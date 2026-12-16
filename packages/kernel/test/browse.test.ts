@@ -8,8 +8,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { Artifacts } from "../src/artifacts.ts";
-import { type Browsed, type BrowserOutput, type BrowseRequest, type BrowserRun, type Shot, pagesOf, parseEnvFile, runBrowser } from "../src/browse.ts";
+import { type Browsed, type BrowserOutput, type BrowseRequest, type BrowserRun, type Shot, type TestRun, pagesOf, parseEnvFile, runBrowser } from "../src/browse.ts";
 import type { Workspace } from "../src/executor.ts";
+import { parseJunit } from "../src/junit.ts";
 import { decode } from "../src/png.ts";
 import type { BrowserSettings } from "../src/types.ts";
 import { commitAll, git, write } from "./support.ts";
@@ -46,6 +47,9 @@ interface Setup {
   implement?: unknown;
   before?: Browsed | Error;
   after?: Browsed | Error;
+  /** What the new version's tests did, one entry for each time they run; the old version's are `testsBefore`. */
+  testsAfter?: TestRun[];
+  testsBefore?: TestRun;
   /** The old version's workspace cannot be made, such as setup failing on it. */
   baseFails?: Error;
   /** The browse of this side never answers until the step's own budget ends it. */
@@ -75,6 +79,7 @@ async function scenario(setup: Setup = {}) {
 
   const requests: { side: "before" | "after"; request: BrowseRequest }[] = [];
   const order: string[] = [];
+  let testRuns = 0;
   const workspace = (side: "before" | "after", result: Browsed | Error): Workspace => ({
     dir: repo, repository: repo,
     run: async (command: string) => ({ exitCode: 0, output: command.includes(".env.e2e") ? (setup.env ?? "# fake\nTEST_AUTH_PASSWORD=e2e-test-password\n") : "" }),
@@ -84,14 +89,15 @@ async function scenario(setup: Setup = {}) {
         order.push(side);
         if (setup.hangs === side) await new Promise((_, reject) => request.signal?.addEventListener("abort", () => reject(request.signal!.reason)));
         if (result instanceof Error) throw result;
-        return result;
+        const tests = side === "before" ? setup.testsBefore : setup.testsAfter?.[testRuns++];
+        return { ...result, ...(request.tests && tests && { tests }) };
       },
     }),
     dispose: async () => void order.push(`${side} gone`),
   } as unknown as Workspace);
   const artifacts = new Artifacts(dir);
   const run: BrowserRun = {
-    runId: "r-1", settings: { ...SETTINGS, ...setup.settings }, ticket: TICKET, plan: setup.plan === undefined ? { pages: PAGES, points: ["The table shows a Tier column"] } : setup.plan,
+    runId: "r-1", settings: { ...SETTINGS, ...setup.settings, ...(setup.testsAfter && { tests: { run: "npx playwright test", report: { format: "junit" as const, path: "e2e.xml" } } }) }, ticket: TICKET, plan: setup.plan === undefined ? { pages: PAGES, points: ["The table shows a Tier column"] } : setup.plan,
     implement: setup.implement ?? null, baseCommit: base, head, repository: repo, artifacts, signal: new AbortController().signal, ...(setup.budgetMs && { budgetMs: setup.budgetMs }), earlier: setup.earlier && { ...setup.earlier, head: setup.earlier.head === OTHER ? OTHER : head },
     workspace: workspace("after", setup.after ?? started(shots("after"))),
     makeBase: async () => {
@@ -105,7 +111,7 @@ async function scenario(setup: Setup = {}) {
   };
   const done = await runBrowser(run);
   const stored = () => (existsSync(join(dir, "runs", "r-1", "artifacts")) ? readdirSync(join(dir, "runs", "r-1", "artifacts")) : []);
-  return { ...done, requests, order, artifacts, stored, dir };
+  return { ...done, testRuns: () => testRuns, requests, order, artifacts, stored, dir };
 }
 
 test("a change to no visible path is one line, with no app started and no pictures", async () => {
@@ -288,4 +294,65 @@ test("a look that found the new version broken is made again at the same commit"
   assert.equal(first.output.broken, true);
   const again = await scenario({ earlier: first.output });
   assert.deepEqual([again.requests.length, again.output.outcome], [2, "verified"]);
+});
+
+// Intent: FOUN-58 - a lost browser connection is told apart from a test the change broke, and spends no fix round. The names
+// and messages are the Registry's, as its tests gave them when the browser server ran out of processes.
+const CONNECT = "browserType.connect: Target page, context or browser has been closed";
+const NEW_PAGE = "browserContext.newPage: Browser closed";
+const TIMEOUT = "Test timeout of 30000ms exceeded.";
+const BROKEN = "expect(locator).toBeVisible() failed";
+const REFUSED = "the browser server reached its limit of processes, and 29 were refused";
+const CHANGELOG = "t09-changelog-196.spec.ts > T09-03: changelog";
+const SEARCH = "t12-search-45.spec.ts > T12-03: search";
+/** A run of the Registry's two tests, through the report file as Playwright writes it. */
+const ran = (messages: { [id: string]: string }, lost?: string): TestRun => ({
+  exitCode: Object.keys(messages).length ? 1 : 0, output: "", ...(lost && { lost }),
+  report: parseJunit(`<testsuites>${[CHANGELOG, SEARCH].map((id) => {
+    const [file, name] = id.split(" > ");
+    return `<testcase classname="${file}" name="${name}">${messages[id] ? `<failure message="${messages[id]}" type="FAILURE"></failure>` : ""}</testcase>`;
+  }).join("")}</testsuites>`),
+});
+
+test("a test that loses its browser twice and then passes is charged to no one, and the fixer is not called", async () => {
+  const run = await scenario({ testsBefore: ran({}), testsAfter: [ran({ [SEARCH]: CONNECT }), ran({ [SEARCH]: NEW_PAGE }), ran({})] });
+  assert.deepEqual([run.status, run.output.broken, run.output.tests!.failing, run.output.tests!.lost], ["succeeded", false, [], undefined]);
+  assert.equal(run.testRuns(), 3);
+});
+
+test("a test that never gets a browser is named as not judged after 3 runs, not as failing", async () => {
+  const run = await scenario({ testsBefore: ran({}), testsAfter: [ran({ [SEARCH]: CONNECT }), ran({ [SEARCH]: CONNECT }), ran({ [SEARCH]: CONNECT }), ran({})] });
+  assert.deepEqual([run.status, run.output.tests!.failing, run.output.tests!.lost], ["succeeded", [], [SEARCH]]);
+  assert.equal(run.testRuns(), 3);
+});
+
+test("a test the change broke is charged beside one that lost its browser, and when one of its own runs was lost", async () => {
+  const run = await scenario({ testsBefore: ran({}), testsAfter: [ran({ [CHANGELOG]: BROKEN, [SEARCH]: CONNECT }), ran({ [CHANGELOG]: CONNECT }), ran({ [CHANGELOG]: BROKEN })] });
+  assert.deepEqual([run.status, run.output.tests!.failing], ["failed", [{ test: CHANGELOG, message: BROKEN }]]);
+  assert.equal(run.output.tests!.lost, undefined);
+});
+
+test("a page the app closes under a test, on both runs, is the change's", async () => {
+  const closed = "locator.click: Target page, context or browser has been closed";
+  const run = await scenario({ testsBefore: ran({}), testsAfter: [ran({ [SEARCH]: closed }), ran({ [SEARCH]: closed })] });
+  assert.deepEqual([run.status, run.output.tests!.failing.map((f) => f.test)], ["failed", [SEARCH]]);
+});
+
+test("in a run whose browser server was short of processes a timeout is not the change's either, with the reason noted", async () => {
+  const run = await scenario({ testsBefore: ran({}), testsAfter: [ran({ [CHANGELOG]: TIMEOUT }, REFUSED), ran({ [CHANGELOG]: TIMEOUT }, REFUSED), ran({ [CHANGELOG]: TIMEOUT }, REFUSED)] });
+  assert.deepEqual([run.status, run.output.tests!.failing, run.output.tests!.lost], ["succeeded", [], [CHANGELOG]]);
+  assert.ok(run.output.notes.some((n) => n.includes(REFUSED)), run.output.notes.join("|"));
+});
+
+test("a browser server that never starts charges nothing, and a fresh one's answer is taken", async () => {
+  const none: TestRun = { exitCode: 127, output: "the browser server did not answer", report: null, lost: "the browser server did not answer" };
+  const never = await scenario({ testsBefore: ran({}), testsAfter: [none, none, none] });
+  assert.deepEqual([never.status, never.output.tests!.failing, never.output.tests!.lost?.length], ["succeeded", [], 1]);
+  const later = await scenario({ testsBefore: ran({}), testsAfter: [none, ran({ [SEARCH]: BROKEN }), ran({ [SEARCH]: BROKEN })] });
+  assert.deepEqual([later.status, later.output.tests!.failing.map((f) => f.test)], ["failed", [SEARCH]]);
+});
+
+test("a test that only lost its browser on the old version is not excused as an old failure: it is named as not judged", async () => {
+  const run = await scenario({ testsBefore: ran({ [CHANGELOG]: BROKEN, [SEARCH]: CONNECT }), testsAfter: [ran({ [CHANGELOG]: BROKEN, [SEARCH]: BROKEN })] });
+  assert.deepEqual([run.status, run.output.tests!.preexisting, run.output.tests!.lost], ["succeeded", [CHANGELOG], [SEARCH]]);
 });

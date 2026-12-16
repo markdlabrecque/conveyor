@@ -11,7 +11,9 @@ import { test } from "node:test";
 import { Artifacts, environment, parseTicket, runBrowser, runChecks, type BrowserSettings } from "@foundry/kernel";
 import { DockerExecutor } from "@foundry/sandbox";
 import { commitAll, git, write } from "../../kernel/test/support.ts";
+import { lostBrowser } from "../src/browser.ts";
 import { containers } from "./browse-support.ts";
+import { docker } from "./support.ts";
 
 const IMAGE = "mcr.microsoft.com/playwright:v1.59.1-noble@sha256:b0ab6f3cb99aa7803adbc14d9027ec1785fc6e433b97e134e0f8fe61683b6b53";
 const REPORT = "junit.xml";
@@ -80,4 +82,33 @@ test("tests, checks and measurements run on both versions, and nothing is left r
     await workspace.dispose();
   }
   assert.deepEqual(containers(id), [], "a container was left behind");
+});
+
+// Intent: FOUN-58 - that the browser was lost is read from its container, as the kernel and Docker keep it: a process
+// refused at the limit, one ended for want of memory, or the server itself gone. A container that did none of it is fine.
+test("a browser container that was refused processes, ran out of memory or stopped is known as lost, and a sound one is not", { timeout: 5 * 60_000 }, async () => {
+  const names: string[] = [];
+  const container = (...limits: string[]) => {
+    const name = `foundry-lost-${process.pid}-${names.length}`;
+    names.push(name);
+    docker("run", "--detach", "--init", "--name", name, ...limits, "node:24-slim", "sleep", "300");
+    return name;
+  };
+  const inside = (name: string, script: string) => { try { docker("exec", name, "sh", "-c", script); } catch { /* the limit ended it */ } };
+  try {
+    const sound = container("--pids-limit", "64", "--memory", "256m");
+    inside(sound, "echo fine");
+    assert.equal(await lostBrowser(sound), null);
+    const crowded = container("--pids-limit", "16");
+    inside(crowded, "for i in $(seq 30); do sleep 1 & done; wait");
+    await new Promise((done) => setTimeout(done, 1500)); // what it had started has ended, as the browsers have when the tests are over
+    assert.match((await lostBrowser(crowded))!, /^the browser server reached its limit of processes, and [1-9]\d* were refused$/);
+    const full = container("--memory", "64m", "--memory-swap", "64m");
+    inside(full, "node -e 'const a=[];for(;;)a.push(Buffer.alloc(8<<20,1))'");
+    assert.match((await lostBrowser(full))!, /^the browser server ran out of memory, and [1-9]\d* of its processes were ended$/);
+    docker("kill", sound);
+    assert.equal(await lostBrowser(sound), "the browser server stopped with exit code 137");
+  } finally {
+    for (const name of names) docker("rm", "--force", name);
+  }
 });
