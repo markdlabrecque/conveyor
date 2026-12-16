@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { acceptChecks, newlyMeasured, stand } from "../src/checks.ts";
 import type { Shot } from "../src/browse.ts";
 
-const ok = (name: string, status: "passed" | "failed", message = "") => ({ name, status, message });
+const ok = (name: string, status: "passed" | "failed" | "skipped", message = "") => ({ name, status, message });
 
 test("a check that passes before the change is already true, one that failed before is proof", () => {
   assert.equal(stand(ok("a", "passed"), ok("a", "passed"), undefined)?.standing, "already-true");
