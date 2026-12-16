@@ -39,7 +39,8 @@ export function watchNetworks() {
         for (const network of networks) {
           if (internal.has(network)) continue;
           const flag = (await run("docker", ["network", "inspect", network, "--format", "{{.Internal}}"]).catch(() => ({ stdout: "" }))).stdout.trim();
-          if (flag) internal.set(network, flag === "true");
+          // Docker's "none" network is not flagged internal but has no way out at all: the copy of a service's data runs on it.
+          if (flag) internal.set(network, network === "none" || flag === "true");
         }
         seen.set(name, { run: label, networks, internal: networks.map((n) => internal.get(n) ?? false) });
       }
