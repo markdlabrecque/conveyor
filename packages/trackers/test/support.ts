@@ -111,14 +111,14 @@ async function put(workspace: Workspace, path: string, text: string | null): Pro
 
 /** The model, played in the run's own directory: a plan, a change to src/slug.js and a review. */
 export function playedModel(play: Play) {
-  const calls: { agent: string; input: { [k: string]: any } }[] = [];
+  const calls: { agent: string; input: { [k: string]: any }; pictures?: Parameters<AgentBackend["run"]>[0]["pictures"] }[] = [];
   let writes = 0;
   let reviews = 0;
   let revisions = 0;
   const usage = { inputTokens: 100, outputTokens: 10, costUsd: 0.01, turns: 1 };
   const backend: AgentBackend = {
-    async run({ agent, input, workspace, signal }) {
-      calls.push({ agent: agent.name, input });
+    async run({ agent, input, workspace, signal, pictures }) {
+      calls.push({ agent: agent.name, input, ...(pictures && { pictures }) });
       await play.before?.(agent.name);
       if (agent.name === "reviser") {
         const list = play.revises ?? [REVISED];

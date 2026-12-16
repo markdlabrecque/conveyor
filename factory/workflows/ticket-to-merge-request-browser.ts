@@ -16,7 +16,7 @@ const browsing = withBrowser(base, "ticket-to-merge-request-browser", {
   reads: ["plan", "implement"],
   fix: agent(fixer, { in: ["plan", "browse"], out: Change, retries: 2, backoff: "30s" }),
   // A fresh session that reads the ticket, the approved points, the diff and the browser step's findings, never `implement`.
-  checker: agent(checker, { in: ["plan", "diff", "browse"], out: Checks, retries: 1, backoff: "30s" }),
+  checker: agent(checker, { in: ["plan", "diff", "browse"], pictures: "browse", out: Checks, retries: 1, backoff: "30s" }),
   fixChecks: agent(fixer, { in: ["plan", "checks?"], out: Change, retries: 2, backoff: "30s" }),
 });
 

@@ -5,6 +5,7 @@
 // tracker client and upload are real; the model and the host are played, and the app and its browser are a stand-in
 // (their own journeys are packages/sandbox/test/browser.journey.ts and registry-browser.journey.ts).
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { before, describe, test } from "node:test";
 import { parseJunit, replay, type CheckResult, type Measure, type TestRun } from "@foundry/kernel";
 import { Browsers, PAGES, SETTINGS, prepared } from "./browser-stand-in.ts";
@@ -310,6 +311,24 @@ describe("the project's tests and the ticket's checks in the browser step", () =
     assert.equal(fixer.length, 1, "named once, and the fix is its answer");
     assert.match(JSON.stringify(fixer[0]!.input), /visual fault: The Tier heading sits over the Maintained heading/);
     assert.match(t.hosted.merges[0].description, /Measured, new in this change: support \(desktop\): "Maintained" over "Tier"/);
+  });
+
+  // Intent: FOUN-48's approved plan - the checker gets the before and after pictures it is asked to judge.
+  test("the checker is given each before and after picture itself, named by page, width and side, and no other agent is", async () => {
+    const browsers = new Browsers();
+    const { t, run } = await delivered(browsers, { checks: [GOOD("shows-tier")] });
+    await approve(t, run);
+    const checker = t.model.calls.find((c) => c.agent === "checker")!;
+    assert.deepEqual(checker.pictures?.map((p) => p.label), [
+      "Picture: support, desktop (1280 px wide), before the change.",
+      "Picture: support, desktop (1280 px wide), after the change.",
+      "Picture: support, phone (390 px wide), before the change.",
+      "Picture: support, phone (390 px wide), after the change.",
+    ]);
+    // The bytes are the pictures the step kept, each named by its own hash.
+    for (const picture of checker.pictures!) assert.equal(createHash("sha256").update(picture.png!).digest("hex"), picture.artifact);
+    assert.deepEqual(checker.pictures!.map((p) => p.artifact), checker.input.inputs.browse.pictures.flatMap((p: any) => [p.before.artifact, p.after.artifact]));
+    assert.ok(t.model.calls.filter((c) => c.agent !== "checker").every((c) => c.pictures === undefined));
   });
 
   test("the checker never sees the implementer's notes, and no check is in the working copy or in what another agent is given", async () => {

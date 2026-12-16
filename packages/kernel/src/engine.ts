@@ -11,7 +11,7 @@ import { judge, settle } from "./gates.ts";
 import {
   changedDependencyFiles, changedFolders, lockedFolders, CONFIG_FILES, dependencyChanges, DependencyStop, describeChanges, REGISTRY_PRESET, stageCommands,
 } from "./dependencies.ts";
-import { asOutput, runBrowser, type BrowserOutput } from "./browse.ts";
+import { asOutput, picturesFor, runBrowser, type BrowserOutput } from "./browse.ts";
 import { acceptChecks, keepChecks } from "./checks.ts";
 import { runChecks } from "./ticket-checks.ts";
 import { git, revParse } from "./git.ts";
@@ -749,11 +749,13 @@ export class Engine {
         };
       }
       case "agent": {
+        const pictures = step.pictures ? await picturesFor(this.artifacts, runId, (input.inputs as { [k: string]: Json } | undefined)?.[step.pictures]) : [];
         const done = await this.#backends.agent!.run({
           ...context, agent: step.agent, input, schema: step.out!, lock: bundle.lock,
           servers: step.agent.mcp.map((name) => bundle.mcp[name]!),
           gates: gatesOf(bundle), services: bundle.environment.services ?? [],
           ...(bundle.environment.packages && { packages: bundle.environment.packages }),
+          ...(pictures.length && { pictures }),
         });
         // A backend that answers after the stop has not met the step's limit.
         signal.throwIfAborted();

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ClaudeCode, type ClaudeCodeOptions } from "@foundry/agent";
 import {
+  type AgentBackend, type AgentPicture,
   agent, defineAgent, Engine, gate, loadDefinitions, SqliteJournal, workflow, type Event, type Executor, type GateCommand, type Limits, type Schema,
 } from "@foundry/kernel";
 import { DockerExecutor, type DockerExecutorOptions } from "@foundry/sandbox";
@@ -86,8 +87,12 @@ export interface Ran {
   transcript: string;
 }
 
+/** Hands the agent pictures, as the engine does from a browser step's result. */
+const withPictures = (backend: AgentBackend, pictures?: AgentPicture[]): AgentBackend =>
+  pictures ? { run: (request) => backend.run({ ...request, pictures }) } : backend;
+
 export async function run(
-  options: { turns?: Turn[]; spec?: AgentRun; box?: Sandbox; backend?: ClaudeCodeOptions; model?: DockerExecutorOptions["model"] },
+  options: { pictures?: AgentPicture[]; turns?: Turn[]; spec?: AgentRun; box?: Sandbox; backend?: ClaudeCodeOptions; model?: DockerExecutorOptions["model"] },
 ): Promise<Ran> {
   const box = options.box ?? sandbox();
   const asked: Asked[] = [];
@@ -98,7 +103,7 @@ export async function run(
     store: new SqliteJournal(join(box.data, "journal.sqlite")),
     dataDir: box.data,
     executor: options.turns ? withStandIn(docked, options.turns, asked) : docked,
-    backends: { agent: new ClaudeCode(options.backend) },
+    backends: { agent: withPictures(new ClaudeCode(options.backend), options.pictures) },
   });
   const loaded = await loadDefinitions(box.factory);
   const runId = await engine.createRun({

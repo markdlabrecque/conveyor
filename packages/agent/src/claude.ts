@@ -125,7 +125,7 @@ class Step {
     return null;
   }
 
-  async invoke(prompt: string, systemFile: string | null): Promise<Invocation> {
+  async invoke(prompt: string | Message[], systemFile: string | null): Promise<Invocation> {
     const { agent, schema, signal } = this.request;
     const limits = agent.limits!;
     const seconds = Math.max(1, Math.ceil((this.deadline - Date.now()) / 1000));
@@ -275,6 +275,18 @@ class Step {
   }
 }
 
+/** The first message: the prompt, then each picture after the line that says what it shows. */
+function withPictures(prompt: string, pictures: NonNullable<Request["pictures"]>): string | Message[] {
+  if (!pictures.length) return prompt;
+  return [
+    { type: "text", text: prompt },
+    ...pictures.flatMap(({ label, png }) => [
+      { type: "text", text: label },
+      ...(png ? [{ type: "image", source: { type: "base64", media_type: "image/png", data: png.toString("base64") } }] : []),
+    ]),
+  ];
+}
+
 export class ClaudeCode implements AgentBackend {
   #options: ClaudeCodeOptions;
 
@@ -313,8 +325,10 @@ export class ClaudeCode implements AgentBackend {
       step.transcript.push(JSON.stringify({
         type: "foundry.step", model: agent.model, tools: agent.tools, mcp: agent.mcp, limits: agent.limits,
         traceparent, instructions: told.files, system, prompt, schema,
+        // What was attached, by name and artifact: the bytes are kept there.
+        ...(request.pictures && { pictures: request.pictures.map(({ label, artifact }) => ({ label, artifact })) }),
       }));
-      const output = await this.#result(step, prompt, systemFile, schema);
+      const output = await this.#result(step, withPictures(prompt, request.pictures ?? []), systemFile, schema);
       return { output, usage: step.usage, transcript: step.text };
     } finally {
       if (route) {
@@ -327,7 +341,7 @@ export class ClaudeCode implements AgentBackend {
   }
 
   /** The first try, and the one repair in the same session when its result is invalid. */
-  async #result(step: Step, prompt: string, systemFile: string | null, schema: Schema): Promise<Json> {
+  async #result(step: Step, prompt: string | Message[], systemFile: string | null, schema: Schema): Promise<Json> {
     const limits = step.request.agent.limits!;
     let message = prompt;
     for (let repair = false; ; repair = true) {

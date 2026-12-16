@@ -11,6 +11,9 @@ export interface StepContext {
   workspace: Workspace;
 }
 
+/** `png` is absent when the picture could not be attached; the label then says why. */
+export interface AgentPicture { label: string; artifact: string; png?: Buffer }
+
 export interface AgentBackend {
   /**
    * `servers` are those the agent's definition names, as the run pinned them, with the run's `lock`.
@@ -22,6 +25,8 @@ export interface AgentBackend {
     gates: GateCommand[]; services: Service[];
     /** Where the environment keeps installed packages, for an agent that can only read. */
     packages?: string[];
+    /** Pictures the agent is shown with its prompt, each after its label. */
+    pictures?: AgentPicture[];
   }):
     Promise<{ output: Json; usage: Usage; transcript?: string }>;
 }

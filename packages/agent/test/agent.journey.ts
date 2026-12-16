@@ -6,6 +6,7 @@
 // Claude Code; the agent's MCP servers). Real Claude Code in a real run
 // container; only the model API is played.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -16,6 +17,7 @@ import { commitAll, write } from "../../kernel/test/support.ts";
 import { Change, CREDENTIAL, git, run, sandbox } from "./support.ts";
 
 const structured = (input: object) => ({ tool: "StructuredOutput", input });
+const PNG = readFileSync(new URL("../../kernel/test/fixtures/browser/phone-after.png", import.meta.url));
 const bash = (command: string) => ({ tool: "Bash", input: { command } });
 
 test("an agent edits the repository and returns a typed result, recorded with its cost", async () => {
@@ -63,6 +65,18 @@ test("an agent edits the repository and returns a typed result, recorded with it
 
   // Replay reads the journal: no container, so no model to call.
   assert.deepEqual((await replay(ran.engine, ran.runId)).difference, null);
+});
+
+// Intent: a bug. The ticket checker was told to judge pictures and was given only their names.
+test("pictures given to an agent reach the model as images after the prompt, and the transcript names them without their bytes", async () => {
+  const ran = await run({ turns: [structured({ summary: "Seen." })], pictures: [{ label: "Picture: support, before the change.", artifact: "support-before", png: PNG }] });
+  assert.equal(ran.state, "delivered", ran.finished.error);
+  const content = (ran.asked[0]!.body.messages as { role: string; content: any }[]).find((m) => m.role === "user")!.content as any[];
+  const at = content.findIndex((block) => block.text === "Picture: support, before the change.");
+  assert.equal(content[at + 1].type, "image");
+  assert.equal(content[at + 1].source.data, PNG.toString("base64"));
+  assert.match(ran.transcript, /"artifact":"support-before"/);
+  assert.doesNotMatch(ran.transcript, new RegExp(PNG.toString("base64").slice(100, 160).replace(/[+]/g, "\\+")));
 });
 
 // Intent: a bug. A token pasted with a line break crashed the run's proxy.

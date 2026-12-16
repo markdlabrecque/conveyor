@@ -2,6 +2,7 @@
 // the plan named are photographed in a browser of its own. What this file decides is which case a run is in and which
 // pictures follow from it; starting an app and driving a browser belong to the executor (Workspace.browse).
 import type { Artifacts } from "./artifacts.ts";
+import type { AgentPicture } from "./backends.ts";
 import { durationMs } from "./canonical.ts";
 import type { Workspace } from "./executor.ts";
 import { git } from "./git.ts";
@@ -449,6 +450,27 @@ async function judgeTests(run: BrowserRun, request: BrowseRequest, before: Brows
 }
 
 export const browserTimeoutMs = (settings: BrowserSettings): number => durationMs(settings.startTimeout ?? "4m") ?? 240_000;
+
+/** The most a model takes in one picture: pixels a side, and bytes before they are encoded. */
+const SHOWN_LIMIT = { side: 8000, bytes: 3_500_000 };
+
+/** The pictures a browser step's result names, read back for an agent to look at, in the order they are listed. */
+export async function picturesFor(artifacts: Artifacts, runId: string, output: unknown): Promise<AgentPicture[]> {
+  const out: AgentPicture[] = [];
+  for (const picture of (output as Partial<BrowserOutput> | null)?.pictures ?? []) {
+    for (const side of ["before", "after"] as const) {
+      const ref = picture[side];
+      if (!ref) continue;
+      const name = `${picture.page}, ${picture.view} (${VIEWS[picture.view]} px wide), ${side} the change`;
+      const fits = ref.width <= SHOWN_LIMIT.side && ref.height <= SHOWN_LIMIT.side && ref.bytes <= SHOWN_LIMIT.bytes;
+      // A missing picture never blocks.
+      const png = fits ? await artifacts.readBytes(runId, ref.artifact).catch(() => undefined) : undefined;
+      const label = png ? `Picture: ${name}.` : `Not attached: ${name}, ${fits ? "which could not be read" : "which is too large"}.`;
+      out.push({ label, artifact: ref.artifact, ...(png && { png }) });
+    }
+  }
+  return out;
+}
 
 /** The result as the journal keeps it. */
 export const asOutput = (output: BrowserOutput): Json => output as unknown as Json;
