@@ -4,8 +4,9 @@
 import { execFile } from "node:child_process";
 import { NO_PICTURES, postPictures, type Posted } from "./pictures.ts";
 import {
-  dependencyChanges, describeChanges, git, noDependencyChanges, type DependencyChanges, type BrowserOutput, type ChecksOutput, type Deliverer, type Delivery, type DeliveryRequest, type Forge, type Json, type Project, type TrackingSettings,
+  dependencyChanges, describeChanges, git, noDependencyChanges, type DependencyChanges, type BrowserOutput, type ChecksOutput, type Deliverer, type Delivery, type DeliveryRequest, type Forge, type Json, type Project, type Ticket, type TrackingSettings,
 } from "@foundry/kernel";
+import { workflowRefusal } from "./workflow-files.ts";
 
 const slug = (text: string, length: number) =>
   text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, length).replace(/^-+|-+$/g, "");
@@ -164,6 +165,11 @@ export class TicketDeliverer implements Deliverer {
     } catch (error) {
       return [`project "${project.id}": ${(error as Error).message}`];
     }
+  }
+
+  async refuses(project: Project, ticket: Ticket): Promise<string | null> {
+    const refused = await workflowRefusal(this.#forge(project), ticket);
+    return refused && `ticket "${ticket.id}" asks for "${refused.words}": ${refused.why}`;
   }
 
   async find(request: DeliveryRequest): Promise<Delivery | null> {

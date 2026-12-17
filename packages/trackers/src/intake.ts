@@ -10,6 +10,7 @@ import {
 import { meansCommand, parseCommand, readCommands, readTrusted, type Given } from "./commands.ts";
 import { branchName, FOUNDRY_EMAIL } from "./deliver.ts";
 import { postPictures, NO_PICTURES, type Posted } from "./pictures.ts";
+import { workflowFiles, workflowRefusal } from "./workflow-files.ts";
 import { changeDiff, isRevision, MAX_REVISIONS, mergeConflicts, reviseBody } from "./revise.ts";
 
 export interface Tracker {
@@ -31,11 +32,14 @@ export interface FastDecision { outcome: "given" | "kept"; reason?: string; by?:
 export const PLAN_STEP = "approve";
 export const PROTECT_STEPS: readonly string[] = ["protect", "protectCheck"];
 
-/** The protected files the newest plan lists, found by code with the rules' own matcher: never a model. */
-export function plannedProtected(project: Project, events: Event[]): string[] {
+/** The files the newest plan lists. */
+function plannedFiles(events: Event[]): string[] {
   const plan = history(events).findLast((r) => ["plan", "refine", "replan"].includes(r.step) && r.status === "succeeded")?.output as { files?: unknown } | null | undefined;
-  return protectedFiles(project.rules ?? {}, Array.isArray(plan?.files) ? plan.files.filter((f): f is string => typeof f === "string") : []);
+  return Array.isArray(plan?.files) ? plan.files.filter((f): f is string => typeof f === "string") : [];
 }
+
+/** The protected files the newest plan lists, found by code with the rules' own matcher: never a model. */
+export const plannedProtected = (project: Project, events: Event[]): string[] => protectedFiles(project.rules ?? {}, plannedFiles(events));
 
 /** The line that allows exactly these files, in the form an approval's comment carries it. */
 export const allowLine = (files: readonly string[]): string => `allow: ${files.join(", ")}`;
@@ -239,6 +243,25 @@ export class Intake {
     await each(await tracker.source.listReady(tracker.label), (id: string) => this.#take(id, project, tracker, loaded));
   }
 
+  /**
+   * Stops a run whose plan waits for approval and changes a file under .github/workflows that the forge would refuse:
+   * nothing of it is built. The reason is in the journal before the run is cancelled, so a restart ends it the same way.
+   */
+  async #undeliverable(run: RunRow, tracker: Tracker): Promise<boolean> {
+    const { engine } = this.#options;
+    const gate = (await engine.store.gates(run.runId)).find((g) => g.answeredAt === null);
+    if (gate?.step !== PLAN_STEP) return false;
+    const events = await engine.store.events(run.runId);
+    if (!events.some((e) => e.type === "ticket.refused")) {
+      const files = workflowFiles(plannedFiles(events));
+      const why = files.length ? await tracker.forge.workflowsRefused?.() : null;
+      if (!why) return false;
+      await engine.store.append(run.runId, { type: "ticket.refused", payload: { files, why } });
+    }
+    await engine.cancel(run.runId);
+    return true;
+  }
+
   /** A run whose ticket was closed, or lost every label of Foundry's, is cancelled. */
   async #reconcile(run: RunRow, project: Project, tracker: Tracker): Promise<void> {
     const { engine, scheduler } = this.#options;
@@ -257,6 +280,7 @@ export class Intake {
       await engine.cancel(run.runId);
       return;
     }
+    if (await this.#undeliverable(run, tracker)) return;
     const gate = (await engine.store.gates(run.runId)).find((g) => g.answeredAt === null);
     if (gate) {
       await this.#ask(run, gate, project, tracker);
@@ -362,6 +386,8 @@ export class Intake {
    */
   async #commands(run: RunRow, project: Project, tracker: Tracker): Promise<void> {
     const { engine, scheduler } = this.#options;
+    // Before any answer is read: a thumbs-up does not let such a plan be built.
+    if (await this.#undeliverable(run, tracker)) return;
     const approvers = await this.#approvers(project, tracker);
     await this.#fast(run, project, tracker, approvers);
     if (!approvers.size) return;
@@ -576,7 +602,7 @@ export class Intake {
         return;
       }
       await tracker.source.comment(run.ticket, endText(run, events, tracker.forge.noun) + mention(project), key);
-      const end = run.state === "delivered" ? LABELS.review : run.state === "cancelled" ? null : LABELS.needsPerson;
+      const end = run.state === "delivered" ? LABELS.review : run.state === "cancelled" && !refusedPlan(events) ? null : LABELS.needsPerson;
       const has = (l: string) => found.ticket.labels.includes(l);
       await tracker.source.setLabels(run.ticket, {
         add: end && !has(end) ? [end] : [],
@@ -779,6 +805,14 @@ export class Intake {
     const found = await tracker.source.get(id);
     if (!found?.open || !found.ticket.labels.includes(tracker.label)) return;
 
+    const refused = await workflowRefusal(tracker.forge, found.ticket);
+    if (refused) {
+      // Keyed by the words, so that the same ticket labelled again is not told twice and a reworded one is told anew.
+      await tracker.source.comment(id, refusedText(refused.why, refused.words) + mention(project), `workflows:${hashOf(refused.words).slice(0, 16)}`);
+      await tracker.source.setLabels(id, { add: [LABELS.needsPerson], remove: [tracker.label] });
+      return;
+    }
+
     await tracker.forge.mirror(repoPath(root, engine.dataDir, project.repo));
     // A change request that was closed unmerged is over: the next run takes a branch of its own.
     const first = branchName(found.ticket);
@@ -804,14 +838,33 @@ export class Intake {
   }
 }
 
+/** The comment on a ticket that is not started because its change could not be pushed. */
+const refusedText = (why: string, words: string): string => [
+  "Not started: this ticket needs a workflow change that Foundry cannot push. Nothing was spent.", "",
+  `- Found in the ticket: "${words}"`,
+  `- ${why}`,
+  "- Make that change by hand. For the rest, take those words out of the ticket and label it again.",
+  "",
+].join("\n");
+
+/** Why a run was stopped at its plan, when the plan changes a workflow file the forge refuses. */
+const refusedPlan = (events: Event[]): { files: string[]; why: string } | undefined =>
+  events.findLast((e) => e.type === "ticket.refused")?.payload as { files: string[]; why: string } | undefined;
+
 /** The comment a run's end leaves on its ticket. Errors of the engine stay here: they can hold this computer's paths. */
 export function endText(run: RunRow, events: Event[], noun: string = "pull request"): string {
   const finished = events.findLast((e) => e.type === "run.finished")!.payload;
   const steps = history(events);
   const delivery = events.findLast((e) => e.type === "step.finished" && e.payload.kind === "deliver" && e.payload.status === "succeeded");
   const stopped = finished.stopped?.output as { failures?: string[]; blocking?: string[]; reason?: string } | undefined;
+  const refused = refusedPlan(events);
   const lines =
-    run.state === "delivered" ? [`Foundry opened a ${noun}: ${(delivery?.payload.output as { url: string } | undefined)?.url ?? "none"}`]
+    run.state === "cancelled" && refused ? [
+      "Foundry stopped before building: the plan changes workflow files that Foundry cannot push. Nothing was delivered.", "",
+      `- Files: ${refused.files.map((f) => `\`${f}\``).join(", ")}`, `- ${refused.why}`,
+      "- Make that change by hand. For the rest, say in the ticket to leave those files unchanged and label it again.",
+    ]
+    : run.state === "delivered" ? [`Foundry opened a ${noun}: ${(delivery?.payload.output as { url: string } | undefined)?.url ?? "none"}`]
     : run.state === "cancelled" ? ["Foundry cancelled this run. Nothing was delivered."]
     : run.state === "needs_person" ? [
       "Foundry stopped and needs a person. Nothing was delivered.",

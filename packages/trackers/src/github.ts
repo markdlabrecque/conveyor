@@ -91,6 +91,12 @@ class Client {
     return token;
   }
 
+  /** Null for a personal token, which GitHub does not say this of. */
+  async workflowsRefused(): Promise<string | null> {
+    if (!this.#app || (await this.#app.mayChangeWorkflows(this.repository))) return null;
+    return "GitHub refuses a push that changes files under .github/workflows from Foundry's GitHub App, because the app has no workflows permission";
+  }
+
   /** Who Foundry writes as, when it is an app: its bot user's id. */
   async selfId(): Promise<string | null> {
     return this.#app ? (await this.#app.identity()).botId : null;
@@ -348,6 +354,10 @@ export class GitHubForge implements Forge, ReviewForge {
 
   problem(): Promise<string | null> {
     return this.#client.problem();
+  }
+
+  workflowsRefused(): Promise<string | null> {
+    return this.#client.workflowsRefused();
   }
 
   /**

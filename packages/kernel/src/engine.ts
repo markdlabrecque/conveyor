@@ -238,6 +238,8 @@ export class Engine {
     if (Object.values(workflow.steps).some((s) => s.kind === "deliver")) {
       const problems = (await this.#backends.deliver!.check?.(project)) ?? [];
       if (problems.length) throw new ValidationError(problems);
+      const refused = await this.#backends.deliver!.refuses?.(project, ticket);
+      if (refused) throw new Error(refused);
     }
 
     const repo = repoPath(request.root, this.#dataDir, project.repo);

@@ -12,6 +12,7 @@ import { Engine, loadDefinitions, Scheduler, SqliteJournal, type Project } from 
 import { generateKeyPairSync } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { GitHubApp, GitHubForge, GitHubTickets, Intake, TicketDeliverer } from "@foundry/trackers";
+import { asksForWorkflowChange, workflowFiles } from "../src/workflow-files.ts";
 import { APP, REPO, standIn, TOKEN } from "./github-stand-in.ts";
 import { approvers, box, BROKEN, git, playedModel, type Play } from "./support.ts";
 
@@ -23,14 +24,15 @@ const TITLE = "Slugs keep extra spaces as dashes";
 const servers: Awaited<ReturnType<typeof standIn>>[] = [];
 after(async () => void (await Promise.all(servers.map((s) => s.close()))));
 
-interface AppSetup { tokenLifeMs: number; renewBeforeMs: number; installedOn?: string[] }
+interface AppSetup { tokenLifeMs: number; renewBeforeMs: number; installedOn?: string[]; workflows?: boolean }
 
 async function setup(play: Play = {}, appSetup?: AppSetup) {
   const made = box();
   // The repository on "GitHub" is the sample app.
   git(made.base, "clone", "--quiet", "--bare", made.repo, join(made.base, "pilot.git"));
   const keys = appSetup && generateKeyPairSync("rsa", { modulusLength: 2048, publicKeyEncoding: { type: "spki", format: "pem" }, privateKeyEncoding: { type: "pkcs8", format: "pem" } });
-  const github = await standIn(made.base, appSetup && { publicKey: keys!.publicKey, tokenLifeMs: appSetup.tokenLifeMs, installedOn: appSetup.installedOn ?? [REPO] });
+  const played = appSetup && { publicKey: keys!.publicKey, tokenLifeMs: appSetup.tokenLifeMs, installedOn: appSetup.installedOn ?? [REPO], workflows: appSetup.workflows };
+  const github = await standIn(made.base, played);
   servers.push(github);
   const options = appSetup
     ? { ...github.options, app: new GitHubApp({ appId: String(APP.id), privateKey: keys!.privateKey, api: github.options.api, renewBeforeMs: appSetup.renewBeforeMs }) }
@@ -72,7 +74,7 @@ async function setup(play: Play = {}, appSetup?: AppSetup) {
     };
     return { engine, intake, scheduler, runs, settle, tick, approve, warnings };
   };
-  return { made, github, model, process: process_, options, keys };
+  return { made, github, model, process: process_, options, keys, played };
 }
 
 const until = async (what: () => Promise<boolean> | boolean) => {
@@ -336,4 +338,87 @@ test("the app's own comments are Foundry's by id, and the approvers are mentione
   assert.equal(asked.length, 1);
   assert.equal(asked[0]!.body.match(/@alice/g)?.length, 1);
   assert.deepEqual((await watching.engine.manifest((await watching.runs())[0]!.runId)).ticket.comments, []);
+});
+
+const APP_SETUP = { tokenLifeMs: 60_000, renewBeforeMs: 1000 };
+/** A ticket that needs CI changed and names no path. */
+const CI_TICKET = "- main shows old code\n- run checks on develop too\n\nScope:\n- CI also runs on pushes to develop.\n- README says develop is the working branch.";
+
+test("a ticket that needs a workflow change starts no run while the app may not push one, and starts one once it may", async () => {
+  const { github, model, process, played } = await setup({}, APP_SETUP);
+  const issue = github.issue(7, TITLE, CI_TICKET);
+  const p = process();
+  await p.tick();
+  assert.equal((await p.runs()).length, 0);
+  assert.equal(model.calls.length, 0, "no model was called");
+  assert.deepEqual(issue.labels, ["foundry:needs-person"]);
+  assert.equal(issue.comments.length, 1);
+  assert.match(issue.comments[0]!.body, /^Not started: .*Nothing was spent\./);
+  assert.match(issue.comments[0]!.body, /"CI also runs on pushes to develop"/);
+  assert.match(issue.comments[0]!.body, /no workflows permission/);
+
+  // Labelled again with nothing changed: refused again, told once.
+  issue.labels = ["foundry:ready"];
+  await p.tick();
+  assert.deepEqual([(await p.runs()).length, issue.labels, issue.comments.length], [0, ["foundry:needs-person"], 1]);
+
+  // The permission is read live, so one given later counts without a restart.
+  played!.workflows = true;
+  issue.labels = ["foundry:ready"];
+  await p.tick();
+  assert.equal((await p.runs()).length, 1);
+});
+
+test("a plan that lists a workflow file is stopped before it is approved or built, and only while the app may not push it", async () => {
+  for (const workflows of [false, true]) {
+    const { github, model, process } = await setup({ planFiles: ["src/slug.js", "`.github/workflows/ci.yml` (new)"] }, { ...APP_SETUP, workflows });
+    const issue = github.issue(7, TITLE, "slug() should trim.");
+    const p = process();
+    await p.tick();
+    await p.tick();
+    const [run] = await p.runs();
+    assert.deepEqual(model.calls.map((c) => c.agent), ["planner"]);
+    if (workflows) {
+      assert.equal(run!.state, "waiting");
+      assert.match(issue.comments.at(-1)!.body, /needs the plan approved/);
+      continue;
+    }
+    assert.equal(run!.state, "cancelled");
+    assert.deepEqual(issue.labels, ["foundry:needs-person"]);
+    const said = issue.comments.map((c) => c.body);
+    assert.equal(said.filter((b) => /stopped before building/.test(b)).length, 1);
+    assert.match(said.at(-1)!, /Files: `\.github\/workflows\/ci\.yml`/);
+    assert.ok(!said.some((b) => /needs the plan approved/.test(b)), "nobody was asked to approve it");
+  }
+});
+
+test("a run made by hand is refused too, and a token made before the permission was given is made again", async () => {
+  const { made, process, options, played } = await setup({}, APP_SETUP);
+  const app = (options as { app: GitHubApp }).app;
+  const forge = new GitHubForge(options);
+  await forge.mirror(join(made.factory, ".foundry/mirrors/pilot.git"));
+  const p = process();
+  const ticket = { id: "GH-7", title: TITLE, body: "Pin the actions in .github/workflows/ci.yml.", comments: [], labels: [], priority: 3 };
+  const create = async () => p.engine.createRun({ loaded: await loadDefinitions(made.factory), root: made.factory, project: "pilot", ticket });
+  await assert.rejects(create(), /asks for "\.github\/workflows\/ci\.yml": GitHub refuses a push/);
+  assert.equal((await p.runs()).length, 0);
+  const before = await app.token(REPO);
+  assert.equal(await app.token(REPO), before, "kept while it lasts");
+  played!.workflows = true;
+  assert.equal(await forge.workflowsRefused(), null);
+  assert.notEqual(await app.token(REPO), before);
+});
+
+test("the words that ask for a workflow change are found, and words that only speak of CI are not", () => {
+  const asks = (body: string, title = "A ticket") => asksForWorkflowChange({ title, body });
+  for (const yes of [
+    "Pin the actions in `.github/workflows/ci.yml`.", "CI also runs on pushes to develop.", "Run CI on every push.", "Run checks on pushes to develop",
+    "Add a GitHub Actions workflow that lints.", "Update the CI config to use Node 24.", "## Out of scope\n- releases\n\n## Scope\n- Add a CI job for docs",
+  ]) assert.ok(asks(yes), yes);
+  assert.ok(asks("", "Add a CI workflow"));
+  for (const no of [
+    "slug() should trim.", "All CI checks must pass.", "Make sure CI is green before review.", "Leave .github/workflows/ci.yml as it is.",
+    "Do not change the CI workflow.", "Out of scope:\n\n- add a CI job for docs\n- .github/workflows/ci.yml", "The editor needs a publishing workflow.", "Edit .github/CODEOWNERS.",
+  ]) assert.equal(asks(no), null, no);
+  assert.deepEqual(workflowFiles([".github/workflows/a.yml", "./.github/workflows/b.yml - new", ".github/CODEOWNERS", "docs/workflows/c.yml"]), [".github/workflows/a.yml", "./.github/workflows/b.yml"]);
 });

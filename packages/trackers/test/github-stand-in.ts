@@ -35,6 +35,8 @@ export interface StandInApp {
   tokenLifeMs: number;
   /** The repositories the app is installed on. */
   installedOn: string[];
+  /** Whether the installation has the workflows permission; a token has what its installation had when it was made. */
+  workflows?: boolean;
 }
 
 export async function standIn(gitRoot: string, app?: StandInApp) {
@@ -58,11 +60,11 @@ export async function standIn(gitRoot: string, app?: StandInApp) {
     if (path === "/app") return [200, { slug: APP.slug, id: APP.id }];
     if (path === `/users/${slug}`) return [200, { id: APP.botId }];
     const where = /^\/repos\/([^/]+\/[^/]+)\/installation$/.exec(path);
-    if (where) return app!.installedOn.includes(where[1]!) ? [200, { id: 777 }] : [404, { message: "Not Found" }];
+    if (where) return app!.installedOn.includes(where[1]!) ? [200, { id: 777, permissions: { contents: "write", ...(app!.workflows && { workflows: "write" }) } }] : [404, { message: "Not Found" }];
     if (method === "POST" && path === "/app/installations/777/access_tokens") {
       const token = `ghs_${randomBytes(12).toString("hex")}`;
       issued.set(token, Date.now() + app!.tokenLifeMs);
-      return [201, { token, expires_at: new Date(Date.now() + app!.tokenLifeMs).toISOString() }];
+      return [201, { token, expires_at: new Date(Date.now() + app!.tokenLifeMs).toISOString(), permissions: { contents: "write", ...(app!.workflows && { workflows: "write" }) } }];
     }
     return null;
   };

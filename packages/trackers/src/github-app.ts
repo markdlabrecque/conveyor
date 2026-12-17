@@ -32,7 +32,7 @@ export class GitHubApp {
   #api: string;
   #now: () => number;
   #renew: number;
-  #tokens = new Map<string, { token: string; expiresAt: number }>();
+  #tokens = new Map<string, { token: string; expiresAt: number; workflows: boolean }>();
   #identity: { slug: string; botId: string } | null = null;
 
   constructor(options: AppOptions) {
@@ -79,18 +79,33 @@ export class GitHubApp {
     const cached = this.#tokens.get(repository);
     if (cached && cached.expiresAt - this.#now() > this.#renew) return cached.token;
     this.#tokens.delete(repository);
-    let installation: { id: number };
+    const installation = await this.#installation(repository);
+    if (!installation) return null;
+    const name = repository.split("/")[1]!;
+    const made = await this.#call<{ token: string; expires_at: string; permissions?: { workflows?: string } }>(
+      "POST", `/app/installations/${installation.id}/access_tokens`, this.jwt(), { repositories: [name] });
+    this.#tokens.set(repository, { token: made.token, expiresAt: Date.parse(made.expires_at), workflows: made.permissions?.workflows === "write" });
+    return made.token;
+  }
+
+  /** The app's installation on a repository; null when it has none. */
+  async #installation(repository: string): Promise<{ id: number; permissions?: { workflows?: string } } | null> {
     try {
-      installation = await this.#call("GET", `/repos/${repository}/installation`, this.jwt());
+      return await this.#call("GET", `/repos/${repository}/installation`, this.jwt());
     } catch (error) {
       if ((error as AppError).status === 404) return null;
       throw error;
     }
-    const name = repository.split("/")[1]!;
-    const made = await this.#call<{ token: string; expires_at: string }>(
-      "POST", `/app/installations/${installation.id}/access_tokens`, this.jwt(), { repositories: [name] });
-    this.#tokens.set(repository, { token: made.token, expiresAt: Date.parse(made.expires_at) });
-    return made.token;
+  }
+
+  /**
+   * Whether the app may push a change of a file under .github/workflows to this repository, asked of GitHub each time:
+   * a person can widen an installation by hand. A token made before that does not have it, so it is made again.
+   */
+  async mayChangeWorkflows(repository: string): Promise<boolean> {
+    if ((await this.#installation(repository))?.permissions?.workflows !== "write") return false;
+    if (this.#tokens.get(repository)?.workflows === false) this.#tokens.delete(repository);
+    return true;
   }
 
   /** Forgets a repository's token, as when GitHub refused it before its time. */

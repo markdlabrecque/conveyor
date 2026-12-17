@@ -72,6 +72,8 @@ export type DeliveryRequest = StepContext & {
 export interface Deliverer {
   /** Why this project cannot be delivered to; asked before a run is created. */
   check?(project: Project): Promise<string[]>;
+  /** Why this ticket's change could not be delivered, or null; asked before a run is created. */
+  refuses?(project: Project, ticket: Ticket): Promise<string | null>;
   /** Looks up an earlier delivery, so that a resumed run never delivers twice. */
   find(request: DeliveryRequest): Promise<Delivery | null>;
   deliver(request: DeliveryRequest): Promise<Delivery>;
@@ -100,6 +102,8 @@ export interface Forge {
   upload?(file: { name: string; bytes: Buffer }): Promise<{ url: string }>;
   /** The branches the newest merged change requests went into, newest first. A read; absent for a forge that holds none. */
   recentMergedBases?(limit: number): Promise<string[]>;
+  /** Why a push that changes a file under .github/workflows would be refused, or null; absent for a forge with no such rule. */
+  workflowsRefused?(): Promise<string | null>;
 }
 
 /** What a person said about a change, as one thread of a review. Only trusted authors' words are here. */

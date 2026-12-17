@@ -17,6 +17,7 @@ export type EventType =
   | "ticket.reported"
   /** A plan's question was posted on the ticket it came from, for this gate. */
   | "ticket.asked"
+  | "ticket.refused"
   /** What a project's no-plan-review label came to for this plan: given, or kept from having effect, with the reason. */
   | "ticket.fast"
   /** A command in a ticket comment was read: applied, or set aside with the reason. */
