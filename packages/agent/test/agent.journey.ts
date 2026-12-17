@@ -146,6 +146,34 @@ test("the turn limit stops a step after that many model calls", async () => {
   assert.ok(ran.finished.usage.costUsd > 0);
 });
 
+// Intent: "A planner that runs out of turns still gives a plan. Tell the planner its turn limit. When it runs out, ask
+// the same session once for its plan from what it has read ... If there is still no plan, the run stops as now."
+test("out of turns, an agent with a last ask is asked it once in the same session", async () => {
+  const { planner, replanner, refiner } = await import("../../../factory/agents/agents.ts");
+  const atTurnLimit = planner.atTurnLimit!;
+  assert.deepEqual([replanner.atTurnLimit, refiner.atTurnLimit], [atTurnLimit, atTurnLimit]);
+  const spec = { tools: ["Read", "Bash"], limits: { turns: 2 }, atTurnLimit };
+
+  const given = await run({ turns: [bash("echo looked-up"), bash("true"), structured({ summary: "Planned." })], spec });
+  assert.equal(given.state, "delivered", given.finished.error);
+  assert.deepEqual(given.finished.output, { summary: "Planned." });
+  assert.match(JSON.stringify(given.asked[0]!.body), /You have at most 2 turns for this/);
+  const last = JSON.stringify(given.asked[2]!.body.messages);
+  assert.ok(last.includes("Return your plan now"), "asked for the plan");
+  assert.match(last, /looked-up/, "the same session, with what it had read");
+  assert.equal(given.finished.usage.turns, 3);
+
+  // It goes on reading: stopped after the ask's 3 turns, and not asked again.
+  const none = await run({ turns: [bash("true")], spec });
+  assert.equal(none.state, "failed");
+  assert.match(none.finished.error, /reached its limit of 2 turns/);
+  assert.equal(none.asked.length, 5);
+
+  const invalid = await run({ turns: [bash("true"), bash("true"), structured({ nope: 1 })], spec });
+  assert.match(invalid.finished.error, /reached its limit of 2 turns/);
+  assert.equal(invalid.asked.length, 3);
+});
+
 // Intent: the ticket this came from. An implementer out of turns lost 909 lines: "continues from the work it has".
 test("out of turns, a new session goes on from the files of the last one", async () => {
   const ran = await run({

@@ -125,7 +125,7 @@ function rewrite(flow: FlowNode[], change: (node: FlowNode) => FlowNode[]): Flow
 
 export function defineAgent(
   name: string,
-  spec: { model: string; prompt: { file: string; text?: string }; tools?: string[]; mcp?: string[]; limits?: Limits },
+  spec: { model: string; prompt: { file: string; text?: string }; tools?: string[]; mcp?: string[]; limits?: Limits; atTurnLimit?: string },
 ): AgentDef {
   return compact({ type: "agent" as const, name, ...spec, tools: spec.tools ?? [], mcp: spec.mcp ?? [] });
 }

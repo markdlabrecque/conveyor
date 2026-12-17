@@ -66,6 +66,11 @@ export function sizeLimit(limits: ChangeLimits | undefined, { canRun, size }: { 
   ].join("\n");
 }
 
+/** What an agent that is asked for a result at its turn limit is told of that limit, so that it stops reading in time. */
+export function turnLimit(turns: number): string {
+  return `You have at most ${turns} turns for this, from Foundry. One turn is one of your responses; several reads or searches in one response count as one. Return your result before they are used up.`;
+}
+
 /**
  * What a session is told when an earlier one of the same step reached a limit: that its unfinished files are already
  * there and where to see them, so that it goes on from them instead of making the change again.

@@ -34,6 +34,11 @@ export interface AgentDef {
   tools: string[];
   mcp: string[];
   limits?: Limits;
+  /**
+   * What the same session is asked, once, when the agent runs out of turns, so that what it has read still gives a
+   * result. An agent that has it is also told its turn limit.
+   */
+  atTurnLimit?: string;
 }
 
 interface StepBase {

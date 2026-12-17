@@ -34,6 +34,7 @@ export interface AgentRun {
   /** Gates run before the agent. */
   gates?: GateCommand[];
   continues?: number;
+  atTurnLimit?: string;
 }
 
 export const Change = { type: "object", required: ["summary"], properties: { summary: { type: "string" } }, additionalProperties: false };
@@ -45,6 +46,7 @@ export function graph(spec: AgentRun = {}) {
     tools: spec.tools ?? ["Read", "Edit", "Write", "Bash"],
     mcp: spec.mcp ?? [],
     limits: { turns: 8, minutes: 3, ...spec.limits },
+    ...(spec.atTurnLimit !== undefined && { atTurnLimit: spec.atTurnLimit }),
   });
   const implement = agent(definition, { out: spec.schema ?? Change, ...(spec.continues !== undefined && { continues: spec.continues }) });
   if (spec.gates) return workflow("probe", { steps: { before: gate(spec.gates, { timeout: "1m" }), implement }, flow: ["before", "implement"] });

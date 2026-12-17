@@ -4,16 +4,18 @@ import { defineAgent, file } from "@foundry/kernel";
 
 const read = ["Read", "Grep", "Glob"];
 const write = ["Read", "Edit", "Write", "Bash", "Grep", "Glob"];
+// What an agent that plans is asked when it runs out of turns: it leaves no files a later session could go on from.
+const planNow = "You have reached your turn limit. Do not read or search any more. Return your plan now, by calling StructuredOutput, from what you have read, and list under risks each point you could not check or settle.";
 
 export const planner = defineAgent("planner", {
-  model: "claude-opus-5-5", prompt: file("planner.md"), tools: read, limits: { turns: 30, minutes: 10 },
+  model: "claude-opus-5-5", prompt: file("planner.md"), tools: read, limits: { turns: 30, minutes: 10 }, atTurnLimit: planNow,
 });
 // Plans again from a person's reason for rejecting a plan, or from their answer to its question.
 export const replanner = defineAgent("replanner", {
-  model: "claude-opus-5-5", prompt: file("replanner.md"), tools: read, limits: { turns: 30, minutes: 10 },
+  model: "claude-opus-5-5", prompt: file("replanner.md"), tools: read, limits: { turns: 30, minutes: 10 }, atTurnLimit: planNow,
 });
 export const refiner = defineAgent("refiner", {
-  model: "claude-opus-5-5", prompt: file("refiner.md"), tools: read, limits: { turns: 30, minutes: 10 },
+  model: "claude-opus-5-5", prompt: file("refiner.md"), tools: read, limits: { turns: 30, minutes: 10 }, atTurnLimit: planNow,
 });
 export const implementer = defineAgent("implementer", {
   model: "claude-opus-5-5", prompt: file("implementer.md"), tools: write, limits: { turns: 60, minutes: 30 },

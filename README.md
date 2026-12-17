@@ -378,6 +378,7 @@ implement: agent(implementer, { in: ["plan"], out: Change }),
 - The prompt is all the agent is told about the ticket: name in it what the agent needs. `AGENTS.md` and `CLAUDE.md` at the root of the target repository are added from the run's base commit. An agent that has `Bash` is also told the workflow's gate commands and the services running beside it, so that it can run the checks itself. An agent without `Bash` is told the same, and that it cannot run them. No other instruction file, setting, hook or `.mcp.json` of the repository is loaded.
 - An invalid result, or none, is asked for once more in the same session. Then the step fails.
 - A limit that is reached stops the try. Out of turns, a step with `continues` goes on from the files it left (see Recovery); otherwise the step fails and keeps them for a retry. A turn is one model response. Dollars are the list price Claude Code reports, also on a subscription, and the response that crosses the limit is still paid. Tools that start further agents are refused, since their turns would not count.
+- An agent with `atTurnLimit` is told its turn limit. Out of turns, the same session is asked that text once, with up to 3 turns to return its result, inside the same minutes; with no valid result the step fails as at any turn limit. The standard workflow's planner, replanner and refiner use it to give a plan from what they have read, with open points under risks.
 - An MCP server of an agent runs on your machine, as for `mcp` steps. The agent's calls to it go through the step's own pipes, so the container needs no network and gets no credential of the server.
 - The journal keeps each step's cost, tokens (input counts cached input) and turns, and the transcript as an artifact.
 - With `OTEL_EXPORTER_OTLP_ENDPOINT` set, Claude Code's telemetry joins the run's trace. The proxy holds it until the step ends; foundry then sends it on.
@@ -389,7 +390,7 @@ Each error that ends a step attempt is recorded in the journal, on its `step.fin
 | class | what it is | what happens |
 | --- | --- | --- |
 | `passing` | the model's service answered 429, 529 or 5xx; the network; a registry; a forge push, and GitLab not seeing the branch just pushed (`400 source_branch does not exist`) | tried again after the step's fixed `backoff`, up to its `retries`; for provision and setup, twice, 5 seconds apart |
-| `limit` | the step's own turns or minutes; or the subscription's usage limit | out of turns, a step with `continues` goes on from its files; any other own limit ends the step. A usage limit carries a resume time and parks the run, which then goes on from the step's files |
+| `limit` | the step's own turns or minutes; or the subscription's usage limit | out of turns, an agent with `atTurnLimit` is first asked once for its result, and a step with `continues` goes on from its files; any other own limit ends the step. A usage limit carries a resume time and parks the run, which then goes on from the step's files |
 | `invalid` | the result did not match its schema | ends the step |
 | `refused` | the step did not run as defined: another model, a missing tool, an MCP server down | ends the step |
 | `engine` | anything else | ends the step |

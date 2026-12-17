@@ -9,7 +9,7 @@ import {
   classify, mismatch, StepError, type AgentBackend, type ChangeLimits, type ChangeSize, type ErrorClass, type Json, type McpCaller, type McpSession, type Schema, type Usage,
 } from "@foundry/kernel";
 import type { ModelRoute, SandboxWorkspace } from "@foundry/sandbox";
-import { allowance, checks, goingOn, instructions, readOnlyChecks, renderPrompt, sizeLimit } from "./prompt.ts";
+import { allowance, checks, goingOn, instructions, readOnlyChecks, renderPrompt, sizeLimit, turnLimit } from "./prompt.ts";
 
 export interface ClaudeCodeOptions {
   /** Needed by agents that name MCP servers. */
@@ -27,6 +27,8 @@ type Message = { [key: string]: any };
 const CLAUDE = "/usr/local/bin/claude";
 /** How long Claude Code is given to report after being interrupted, before it is killed. */
 const STOP_SECONDS = 10;
+/** The turns of the one ask at an agent's turn limit: the result, and room for a response that does not call for it. */
+const LAST_ASK_TURNS = 3;
 
 /** Keeps Claude Code to what the definition says: one model, one attempt at a valid result, nothing found on its own. */
 export const FIXED_ENV = {
@@ -124,7 +126,7 @@ class Step {
     return null;
   }
 
-  async invoke(prompt: string | Message[], systemFile: string | null): Promise<Invocation> {
+  async invoke(prompt: string | Message[], systemFile: string | null, turns?: number): Promise<Invocation> {
     const { agent, schema, signal } = this.request;
     const limits = agent.limits!;
     const seconds = Math.max(1, Math.ceil((this.deadline - Date.now()) / 1000));
@@ -138,7 +140,7 @@ class Step {
       // The container is the boundary: a tool the definition names is used without asking.
       "--permission-mode", "bypassPermissions", "--permission-prompts", "none",
       // --max-turns is not in the help of 2.1.347; the journeys check that it holds.
-      "--max-turns", String(limits.turns - this.turns.size),
+      "--max-turns", String(turns ?? limits.turns - this.turns.size),
       ...(systemFile ? ["--append-system-prompt-file", systemFile] : []),
       ...(this.session ? ["--resume", this.session] : []),
     ];
@@ -303,7 +305,8 @@ export class ClaudeCode implements AgentBackend {
     const told = await instructions(workspace.hostRepo);
     const canRun = agent.tools.includes("Bash");
     const size = sizeLimit(input.changeLimits as unknown as ChangeLimits | undefined, { canRun, size: input.changeSize as unknown as (ChangeSize & { against: string }) | undefined });
-    const system = [told.text, allowance((input.allowedProtected ?? []) as string[]), size, canRun ? checks(gates, services) : readOnlyChecks(gates, services, packages)].filter(Boolean).join("\n\n");
+    const limit = agent.atTurnLimit ? turnLimit(agent.limits.turns) : "";
+    const system = [told.text, allowance((input.allowedProtected ?? []) as string[]), size, limit, canRun ? checks(gates, services) : readOnlyChecks(gates, services, packages)].filter(Boolean).join("\n\n");
 
     const mcp = new Map<string, McpSession>();
     const dir = `/tmp/foundry-agent-${randomBytes(8).toString("hex")}`;
@@ -340,12 +343,18 @@ export class ClaudeCode implements AgentBackend {
     }
   }
 
-  /** The first try, and the one repair in the same session when its result is invalid. */
+  /**
+   * The first try, and the one repair in the same session when its result is invalid. An agent with `atTurnLimit` that
+   * runs out of turns is asked that once, in the same session; with no valid result then, the step fails at its limit.
+   */
   async #result(step: Step, prompt: string | Message[], systemFile: string | null, schema: Schema): Promise<Json> {
     const limits = step.request.agent.limits!;
     let message = prompt;
-    for (let repair = false; ; repair = true) {
-      const run = await step.invoke(message, systemFile);
+    let repair = false;
+    let lastAsk = false;
+    const outOfTurns = () => step.fail(`the agent reached its limit of ${limits.turns} turns`, "limit", undefined, "turns");
+    for (;;) {
+      const run = await step.invoke(message, systemFile, lastAsk ? LAST_ASK_TURNS : undefined);
       const { signal } = step.request;
       // Stopped by the step's timeout or a cancel: what was used is still recorded.
       if (signal.aborted) throw step.fail((signal.reason as Error).message);
@@ -353,7 +362,13 @@ export class ClaudeCode implements AgentBackend {
       if (run.refused) throw step.fail(run.refused, "refused");
       if (run.timedOut) throw step.fail(`the agent reached its limit of ${limits.minutes} minutes`, "limit");
       if (!result) throw step.fail(`Claude Code ended without a result: ${run.stderr.trim()}`);
-      if (result.subtype === "error_max_turns") throw step.fail(`the agent reached its limit of ${limits.turns} turns`, "limit", undefined, "turns");
+      if (result.subtype === "error_max_turns") {
+        const { atTurnLimit } = step.request.agent;
+        if (!atTurnLimit || lastAsk) throw outOfTurns();
+        lastAsk = true;
+        message = atTurnLimit;
+        continue;
+      }
 
       let problem: string;
       if (result.subtype === "error_max_structured_output_retries") {
@@ -376,9 +391,11 @@ export class ClaudeCode implements AgentBackend {
         if (!found) return result.structured_output;
         problem = found;
       }
+      if (lastAsk) throw outOfTurns();
       if (repair || step.reminded) throw step.fail(`the result is still invalid after one repair: ${problem}`, "invalid");
       const spent = step.spent();
       if (spent) throw step.fail(`the result is invalid and the agent reached ${spent} before a repair: ${problem}`, "invalid");
+      repair = true;
       message = `Your result was not valid: ${problem}\nReturn a result that matches the required schema, by calling StructuredOutput.`;
     }
   }
