@@ -1,11 +1,14 @@
-// Starts waiting runs: the most urgent ticket first, then the oldest, within a
-// global limit and each project's own.
+// Starts waiting runs: the most urgent ticket first; at one priority a revision of a
+// delivered change before a new ticket, then the oldest; within a global limit and each project's own.
 import type { Engine } from "./engine.ts";
 import type { RunRow } from "./journal.ts";
 import type { RunState } from "./types.ts";
 
 /** What a held run's reason starts with, so that it is said once. */
 export const CAP_REASON = "daily cap";
+
+/** Runs at once, when nothing sets another number. */
+export const DEFAULT_CONCURRENCY = 2;
 
 const DAY_MS = 86_400_000;
 /** How often a held run is looked at again, as the day's spending ages out. */
@@ -39,7 +42,7 @@ export class Scheduler {
     this.#engine = engine;
     this.#cap = options.dailyCapUsd;
     this.#now = options.now ?? Date.now;
-    this.#concurrency = options.concurrency ?? 2;
+    this.#concurrency = options.concurrency ?? DEFAULT_CONCURRENCY;
     this.#onError = options.onError ?? (() => {});
   }
 
@@ -152,7 +155,10 @@ export class Scheduler {
         if (tried.has(run.runId) || (named && !named.has(run.runId))) continue;
         if (await this.#runnable(run, cap)) waiting.push(run);
       }
-      waiting.sort((a, b) => a.priority - b.priority || a.createdAt - b.createdAt);
+      // A revision or catch-up is short and finishes a change already made, so it does not queue behind new tickets.
+      const revising = new Set<string>();
+      for (const run of waiting) if ((await this.#engine.manifest(run.runId)).ticket.revise) revising.add(run.runId);
+      waiting.sort((a, b) => a.priority - b.priority || Number(revising.has(b.runId)) - Number(revising.has(a.runId)) || a.createdAt - b.createdAt);
       for (const run of waiting) {
         if (this.#engine.stopping) break;
         if (active.size >= this.#concurrency) break;

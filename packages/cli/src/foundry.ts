@@ -10,7 +10,7 @@ import { askService } from "@foundry/ask-agent";
 import { ceiling, compareBench, formatCeiling, formatComparison, formatTrials, loadCases, pinCases, runBench, savedResults } from "@foundry/bench";
 import {
   acquire, Artifacts, checkProject, MERGED_LOOKED_AT, clean as cleanUp, compare, diskUsed, durationMs, Engine, formatCheck, formatMeasure, GROUPS, healthLine, loadDefinitions, lockPath, LocalExecutor,
-  parseAllowHost, parseSince, parseTicket, queue, readHealth, readHolder, type TokenHealth, replay, repoPath, Scheduler, SqliteJournal, stats, validate, ValidationError, VERSION, writeHealth,
+  DEFAULT_CONCURRENCY, parseAllowHost, parseSince, parseTicket, queue, readHealth, readHolder, type TokenHealth, replay, repoPath, Scheduler, SqliteJournal, stats, validate, ValidationError, VERSION, writeHealth,
   type Executor, type Group, type PollHealth, type Project, type Workflow,
 } from "@foundry/kernel";
 import { McpSteps, writeLock } from "@foundry/mcp-steps";
@@ -81,7 +81,7 @@ const USAGE = `foundry <command> [options]
   --data <dir>           journal, artifacts and workspaces (default: FOUNDRY_HOME, or <factory>/.foundry; the service: $XDG_DATA_HOME/foundry/<name>,
                          which stats, replay, gate list and status read too when a service of that --name is installed)
   --executor docker|local  where steps run (default: FOUNDRY_EXECUTOR, or docker); local isolates nothing
-  --concurrency <n>      runs at once (default 2)
+  --concurrency <n>      runs at once (default 2); service install, upgrade and rollback keep it
   --stop-seconds <n>     how long a step may finish after the service is asked to stop (default 60)
   --daily-cap <usd|none> start no new run once the last 24 hours cost this much at list price (default:
                          FOUNDRY_DAILY_CAP, or none); runs that have started finish
@@ -242,7 +242,7 @@ function engine() {
 }
 
 function concurrency(): number {
-  const value = Number(flags.concurrency ?? 2);
+  const value = Number(flags.concurrency ?? DEFAULT_CONCURRENCY);
   if (!Number.isInteger(value) || value < 1) throw new Error("--concurrency must be 1 or more");
   return value;
 }
@@ -644,6 +644,7 @@ async function serviceCommand(action: string | undefined, argument: string | und
     executor: (flags.executor ?? "docker") as "docker" | "local", start: !flags["no-start"],
     retention: (["workspaces", "artifacts", "images"] as const).flatMap((k) => (flags[k] ? [`--${k}`, flags[k]!] : [])),
     ...(flags.port !== undefined && { port: portFlag()! }),
+    ...(flags.concurrency !== undefined && { concurrency: concurrency() }),
     ...(flags["allow-host"] !== undefined && { allowHost: parseAllowHost(flags["allow-host"])! }),
   });
   const say = (line: string) => console.error(line);

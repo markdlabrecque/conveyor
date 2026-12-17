@@ -51,7 +51,7 @@ A ticket file:
 { "id": "GR-1", "title": "Trim spaces from slugs", "body": "...", "labels": [], "priority": 2 }
 ```
 
-Priority 1 is the most urgent.
+Priority 1 is the most urgent. Waiting runs start by priority; at one priority, revisions and catch-ups of delivered changes start before new tickets, and then the oldest first.
 
 ## The standard workflow
 
@@ -163,8 +163,8 @@ A project with a `browser` setting shows what a change looks like. Its workflow 
 
 ```sh
 printf '%s' "$TOKEN" | npm run foundry -- service credential github-token   # also gitlab-token, mcp-token, claude-oauth-token, anthropic-api-key
-npm run foundry -- service install [--name foundry] [--commit <c>] [--source <checkout>] [--data <dir>] [--force] [--move-existing] [--no-start] [--port <n>] [--allow-host <name|none>]
-npm run foundry -- service upgrade [--to <commit>] [--source <checkout>] [--allow-host <name|none>]
+npm run foundry -- service install [--name foundry] [--commit <c>] [--source <checkout>] [--data <dir>] [--force] [--move-existing] [--no-start] [--port <n>] [--allow-host <name|none>] [--concurrency <n>]
+npm run foundry -- service upgrade [--to <commit>] [--source <checkout>] [--allow-host <name|none>] [--concurrency <n>]
 npm run foundry -- service rollback
 npm run foundry -- service status
 npm run foundry -- service logs [--follow]
@@ -173,10 +173,11 @@ npm run foundry -- status    # holder of the lock, last poll per project, last e
 ```
 
 - The service's data (journal, mirrors, cache, runs, backups) is in `$XDG_DATA_HOME/foundry/<name>` (default `~/.local/share/foundry/<name>`), outside every checkout. `install` refuses a data folder inside a git worktree unless `--force`, and `--move-existing` moves the checkout's `.foundry` there (never over a journal). A project's `repo: "./.foundry/mirrors/x.git"` means `mirrors/x.git` in that data folder, so existing project files keep working.
-- `install` copies Foundry at `--commit` (default HEAD) of `--source` (default: the checkout it runs from) to `<data>/versions/<commit>`, installs its packages (`npm ci --omit=dev`) and validates its definitions. The unit runs that copy with the copy's own `factory/` (or the `--factory` named), so removing the checkout, or committing in it, changes nothing until `service upgrade`.
+- `install` copies Foundry at `--commit` of `--source` (default: the checkout it runs from) to `<data>/versions/<commit>`. Without `--commit`, a main checkout gives its `main` branch (its HEAD when there is none), whatever is checked out, and a linked worktree gives that worktree's HEAD. Work merges into `develop`, and `main` moves only by a release. `install` installs its packages (`npm ci --omit=dev`) and validates its definitions. The unit runs that copy with the copy's own `factory/` (or the `--factory` named), so removing the checkout, or committing in it, changes nothing until `service upgrade`.
 - `upgrade [--to <commit>]` makes and validates the new copy (a copy that does not validate is refused, the service untouched), stops the service (steps under way finish within `--stop-seconds` or are left at their checkpoint), backs up the journal to `<data>/backups/`, switches, and waits until the new process holds the factory's lock and stays up. If it does not, it starts the previous version again by itself and exits 1. The last two versions are kept; `rollback` switches to the previous one the same way. Runs waiting for a person are in the journal and are untouched. A new version that changes the journal's format cannot be undone by going back: restore the backup then.
 - The service listens on port 4680. For a second service on one computer, give `install --port <n>`, or `--port 0` for a free port at each start (`service logs` shows it). Like `--stop-seconds`, it goes into the unit each time a command writes it: give it again to `upgrade`, `rollback` and `service credential`.
 - `--allow-host <name>` on `install` or `upgrade` lets the web page answer to one more host name ([Another host name](#another-host-name)). It is kept in `<data>/service.json`, so later commands keep it without the option; `--allow-host none` takes it away. `upgrade --allow-host` with no newer commit restarts the service with the new setting.
+- `--concurrency <n>` on `install` or `upgrade` sets how many runs go at once (default 2). Like `--allow-host`, it is kept in `<data>/service.json`, so later commands keep it without the option. `upgrade --concurrency` with no newer commit restarts the service with the new number. `foundry status` shows it.
 - The unit's `PATH` never comes from the shell that runs the command. A first `install` writes Node's folder and the `PATH` of the systemd user manager; after that every command keeps the unit's `Environment=PATH=` line, so you can edit it. `service uninstall` and `install` write it afresh.
 - `replay <run>` without `--definitions` or `--dirty` compares a run with its own recorded definitions. A run recorded before Foundry gave agents the allowed protected files replays as the same. If such a replay still differs, Foundry itself has changed: the answer says that the version that recorded the run is needed, and names the commit its definitions came from.
 - `stats`, `replay`, `gate list` and `status` read the installed service's data folder when neither `--data` nor `FOUNDRY_HOME` is given (`--name` for a service not called `foundry`). The first three name the folder on stderr. Commands that start, change or remove runs (`run`, `gate answer`, `retry`, `cancel`, `clean`) use the checkout's `.foundry`: give them `--data` to act on the service's runs. A service installed with its own `--data` is not found this way: name that folder.

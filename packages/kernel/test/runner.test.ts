@@ -163,6 +163,22 @@ test("the scheduler starts the most urgent ticket first, then the oldest", async
   await store.close();
 });
 
+// Intent: FOUN-124, part revisions-first - revisions and catch-ups go before new tickets of the same priority.
+test("at one priority a revision or catch-up starts before an older new ticket", async () => {
+  const box = sandbox();
+  await agentProject(box);
+  const { backend, batches } = held(1);
+  const { engine, store, create } = library(box, { backends: { agent: backend, deliver: forgeStandIn() } });
+  const head = git(join(box.base, "greeter"), "rev-parse", "HEAD");
+  await create("greeter", { id: "new", priority: 3 });
+  await create("greeter", { id: "revision", priority: 3, revise: { head, round: 1 } });
+  await create("greeter", { id: "catch-up", priority: 3, revise: { head, round: 1, catchUp: "agent" } });
+  await create("greeter", { id: "urgent", priority: 1 });
+  await new Scheduler(engine, { concurrency: 1 }).drain();
+  assert.deepEqual(batches, [["urgent"], ["revision"], ["catch-up"], ["new"]]);
+  await store.close();
+});
+
 test("a project's limit leaves room for another project's run", async () => {
   const box = sandbox();
   await agentProject(box);

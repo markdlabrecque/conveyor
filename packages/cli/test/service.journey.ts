@@ -143,7 +143,7 @@ test("a service outlives its source, upgrades with a waiting run, goes back from
   const waiting = /^(r-\S+)\s+\S+\s+\S+\s+waiting/m.exec(made.stdout)?.[1];
   assert.ok(waiting, made.stdout + made.stderr);
 
-  const installed = foundry("service", "install", "--source", source.dir, "--allow-host", "machine.example.ts.net");
+  const installed = foundry("service", "install", "--source", source.dir, "--allow-host", "machine.example.ts.net", "--concurrency", "3");
   assert.equal(installed.status, 0, installed.stderr + installed.stdout);
   await waitFor(() => running() === short(first), "the service runs the first commit");
   // What the running process was given, after each command that did not name it again.
@@ -152,6 +152,13 @@ test("a service outlives its source, upgrades with a waiting run, goes back from
     return /(?:^|\0)FOUNDRY_ALLOW_HOST=([^\0]*)/.exec(readFileSync(`/proc/${pid}/environ`, "latin1"))?.[1];
   };
   assert.equal(host(), "machine.example.ts.net");
+  // Intent: FOUN-124, part revisions-first - runs at once is kept by every upgrade and shown by foundry status.
+  const atOnce = () => {
+    const pid = sh("systemctl", ["--user", "show", `${name}.service`, "--property=MainPID", "--value"]).stdout.trim();
+    return /\0--concurrency\0(\d+)\0/.exec(readFileSync(`/proc/${pid}/cmdline`, "latin1"))?.[1];
+  };
+  assert.equal(atOnce(), "3");
+  assert.match(foundry("status").stdout, /^runs at once: 3$/m);
   assert.match(foundry("status").stdout, /source: no newer commit/);
 
   // Upgrade to a newer commit: the waiting run is still waiting, and the journal was backed up.
@@ -162,6 +169,7 @@ test("a service outlives its source, upgrades with a waiting run, goes back from
   assert.equal(upgraded.status, 0, upgraded.stderr + upgraded.stdout);
   await waitFor(() => running() === short(second), "the service runs the second commit");
   assert.equal(host(), "machine.example.ts.net", "an upgrade keeps the extra host name");
+  assert.equal(atOnce(), "3", "an upgrade keeps the runs at once");
   assert.match(foundry("gate", "list").stdout, new RegExp(waiting));
   assert.ok(readdirSync(join(home, "backups")).some((f) => f.startsWith("journal-before-switch")), "the journal was copied before the switch");
 
@@ -173,18 +181,24 @@ test("a service outlives its source, upgrades with a waiting run, goes back from
   assert.match(refused.stdout, new RegExp(`went back to ${short(second)}`));
   await waitFor(() => running() === short(second), "the service is back on the second commit");
   assert.equal(host(), "machine.example.ts.net", "going back keeps it");
+  assert.equal(atOnce(), "3", "going back keeps the runs at once");
   assert.match(foundry("gate", "list").stdout, new RegExp(waiting));
 
   // Rollback by hand, and again; only two versions are kept.
   assert.equal(foundry("service", "rollback").status, 0);
   await waitFor(() => running() === short(first), "rollback runs the first commit");
   assert.equal(host(), "machine.example.ts.net", "a rollback keeps it");
+  assert.equal(atOnce(), "3", "a rollback keeps the runs at once");
   assert.equal(foundry("service", "rollback").status, 0);
   await waitFor(() => running() === short(second), "a second rollback runs the second commit");
   const removed = foundry("service", "upgrade", "--to", second, "--source", source.dir, "--allow-host", "none");
   assert.equal(removed.status, 0, removed.stderr + removed.stdout);
   assert.equal(host(), undefined, "with no newer commit the setting alone changes");
   assert.equal(running(), short(second));
+  assert.equal(atOnce(), "3", "taking the host name away leaves the runs at once");
+  const fewer = foundry("service", "upgrade", "--to", second, "--source", source.dir, "--concurrency", "1");
+  assert.equal(fewer.status, 0, fewer.stderr + fewer.stdout);
+  assert.equal(atOnce(), "1", "with no newer commit the number alone changes");
   assert.ok(readdirSync(join(home, "versions")).length <= 2, "the last two versions are kept");
 
   // Removing the source leaves the service working; the waiting run is answered and replays.
