@@ -381,6 +381,7 @@ export class ClaudeCode implements AgentBackend {
           const resumeAt = Number.isFinite(at) && at > 0 ? at * 1000 + step.margin : undefined;
           throw step.fail(reason, "limit", resumeAt ?? classify(reason).resumeAt ?? Date.now() + 3_600_000);
         }
+        if (classify(reason).errorClass === "unreachable") throw step.fail(reason, "unreachable");
         const status = Number(result.api_error_status);
         if (status === 429 || status === 529 || status >= 500) throw step.fail(reason, "passing");
         throw step.fail(reason);

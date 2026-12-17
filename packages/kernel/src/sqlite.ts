@@ -159,6 +159,19 @@ export class SqliteJournal implements JournalStore {
     return row.usd ?? 0;
   }
 
+  async outage() {
+    const rows = this.#db.prepare(`SELECT run_id, json_extract(payload, '$.errorClass') AS class FROM events
+      WHERE type = 'step.finished' AND (class = 'unreachable' OR (json_extract(payload, '$.kind') = 'agent'
+        AND (json_extract(payload, '$.status') <> 'error' OR class IN ('limit', 'invalid'))))
+      ORDER BY rowid DESC`).iterate() as Iterable<{ run_id: string; class: string | null }>;
+    for (const row of rows) {
+      if (row.class !== "unreachable") return false;
+      // A run that has ended, such as a cancelled one, holds nothing back.
+      if (this.#read<RunRow>("runs", row.run_id)[0]?.finishedAt === null) return true;
+    }
+    return false;
+  }
+
   async runs() { return this.#read<RunRow>("runs"); }
   async run(runId: string) { return this.#read<RunRow>("runs", runId)[0] ?? null; }
   async steps(runId?: string) { return this.#read<StepRow>("steps", runId); }

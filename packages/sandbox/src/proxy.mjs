@@ -52,12 +52,24 @@ const hopByHop = /^(connection|keep-alive|proxy-.*|te|trailer|transfer-encoding|
 const forwardable = (headers) => Object.fromEntries(Object.entries(headers).filter(([name]) => !hopByHop.test(name)));
 const refuse = (response, status, text) => response.writeHead(status, { "content-type": "text/plain" }).end(`${text}\n`);
 
-function relay(send, options, incoming, response) {
+// Said in the answer and the log when a connection fails. It is how the engine knows the model was not reached.
+const UNREACHABLE = "Foundry could not reach the model";
+
+function relay(kind, send, options, incoming, response) {
   const outgoing = send(options, (answer) => {
     response.writeHead(answer.statusCode, forwardable(answer.headers));
     answer.pipe(response);
   });
-  outgoing.on("error", () => (response.headersSent ? response.destroy() : refuse(response, 502, "the other side did not answer")));
+  outgoing.on("error", (error) => {
+    // The connection's own error, such as a failed lookup. It names a host or an address, never what was sent.
+    const reason = error.code && !error.message.includes(error.code) ? `${error.code}: ${error.message}` : error.message;
+    log({ kind: `${kind}-error`, error: reason });
+    if (response.headersSent) return response.destroy();
+    if (kind !== "model") return refuse(response, 502, "the other side did not answer");
+    // In the model API's own form, so that Claude Code repeats the message.
+    response.writeHead(502, { "content-type": "application/json" })
+      .end(JSON.stringify({ type: "error", error: { type: "api_error", message: `${UNREACHABLE}: ${reason}` } }));
+  });
   incoming.pipe(outgoing);
 }
 
@@ -72,7 +84,7 @@ async function forward(incoming, response) {
   log({ kind: "http", host: url.hostname, port: Number(url.port || 80), allowed: address !== null });
   if (!address) return refuse(response, 403, `${url.hostname} is not allowed`);
   track("egress", incoming.socket);
-  relay(httpRequest, {
+  relay("http", httpRequest, {
     host: address, port: 80, method: incoming.method, path: url.pathname + url.search,
     headers: { ...forwardable(incoming.headers), host: url.host },
   }, incoming, response);
@@ -110,7 +122,7 @@ function model(incoming, response) {
   headers.host = upstream.host;
   headers[header] = credential;
   track("model", incoming.socket);
-  relay(upstream.protocol === "https:" ? httpsRequest : httpRequest, {
+  relay("model", upstream.protocol === "https:" ? httpsRequest : httpRequest, {
     hostname: upstream.hostname, port: upstream.port || undefined, method: incoming.method, path: path + search, headers,
   }, incoming, response);
 }

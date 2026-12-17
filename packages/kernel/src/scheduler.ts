@@ -6,6 +6,8 @@ import type { RunState } from "./types.ts";
 
 /** What a held run's reason starts with, so that it is said once. */
 export const CAP_REASON = "daily cap";
+/** What the reason of a run parked or held by an unreachable model starts with. */
+export const OUTAGE_REASON = "model unreachable";
 
 /** Runs at once, when nothing sets another number. */
 export const DEFAULT_CONCURRENCY = 2;
@@ -94,7 +96,7 @@ export class Scheduler {
     for (const run of await this.#engine.store.runs()) {
       if (!this.#submitted.has(run.runId)) continue;
       if (run.state === "parked") at = Math.min(at, run.resumeAt ?? this.#now());
-      else if (run.state === "queued" && run.reason?.startsWith(CAP_REASON)) at = Math.min(at, this.#now() + HELD_RECHECK_MS);
+      else if (run.state === "queued" && (run.reason?.startsWith(CAP_REASON) || run.reason?.startsWith(OUTAGE_REASON))) at = Math.min(at, this.#now() + HELD_RECHECK_MS);
     }
     if (at === Infinity) return;
     // A timer holds at most 2^31 ms; an earlier look just finds the run still parked and sets it again.
@@ -116,8 +118,17 @@ export class Scheduler {
     };
   }
 
-  async #runnable(run: RunRow, cap: { spent: number; reason: string } | null): Promise<boolean> {
+  async #runnable(run: RunRow, cap: { spent: number; reason: string } | null, outage: boolean): Promise<boolean> {
     if (run.state === "queued") {
+      // A parked run is the one that finds out when the model answers again.
+      if (outage && !(await this.#engine.store.cancelRequested(run.runId))) {
+        if (!run.reason?.startsWith(OUTAGE_REASON)) {
+          await this.#engine.store.append(run.runId, {
+            type: "run.held", payload: { reason: `${OUTAGE_REASON}: no new run starts until it answers again` },
+          });
+        }
+        return false;
+      }
       if (!cap) return true;
       // Said once in the journal, where the run list, the stats and the web page read it.
       if (!run.reason?.startsWith(CAP_REASON)) {
@@ -151,9 +162,10 @@ export class Scheduler {
       }
       const waiting: RunRow[] = [];
       const cap = await this.#capReached();
+      const outage = await this.#engine.store.outage();
       for (const run of await this.#engine.store.runs()) {
         if (tried.has(run.runId) || (named && !named.has(run.runId))) continue;
-        if (await this.#runnable(run, cap)) waiting.push(run);
+        if (await this.#runnable(run, cap, outage)) waiting.push(run);
       }
       // A revision or catch-up is short and finishes a change already made, so it does not queue behind new tickets.
       const revising = new Set<string>();

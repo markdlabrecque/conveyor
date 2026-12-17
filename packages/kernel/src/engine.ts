@@ -23,6 +23,7 @@ import type { Loaded } from "./load.ts";
 import { classify, type ErrorClass } from "./errors.ts";
 import { exportTrace, traceparent } from "./otel.ts";
 import { route, type Decision } from "./router.ts";
+import { OUTAGE_REASON } from "./scheduler.ts";
 import { asJson, changeSize, evaluate, redact, sizeBefore, targetOf, tooBig, type ChangeLimits, type RuleInput } from "./rules.ts";
 import { mismatch, outputSchema } from "./schema.ts";
 import type {
@@ -86,6 +87,8 @@ export interface EngineOptions {
   /** Tries again after a passing error in provision or setup: how many, and the fixed wait between. Default 2 and 5 seconds. */
   stageRetries?: number;
   stageBackoffMs?: number;
+  /** The first wait of a run that could not reach the model; it doubles each time in a row, up to 30 minutes. Default 1 minute. */
+  outageWaitMs?: number;
 }
 
 interface Result {
@@ -171,6 +174,7 @@ export function parseTicket(value: unknown): Ticket {
 interface Going { continues?: { from: string; error: string } }
 
 const AGENT_STOP_MS = 20_000;
+const OUTAGE_WAIT_MAX_MS = 30 * 60_000;
 
 /** How many failing tests a gate's result names; the rest are counted. */
 const MAX_LISTED = 100;
@@ -189,6 +193,7 @@ export class Engine {
   #warn: (message: string) => void;
   #stageRetries: number;
   #stageBackoffMs: number;
+  #outageWaitMs: number;
 
   constructor(options: EngineOptions) {
     this.store = options.store;
@@ -200,6 +205,7 @@ export class Engine {
     this.#warn = options.warn ?? (() => {});
     this.#stageRetries = options.stageRetries ?? 2;
     this.#stageBackoffMs = options.stageBackoffMs ?? 5000;
+    this.#outageWaitMs = options.outageWaitMs ?? 60_000;
   }
 
   #started: Promise<void> | undefined;
@@ -564,6 +570,8 @@ export class Engine {
     let failures = tries.filter((e) => !e.payload.parked && !e.payload.continues).length;
     let continued = tries.filter((e) => e.payload.continues && !e.payload.parked).length;
     let kept = keptWork(events, id, visit);
+    // How many tries in a row, ending with the last, could not reach the model.
+    let outages = tries.length - 1 - tries.findLastIndex((e) => e.payload.errorClass !== "unreachable");
     const append = (type: Event["type"], payload: { [k: string]: unknown }) =>
       this.store.append(runId, { type, step: id, attempt, payload: { visit, ...payload } });
     const started = async (input: { [k: string]: Json }) => {
@@ -644,14 +652,19 @@ export class Engine {
       const retry = retryable && failures < (step.retries ?? 0) && !stopped;
       // A subscription usage limit parks the run until its limit lifts; an agent then goes on from the files it has here.
       const park = result.status === "error" && result.errorClass === "limit" && result.resumeAt !== undefined && !stopped;
+      // A model that cannot be reached parks it too, for longer each time in a row.
+      const lost = result.status === "error" && result.errorClass === "unreachable" && !stopped;
+      if (lost) result.resumeAt = Date.now() + Math.min(this.#outageWaitMs * 2 ** outages, OUTAGE_WAIT_MAX_MS);
+      else outages = 0;
       // Out of turns: the next try goes on from these files in a session of its own.
-      const mayContinue = step.kind === "agent" && (park || (result.limit === "turns" && !stopped
+      const mayContinue = step.kind === "agent" && (park || lost || (result.limit === "turns" && !stopped
         && continued < (step.continues ?? 0)));
-      const next = await finished(result, !retry && !park, park, mayContinue);
-      if (park) {
+      const next = await finished(result, !retry && !park && !lost, park || lost, mayContinue);
+      if (park || lost) {
+        const why = lost ? `${OUTAGE_REASON} at "${id}": ${redact(result.error!).split("\n")[0]!.slice(0, 300)}` : `usage limit at "${id}"`;
         await this.store.append(runId, {
           type: "run.parked", step: id, attempt,
-          payload: { visit, step: id, resumeAt: result.resumeAt, reason: `usage limit at "${id}"; goes on at ${new Date(result.resumeAt!).toISOString()}` },
+          payload: { visit, step: id, resumeAt: result.resumeAt, reason: `${why}; goes on at ${new Date(result.resumeAt!).toISOString()}` },
         });
         return "parked";
       }

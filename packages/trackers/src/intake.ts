@@ -4,7 +4,7 @@
 // restarted process neither starts nor tells anything twice.
 import { resolve } from "node:path";
 import {
-  BACKOFF_FROM, backoff, git, pagesOf, type BrowserOutput, type Json, hashOf, history, loadDefinitions, protectedFiles, repoPath, type ChangeRequest, type Engine, type Event, type Forge, type GateRow,
+  BACKOFF_FROM, backoff, git, pagesOf, type BrowserOutput, type Json, hashOf, history, loadDefinitions, protectedFiles, redact, repoPath, type ChangeRequest, type Engine, type Event, type Forge, type GateRow,
   type PollHealth, type Project, type ReviewForge, type RuleResult, type RunRow, type Scheduler, type Ticket, type TicketComment, type TicketSource,
 } from "@foundry/kernel";
 import { meansCommand, parseCommand, readCommands, readTrusted, type Given } from "./commands.ts";
@@ -1040,7 +1040,7 @@ export function endText(run: RunRow, events: Event[], noun: string = "pull reque
         ? [`- ${finished.reason}`, "- Add them to the project's dependencies and lockfile, and label it again."] : []),
       ...(stopped?.blocking ?? []).map((b) => `- Blocking: ${b}`),
     ]
-    : ["Foundry's run failed. Nothing was delivered."];
+    : ["Foundry's run failed. Nothing was delivered.", "", `- ${whyFailed(finished.reason, steps)}`];
   return [
     ...lines,
     "",
@@ -1165,6 +1165,12 @@ async function branchExists(mirror: string, branch: string): Promise<boolean> {
   return git(mirror, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`).then(() => true, () => false);
 }
 
+/** Why a failed run stopped: the error of the step that could not run, or else the run's own reason. */
+function whyFailed(reason: string, steps: ReturnType<typeof history>): string {
+  const broke = steps.findLast((s) => s.status === "error" && s.error);
+  return redact(broke && !reason.startsWith("engine error") ? `${broke.step}: ${broke.error}` : reason).split("\n")[0]!.slice(0, 300);
+}
+
 /** The short comment a revision's end leaves on its ticket. */
 export function reviseText(run: RunRow, events: Event[], pictures: Posted = NO_PICTURES): string {
   const manifest = events[0]!.payload.manifest as { ticket: Ticket };
@@ -1189,7 +1195,7 @@ export function reviseText(run: RunRow, events: Event[], pictures: Posted = NO_P
       ...(stopped?.too_big ? [finished.reason] : []),
       ...(stopped?.blocking ?? []).map((b) => `Blocking: ${b}`),
     ]
-    : [catchUp ? "Foundry failed at bringing the branch up to date. Nothing was pushed." : `Foundry's revision ${round} failed. Nothing was pushed.`];
+    : [catchUp ? "Foundry failed at bringing the branch up to date. Nothing was pushed." : `Foundry's revision ${round} failed. Nothing was pushed.`, `Reason: ${whyFailed(finished.reason, steps)}`];
   const unread = manifest.ticket.revise?.checksUnread;
   if (unread) lines.push(`Foundry could not read the failed checks (${unread}), so this revision was made without them.`);
   const madeUp = run.state === "delivered" ? madeUpData(steps.map((s) => s.output)) : [];

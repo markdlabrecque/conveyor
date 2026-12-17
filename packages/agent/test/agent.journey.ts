@@ -146,6 +146,18 @@ test("the turn limit stops a step after that many model calls", async () => {
   assert.ok(ran.finished.usage.costUsd > 0);
 });
 
+// Intent: FOUN-133, "the proxy logs the real connection error without any secret" and the run is parked. The name
+// is one that no resolver knows; Claude Code, the proxy and the container are the real ones.
+test("a model that cannot be reached parks the run, and the proxy logs why", async () => {
+  const ran = await run({ model: { upstream: "http://model.invalid:8080", header: "authorization", value: CREDENTIAL } });
+  assert.equal(ran.state, "parked", ran.finished.error);
+  assert.equal(ran.finished.errorClass, "unreachable");
+  assert.match(ran.finished.error, /Foundry could not reach the model: .*model\.invalid/);
+  const log = readFileSync(join(ran.box.data, "runs", ran.runId, "egress.log"), "utf8");
+  assert.match(log, /"kind":"model-error","error":"[^"]*(ENOTFOUND|EAI_AGAIN)/);
+  assert.doesNotMatch(log + ran.finished.error, new RegExp(CREDENTIAL));
+});
+
 // Intent: "A planner that runs out of turns still gives a plan. Tell the planner its turn limit. When it runs out, ask
 // the same session once for its plan from what it has read ... If there is still no plan, the run stops as now."
 test("out of turns, an agent with a last ask is asked it once in the same session", async () => {

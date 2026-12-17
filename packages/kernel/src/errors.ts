@@ -3,11 +3,12 @@
 //   passing  the model's service (429, 529, 5xx), the network, a registry or a forge push: it passes by itself
 //   limit    a limit was reached: the step's own (turns, minutes) or the subscription's usage limit
 //            (which carries a resume time, and parks the run instead of failing it)
+//   unreachable  no connection to the model's service: the run is parked and tried again with growing waits
 //   invalid  the result did not match its schema
 //   refused  the step did not run as defined: another model, a missing tool, an unreachable MCP server
 //   engine   anything else: a defect or a command that fails the same way each time
 
-export const ERROR_CLASSES = ["passing", "limit", "invalid", "refused", "engine"] as const;
+export const ERROR_CLASSES = ["passing", "limit", "unreachable", "invalid", "refused", "engine"] as const;
 export type ErrorClass = (typeof ERROR_CLASSES)[number];
 
 /** An error that knows its class. A backend that can tell throws this; others are read by `classify`. */
@@ -27,6 +28,8 @@ export class StepError extends Error {
   }
 }
 
+/** What the sandbox's proxy says, before the connection's error, when it gets no answer from the model. proxy.mjs says it too. */
+export const UNREACHABLE = "Foundry could not reach the model";
 const USAGE_LIMIT = /usage limit|hit your (?:\w+ )?limit|limit (?:reached|will reset)|out of extra usage/i;
 const PASSING = [
   /\b(?:status|error|answered|HTTP|API Error:?)\s*:?\s*(?:429|529|5\d\d)\b/i,
@@ -57,6 +60,7 @@ export function classify(error: unknown, now = Date.now()): Classified {
   const carried = error as Partial<StepError>;
   if (carried.errorClass) return { errorClass: carried.errorClass, ...(carried.resumeAt !== undefined && { resumeAt: carried.resumeAt }) };
   const message = error instanceof Error ? error.message : String(error);
+  if (message.includes(UNREACHABLE)) return { errorClass: "unreachable" };
   if (/^timed out after /.test(message) || /\breached its limit of\b/.test(message)) return { errorClass: "limit" };
   if (USAGE_LIMIT.test(message)) return { errorClass: "limit", resumeAt: resetTime(message, now) ?? now + 3_600_000 };
   if (/does not match its schema|is still invalid/.test(message)) return { errorClass: "invalid" };

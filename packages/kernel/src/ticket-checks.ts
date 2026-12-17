@@ -190,7 +190,7 @@ export async function runChecks(run: ChecksRun): Promise<ChecksDone> {
     });
   } catch (error) {
     outer.throwIfAborted();
-    if (classify(error).errorClass === "limit") throw error;
+    if (["limit", "unreachable"].includes(classify(error).errorClass)) throw error;
     const why = signal.aborted ? "the step ran out of its time" : (error as Error).message.split("\n")[0]!;
     return done(empty({ outcome: "not-verified", notes, reason: why, line: `Ticket checks were not run: ${why}` }));
   }
@@ -226,7 +226,7 @@ async function look(
     answers = (looked.output as unknown as { checks: Answer[] }).checks;
   } catch (error) {
     run.signal.throwIfAborted();
-    if (classify(error).errorClass === "limit") throw error;
+    if (["limit", "unreachable"].includes(classify(error).errorClass)) throw error;
     const { usage, transcript } = error as { usage?: Usage; transcript?: string };
     spent = { ...spent, ...(usage && { usage }), ...(transcript !== undefined && { transcript }) };
     notes.push(`the second look did not finish: ${(error as Error).message.split("\n")[0]}`);

@@ -187,6 +187,16 @@ test("a merge request is called one on GitLab and a pull request elsewhere; a Gi
   assert.match(endText((await run.runs())[0]!, events, "merge request"), /^Foundry opened a merge request: /);
 });
 
+// Intent: FOUN-133's follow-up, "a stopped ticket's comment names the reason"; its report found four tickets told none.
+test("the comment on a failed run's ticket names the step and its error", async () => {
+  const t = await played("github", { before: (agent) => { if (agent === "planner") throw new Error("Claude Code failed: API Error: 400 prompt is too long"); } });
+  const run = t.start();
+  await run.tick();
+  await run.tick();
+  assert.equal((await run.runs())[0]!.state, "failed");
+  assert.match(t.ours().at(-1)!, /^- plan: Claude Code failed: API Error: 400 prompt is too long$/m);
+});
+
 test("the validator checks a project's tracking settings, and the real projects pass", async () => {
   const loaded = await loadDefinitions(new URL("../../..", import.meta.url).pathname);
   assert.deepEqual(validate(loaded.definitions), []);

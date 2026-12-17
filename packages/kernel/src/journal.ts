@@ -4,7 +4,7 @@ import type { Json, RunState } from "./types.ts";
 
 export type EventType =
   | "run.manifest" | "run.started" | "run.resumed" | "run.waiting" | "run.cancel_requested" | "run.finished"
-  /** A usage limit stopped it; payload: resumeAt, step, reason. */
+  /** A usage limit or an unreachable model stopped it; payload: resumeAt, step, reason. */
   | "run.parked"
   /** The run starts from a newer commit of its target branch than the one it was made with; payload: baseCommit. */
   | "run.based"
@@ -108,6 +108,8 @@ export interface JournalStore {
   cancelRequested(runId: string): Promise<boolean>;
   /** List-price dollars the agent steps finished with since this time, over every run. */
   spent(since: number): Promise<number>;
+  /** Whether the model could not be reached by an unfinished run's step, and no agent step has had an answer since. */
+  outage(): Promise<boolean>;
   runs(): Promise<RunRow[]>;
   run(runId: string): Promise<RunRow | null>;
   steps(runId?: string): Promise<StepRow[]>;

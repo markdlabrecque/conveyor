@@ -206,6 +206,44 @@ test("a usage limit parks the run, frees its workspace, and goes on by itself af
   await store.close();
 });
 
+// Intent: FOUN-133, "park runs during an outage ... with growing waits up to about 30 minutes, and start no new runs
+// meanwhile". The error is the one Claude Code reports of the proxy's answer to a failed lookup.
+const LOOKUP = "Claude Code failed: API Error: 502 Foundry could not reach the model: getaddrinfo EAI_AGAIN api.anthropic.com";
+test("an unreachable model parks the run with growing waits, holds new runs, and goes on by itself", async () => {
+  const box = recovering();
+  let failing = 3;
+  const { backend, calls } = counted((agent) => {
+    if (agent === "implementer" && failing-- > 0) throw new Error(LOOKUP);
+  });
+  const store = new SqliteJournal(join(box.data, "journal.sqlite"));
+  const engine = new Engine({ store, dataDir: box.data, outageWaitMs: 400, backends: { agent: backend, deliver: forgeStandIn() } });
+  const loaded = await loadDefinitions(box.factory);
+  const create = (id: string) => engine.createRun({ loaded, root: box.factory, project: "greeter", ticket: { id, title: "Trim", body: "", comments: [], labels: [], priority: 3 } });
+  const first = await create("OUT-1");
+  assert.equal(await engine.drive(first), "parked");
+  assert.match((await store.run(first))!.reason!, /^model unreachable at "implement": .*EAI_AGAIN/);
+  const second = await create("OUT-2");
+  assert.deepEqual([...(await new Scheduler(engine).drain([second]))], []);
+  assert.match((await store.run(second))!.reason!, /^model unreachable: no new run starts/);
+
+  for (let wake = 0; wake < 2; wake++) {
+    await sleep(Math.max(0, (await store.run(first))!.resumeAt! - Date.now()) + 20);
+    assert.equal(await engine.drive(first), "parked");
+  }
+  const parks = (await store.events(first)).filter((e) => e.type === "run.parked");
+  // Each wait is measured from just before its event: 400 ms, then twice and four times as long.
+  const waits = parks.map((e) => e.payload.resumeAt - e.at);
+  assert.equal(waits.length, 3);
+  assert.ok(waits[0]! <= 400 && waits[1]! > 400 && waits[1]! <= 800 && waits[2]! > 800 && waits[2]! <= 1600, String(waits));
+
+  await sleep(Math.max(0, (await store.run(first))!.resumeAt! - Date.now()) + 20);
+  const states = await new Scheduler(engine, { concurrency: 1 }).drain();
+  assert.deepEqual([...states].sort(), [[first, "delivered"], [second, "delivered"]].sort());
+  assert.equal(calls.planner, 2, "no plan is paid for twice");
+  assert.equal(await store.outage(), false);
+  await store.close();
+});
+
 // Intent: retry continues "from a recorded checkpoint, reusing finished steps, as new journal events; nothing is rewritten".
 test("retry from implement pays for no second plan, rewrites nothing, and replays", async () => {
   const box = recovering();
