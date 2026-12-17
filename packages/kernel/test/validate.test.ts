@@ -145,6 +145,12 @@ test("an agent tool whose turns cannot be counted is refused", () => {
   assert.match(errorsAfter((_, steps) => { steps.plan.agent.limits.turns = 1.5; }), /turn limit that is not a whole number/);
 });
 
+// Intent: a step out of turns goes on from its files a bounded number of times.
+test("a continues value that is not a small count, or not on an agent step, is refused", () => {
+  assert.match(errorsAfter((_, steps) => { steps.implement.continues = 6; }), /step "implement" has a continues value that is not a count of 0 to 5/);
+  assert.match(errorsAfter((_, steps) => { steps.verify.continues = 1; }), /step "verify" has a continues value, which only an agent step may have/);
+});
+
 // Intent: issue approval's "later steps read plan by id" - a step that revises another
 // replaces its result for later reads, so it must be another agent step with the same
 // output shape; and a project's approvers are tracker logins.

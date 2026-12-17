@@ -5,7 +5,7 @@
 // finished steps; a daily cap holds new runs back and running ones finish; and
 // replay of each calls no model.
 import assert from "node:assert/strict";
-import { readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -344,4 +344,101 @@ test("foundry retry goes on with a failed run, and --daily-cap says why a run di
   assert.equal(runsIn(retried.out)[0]?.state, "delivered", retried.out + retried.err);
   assert.match(box.cli(["retry", run!.id]).err, /delivered; only a failed or needs_person run can be retried/);
   assert.match(box.cli(["run", "--resume", "--daily-cap=0"]).err, /--daily-cap takes a number of dollars above 0, or "none"/);
+});
+
+// Intent: "A ticket whose implementer reaches its turn limit continues from the work it has". The numbers are those of the
+// run it was seen in: 60 turns and $2.33 of the implementer's $5.
+const OUT_OF_TURNS = { limit: "turns", usage: { inputTokens: 100, outputTokens: 10, costUsd: 2.33, turns: 60 } } as const;
+
+/** An implementer that leaves one more line in WORK.md each call and runs out of turns while `stops` says so. */
+function worker(stops: (call: number) => StepError | null) {
+  const inner = agentStandIn();
+  const seen: { usd: number; work: string; continues: { from: string; error: string } | undefined }[] = [];
+  const backend: AgentBackend = {
+    async run(request) {
+      if (request.agent.name !== "implementer") return inner.run(request);
+      const file = join(request.workspace.dir, "WORK.md");
+      const work = existsSync(file) ? readFileSync(file, "utf8") : "";
+      seen.push({ usd: Number(request.agent.limits!.usd.toFixed(2)), work, continues: request.continues });
+      writeFileSync(file, `${work}${seen.length}\n`);
+      const stopped = stops(seen.length);
+      if (stopped) throw stopped;
+      return inner.run(request);
+    },
+  };
+  return { backend, seen };
+}
+
+function continuing(continues: number): Sandbox {
+  const box = recovering();
+  write(box.factory, {
+    "factory/workflows/recovering.ts": RECOVERING.replace('implement: agent(implementer, { in: ["plan"], out,', `implement: agent({ ...implementer, limits: { turns: 60, usd: 5, minutes: 30 } }, { in: ["plan"], out, continues: ${continues},`),
+  });
+  commitAll(box.factory, "feat: an implementer that goes on");
+  return box;
+}
+const outOfTurns = (usd = 2.33) => new StepError("the agent reached its limit of 60 turns", "limit", { ...OUT_OF_TURNS, usage: { ...OUT_OF_TURNS.usage, costUsd: usd } });
+
+test("out of turns, the step goes on from its files with the dollars that are left, also past a passing error", async () => {
+  const box = continuing(2);
+  const { backend, seen } = worker((call) => call === 1 ? outOfTurns() : call === 2 ? new StepError("API Error: 529 Overloaded", "passing") : null);
+  const { engine, store, create } = library(box, { backends: { agent: backend, deliver: forgeStandIn() } });
+  const runId = await create("greeter", { id: "RC-9" });
+  assert.equal(await engine.drive(runId), "delivered");
+  const base = (await engine.manifest(runId)).baseCommit;
+  const goingOn = { from: base, error: "the agent reached its limit of 60 turns" };
+  assert.deepEqual(seen, [
+    { usd: 5, work: "", continues: undefined },
+    { usd: 2.67, work: "1\n", continues: goingOn },
+    { usd: 2.67, work: "1\n", continues: goingOn },
+  ]);
+  assert.deepEqual((await replay(engine, runId)).difference, null);
+  await store.close();
+});
+
+test("the step still ends at its turn limit when it may not go on, has too few dollars left, or changed nothing", async () => {
+  for (const [name, continues, usd, idle, calls] of [["count", 1, 1, false, 2], ["dollars", 2, 4.2, false, 1], ["no work", 2, 1, true, 1]] as const) {
+    const box = continuing(continues);
+    const working = worker(() => outOfTurns(usd));
+    let idleCalls = 0;
+    const backend: AgentBackend = idle ? {
+      run: async (request) => {
+        if (request.agent.name !== "implementer") return working.backend.run(request);
+        idleCalls++;
+        throw outOfTurns(usd);
+      },
+    } : working.backend;
+    const { engine, store, create } = library(box, { backends: { agent: backend, deliver: forgeStandIn() } });
+    const runId = await create("greeter", { id: "RC-10" });
+    assert.equal(await engine.drive(runId), "failed", name);
+    assert.equal(idle ? idleCalls : working.seen.length, calls, name);
+    await store.close();
+  }
+});
+
+test("a retry goes on from the files a limit left, also when the workspace then fails, and --from starts over", async () => {
+  for (const from of [undefined, "implement"]) {
+    const box = continuing(0);
+    const { backend, seen } = worker((call) => call === 1 ? new StepError("the agent reached its limit of $5", "limit") : null);
+    const local = new LocalExecutor();
+    let prepared = 0;
+    const executor: Executor = {
+      prepare: async (spec) => {
+        if (++prepared === 2) throw new Error("the image has no git");
+        return local.prepare(spec);
+      },
+    };
+    const store = new SqliteJournal(join(box.data, "journal.sqlite"));
+    const engine = new Engine({ store, dataDir: box.data, executor, backends: { agent: backend, deliver: forgeStandIn() } });
+    const loaded = await loadDefinitions(box.factory);
+    const runId = await engine.createRun({ loaded, root: box.factory, project: "greeter", ticket: { id: "RC-11", title: "Trim", body: "", comments: [], labels: [], priority: 3 } });
+    assert.equal(await engine.drive(runId), "failed");
+    assert.equal((await engine.retry(runId, from ? { from } : {})).continues, from ? undefined : true);
+    assert.equal(await engine.drive(runId), "failed", "an engine error before the step");
+    await engine.retry(runId);
+    assert.equal(await engine.drive(runId), "delivered");
+    assert.deepEqual(seen.map((s) => s.work), ["", from ? "" : "1\n"]);
+    assert.deepEqual((await replay(engine, runId)).difference, null);
+    await store.close();
+  }
 });

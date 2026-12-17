@@ -146,6 +146,29 @@ test("the turn limit stops a step after that many model calls", async () => {
   assert.ok(ran.finished.usage.costUsd > 0);
 });
 
+// Intent: the ticket this came from. An implementer out of turns lost 909 lines: "continues from the work it has".
+test("out of turns, a new session goes on from the files of the last one", async () => {
+  const ran = await run({
+    turns: [bash("echo half > WORK.md"), bash("true"), bash("cat WORK.md && echo whole >> WORK.md"), structured({ summary: "Finished." })],
+    spec: { limits: { turns: 2 }, continues: 1 },
+  });
+  assert.equal(ran.state, "delivered", ran.finished.error);
+  assert.equal(git(join(ran.box.data, "runs", ran.runId, "repo.git"), "show", "refs/foundry/steps/1:WORK.md"), "half\nwhole");
+  const second = JSON.stringify(ran.asked[2]!.body.messages);
+  assert.match(second, /An earlier session worked on this and was stopped before it finished: the agent reached its limit of 2 turns/);
+  assert.doesNotMatch(second, /echo half/, "a session of its own, not the old one resumed");
+});
+
+test("a retry of a step that reached its limit goes on from its files in a new container", async () => {
+  const turns = [bash("echo half > WORK.md"), bash("true")];
+  const ran = await run({ turns, spec: { limits: { turns: 2 } } });
+  assert.equal(ran.state, "failed");
+  turns.splice(0, turns.length, bash("echo whole >> WORK.md"), structured({ summary: "Finished." }) as any);
+  await ran.engine.retry(ran.runId);
+  assert.equal(await ran.engine.drive(ran.runId), "delivered");
+  assert.equal(git(join(ran.box.data, "runs", ran.runId, "repo.git"), "show", "refs/foundry/steps/1:WORK.md"), "half\nwhole");
+});
+
 test("the dollar limit stops a step", async () => {
   const ran = await run({ turns: [bash("true")], spec: { limits: { usd: 0.001 } } });
   assert.match(ran.finished.error, /reached its limit of \$0\.001/);

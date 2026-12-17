@@ -256,6 +256,9 @@ function checkStep(id: string, step: StepDef, definitions: Definitions, report: 
   if (!KINDS.includes(step?.kind)) return error(`has an unknown kind "${step?.kind}"`);
   if (durationMs(step.timeout) === null) error("has no timeout (such as 30s, 10m or 2h)");
   if (step.retries !== undefined && (!Number.isInteger(step.retries) || step.retries < 0 || step.retries > 5)) error("has a retries value that is not a count of 0 to 5");
+  const { continues } = step as { continues?: unknown };
+  if (continues !== undefined && step.kind !== "agent") error("has a continues value, which only an agent step may have");
+  else if (continues !== undefined && (!Number.isInteger(continues) || (continues as number) < 0 || (continues as number) > 5)) error("has a continues value that is not a count of 0 to 5");
   if (step.backoff !== undefined && durationMs(step.backoff) === null) error("has a backoff that is not a duration");
 
   const server = (name: string) => {

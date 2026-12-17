@@ -18,7 +18,7 @@ const after = (merge: boolean) => ({
   ...(merge ? {
     merge: command("git merge --no-commit --no-ff {{ticket.revise.merge}} || git ls-files --unmerged | grep -q .", { timeout: "2m" }),
   } : {}),
-  revise: agent(reviser, { in: merge ? ["merge"] : [], out: Change }),
+  revise: agent(reviser, { in: merge ? ["merge"] : [], out: Change, continues: 2 }),
   verify: gate(projectGates, { timeout: "10m" }),
   fix: agent(fixer, { in: ["revise", "verify"], out: Change }),
   review: agent(reviewer, { in: ["diff"], out: Review }),

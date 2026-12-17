@@ -9,7 +9,7 @@ import {
   classify, mismatch, StepError, type AgentBackend, type ErrorClass, type Json, type McpCaller, type McpSession, type Schema, type Usage,
 } from "@foundry/kernel";
 import type { ModelRoute, SandboxWorkspace } from "@foundry/sandbox";
-import { allowance, checks, instructions, readOnlyChecks, renderPrompt } from "./prompt.ts";
+import { allowance, checks, goingOn, instructions, readOnlyChecks, renderPrompt } from "./prompt.ts";
 
 export interface ClaudeCodeOptions {
   /** Needed by agents that name MCP servers. */
@@ -109,10 +109,10 @@ class Step {
   }
 
   /** An error that says which kind it is, so that the engine retries, parks or ends the run by it. */
-  fail(reason: string, errorClass?: ErrorClass, resumeAt?: number): Error {
+  fail(reason: string, errorClass?: ErrorClass, resumeAt?: number, limit?: "turns"): Error {
     const found = errorClass ? { errorClass, ...(resumeAt !== undefined && { resumeAt }) } : classify(reason);
     return new StepError(reason, found.errorClass, {
-      ...(found.resumeAt !== undefined && { resumeAt: found.resumeAt }), usage: this.usage, transcript: this.text,
+      ...(found.resumeAt !== undefined && { resumeAt: found.resumeAt }), ...(limit && { limit }), usage: this.usage, transcript: this.text,
     });
   }
 
@@ -301,7 +301,7 @@ export class ClaudeCode implements AgentBackend {
     if (!workspace.openModelRoute || !workspace.hostRepo) throw new Error("agent steps run in a container: use the docker executor");
     if (!agent.limits) throw new Error(`agent "${agent.name}" has no limits`);
     // Before anything that costs: a prompt that cannot be filled ends the step.
-    const prompt = renderPrompt(agent.prompt.text ?? "", input);
+    const prompt = [renderPrompt(agent.prompt.text ?? "", input), ...(request.continues ? [goingOn(request.continues)] : [])].join("\n\n");
     const told = await instructions(workspace.hostRepo);
     const system = [told.text, allowance((input.allowedProtected ?? []) as string[]), agent.tools.includes("Bash") ? checks(gates, services) : readOnlyChecks(gates, services, packages)].filter(Boolean).join("\n\n");
 
@@ -353,8 +353,8 @@ export class ClaudeCode implements AgentBackend {
       if (run.refused) throw step.fail(run.refused, "refused");
       if (run.timedOut) throw step.fail(`the agent reached its limit of ${limits.minutes} minutes`, "limit");
       if (!result) throw step.fail(`Claude Code ended without a result: ${run.stderr.trim()}`);
-      if (result.subtype === "error_max_turns") throw step.fail(`the agent reached its limit of ${limits.turns} turns`, "limit");
-      if (result.subtype === "error_max_budget_usd") throw step.fail(`the agent reached its limit of $${limits.usd}`, "limit");
+      if (result.subtype === "error_max_turns") throw step.fail(`the agent reached its limit of ${limits.turns} turns`, "limit", undefined, "turns");
+      if (result.subtype === "error_max_budget_usd") throw step.fail(`the agent reached its limit of $${Number(limits.usd.toFixed(4))}`, "limit");
 
       let problem: string;
       if (result.subtype === "error_max_structured_output_retries") {

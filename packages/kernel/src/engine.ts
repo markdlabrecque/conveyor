@@ -86,7 +86,12 @@ interface Result {
   errorClass?: ErrorClass;
   /** A usage limit's expected end. */
   resumeAt?: number;
+  /** Set when the step used up its turns. */
+  limit?: "turns";
 }
+
+/** The files a try left when it reached its own limit, which the next try of that step goes on from. */
+interface Kept { step: string; visit: number; ref: string; error: string }
 
 export class ValidationError extends Error {
   errors: string[];
@@ -114,6 +119,22 @@ export function history(events: Event[]): StepRecord[] {
   return finals(events).map((e) => ({ step: e.step!, status: e.payload.status, output: e.payload.output }));
 }
 
+/**
+ * The work a try of this step is to go on from, read from the journal so that a restart finds it too. A retry that
+ * names a step starts it over; one after an engine error, which names none, leaves the kept work as it was.
+ */
+function keptWork(events: Event[], step: string, visit: number): Kept | null {
+  let kept: Kept | null = null;
+  for (const e of events) {
+    if (e.type === "run.retried" && e.payload.from !== null) kept = e.payload.continues ?? null;
+    else if (e.type === "step.finished" && e.payload.continues) kept = { step: e.step!, visit: e.payload.visit, ref: e.payload.ref, error: e.payload.error };
+  }
+  return kept?.step === step && kept.visit === visit ? kept : null;
+}
+
+/** A further try costs at least reading the work again, so it is not begun with less than this part of the dollars left. */
+const LEAST_LEFT = 0.2;
+
 export function selectWorkflow(project: Project, ticket: Ticket): string {
   const match = Object.entries(project.labels ?? {}).find(([label]) => ticket.labels.includes(label));
   return match ? match[1] : project.workflow;
@@ -136,6 +157,9 @@ export function parseTicket(value: unknown): Ticket {
     ...(t.revise && { revise: t.revise }),
   };
 }
+
+/** What a try is told of the tries it goes on from: their dollars, and the work they left. */
+interface Going { spent: number; continues?: { from: string; error: string } }
 
 const AGENT_STOP_MS = 20_000;
 
@@ -410,10 +434,11 @@ export class Engine {
   /**
    * Goes on with a failed or needs_person run, from a checkpoint, as new journal events: the finished steps
    * are reused and the rest runs again. By default the checkpoint is just before the step that failed.
+   * A step that reached its own limit goes on from the files it left, unless `from` names it, which starts it over.
    * The caller drives the run after it.
    */
-  async retry(runId: string, options: { from?: string; traceparent?: string } = {}): Promise<{ keep: number; from: string | null }> {
-    await this.manifest(runId);
+  async retry(runId: string, options: { from?: string; traceparent?: string } = {}): Promise<{ keep: number; from: string | null; continues?: true }> {
+    const { baseCommit } = await this.manifest(runId);
     const release = await this.store.claim(runId);
     if (!release) throw new Error(`run "${runId}" is busy in another process`);
     try {
@@ -424,6 +449,7 @@ export class Engine {
       if (state !== "failed" && state !== "needs_person") throw new Error(`run "${runId}" ${state}; only a failed or needs_person run can be retried`);
       const records = finals(events);
       let keep: number;
+      let continues: Kept | undefined;
       if (options.from) {
         keep = records.findIndex((r) => r.step === options.from);
         if (keep < 0) throw new Error(`step "${options.from}" has not finished in run "${runId}"; it ran: ${[...new Set(records.map((r) => r.step))].join(", ") || "nothing"}`);
@@ -434,13 +460,17 @@ export class Engine {
         const last = records.at(-1);
         if (!last || last.payload.status === "succeeded") throw new Error(`run "${runId}" did not stop on a failed step; name one with --from`);
         keep = records.length - 1;
+        const { kind, errorClass, resumeAt, ref, visit, error } = last.payload;
+        if (kind === "agent" && errorClass === "limit" && resumeAt === undefined && ref !== (records[keep - 1]?.payload.ref ?? baseCommit)) {
+          continues = { step: last.step!, visit, ref, error };
+        }
       }
       const from = records[keep]?.step ?? null;
       await this.store.append(runId, {
         type: "run.retried",
-        payload: { keep, from, was: { state, reason }, ...(options.traceparent && { traceparent: options.traceparent }) },
+        payload: { keep, from, was: { state, reason }, ...(continues && { continues }), ...(options.traceparent && { traceparent: options.traceparent }) },
       });
-      return { keep, from };
+      return { keep, from, ...(continues && { continues: true as const }) };
     } finally {
       await release();
     }
@@ -495,19 +525,24 @@ export class Engine {
     const mine = before.filter((e) => e.seq > retriedAt);
     const startRef = this.#lastRef(events) ?? manifest.baseCommit;
     let attempt = before.filter((e) => e.type === "step.started").length;
-    // A try stopped by a usage limit is not a failure of the step.
-    let failures = mine.filter((e) => e.type === "step.finished" && !e.payload.parked).length;
+    // A try stopped by a usage limit, or followed by one that goes on from it, is not a failure of the step.
+    const tries = mine.filter((e) => e.type === "step.finished");
+    let failures = tries.filter((e) => !e.payload.parked && !e.payload.continues).length;
+    // Tries that go on from one another share the agent's one dollar limit; a person's retry starts it anew.
+    let continued = tries.filter((e) => e.payload.continues).length;
+    let spent = tries.reduce((sum, e) => sum + (e.payload.continues ? e.payload.usage?.costUsd ?? 0 : 0), 0);
+    let kept = keptWork(events, id, visit);
     const append = (type: Event["type"], payload: { [k: string]: unknown }) =>
       this.store.append(runId, { type, step: id, attempt, payload: { visit, ...payload } });
     const started = async (input: { [k: string]: Json }) => {
       attempt++;
       await append("step.started", {
-        kind: step.kind, input, inputHash: hashOf(input), startRef, loop: decision.loop,
+        kind: step.kind, input, inputHash: hashOf(input), startRef: kept?.ref ?? startRef, loop: decision.loop,
         model: step.kind === "agent" ? step.agent.model : undefined,
         baseline: step.kind === "gate" && step.record === "baseline" ? true : undefined,
       });
     };
-    const finished = async (result: Result, final: boolean, parked = false) => {
+    const finished = async (result: Result, final: boolean, parked = false, mayContinue = false): Promise<Kept | null> => {
       let ref = await workspace.checkpoint(past.length + 1);
       let stop: DependencyStop | undefined;
       if (step.kind === "agent" || step.kind === "command") {
@@ -519,8 +554,11 @@ export class Engine {
           stop = error;
         }
       }
-      await append("step.finished", { kind: step.kind, ...result, ref, final, ...(parked && { parked: true }) });
+      // A try that changed no file has nothing to go on from.
+      const goesOn = mayContinue && ref !== (kept?.ref ?? startRef);
+      await append("step.finished", { kind: step.kind, ...result, ref, final: final && !goesOn, ...(parked && { parked: true }), ...(goesOn && { continues: true }) });
       if (stop) throw stop;
+      return goesOn ? { step: id, visit, ref, error: result.error! } : null;
     };
 
     if (step.kind === "human") {
@@ -543,6 +581,10 @@ export class Engine {
       return "done";
     }
 
+    if (kept) {
+      await workspace.reset(kept.ref);
+      await this.#dependencies(runId, bundle, workspace, manifest.baseCommit, startRef, kept.ref);
+    }
     for (;;) {
       let input: { [k: string]: Json };
       try {
@@ -556,7 +598,8 @@ export class Engine {
         return "done";
       }
       await started(input);
-      const result = await this.#perform(runId, id, visit, step, input, bundle, manifest, workspace, startRef);
+      const result = await this.#perform(runId, id, visit, step, input, bundle, manifest, workspace, startRef,
+        { spent, ...(kept && { continues: { from: startRef, error: kept.error } }) });
       // Abandoned by a stop, not failed: nothing is recorded, and the step runs again from its start.
       if (this.#stopper.signal.aborted) return "stopped";
       // Only a passing error is tried again, and a command that exits nonzero.
@@ -566,7 +609,19 @@ export class Engine {
       const retry = retryable && failures < (step.retries ?? 0) && !stopped;
       // A subscription usage limit parks the run until its limit lifts.
       const park = result.status === "error" && result.errorClass === "limit" && result.resumeAt !== undefined && !stopped;
-      await finished(result, !retry && !park, park);
+      // Out of turns with dollars left: the next try goes on from these files in a session of its own.
+      const total = spent + (result.usage?.costUsd ?? 0);
+      const mayContinue = step.kind === "agent" && result.limit === "turns" && !stopped
+        && continued < (step.continues ?? 0) && total <= step.agent.limits!.usd * (1 - LEAST_LEFT);
+      const next = await finished(result, !retry && !park, park, mayContinue);
+      if (next) {
+        kept = next;
+        spent = total;
+        continued++;
+        if (this.#stopping) return "stopped";
+        await workspace.reset(kept.ref);
+        continue;
+      }
       if (park) {
         await this.store.append(runId, {
           type: "run.parked", step: id, attempt,
@@ -576,7 +631,7 @@ export class Engine {
       }
       if (!retry) return "done";
       failures++;
-      await workspace.reset(startRef);
+      await workspace.reset(kept?.ref ?? startRef);
       await sleep(durationMs(step.backoff ?? "1s")!);
     }
   }
@@ -610,7 +665,7 @@ export class Engine {
   /** Runs one attempt under its timeout, stopping it too when the run is cancelled. */
   async #perform(
     runId: string, id: string, visit: number, step: StepDef, input: { [k: string]: Json },
-    bundle: Bundle, manifest: Manifest, workspace: Workspace, head: string,
+    bundle: Bundle, manifest: Manifest, workspace: Workspace, head: string, going: Going,
   ): Promise<Result> {
     const stopper = new AbortController();
     const timer = setTimeout(() => stopper.abort(new Error(`timed out after ${step.timeout}`)), durationMs(step.timeout)!);
@@ -627,13 +682,13 @@ export class Engine {
     const context = { runId, signal: stopper.signal, traceparent: traceparent(runId, id, visit), workspace };
     try {
       // The race ends an attempt even when a backend ignores the signal.
-      return await Promise.race([this.#kind(step, input, context, bundle, manifest, id, visit, head), aborted]);
+      return await Promise.race([this.#kind(step, input, context, bundle, manifest, id, visit, head, going), aborted]);
     } catch (error) {
-      const { usage, transcript } = error as { usage?: Usage; transcript?: string };
+      const { usage, transcript, limit } = error as { usage?: Usage; transcript?: string; limit?: "turns" };
       const artifacts = transcript === undefined ? undefined : { transcript: await this.artifacts.write(runId, transcript) };
       const { errorClass, resumeAt } = classify(error);
       return {
-        status: "error", output: null, error: (error as Error).message, errorClass, ...(resumeAt !== undefined && { resumeAt }),
+        status: "error", output: null, error: (error as Error).message, errorClass, ...(resumeAt !== undefined && { resumeAt }), ...(limit && { limit }),
         ...(usage && { usage }), ...(artifacts && { artifacts }),
       };
     } finally {
@@ -652,7 +707,7 @@ export class Engine {
 
   async #kind(
     step: StepDef, input: { [k: string]: Json }, context: { runId: string; signal: AbortSignal; traceparent: string; workspace: Workspace },
-    bundle: Bundle, manifest: Manifest, id: string, visit: number, head: string,
+    bundle: Bundle, manifest: Manifest, id: string, visit: number, head: string, going: Going,
   ): Promise<Result> {
     const { runId, workspace, signal } = context;
     const checked = (output: Json): Result => {
@@ -753,12 +808,15 @@ export class Engine {
       }
       case "agent": {
         const pictures = step.pictures ? await picturesFor(this.artifacts, runId, (input.inputs as { [k: string]: Json } | undefined)?.[step.pictures]) : [];
+        const { limits } = step.agent;
+        const agent = limits && going.spent ? { ...step.agent, limits: { ...limits, usd: limits.usd - going.spent } } : step.agent;
         const done = await this.#backends.agent!.run({
-          ...context, agent: step.agent, input, schema: step.out!, lock: bundle.lock,
+          ...context, agent, input, schema: step.out!, lock: bundle.lock,
           servers: step.agent.mcp.map((name) => bundle.mcp[name]!),
           gates: gatesOf(bundle), services: bundle.environment.services ?? [],
           ...(bundle.environment.packages && { packages: bundle.environment.packages }),
           ...(pictures.length && { pictures }),
+          ...(going.continues && { continues: going.continues }),
         });
         // A backend that answers after the stop has not met the step's limit.
         signal.throwIfAborted();

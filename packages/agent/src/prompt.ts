@@ -43,6 +43,17 @@ export function allowance(files: readonly string[]): string {
   ].join("\n");
 }
 
+/**
+ * What a session is told when an earlier one of the same step reached a limit: that its unfinished files are already
+ * there and where to see them, so that it goes on from them instead of making the change again.
+ */
+export function goingOn({ from, error }: { from: string; error: string }): string {
+  return [
+    `An earlier session worked on this and was stopped before it finished: ${error}. Its files are in the repository at your working directory, committed, and nobody has checked them.`,
+    `Start by reading what it did, with \`git diff ${from}\`. Keep what is right, finish what is missing, and fix what fails; do not start over. Then return the result for the whole change, the earlier session's part included.`,
+  ].join("\n");
+}
+
 /** The instruction files at the root of the target repository that are handed to the agent. */
 export const INSTRUCTION_FILES = ["AGENTS.md", "CLAUDE.md"];
 

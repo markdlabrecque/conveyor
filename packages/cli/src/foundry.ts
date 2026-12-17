@@ -68,7 +68,8 @@ const USAGE = `foundry <command> [options]
   gate answer <run> <step> --choice <value> [--comment <text>]
   cancel <run>
   retry <run> [--from <step>]          goes on with a failed or needs_person run from a checkpoint (default: the step that
-                                       failed): finished steps are reused, nothing in the journal is rewritten
+                                       failed): finished steps are reused, nothing in the journal is rewritten. A step
+                                       that reached its own limit goes on from its files; --from <step> starts it over
 
   --factory <dir>        git repository holding factory/ (default: the current directory)
   --data <dir>           journal, artifacts and workspaces (default: FOUNDRY_HOME, or <factory>/.foundry; the service: $XDG_DATA_HOME/foundry/<name>,
@@ -779,8 +780,8 @@ async function main(): Promise<number> {
     case "retry": {
       if (!first) throw new Error("retry takes a run id");
       const foundry = engine();
-      const { keep, from } = await foundry.retry(first, flags.from ? { from: flags.from } : {});
-      console.log(`retry ${first}: goes on from ${from ? `"${from}"` : "the end"}, reusing ${keep} finished step${keep === 1 ? "" : "s"}`);
+      const { keep, from, continues } = await foundry.retry(first, flags.from ? { from: flags.from } : {});
+      console.log(`retry ${first}: goes on from ${from ? `"${from}"` : "the end"}${continues ? ", with the files it left when it reached its limit" : ""}, reusing ${keep} finished step${keep === 1 ? "" : "s"}`);
       return drain(foundry, [first]);
     }
     case "cancel": {

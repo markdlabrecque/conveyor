@@ -51,7 +51,7 @@ interface StepBase {
 export type StepDef = StepBase & (
   | { kind: "command"; run: string }
   | { kind: "gate"; gates: GateCommand[] | { from: "project" }; record?: "baseline" }
-  | { kind: "agent"; agent: AgentDef; in: string[]; out?: Schema; /** The input, a browser step's output, whose pictures the agent is shown with its prompt. */ pictures?: string; }
+  | { kind: "agent"; agent: AgentDef; in: string[]; out?: Schema; /** How often a try that used up its turns is followed by one that goes on from its files, all within the agent's one dollar limit. */ continues?: number; /** The input, a browser step's output, whose pictures the agent is shown with its prompt. */ pictures?: string; }
   | { kind: "mcp"; server: string; tool: string; args: { [key: string]: Json }; out?: Schema }
   | { kind: "human"; question: string; choices: string[] }
   | { kind: "deliver"; in: string[] }

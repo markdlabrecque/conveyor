@@ -27,6 +27,8 @@ export interface AgentBackend {
     packages?: string[];
     /** Pictures the agent is shown with its prompt, each after its label. */
     pictures?: AgentPicture[];
+    /** Set when an earlier try of this step reached a limit and its files are in the workspace: what stopped it, and the commit it began from. */
+    continues?: { from: string; error: string };
   }):
     Promise<{ output: Json; usage: Usage; transcript?: string }>;
 }

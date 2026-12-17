@@ -37,8 +37,10 @@ export function ticketCeiling(workflow: Workflow): { usd: number; minutes: numbe
     const agent = def.kind === "agent" ? def.agent : def.kind === "browser" ? def.judge : undefined;
     if (!agent) continue;
     const runs = counts.get(step) ?? 0;
+    // Tries that go on from one another share the dollars; each has its own minutes.
+    const tries = 1 + (def.kind === "agent" ? def.continues ?? 0 : 0);
     const limit = agent.limits ?? { usd: 0, minutes: 0, turns: 0 };
-    agents.push({ step, agent: agent.name, model: agent.model, runs, limitUsd: limit.usd, usd: runs * limit.usd, minutes: runs * limit.minutes });
+    agents.push({ step, agent: agent.name, model: agent.model, runs, limitUsd: limit.usd, usd: runs * limit.usd, minutes: runs * tries * limit.minutes });
   }
   return { usd: agents.reduce((s, a) => s + a.usd, 0), minutes: agents.reduce((s, a) => s + a.minutes, 0), agents };
 }

@@ -15,10 +15,12 @@ export class StepError extends Error {
   errorClass: ErrorClass;
   /** For a subscription usage limit: when it is expected to lift, in milliseconds since the epoch. */
   resumeAt?: number;
+  /** Set when the step used up its turns, which says how long it worked and nothing about what it has left to spend. */
+  limit?: "turns";
   usage?: unknown;
   transcript?: string;
 
-  constructor(message: string, errorClass: ErrorClass, extra: { resumeAt?: number; usage?: unknown; transcript?: string } = {}) {
+  constructor(message: string, errorClass: ErrorClass, extra: { resumeAt?: number; limit?: "turns"; usage?: unknown; transcript?: string } = {}) {
     super(message);
     this.errorClass = errorClass;
     Object.assign(this, extra);
