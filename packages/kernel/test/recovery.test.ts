@@ -396,6 +396,36 @@ test("out of turns, the step goes on from its files with the dollars that are le
   await store.close();
 });
 
+// Intent: "When a subscription usage limit parks a Foundry run in the middle of an agent step, the run goes on from the files
+// already written instead of starting that step over and paying for it twice". The step may go on once when out of turns,
+// and does so after the park: the limit is not the step's, so it takes none of those tries.
+test("a step parked by a usage limit goes on from its files after a restart, with the dollars that are left", async () => {
+  for (const [spent, left] of [[2.33, 2.67], [4.9, 1]] as const) {
+    const box = continuing(1);
+    const resumeAt = Date.now() + 1000;
+    const limit = "You've hit your 5-hour limit";
+    const { backend, seen } = worker((call) =>
+      call === 1 ? new StepError(limit, "limit", { resumeAt, usage: { ...OUT_OF_TURNS.usage, costUsd: spent } }) : call === 2 ? outOfTurns(0.5) : null);
+    const before = library(box, { backends: { agent: backend, deliver: forgeStandIn() } });
+    const runId = await before.create("greeter", { id: "RC-12" });
+    assert.equal(await before.engine.drive(runId), "parked");
+    await before.store.close();
+
+    await sleep(Math.max(0, resumeAt - Date.now()) + 50);
+    const { engine, store } = library(box, { backends: { agent: backend, deliver: forgeStandIn() } });
+    const state = await engine.drive(runId);
+    const base = (await engine.manifest(runId)).baseCommit;
+    assert.deepEqual(seen.slice(0, 2), [
+      { usd: 5, work: "", continues: undefined },
+      { usd: left, work: "1\n", continues: { from: base, error: limit } },
+    ]);
+    // Out of turns with $2.17 left it goes on once more; with less than a fifth left it ends, as without the park.
+    assert.deepEqual([state, seen.length], spent === 2.33 ? ["delivered", 3] : ["failed", 2]);
+    assert.deepEqual((await replay(engine, runId)).difference, null);
+    await store.close();
+  }
+});
+
 test("the step still ends at its turn limit when it may not go on, has too few dollars left, or changed nothing", async () => {
   for (const [name, continues, usd, idle, calls] of [["count", 1, 1, false, 2], ["dollars", 2, 4.2, false, 1], ["no work", 2, 1, true, 1]] as const) {
     const box = continuing(continues);

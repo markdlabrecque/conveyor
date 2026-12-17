@@ -117,8 +117,9 @@ test("one failed push, then success, makes one change request", { timeout: 300_0
   await foundry.store.close();
 });
 
-test("a usage limit parks the run and frees its container, and a restarted engine goes on at the reset time", { timeout: 300_000 }, async () => {
-  const { turns, asked, engine, create } = start();
+// Intent: also "the run goes on from the files already written instead of starting that step over and paying for it twice".
+test("a usage limit parks the run and frees its container, and a restarted engine goes on from its files at the reset time", { timeout: 300_000 }, async () => {
+  const { made, turns, asked, engine, create } = start();
   const first = engine();
   const runId = await create(first);
   const resetsAt = Math.floor(Date.now() / 1000) + 25;
@@ -129,7 +130,7 @@ test("a usage limit parks the run and frees its container, and a restarted engin
       "anthropic-ratelimit-unified-representative-claim": "five_hour",
     },
   };
-  const state = await approved(first, runId, turns, [limit]);
+  const state = await approved(first, runId, turns, [writes(FIXED), limit]);
   assert.equal(state, "parked");
   const row = (await first.store.run(runId))!;
   assert.deepEqual([row.state, row.resumeAt, row.finishedAt], ["parked", resetsAt * 1000, null]);
@@ -139,15 +140,18 @@ test("a usage limit parks the run and frees its container, and a restarted engin
   await first.store.close();
 
   // A new process: too early, it leaves the run alone; at the reset time it goes on.
-  turns.splice(0, turns.length, writes(FIXED), CHANGE, REVIEW);
+  // The implementer writes nothing more: what is delivered is what it wrote before the limit.
+  turns.splice(0, turns.length, CHANGE, REVIEW);
   const second = engine();
   const early = await new Scheduler(second).drain();
   assert.equal(early.size, 0, "nothing starts before the limit lifts");
-  assert.equal(asked.length, 2, "the plan and the one refused request; no more");
+  assert.equal(asked.length, 3, "the plan, the edit and the one refused request; no more");
   await sleep(Math.max(0, resetsAt * 1000 - Date.now()) + 200);
   const states = await new Scheduler(second).drain();
   assert.deepEqual([...states], [[runId, "delivered"]]);
   assert.deepEqual(await attempts(second, runId, "implement"), [["error", false, "limit"], ["succeeded", true, null]]);
+  assert.equal(git(made.forge, "show", `${BRANCH}:src/slug.js`), FIXED.trim());
+  assert.match(JSON.stringify(asked[3]!.body.messages), /An earlier session worked on this and was stopped before it finished: Claude Code failed: .*limit/);
 
   const calls = asked.length;
   assert.deepEqual((await replay(second, runId)).difference, null);
