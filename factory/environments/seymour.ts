@@ -10,7 +10,11 @@ export default environment("seymour", {
     name: "db", image: "postgres:18-alpine", env: { POSTGRES_PASSWORD: "password", POSTGRES_DB: "laravel" },
     ready: "pg_isready -h 127.0.0.1 -U postgres", data: "/var/lib/postgresql", memoryMb: 1024,
   }],
-  packages: ["node_modules at the repository root (npm ci has run)", "/opt/cargo/registry/src/*/<crate>-<version>, the source of every Rust crate, laravel-rust included"],
+  // A run's CARGO_HOME is in the container's home, not the image's /opt/cargo, which holds only the crates of the tools.
+  packages: [
+    "node_modules at the repository root (npm ci has run)",
+    "/home/foundry/.cargo/registry/src/*/<crate>-<version>, the source of every Rust crate in Cargo.lock; laravel-rust's documentation is in its docs folder",
+  ],
   setup: ["cargo fetch --locked", "npm ci --ignore-scripts --no-audit --no-fund"],
   egress: ["crates", "npm"],
   limits: { cpus: 4, memoryMb: 8192, pids: 2048 },

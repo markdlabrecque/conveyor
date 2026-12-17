@@ -15,7 +15,7 @@ npm install
 npm run check            # type check and tests
 npm run test:collector   # needs Docker; run when the trace export changes
 npm run test:sandbox     # needs Docker and the npm registry; run when the sandbox or the executor changes; its joined.journey.ts runs the browser workflow from ticket to merge request
-npm run test:agent       # needs Docker; run when the agent step changes; the model API is played
+npm run test:agent       # needs Docker and the npm and crates registries; run when the agent step or Seymour's environment changes; the model API is played
 npm run test:workflow    # needs Docker; run when factory/ or the delivery changes; the model API is played
 npm run test:workflow:live  # real model calls on CLAUDE_CODE_OAUTH_TOKEN; run when a prompt changes
 npm run test:agent:live  # real model calls on CLAUDE_CODE_OAUTH_TOKEN; run when Claude Code's version changes, report kept in .foundry/live.log

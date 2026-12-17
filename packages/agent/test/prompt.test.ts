@@ -60,11 +60,11 @@ test("an agent that can only read is told the gates, the services and where pack
   const text = readOnlyChecks(
     [{ name: "test", run: "DATABASE_URL=postgres://postgres:password@db:5432/laravel cargo test --locked --offline" }],
     [{ name: "db", image: "postgres:18-alpine" }],
-    ["node_modules at the repository root", "/opt/cargo/registry/src, the source of the Rust crates"],
+    ["node_modules at the repository root", "/home/foundry/.cargo/registry/src, the source of the Rust crates"],
   );
   assert.match(text, /you cannot run commands or start anything/);
   assert.match(text, /^- test: DATABASE_URL=postgres:\/\/postgres:password@db:5432\/laravel cargo test --locked --offline$/m);
   assert.match(text, /db \(postgres:18-alpine\)\. Never plan to start them, for example with docker compose\./);
-  assert.match(text, /^- \/opt\/cargo\/registry\/src, the source of the Rust crates$/m);
+  assert.match(text, /^- \/home\/foundry\/\.cargo\/registry\/src, the source of the Rust crates$/m);
   assert.equal(readOnlyChecks([], [], []), "");
 });
