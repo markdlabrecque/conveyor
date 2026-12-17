@@ -298,7 +298,13 @@ export class Intake {
       return;
     }
     if (await this.#undeliverable(run, tracker)) return;
-    const gate = (await engine.store.gates(run.runId)).find((g) => g.answeredAt === null);
+    const openGate = async () => (await engine.store.gates(run.runId)).find((g) => g.answeredAt === null);
+    let gate = await openGate();
+    // The gate may have opened since the label was looked at: it is decided before the plan's comment says what it waits for.
+    if (gate) {
+      await this.#fast(run, project, tracker, await this.#approvers(project, tracker));
+      gate = await openGate();
+    }
     if (gate) {
       await this.#ask(run, gate, project, tracker);
       await this.#markWaiting(run.ticket, labels, tracker);
@@ -346,7 +352,8 @@ export class Intake {
 
   /**
    * The label that lets a plan go on without waiting. Decided once for the plan's gate, from what the tracker says
-   * about who added the label and when, and written to the journal before anything is posted, so a restart repeats nothing.
+   * about who added the label and when, and written to the journal before the plan's comment is posted, so a restart repeats nothing.
+   * A decision made after that comment is told in a second one, posted before the journal hears of it.
    * It counts only when an approver, by the tracker's id, added it before the plan was ready, and never for a plan that
    * follows a question, lists a protected file, or follows a rejection: those ask as usual.
    */
@@ -376,6 +383,10 @@ export class Intake {
         : undefined;
       const login = by ? [...this.#ids].find(([, id]) => id === by.userId)?.[0] : undefined;
       decision = { outcome: reason ? "kept" : "given", label, ...(reason && { reason }), ...(login && { by: login }), ...(by && { userId: by.userId, at: by.createdAt }) };
+      if (events.some((e) => e.type === "ticket.asked" && e.step === gate.step && e.payload.visit === gate.visit)) {
+        // Posted first, so that a failed post is tried again; the key keeps it to one.
+        await tracker.source.comment(run.ticket, lateText(run, gate, decision), `${run.runId}:${gate.step}:${gate.visit}:label`);
+      }
       await engine.store.append(run.runId, { type: "ticket.fast", step: gate.step, payload: { visit: gate.visit, ...decision } as never });
     }
     if (decision.outcome !== "given") return;
@@ -1020,6 +1031,19 @@ function shortened(line: string, limit: number): string {
   return `${line.slice(0, space > 0 ? space : limit - 1).trimEnd()}…`;
 }
 
+/** The first line of a plan that goes on by the label. */
+const goingText = (fast: FastDecision): string =>
+  `Foundry's plan goes on without waiting: \`${fast.label}\` was added${fast.by ? ` by @${fast.by}` : ""}, an approver, before the plan was ready.`;
+const keptText = (fast: FastDecision): string => `\`${fast.label}\` does not apply: ${fast.reason}.`;
+
+/** The short comment for a decision about the label that was made after the plan's own comment. */
+function lateText(run: RunRow, gate: GateRow, fast: FastDecision): string {
+  return [
+    ...(fast.outcome === "given" ? [goingText(fast), "", "- Stop it: `/foundry cancel`"] : [keptText(fast), "", "The plan still waits for approval."]),
+    "", "<details><summary>For agents</summary>", "", `Run: ${run.runId}`, `Step: ${gate.step} (visit ${gate.visit})`, "", "</details>", "",
+  ].join("\n");
+}
+
 /** The comment a waiting gate leaves: a short summary for people, the rest collapsed for agents. */
 export function askText(run: RunRow, gate: GateRow, commands: boolean, base?: string, form?: Project["approval"], protect?: { files: string[]; typed: boolean }, fast?: FastDecision): string {
   const lines = gate.question.split("\n");
@@ -1032,7 +1056,7 @@ export function askText(run: RunRow, gate: GateRow, commands: boolean, base?: st
   const unlisted = PROTECT_STEPS.includes(gate.step);
   const files = protect?.files ?? [];
   return [
-    going ? `Foundry's plan goes on without waiting: \`${fast!.label}\` was added${fast!.by ? ` by @${fast!.by}` : ""}, an approver, before the plan was ready.`
+    going ? goingText(fast!)
     : question ? "Foundry has a question." : unlisted ? "Foundry stopped: the change touches protected files the plan did not list." : "Foundry needs the plan approved.",
     "",
     ...lines.slice(0, 2).map((l) => shortened(l, 300)),
@@ -1044,7 +1068,7 @@ export function askText(run: RunRow, gate: GateRow, commands: boolean, base?: st
         ? ["Approving allows them only with the allow line. Copy both lines into one new comment:", "", "```", `/foundry approve ${id}`, allowLine(files), "```"]
         : ["Approving the plan allows exactly these files, and no others."]),
     ] : []),
-    ...(fast?.outcome === "kept" ? ["", `\`${fast.label}\` does not apply: ${fast.reason}.`] : []),
+    ...(fast?.outcome === "kept" ? ["", keptText(fast)] : []),
     ...(unlisted ? ["", "Yes allows exactly those files and the run goes on. No sends them to the fixer to undo."] : []),
     ...(base && !question && !unlisted ? ["", `The change will be based on \`${base}\` and delivered to it.`] : []),
     "",

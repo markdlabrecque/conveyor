@@ -4,9 +4,12 @@
 // approvers listed, or after the plan was ready, it does nothing and the comment says so. It never skips a question, a plan
 // that lists a protected file, a protected file found later, or a replan after a rejection. A restart changes nothing, and
 // replay calls no model. The factory, engine, git and gates are real; tracker and model are played.
+// Intent: FOUN-119 - a decision made in the poll that finds the plan's gate is in the plan's comment, also when the gate opened
+// during that poll; one made after the comment is told on the ticket, once.
 import assert from "node:assert/strict";
 import { before, describe, test } from "node:test";
 import { replay, stats } from "@foundry/kernel";
+import { GitHubTickets, GitLabTickets } from "@foundry/trackers";
 import { played } from "./harness.ts";
 
 before(() => void delete process.env.NODE_TEST_CONTEXT);
@@ -42,6 +45,45 @@ for (const kind of ["github", "gitlab"] as const) {
       assert.equal(t.model.calls.length, calls, "replay called the model");
       const row = (await stats(run.engine.store, ["approval"])).runs;
       assert.deepEqual(row.map((r) => r.group.approval), ["label"]);
+    });
+
+    test("a gate that opens while the poll is under way is decided before the plan's comment", async (context) => {
+      let release = () => {};
+      const planning = new Promise<void>((resolve) => void (release = resolve));
+      const t = await played(kind, { before: (agent) => (agent === "planner" ? planning : undefined) }, ["alice"]);
+      t.label("alice", LABEL, early());
+      const run = t.start();
+      await run.poll();
+      const { runId } = (await run.runs())[0]!;
+      // The next poll has looked for the gate and found none when it reads the comments: the plan is ready then.
+      const source = (kind === "github" ? GitHubTickets : GitLabTickets).prototype;
+      const read = source.comments;
+      context.mock.method(source, "comments", async function (this: typeof source, id: string) {
+        release();
+        while (!(await run.engine.store.gates(runId)).length) await new Promise((resolve) => setTimeout(resolve, 20));
+        return read.call(this, id);
+      });
+      await run.poll();
+      context.mock.restoreAll();
+      assert.match(open(t.ours()[0]!), /goes on without waiting/);
+      await run.tick();
+      assert.deepEqual(await states(run), ["delivered"]);
+      assert.equal(t.ours().length, 2, "the plan, and the end");
+    });
+
+    test("an approver's label that shows only after the plan's comment is announced, once", async () => {
+      const t = await played(kind, {}, ["alice"]);
+      const labeled = early();
+      const run = t.start();
+      await run.tick();
+      assert.match(open(t.ours()[0]!), /plan approved/i);
+      // The tracker shows the label late: it was put on before the plan was ready.
+      t.label("alice", LABEL, labeled);
+      await run.tick();
+      assert.deepEqual(await states(run), ["delivered"]);
+      assert.equal(mentions(t, /goes on without waiting.*@alice/), 1);
+      assert.match(open(t.ours()[1]!), /\/foundry cancel/);
+      assert.equal(t.ours().length, 3, "the plan, the decision, and the end");
     });
 
     test("a restart changes nothing: no second comment, no second approval, no second run", async () => {
@@ -92,6 +134,9 @@ for (const kind of ["github", "gitlab"] as const) {
       t.label("alice", LABEL, Date.now() + 5_000);
       await run.tick();
       assert.deepEqual(await states(run), ["waiting"]);
+      await t.start().tick();
+      assert.equal(mentions(t, /does not apply: it was added after the plan was ready/), 1);
+      assert.equal(t.ours().length, 2, "the plan, and the decision");
     });
 
     test("a plan that lists a protected file still asks, and says the label does not apply", async () => {
