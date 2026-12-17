@@ -2,8 +2,9 @@ import { environment } from "@foundry/kernel";
 
 // Seymour's own scripts/check also runs `npm ci`, `npm audit` and the advisories of `cargo deny`, which need a network
 // the gates do not have. Setup fetches both lockfiles' packages (the only time a run reaches the network); the gates
-// then run offline. `npm audit` and the advisories stay with the project's CI. Why the test gate has no JUnit report:
-// cargo nextest was not run against this service here, so `cargo test` stays as the gate.
+// then run offline. `npm audit` and the advisories stay with the project's CI. The tests run in cargo
+// nextest, which the image holds: it writes the JUnit report the test gate is judged by, and runs each test in a process
+// of its own, so one that aborts (tests/start.rs without Docker) takes no other test's result with it.
 export default environment("seymour", {
   dockerfile: "seymour.Dockerfile",
   services: [{

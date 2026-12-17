@@ -21,6 +21,10 @@ export default project("seymour", {
   tracking: { closeOnMerge: true },
   // scripts/check on develop, minus its network steps: npm ci and cargo fetch run in setup; npm audit and the advisories
   // part of cargo deny stay in CI. cargo deny's bans, licenses and sources need no network.
+  // The tests that need Docker (tests/backup.rs and tests/start.rs) fail here, since a run's container has none and is
+  // given none; CI runs them. So the test gate runs every test whatever fails, and names each in its report: what fails
+  // on the base commit too is listed as failing before, and any other failure is charged to the change. cargo nextest
+  // runs no documentation tests, and a report that lacks them would hide their failure, so they are a gate of their own.
   gates: [
     { name: "format", run: "cargo fmt --all --check" },
     { name: "lint", run: "cargo clippy --all-targets --locked --offline -- -D warnings" },
@@ -29,7 +33,12 @@ export default project("seymour", {
     { name: "fixture", run: "node scripts/rich-text-fixture.mjs --check" },
     { name: "shear", run: "cargo shear --deny-warnings --locked" },
     { name: "deny", run: "cargo deny --locked --offline check bans licenses sources" },
-    { name: "test", run: `${db} cargo test --locked --offline` },
+    {
+      name: "test", run: `${db} cargo nextest run --locked --offline --config-file /opt/foundry/nextest.toml`,
+      report: { format: "junit", path: "target/nextest/default/junit.xml" },
+    },
+    { name: "doctest", run: "cargo test --doc --locked --offline" },
+    { name: "frontend-test", run: "npm run --silent test" },
   ],
   // The change is looked at in a browser. Each version runs in a run container of its own, so its db service is fresh;
   // migrate:fresh and the default seeder, which gives the same demo content every time (no network, no random text),
