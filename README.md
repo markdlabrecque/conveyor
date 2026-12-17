@@ -191,7 +191,13 @@ npm run foundry -- status    # holder of the lock, last poll per project, last e
 
 ## Web page
 
-`foundry serve` lists the runs, draws a run's step graph with its live position, and charts the measures with two definitions commits side by side. It listens on 127.0.0.1 only, opens the journal read-only and loads nothing from outside. Anyone who can reach that port on this computer can read it, and ask questions that use the subscription ([Ask](#ask)). Run records stay read-only: nothing on the page changes a run.
+`foundry serve` serves a web page with three tabs:
+
+- **Now** (`#/now`, the first page): the tickets in progress across all projects, each at its step along one line (In line, Plan, Your answer, Build, Check, Review, Pull request), with how long it has been there and the usual time at each step. Orange stops wait for a person; the link under a ticket goes to the issue or change request on GitHub or GitLab, where you approve, answer, review and merge. A ticket is in progress from when Foundry takes it until its change request is merged or closed. A stopped ticket stays until it is started again or its issue is closed, and a cancelled one leaves. On a narrow window the line runs top to bottom. The page reads `GET /api/now`.
+- **Measures** (`#/measures`): the measures, with two definitions commits side by side.
+- **Event Log** (`#/events`): every run, newest first. `#/runs` goes here, and `#/runs/<id>` draws one run's step graph with its live position.
+
+It listens on 127.0.0.1 only, opens the journal read-only and loads nothing from outside. Anyone who can reach that port on this computer can read it, and ask questions that use the subscription ([Ask](#ask)). Run records stay read-only: nothing on the page changes a run.
 
 ### Another host name
 

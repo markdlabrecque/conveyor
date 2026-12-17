@@ -1,5 +1,6 @@
-// The web page of runs: GET requests only, answered from the journal and the
-// kernel's measures. The journal is opened read-only. The page's Ask panel posts
+// The web page: the tickets in progress, the measures and the log of runs. GET requests only,
+// answered from the journal and the kernel's measures. The journal is opened
+// read-only. The page's Ask panel posts
 // to the Ask agent's addresses, which `foundry serve` answers beside these.
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -13,10 +14,12 @@ import {
   type Bundle, type Manifest, type RunRow, type StepRow,
 } from "@foundry/kernel";
 import { layout } from "./layout.ts";
+import { now, nowCache } from "./now.ts";
 
 const FILES: { [path: string]: [string, string] } = {
   "/": ["index.html", "text/html; charset=utf-8"],
   "/app.js": ["app.js", "text/javascript; charset=utf-8"],
+  "/now.js": ["now.js", "text/javascript; charset=utf-8"],
   "/measures.js": ["measures.js", "text/javascript; charset=utf-8"],
   "/ask.js": ["ask.js", "text/javascript; charset=utf-8"],
   "/answer.js": ["answer.js", "text/javascript; charset=utf-8"],
@@ -156,10 +159,11 @@ async function measures(store: SqliteJournal, factory: string | undefined, asked
 }
 
 /** A request handler for the page, for any server bound to loopback. It answers to loopback names, and to `allowHost` when one is given. */
-export function viewHandler(options: { dataDir: string; factory?: string; allowHost?: string | null }) {
+export function viewHandler(options: { dataDir: string; factory?: string; allowHost?: string | null; gitlabUrl?: string }) {
   const dataDir = resolve(options.dataDir);
   const path = join(dataDir, "journal.sqlite");
   const artifacts = new Artifacts(dataDir);
+  const seen = nowCache();
   let store: SqliteJournal | undefined;
   // Null until the first run has made the journal.
   const journal = () => (store ??= existsSync(path) ? new SqliteJournal(path, Date.now, { readOnly: true }) : undefined) ?? null;
@@ -172,6 +176,9 @@ export function viewHandler(options: { dataDir: string; factory?: string; allowH
       return { line: healthLine(counts, health, Date.now()), failing: (health?.polls ?? []).filter((p) => p.lastError || p.tickets?.length).map((p) => p.project), health, queue: counts };
     }
     if (url.pathname === "/api/runs") return open ? runList(open) : [];
+    if (url.pathname === "/api/now") {
+      return open ? now(open, artifacts, seen, options.gitlabUrl ?? "https://gitlab.com") : { tickets: [], usual: [], lastMerged: null };
+    }
     if (url.pathname === "/api/measures") {
       const asked = url.searchParams;
       return open ? measures(open, options.factory, {
@@ -210,7 +217,7 @@ export function viewHandler(options: { dataDir: string; factory?: string; allowH
   };
 }
 
-export async function serveView(options: { dataDir: string; factory?: string; port?: number; allowHost?: string | null }): Promise<{ url: string; server: Server }> {
+export async function serveView(options: { dataDir: string; factory?: string; port?: number; allowHost?: string | null; gitlabUrl?: string }): Promise<{ url: string; server: Server }> {
   const server = createServer(viewHandler(options));
   await new Promise<void>((done, failed) => {
     server.once("error", failed);

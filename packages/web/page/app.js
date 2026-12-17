@@ -1,6 +1,7 @@
 // Draws what the server read. Text reaches the page through textContent alone.
-// The Measures page is in measures.js.
+// The Now page is in now.js, the Measures page in measures.js.
 import { measuresPage, measuresQuery } from "./measures.js";
+import { nowPage } from "./now.js";
 
 const main = document.getElementById("main");
 const problem = document.getElementById("problem");
@@ -22,8 +23,8 @@ const seconds = (ms) => `${Math.max(0, Math.round(ms / 1000))}s`;
 const plural = (n) => `${n} run${n === 1 ? "" : "s"}`;
 
 function runsPage(runs) {
-  if (!runs.length) return [el("p", {}, "No runs yet. Start one with foundry run.")];
-  return [el("h2", {}, "Runs"), table(["Run", "Ticket", "Project", "Workflow", "State", "Now at", "Definitions", "Started"],
+  if (!runs.length) return [el("h2", {}, "Event Log"), el("p", {}, "No runs yet. Start one with foundry run.")];
+  return [el("h2", {}, "Event Log"), table(["Run", "Ticket", "Project", "Workflow", "State", "Now at", "Definitions", "Started"],
     runs.map((r) => [
       el("a", { href: `#/runs/${r.runId}` }, r.runId), r.ticket, r.project, r.workflow,
       el("span", {}, state(r.state), r.reason && r.state !== "delivered" ? el("div", { class: "muted" }, r.reason) : null),
@@ -126,23 +127,29 @@ let asked = 0;
 /** Redraws only when what was read has changed, so that a chart under the pointer stays put. */
 async function refresh(picked) {
   const mine = ++asked;
-  const hash = location.hash || "#/runs";
+  // The list of runs was the first page once; a bookmark of it opens the Event Log.
+  if (location.hash === "#/runs") history.replaceState(null, "", "#/events");
+  const hash = location.hash || "#/now";
   const run = /^#\/runs\/(.+)$/.exec(hash)?.[1];
-  const page = hash === "#/measures" ? "measures" : run ? "run" : "runs";
-  for (const name of ["runs", "measures"]) {
-    document.getElementById(`nav-${name}`).toggleAttribute("aria-current", hash === `#/${name}`);
+  const page = hash === "#/measures" ? "measures" : hash === "#/events" ? "events" : run ? "run" : "now";
+  for (const name of ["now", "measures", "events"]) {
+    document.getElementById(`nav-${name}`).toggleAttribute("aria-current", page === name);
   }
+  showHealth();
   try {
-    const data = await get(page === "measures" ? measuresQuery() : run ? `/api/runs/${encodeURIComponent(run)}` : "/api/runs");
+    const path = { measures: () => measuresQuery(), run: () => `/api/runs/${encodeURIComponent(run)}`, events: () => "/api/runs", now: () => "/api/now" };
+    const data = await get(path[page]());
     if (mine !== asked) return;
     problem.hidden = true;
     const elapsing = page === "run" && data.current ? Math.floor(Date.now() / 1000) : 0;
-    const next = JSON.stringify([hash, data, elapsing]);
+    // The Now page says how long each ticket has waited, to the minute.
+    const minute = page === "now" ? Math.floor(Date.now() / 60_000) : 0;
+    const next = JSON.stringify([hash, data, elapsing, minute]);
     // A redraw would close a list being chosen from.
     if (next === drawn || (!picked && document.activeElement?.tagName === "SELECT")) return;
     drawn = next;
     const focused = document.activeElement?.id;
-    main.replaceChildren(...page === "measures" ? measuresPage(data, () => refresh(true)) : { runs: runsPage, run: runPage }[page](data));
+    main.replaceChildren(...page === "measures" ? measuresPage(data, () => refresh(true)) : { now: nowPage, events: runsPage, run: runPage }[page](data));
     if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
   } catch (error) {
     if (mine !== asked) return;
@@ -152,15 +159,28 @@ async function refresh(picked) {
 }
 
 const healthLine = document.getElementById("health");
+// On a phone the line goes under the page, unless something fails.
+const phone = matchMedia("(max-width: 720px)");
+let service = { line: "", failing: [] };
+function showHealth() {
+  // The Now page counts tickets itself, so its line leaves out the count of runs.
+  const onNow = !["#/measures", "#/events"].includes(location.hash) && !location.hash.startsWith("#/runs");
+  healthLine.textContent = onNow ? service.line.replace(/^\d+ queued, \d+ running, \d+ waiting(; )?/, "") : service.line;
+  const failing = service.failing.length > 0;
+  healthLine.classList.toggle("bad", failing);
+  const below = phone.matches && !failing;
+  if (below && main.nextElementSibling !== healthLine) main.after(healthLine);
+  else if (!below && healthLine.parentElement !== document.querySelector("header")) document.querySelector("header").append(healthLine);
+}
 async function health() {
   try {
-    const { line, failing } = await get("/api/health");
-    healthLine.textContent = line;
-    healthLine.classList.toggle("bad", failing.length > 0);
+    service = await get("/api/health");
   } catch {
-    healthLine.textContent = "health unknown";
+    service = { line: "health unknown", failing: [] };
   }
+  showHealth();
 }
+phone.addEventListener("change", showHealth);
 setInterval(health, 5000);
 health();
 

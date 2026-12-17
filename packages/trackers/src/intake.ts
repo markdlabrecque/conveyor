@@ -253,10 +253,8 @@ export class Intake {
     }
     await each(open, (run: RunRow) => this.#follow(run, project, tracker, loaded));
     await each((await runs()).filter((r) => r.state === "delivered" && !isRevision(r.workflow)), (run: RunRow) => this.#settle(run, project, tracker));
-    if (startStages(project).length) {
-      const latest = new Map((await runs()).filter((r) => !isRevision(r.workflow)).sort((a, b) => a.createdAt - b.createdAt).map((r) => [r.ticket, r]));
-      await each([...latest.values()].filter((r) => r.state === "needs_person" || r.state === "failed"), (run: RunRow) => this.#closed(run, project, tracker));
-    }
+    const latest = new Map((await runs()).filter((r) => !isRevision(r.workflow)).sort((a, b) => a.createdAt - b.createdAt).map((r) => [r.ticket, r]));
+    await each([...latest.values()].filter((r) => r.state === "needs_person" || r.state === "failed"), (run: RunRow) => this.#closed(run, project, tracker));
     await each(await tracker.source.listReady(tracker.label), (id: string) => this.#take(id, project, tracker, loaded));
   }
 
@@ -582,8 +580,8 @@ export class Intake {
   }
 
   /**
-   * A run that stopped keeps its stage, as a person may retry it. Once its ticket is closed the stage goes, once per
-   * end of the run, so a person who puts it back is not overruled.
+   * A run that stopped keeps its stage, as a person may retry it. Once its ticket is closed that is recorded, so the
+   * ticket is no longer in progress, and the stage goes, once per end of the run, so a person who puts it back is not overruled.
    */
   async #closed(run: RunRow, project: Project, tracker: Tracker): Promise<void> {
     const { engine } = this.#options;

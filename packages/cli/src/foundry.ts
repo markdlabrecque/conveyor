@@ -459,7 +459,7 @@ async function serveCommand(): Promise<void> {
     sandbox: docker(), warn, ...(allowHost && { allowHost }),
   });
   await ask.start();
-  const view = viewHandler({ dataDir, factory: root, ...(allowHost && { allowHost }) });
+  const view = viewHandler({ dataDir, factory: root, gitlabUrl: gitlabServer, ...(allowHost && { allowHost }) });
   const listening = await server.serveOverHttp(served, {
     token, port, ...(allowHost && { allowHost }), other: (request, response) => void (ask.owns(request.url ?? "") ? ask.handle(request, response) : view(request, response)),
   });

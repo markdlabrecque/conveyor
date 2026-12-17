@@ -145,3 +145,70 @@ body.ask-open { display: grid; grid-template-columns: minmax(0, 1fr) 360px; grid
   #ask { position: static; height: auto; border-left: 0; border-top: 1px solid var(--line); margin-top: 16px; padding: 14px 20px; }
   .ask-log { flex: none; max-height: 60vh; }
 }
+
+/* The Now page: every ticket in progress at its step along one line. Orange stations are a person's. */
+.lead { margin: 2px 0 0; color: var(--muted); }
+.line { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); margin: 56px 0 24px; position: relative; }
+.loop { position: absolute; left: 50%; right: calc(100% / 14); top: -34px; height: 50px; border: 2px dashed var(--g); border-bottom: 0; border-radius: 24px 24px 0 0; }
+.loop span { position: absolute; top: -10px; left: 50%; transform: translate(-50%); background: var(--surface); padding: 0 8px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.station { position: relative; padding: 0 5px; min-width: 0; }
+.dot { position: relative; height: 30px; display: grid; place-items: center; margin: 0 -5px; }
+.dot::before { content: ""; position: absolute; top: 13.5px; height: 3px; left: 0; right: 0; background: var(--g); }
+.station:nth-child(2) .dot::before { left: 50%; }
+.station:last-child .dot::before { right: 50%; }
+.dot i { position: relative; display: grid; place-items: center; box-sizing: border-box; min-width: 26px; height: 26px; border-radius: 13px; padding: 0 7px; background: var(--surface); border: 3px solid var(--a); font: 600 13px/1 system-ui, sans-serif; }
+.station.yours .dot i { border-color: var(--b); }
+.station.empty .dot i { min-width: 14px; width: 14px; height: 14px; padding: 0; border-color: var(--g); }
+.name { text-align: center; min-height: 44px; }
+.name b { display: block; font-size: 13px; line-height: 1.3; }
+.name span { display: block; font-size: 12px; color: var(--muted); line-height: 1.35; }
+.empty .name b { color: var(--muted); font-weight: 500; }
+.token { --c: var(--a); background: var(--raised); border-radius: 6px; border-top: 3px solid var(--c); padding: 7px 9px 8px; margin-top: 8px; font-size: 12.5px; line-height: 1.35; min-width: 0; overflow-wrap: anywhere; }
+.token.yours { --c: var(--b); }
+.token.stop { --c: var(--bad); }
+.token.idle { --c: var(--g); }
+.token > * { display: block; }
+.token .id { color: var(--muted); font-size: 12px; }
+.token .title { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; color: var(--text); font-weight: 600; text-decoration-color: var(--line); text-underline-offset: 2px; }
+.token .title:hover { text-decoration-color: var(--a); }
+.token .status { margin-top: 3px; }
+.token .acts { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 4px; }
+#health:empty { display: none; }
+.nothing { font-size: 28px; font-weight: 600; margin: 30px 0 0; }
+@container main (max-width: 760px) {
+  .line { grid-template-columns: minmax(0, 1fr); margin-top: 16px; }
+  .loop { display: none; }
+  .station { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 0 10px; padding: 0 0 18px; align-content: start; }
+  .station.empty { padding-bottom: 8px; }
+  .station:last-child { padding-bottom: 0; }
+  .dot { grid-column: 1; grid-row: 1 / span 99; margin: 0; height: auto; min-height: 26px; place-items: start center; }
+  .dot::before, .station:nth-child(2) .dot::before { top: 0; bottom: -18px; left: 15.5px; right: auto; width: 3px; height: auto; }
+  .station.empty .dot::before { bottom: -14px; }
+  .station:nth-child(2) .dot::before { top: 13px; }
+  .station:last-child .dot::before { display: none; }
+  .station.empty .dot i { margin-top: 6px; }
+  .name { grid-column: 2; text-align: left; min-height: 26px; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  .name b { font-size: 15px; }
+  .empty .name b { font-size: 14px; }
+  .name span { text-align: right; }
+  .token { grid-column: 2; border-top: 0; border-left: 4px solid var(--c); padding: 8px 11px 9px; font-size: 14px; }
+  .token .id { font-size: 12.5px; }
+}
+
+/* A phone: the three tabs fill one row, and whatever is tapped is at least 44 px high. */
+@media (max-width: 720px) {
+  header, main { padding: 0 16px; }
+  header { gap: 0; align-items: center; }
+  h1 { flex: 1; }
+  nav { order: 3; flex-basis: 100%; display: flex; border-bottom: 1px solid var(--line); }
+  nav a { flex: 1; margin: 0; min-height: 44px; display: flex; align-items: center; justify-content: center; text-decoration: none; }
+  nav a[aria-current] { box-shadow: inset 0 -3px 0 var(--a); color: var(--text); }
+  #ask-toggle { min-height: 44px; min-width: 64px; }
+  body > #health { max-width: 1100px; box-sizing: border-box; margin: 22px auto 0; padding: 10px 16px 18px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+  .token .title { padding: 6px 0; }
+  .token .acts a { display: inline-flex; align-items: center; min-height: 44px; }
+  .scroll th, .scroll td { white-space: nowrap; }
+  .scroll td .muted { white-space: normal; min-width: 190px; }
+  #ask button { min-height: 44px; }
+  #ask textarea { font-size: 16px; }
+}

@@ -23,7 +23,7 @@ export { repoPath } from "./repo-path.ts";
 export { replay } from "./replay.ts";
 export type { Difference, Replay } from "./replay.ts";
 export { route, Divergence } from "./router.ts";
-export { Scheduler } from "./scheduler.ts";
+export { CAP_REASON, Scheduler } from "./scheduler.ts";
 export { SqliteJournal } from "./sqlite.ts";
 export { compare, formatMeasure, outcomeOf, parseSince, runFigures, stats, GROUPS } from "./stats.ts";
 export type { Compared, Filter, Group, Outcome as ChangeOutcome, Row, RunFigures, RunMeasures, StepMeasures, Stats } from "./stats.ts";
