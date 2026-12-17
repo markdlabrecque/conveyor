@@ -251,6 +251,17 @@ const COPY = (runId: string, name: string, service: Service, snapshot: string, s
   "--entrypoint", "sh", service.image, "-c", script, service.data!,
 ];
 
+/**
+ * The files git ignores, which a reset leaves alone: kept before the app runs, put back after it. A folder that is
+ * ignored as a whole is one entry, so what a gate built there (target/, node_modules/) stays, and is not copied.
+ */
+const LIST_IGNORED = "git ls-files -z --others --ignored --exclude-standard --directory | LC_ALL=C sort -z";
+const KEEP_IGNORED = `set -e; d=/tmp/foundry-ignored; rm -rf $d; mkdir $d; ${LIST_IGNORED} > $d/before
+{ grep -zv '/$' $d/before || true; } | tar --create --file $d/files.tar --null --verbatim-files-from --files-from -`;
+const RESTORE_IGNORED = `set -e; d=/tmp/foundry-ignored; ${LIST_IGNORED} > $d/after
+LC_ALL=C comm -z -13 $d/before $d/after | xargs -0 -r rm -rf --
+tar --extract --preserve-permissions --file $d/files.tar; rm -rf $d`;
+
 /** A bare repository holding the history of the base commit, and of a commit the run merges in, and nothing else of the project's. */
 async function hostRepository(run: RunSpec): Promise<string> {
   const dir = join(run.dir, "repo.git");
@@ -540,12 +551,23 @@ class ContainerWorkspace implements SandboxWorkspace {
     }
   }
 
-  /** Starts the project's app here and photographs its pages in a browser container that shares this container's network. */
-  browse(request: BrowseRequest, signal: AbortSignal): Promise<Browsed> {
-    return browse({
-      runId: this.#run.runId, container: this.container, labels: labels(this.#run.runId), confined,
-      run: (command, stop) => this.run(command, stop), spawn: (args) => this.spawn(args), restart: () => this.restart(),
-    }, request, signal);
+  /**
+   * Starts the project's app here and photographs its pages in a browser container that shares this container's network.
+   * What the app's own commands left, such as a .env, is taken away again: a later gate would judge the change by it.
+   */
+  async browse(request: BrowseRequest, signal: AbortSignal): Promise<Browsed> {
+    await docker(["start", this.container]);
+    await this.#shell(KEEP_IGNORED, [], { signal });
+    try {
+      return await browse({
+        runId: this.#run.runId, container: this.container, labels: labels(this.#run.runId), confined,
+        run: (command, stop) => this.run(command, stop), spawn: (args) => this.spawn(args), restart: () => this.restart(),
+      }, request, signal);
+    } finally {
+      // Without the signal: a step that was stopped leaves its files too. Tracked files first, so that the same ignore rules list them.
+      await this.reset("HEAD");
+      await this.#shell(RESTORE_IGNORED);
+    }
   }
 
   spawn(args: string[], env: { [name: string]: string } = {}): ChildProcessWithoutNullStreams {
