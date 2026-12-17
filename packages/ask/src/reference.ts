@@ -21,7 +21,7 @@ export async function measures(source: Source, args: MeasureArgs): Promise<strin
   const lines: string[] = [];
   if (args.compare) {
     const result = await compare(source.store, args.compare[0], args.compare[1], args.by, filter);
-    lines.push(`Measures as foundry stats --compare gives them. A = ${result.a.slice(0, 12)}, B = ${result.b.slice(0, 12)}.`);
+    lines.push(`Measures as foundry stats --compare gives them. A = ${result.a.slice(0, 12)}, B = ${result.b.slice(0, 12)}. costUsd, tokens and times are means per run or step execution, never totals.`);
     const since = filter.since ?? -Infinity;
     const tickets = (commit: string) => source.store.runs().then((runs) => new Set(runs
       .filter((r) => (r.definitions ?? "unpinned") === commit && r.createdAt >= since && (!filter.run || r.runId === filter.run)
@@ -39,7 +39,7 @@ export async function measures(source: Source, args: MeasureArgs): Promise<strin
     }
   } else {
     const result = await stats(source.store, args.by, filter);
-    lines.push("Measures as foundry stats gives them; money is list price.", `spent by every run in the last 24 hours: $${result.spentLast24hUsd.toFixed(4)}`);
+    lines.push("Measures as foundry stats gives them; money is list price.", "costUsd, tokens and times are the mean per run, or per execution of a step, never a total.", `spent by every run in the last 24 hours: $${result.spentLast24hUsd.toFixed(4)}`);
     for (const [title, rows] of [["runs", result.runs], ["steps", result.steps]] as const) {
       lines.push("", title);
       if (!rows.length) lines.push("  none match");
