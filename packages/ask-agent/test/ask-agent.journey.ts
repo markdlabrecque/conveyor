@@ -7,7 +7,7 @@
 // box behind `askService`; only the model API is played.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { after, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -108,6 +108,31 @@ test("a question is answered through the eight tools alone, a follow-up stays in
     for (const variables of model.env) assert.ok(!Object.values(variables).includes(CREDENTIAL), "the credential does not enter the container");
   } finally {
     await served.close();
+  }
+});
+
+test("asked about the chat's limit and spending, the agent is given what GET /api/ask returns", async () => {
+  for (const dailyUsd of [null, 2]) {
+    const model = played([tool("now"), tool("settings"), { text: "Read." }]);
+    const served = await serving({ sandbox: model.sandbox, settings: limits({ dailyUsd }) });
+    try {
+      const at = (hoursAgo: number, costUsd: number) =>
+        appendFileSync(costFile(served.dataDir), `${JSON.stringify({ at: new Date(Date.now() - hoursAgo * 3_600_000).toISOString(), ms: 1000, tools: [], costUsd })}\n`);
+      at(25, 5);
+      at(2, 0.0616);
+      const { spentUsd, limitUsd } = (await served.send("/api/ask", undefined, {}, "GET")).body;
+      assert.deepEqual([spentUsd, limitUsd], [0.0616, dailyUsd]);
+      const answer = await served.send("/api/ask", { question: "What is the chat's 24-hour spending limit, and how much has it spent?" });
+      await served.send("/api/ask/end", { session: answer.lines[0]!.session });
+      const results = (model.asked.at(-1)!.body.messages as { content: any }[]).flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((c) => c.type === "tool_result");
+      assert.equal(results.length, 2, answer.text);
+      for (const result of results) {
+        const text = JSON.stringify(result);
+        assert.ok(text.includes(`last 24 hours: $${spentUsd} before this question, ${limitUsd === null ? "with no 24-hour limit" : `of a 24-hour limit of $${limitUsd}`}`), text);
+      }
+    } finally {
+      await served.close();
+    }
   }
 });
 

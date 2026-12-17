@@ -139,6 +139,21 @@ test("measures warns when the two versions share no ticket, and not when they sh
   assert.doesNotMatch(await shared.ask("measures", { compare: ["25dd7fb", "0000000"] }), /Warning/);
 });
 
+test("now and settings give the chat's limit and spending apart from the runs', and only where there is a chat", async () => {
+  const chat = { model: "claude-sonnet-5-5", turns: 12, usd: 0.5, minutes: 2, limitUsd: null as number | null, spentUsd: 0.0616 };
+  const { ask } = await asking([], { dailyCapUsd: 40, chat: async () => chat });
+  for (const name of ["now", "settings"]) {
+    chat.limitUsd = null;
+    assert.match(await ask(name), /^chat \(.*not counted in the runs\), last 24 hours: \$0\.0616 before this question, with no 24-hour limit \(dailyUsd is null\)$/m);
+    chat.limitUsd = 1.5;
+    assert.match(await ask(name), /^chat \(.*\$0\.0616 before this question, of a 24-hour limit of \$1\.5 \(dailyUsd\)$/m);
+  }
+  assert.match(await ask("now"), /^runs, last 24 hours: \$0\.0000 of a daily cap of \$40$/m);
+  assert.match(await ask("settings"), /Daily cap of the runs: \$40\./);
+  const without = await asking([]);
+  for (const name of ["now", "settings"]) assert.doesNotMatch(await without.ask(name), /^chat/m);
+});
+
 test("settings reads the committed definitions, and takes no commit", async () => {
   const box = sandbox();
   write(box.factory, { "factory/projects/uncommitted.ts": 'import { project } from "@foundry/kernel";\nexport default project("uncommitted", { repo: "x", environment: "node", gates: [], workflow: "docs-change" });\n' });

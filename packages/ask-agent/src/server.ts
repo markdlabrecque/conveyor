@@ -49,6 +49,8 @@ export function askService(options: AskOptions): AskService {
   const config = options.settings ?? settings();
   const warn = options.warn ?? (() => {});
   const { dataDir } = options.source;
+  /** The chat's limits and spending: the page and the agent are given the same reading. */
+  const chat = async () => ({ ...config, limitUsd: config.dailyUsd, spentUsd: await spentLast24h(dataDir) });
   const held = new Map<string, Held>();
   /** The one question under way, which `close` waits for. */
   let running: Promise<void> | null = null;
@@ -107,7 +109,7 @@ export function askService(options: AskOptions): AskService {
     let broken = false;
     try {
       const conversation = await found.conversation;
-      tools ??= fixedTools(options.source);
+      tools ??= fixedTools({ ...options.source, chat });
       answered = await ask(conversation, text, { settings: config, tools, budgetUsd, signal: stop.signal, emit });
     } catch (error) {
       broken = true;
@@ -144,7 +146,8 @@ export function askService(options: AskOptions): AskService {
         if (!["127.0.0.1", "localhost"].includes(hostHeader.replace(/:\d+$/, ""))) return json(response, 403, { error: "unknown host" });
         const path = (request.url ?? "").split("?")[0]!;
         if (request.method === "GET" && path === "/api/ask") {
-          return json(response, 200, { spentUsd: await spentLast24h(dataDir), limitUsd: config.dailyUsd, busy });
+          const { spentUsd, limitUsd } = await chat();
+          return json(response, 200, { spentUsd, limitUsd, busy });
         }
         if (request.method !== "POST") return json(response, 405, { error: "POST only" });
         if (request.headers.origin !== `http://${hostHeader}`) return json(response, 403, { error: "only Foundry's own page may ask" });

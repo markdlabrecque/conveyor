@@ -5,6 +5,7 @@ import {
   type Definitions, type Group, type Project, type Workflow,
 } from "@foundry/kernel";
 import { brief } from "./page.ts";
+import { chatSpending } from "./runs.ts";
 import type { Source } from "./source.ts";
 
 const heading = (group: { [key: string]: string }) => Object.entries(group).map(([k, v]) => `${k}=${k === "commit" ? v.slice(0, 12) : v}`).join(" ") || "all runs";
@@ -91,9 +92,11 @@ export async function settings(source: Source, { project }: { project?: string }
   const chosen = project ? [definitions.projects[project]!] : projects;
   const workflows = project ? [...new Set(chosen.flatMap(workflowsOf))] : Object.keys(definitions.workflows).sort();
   const agents = sorted(definitions.agents);
+  const chat = await source.chat?.();
   const lines = [
-    `Settings committed at ${commit.slice(0, 12)}.${source.dailyCapUsd === undefined ? "" : ` Daily cap: $${source.dailyCapUsd}.`}${project ? "" : " Call settings with project for one project's gate commands."}`,
+    `Settings committed at ${commit.slice(0, 12)}.${source.dailyCapUsd === undefined ? "" : ` Daily cap of the runs: $${source.dailyCapUsd}.`}${project ? "" : " Call settings with project for one project's gate commands."}`,
     ...definitions.loadErrors.map((e) => `load error: ${brief(e, 300)}`),
+    ...(chat ? ["", "chat (the Ask panel)", `model ${chat.model}, at most ${chat.turns} turns, $${chat.usd} and ${chat.minutes} minutes a question`, chatSpending(chat)] : []),
     "", "projects",
   ];
   for (const p of chosen) {

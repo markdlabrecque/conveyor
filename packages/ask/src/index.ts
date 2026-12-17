@@ -7,7 +7,7 @@ import { findRuns, now, runStory, searchLog, stepDetail } from "./runs.ts";
 import type { Source } from "./source.ts";
 
 export { MAX_ANSWER } from "./page.ts";
-export type { Source } from "./source.ts";
+export type { Chat, Source } from "./source.ts";
 
 type Schema = { [key: string]: unknown };
 

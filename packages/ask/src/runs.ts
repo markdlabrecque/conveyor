@@ -6,7 +6,7 @@ import {
   type Event, type RunRow, type StepRow,
 } from "@foundry/kernel";
 import { brief } from "./page.ts";
-import type { Source } from "./source.ts";
+import type { Chat, Source } from "./source.ts";
 
 const RUN_ID = /^r-[a-z0-9]+-[0-9a-f]+$/;
 const ARTIFACT = /^[0-9a-f]{64}$/;
@@ -44,6 +44,10 @@ export async function findRun(source: Source, { run: key, project }: RunKey): Pr
   return { run, others: same.filter((r) => r.runId !== run.runId) };
 }
 
+/** The chat's spending and limit, as both `now` and `settings` say them. */
+export const chatSpending = ({ spentUsd, limitUsd }: Chat) =>
+  `chat (the Ask panel's questions, not counted in the runs), last 24 hours: ${money(spentUsd)} before this question, ${limitUsd === null ? "with no 24-hour limit (dailyUsd is null)" : `of a 24-hour limit of $${limitUsd} (dailyUsd)`}`;
+
 export async function now(source: Source): Promise<string> {
   const { store } = source;
   const at = Date.now();
@@ -74,7 +78,8 @@ export async function now(source: Source): Promise<string> {
     lines.push(`${run.runId} ${run.project} ${run.ticket} step ${gate.step} [${gate.choices.join("|")}], open since ${time(gate.openedAt)}, expires ${time(gate.expiresAt)}: ${brief(gate.question, 300)}`);
   }
   const cap = source.dailyCapUsd;
-  lines.push("", "Spending (list price)", `last 24 hours: ${money(await store.spent(at - 86_400_000))}${cap === undefined ? "" : ` of a daily cap of $${cap}`}`);
+  lines.push("", "Spending (list price)", `runs, last 24 hours: ${money(await store.spent(at - 86_400_000))}${cap === undefined ? "" : ` of a daily cap of $${cap}`}`);
+  if (source.chat) lines.push(chatSpending(await source.chat()));
   return lines.join("\n");
 }
 

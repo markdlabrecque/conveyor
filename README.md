@@ -193,7 +193,7 @@ npm run foundry -- status    # holder of the lock, last poll per project, last e
 
 - Each conversation has a container of its own with the pinned Claude Code, no repository and no built-in tools. The model is reached through a proxy that adds `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`; neither enters the container. It needs Docker, also with `--executor local`.
 - A conversation ends on New conversation, when the page is closed or reloaded, or after 30 idle minutes, and its container is removed. A start removes what a killed process left. Nothing of a conversation is kept; `<data>/ask-costs.jsonl` holds each question's time, tools and cost.
-- One question runs at a time, and stops at 12 turns, $0.50 at list price or 2 minutes. `packages/ask-agent/settings.json` sets these, the model and `dailyUsd`, a limit on what questions may cost in 24 hours (`null`: none). Questions are not counted in the runs' `--daily-cap`, but use the same subscription.
+- One question runs at a time, and stops at 12 turns, $0.50 at list price or 2 minutes. `packages/ask-agent/settings.json` sets these, the model and `dailyUsd`, a limit on what questions may cost in 24 hours (`null`: none). Questions are not counted in the runs' `--daily-cap`, but use the same subscription. The agent can say what this limit is and what the chat has spent: its `now` and `settings` give both, as `GET /api/ask` does.
 
 The address takes requests made to `127.0.0.1` or `localhost`. A `POST` also needs that same address as its `Origin` and a JSON body.
 
