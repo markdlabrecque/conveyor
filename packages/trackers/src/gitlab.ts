@@ -50,6 +50,8 @@ export class GitLabError extends Error {
 
 interface Issue { iid: number; title: string; description: string | null; state: string; labels: string[]; web_url?: string }
 const REACTION_BUMP_MS = 2000;
+/** GitLab names a thumbs-up by its skin tone: `thumbsup`, or `thumbsup_tone1` to `thumbsup_tone5`. */
+const THUMBS_UP = /^thumbsup(_tone[1-5])?$/;
 interface Note {
   id?: number; body: string | null; system: boolean; author: { id: number; username?: string }; created_at?: string; updated_at?: string;
   resolvable?: boolean; resolved?: boolean; position?: { new_path?: string; new_line?: number | null };
@@ -252,7 +254,7 @@ export class GitLabTickets implements TicketSource {
     const all = await this.#client.list<{ name: string; user?: { id: number } | null; created_at?: string }>(`/issues/${iid}/notes/${own.id}/award_emoji`);
     return {
       commentId: String(own.id), edited: editedAfter(own, all),
-      thumbsUp: all.filter((r) => r.name === "thumbsup" && r.user && r.created_at).map((r) => ({ userId: String(r.user!.id), createdAt: Date.parse(r.created_at!) })),
+      thumbsUp: all.filter((r) => THUMBS_UP.test(r.name) && r.user && r.created_at).map((r) => ({ userId: String(r.user!.id), createdAt: Date.parse(r.created_at!) })),
     };
   }
 

@@ -3,7 +3,8 @@
 // approves that plan; a stranger's, a late, an edited-comment or an older plan's reaction approves nothing; "plain-words"
 // adds a short fixed list of whole-comment phrases. (2) A refused read of the checks stops neither a revision nor the
 // conflict notice, and a command that cannot start is answered once and can be used again, never started twice.
-// (3) Errors on one ticket show in the health line. The factory, engine, git and gates are real; tracker and model played.
+// (3) Errors on one ticket show in the health line. (4) On GitLab a thumbs-up in any skin tone approves too: a real one
+// from a phone (Registry issue 302, recorded as thumbsup_tone1) was ignored in silence. The factory, engine, git and gates are real; tracker and model played.
 import assert from "node:assert/strict";
 import { before, describe, test } from "node:test";
 import { healthLine, replay } from "@foundry/kernel";
@@ -152,3 +153,17 @@ for (const kind of ["github", "gitlab"] as const) {
     });
   });
 }
+
+describe("on gitlab, which names a thumbs-up by its skin tone", () => {
+  for (const tone of ["thumbsup_tone1", "thumbsup_tone2", "thumbsup_tone3", "thumbsup_tone4", "thumbsup_tone5"]) {
+    test(`an approver's ${tone} approves the open plan`, async () => {
+      const t = await played("gitlab", {}, ["alice"], "thumbs-up");
+      const run = t.start();
+      await run.tick();
+      t.react("alice", { content: tone });
+      await run.tick();
+      assert.deepEqual(await states(run), ["delivered"]);
+      assert.deepEqual(applied(await run.events()), [["approve", "thumbs-up"]]);
+    });
+  }
+});
