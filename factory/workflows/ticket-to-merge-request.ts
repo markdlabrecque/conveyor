@@ -59,7 +59,7 @@ export default workflow("ticket-to-merge-request", {
     update: update({ timeout: "5m", retries: 2, backoff: "30s" }),
     remerged: gate(projectGates, { timeout: "10m" }),
     mend: agent(mender, { in: ["plan", "update", "remerged?", "rereview?"], out: Mend, continues: 2, retries: 2, backoff: "30s" }),
-    rereview: agent(reviewer, { in: ["diff"], out: Review, retries: 2, backoff: "30s" }),
+    rereview: agent(reviewer, { in: ["diff", "rework.made_up?"], out: Review, retries: 2, backoff: "30s" }),
     // The fixers are read for the made-up data they list.
     deliver: deliver({ in: ["plan", "implement", "fix?", "review", "rework?", "mend?", "rereview?"], timeout: "5m", retries: 2, backoff: "30s" }),
   },
