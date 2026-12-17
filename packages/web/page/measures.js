@@ -21,7 +21,7 @@ const MEASURES = {
   peopleCommitRate: ["Edited by a person", "A person added their own commits before it was decided.",
     "Out of merge requests that were merged or closed.", "Changed by people"],
   revisions: ["Follow-up changes", "Times Foundry changed a merge request after opening it.",
-    "Average per merge request that was merged or closed.", "Revisions per change request"],
+    "Average per merge request that was merged or closed. Catching up with the target branch is not counted.", "Revisions per change request"],
   durationMs: ["Start to finish", "From picking up the ticket to the end of the run.",
     "Average per finished run. It includes waiting for you and pauses between retries.", "Duration", mins],
   gateWaitMs: ["Waiting for you", "A plan or a question waited for your answer.",

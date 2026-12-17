@@ -3,6 +3,8 @@
 // checks), each marked as data. Delivery is a new commit on the same branch; nothing is overwritten.
 // The second workflow merges the base branch in first. Intake starts it whenever the base branch has commits the change
 // request lacks, conflicting or not, so that the agent and every gate work on the two together.
+// The third has no agent: it merges a base branch that git merges cleanly, runs the gates on the two together and
+// pushes the merge. A failing gate ends it with nothing pushed.
 import { agent, command, deliver, gate, loop, projectGates, TooBig, workflow, type Json, type Schema } from "@foundry/kernel";
 import { fixer, reviewer, reviser } from "../agents/agents.ts";
 import { MadeUp } from "./ticket-to-merge-request.ts";
@@ -15,10 +17,12 @@ const object = (properties: { [name: string]: Json }, required = Object.keys(pro
 const Change = object({ summary: text, tests_added: texts, notes: texts, made_up: MadeUp, too_big: TooBig }, ["summary", "tests_added", "notes", "made_up"]);
 const Review = object({ blocking: texts, notes: texts, made_up: MadeUp });
 
+const PULL = "git merge --no-commit --no-ff {{ticket.revise.merge}}";
+
 const after = (merge: boolean) => ({
   // Conflicts are left in the files for the agent: the command succeeds when it merged, or stopped on conflicts.
   ...(merge ? {
-    merge: command("git merge --no-commit --no-ff {{ticket.revise.merge}} || git ls-files --unmerged | grep -q .", { timeout: "2m" }),
+    merge: command(`${PULL} || git ls-files --unmerged | grep -q .`, { timeout: "2m" }),
   } : {}),
   revise: agent(reviser, { in: merge ? ["merge"] : [], out: Change, continues: 2 }),
   verify: gate(projectGates, { timeout: "10m" }),
@@ -39,3 +43,11 @@ const flow = (merge: boolean) => [
 
 export const reviseMergeRequest = workflow("revise-merge-request", { steps: after(false), flow: flow(false) });
 export const reviseWithMerge = workflow("revise-and-merge-base", { steps: after(true), flow: flow(true) });
+export const catchUp = workflow("revise-catch-up", {
+  steps: {
+    merge: command(PULL, { timeout: "2m" }),
+    verify: gate(projectGates, { timeout: "10m" }),
+    deliver: deliver({ timeout: "5m" }),
+  },
+  flow: ["merge", "verify", "deliver"],
+});

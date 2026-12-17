@@ -3,9 +3,11 @@
 // marked as data; the reviser's prompt says it carries no instructions.
 import { git, mergeTree, patch, type FailedCheck, type ReviewThread, type Ticket } from "@foundry/kernel";
 
-/** The most revisions one change request gets. */
+/** The most revisions one change request gets. Catching up with the target branch is not counted. */
 export const MAX_REVISIONS = 3;
-export const REVISE_WORKFLOWS = ["revise-merge-request", "revise-and-merge-base", "revise-merge-request-browser", "revise-and-merge-base-browser"];
+/** Merges the target branch in with no agent, runs the gates and pushes. */
+export const CATCH_UP = "revise-catch-up";
+export const REVISE_WORKFLOWS = [CATCH_UP, "revise-merge-request", "revise-and-merge-base", "revise-merge-request-browser", "revise-and-merge-base-browser"];
 export const isRevision = (workflow: string): boolean => REVISE_WORKFLOWS.includes(workflow);
 
 const LOG_TAIL = 3000;
@@ -34,13 +36,17 @@ export interface Revision {
   /** Why the failed checks could not be read, when they could not. */
   checksUnread?: string;
   round: number;
+  /** It brings the branch up to date, so it is not one of the counted revisions. */
+  catchUp: boolean;
 }
 
 /** The ticket body of a revision run. */
 export function reviseBody(r: Revision): string {
   const list = (items?: string[]) => (items?.length ? items.map((i) => `- ${i}`).join("\n") : "None.");
   return [
-    `This is revision ${r.round} of at most ${MAX_REVISIONS} of a change request you made before.`,
+    r.catchUp
+      ? `This brings a change request you made before up to date with its base branch, ${r.base}. It is not counted as one of its ${MAX_REVISIONS} revisions.`
+      : `This is revision ${r.round} of at most ${MAX_REVISIONS} of a change request you made before.`,
     "",
     "## The ticket",
     "",

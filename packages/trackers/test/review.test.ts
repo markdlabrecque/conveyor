@@ -2,9 +2,12 @@
 // comment becomes a second commit on the same branch; a person's commit survives;
 // newer commits on the base are always merged in (a revision once changed nothing,
 // though its branch did not compile with the newer main, because git found no conflict); a conflict is resolved; a stranger's command does nothing; the fourth revision is
-// refused; a merge is measured; replay calls no model. The factory, the engine, git
+// refused where it was asked for (Fleet's pull request 33 was answered only on its issue); catching up with main takes no agent
+// where git merges it cleanly, and uses up none of the three (five of 23 Fleet pull requests had used all three); a merge is measured; replay calls no model. The factory, the engine, git
 // and the gates are the real ones; the tracker and the model are played.
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { before, describe, test } from "node:test";
 import { replay, stats } from "@foundry/kernel";
 import { parseCommand } from "@foundry/trackers";
@@ -127,7 +130,7 @@ for (const kind of ["github", "gitlab"] as const) {
       assert.equal(t.hosted.git("show", `${t.branch}:src/slug.js`), REVISED.trim());
     });
 
-    test("what fails only with the newer base, with no textual conflict, is seen and fixed in one revision", async () => {
+    test("what fails only with the newer base is never pushed, is told once, and is fixed on request in one uncounted revision", async () => {
       // The reviser finds nothing to do; the gates, run on the two together, send the fixer what newer main now asks.
       const { t, run } = await delivered(kind, { writes: [FIXED, REVISED], revises: [FIXED] }, 'dependencies: "stop",');
       const first = t.head();
@@ -137,17 +140,25 @@ for (const kind of ["github", "gitlab"] as const) {
       }, "feat: separate words at underscores");
       const base = t.head("main");
       assert.equal(t.hosted.git("merge-tree", "--write-tree", "--no-messages", t.branch, "main").length, 40, "there is no textual conflict");
+      const calls = t.model.calls.length;
+      for (let i = 0; i < 3; i++) await run.tick();
+      assert.deepEqual((await revisionRuns(run)).map((r) => [r.workflow, r.state]), [["revise-catch-up", "needs_person"]], "tried once");
+      assert.deepEqual([t.head(), t.model.calls.length], [first, calls], "nothing is pushed and no agent works");
+      const told = t.ours().filter((c) => c.includes("merges cleanly with the newest main"));
+      assert.equal(told.length, 1);
+      assert.match(told[0]!, /but the two fail together: test\. The merge was not pushed\.\n\nReply `\/foundry revise`/);
       t.say("alice", "/foundry revise");
       await run.tick();
 
-      const [revision] = await revisionRuns(run);
+      const revision = (await revisionRuns(run)).find((r) => r.workflow === "revise-and-merge-base");
+      assert.match(t.ours().at(-1)!, /up to date with its target branch\. It is not counted: 0 of 3 revisions are used\./);
       const events = await run.engine.store.events(revision!.runId);
       assert.equal(revision!.state, "delivered", JSON.stringify(events.at(-1)!.payload));
       const verify = events.filter((e) => e.type === "step.finished" && e.step === "verify").map((e) => e.payload.status);
       assert.deepEqual(verify, ["failed", "succeeded"]);
       assert.deepEqual(parents(t, t.head()), [first, base]);
       assert.equal(t.hosted.git("show", `${t.branch}:src/slug.js`), REVISED.trim());
-      assert.match(t.model.calls.find((c) => c.agent === "reviser")!.input.ticket.body, /main has moved on since this branch left it/);
+      assert.match(t.model.calls.find((c) => c.agent === "reviser")!.input.ticket.body, /It is not counted as one of its 3 revisions[\s\S]*main has moved on since this branch left it/);
       // The reviewer is shown the revision's own work, not what the base branch brought.
       const shown: string = t.model.calls.findLast((c) => c.agent === "reviewer")!.input.inputs.diff;
       assert.match(shown, /src\/slug\.js/);
@@ -219,7 +230,7 @@ for (const kind of ["github", "gitlab"] as const) {
       assert.deepEqual(commands(await run.events()).filter(([name]) => name === "revise"), []);
     });
 
-    test("the fourth revision is refused, and says so once", async () => {
+    test("the fourth revision is refused where it was asked for, once, and a conflict with the base is still resolved", async () => {
       const { t, run } = await delivered(kind, { revises: [1, 2, 3].map((n) => REVISED.replace("return", `// ${n}\n  return`)) });
       for (let n = 1; n <= 3; n++) {
         t.say("alice", `/foundry revise round ${n}`);
@@ -229,13 +240,76 @@ for (const kind of ["github", "gitlab"] as const) {
       const head = t.head();
       assert.equal(t.hosted.git("rev-list", "--count", `main..${t.branch}`), "4");
       const calls = t.model.calls.length;
-      t.say("alice", "/foundry revise once more");
+      t.sayOnChange("alice", "/foundry revise once more");
+      await run.tick();
+      assert.equal(t.onChange().filter((c) => c.includes("the most it makes")).length, 1, "answered on the change request");
       t.say("alice", "/foundry revise and again");
       await run.tick();
       await run.tick();
       assert.deepEqual([(await revisionRuns(run)).length, t.model.calls.length, t.head()], [3, calls, head]);
       assert.equal(t.ours().filter((c) => c.includes("the most it makes")).length, 1);
       assert.deepEqual(commands(await run.events()).slice(-2), [["revise", "ignored", "3 revisions are used"], ["revise", "ignored", "3 revisions are used"]]);
+      assert.equal(t.onChange().filter((c) => c.includes("the most it makes")).length, 1);
+
+      t.pushAs("main", { "src/slug.js": 'export function slug(title = "") {\n  return title.toLowerCase().replaceAll(" ", "-");\n}\n' }, "fix: default the title");
+      t.say("alice", "/foundry revise Merge the newest main and keep both sides.");
+      await run.tick();
+      assert.deepEqual(parents(t, t.head()), [head, t.head("main")]);
+      assert.match(t.ours().at(-1)!, /It is not counted: 3 of 3 revisions are used\./);
+    });
+
+    test("a newer base that merges cleanly is merged in with no agent, once its gates pass, and counts as no revision", async () => {
+      const { t, run } = await delivered(kind);
+      const [calls, comments] = [t.model.calls.length, t.ours().length];
+      for (const n of [1, 2, 3, 4]) {
+        const first = t.head();
+        t.pushAs("main", { [`docs/page-${n}.md`]: `Page ${n}.\n` }, "docs: add a page");
+        await run.tick();
+        await run.tick();
+        const runs = await revisionRuns(run);
+        assert.deepEqual(runs.map((r) => [r.workflow, r.state]), Array(n).fill(["revise-catch-up", "delivered"]));
+        assert.deepEqual(parents(t, t.head()), [first, t.head("main")]);
+        assert.equal(t.hosted.git("show", `${t.branch}:docs/page-${n}.md`), `Page ${n}.`);
+        assert.equal(t.hosted.git("show", `${t.branch}:src/slug.js`), FIXED.trim());
+      }
+      for (const { runId } of await revisionRuns(run)) {
+        const verify = (await run.engine.store.events(runId)).filter((e) => e.type === "step.finished" && e.step === "verify");
+        assert.deepEqual(verify.map((e) => e.payload.output.results.map((r: { name: string }) => r.name)), [["test", "style"]], "the project's gates ran on the two together");
+      }
+      assert.deepEqual([t.model.calls.length, t.ours().length], [calls, comments], "no agent worked and nobody was told");
+
+      // A command that asks for nothing else is answered by the merge; one with words is the first of the three.
+      t.sayOnChange("alice", "/foundry revise");
+      await run.tick();
+      assert.equal(t.model.calls.length, calls);
+      assert.equal(t.onChange().filter((c) => c.includes("No agent was needed, so no revision was used.")).length, 1);
+      t.say("alice", "/foundry revise Treat underscores as separators too.");
+      await run.tick();
+      assert.match(t.ours().at(-1)!, /^Foundry pushed revision 1 of 3 to /);
+      assert.deepEqual(run.warnings, []);
+    });
+
+    test("a command and a person's commit that arrive while the merge is checked are both kept", async () => {
+      const { t, run } = await delivered(kind);
+      // The newer base's own test holds the gates until the person has pushed and asked.
+      const go = join(t.made.base, "go");
+      t.pushAs("main", {
+        "test/wait.test.js": `import { existsSync } from "node:fs";\nimport { test } from "node:test";\n\ntest("waits", async () => { while (!existsSync(${JSON.stringify(go)})) await new Promise((r) => setTimeout(r, 20)); });\n`,
+      }, "test: wait");
+      await run.poll();
+      t.pushAs(t.branch, { "NOTES.md": "Pat's note.\n" }, "docs: add a note");
+      const pat = t.head();
+      t.say("alice", "/foundry revise Treat underscores as separators too.");
+      await run.poll();
+      assert.deepEqual((await revisionRuns(run)).map((r) => r.workflow), ["revise-catch-up"], "the command waits");
+      writeFileSync(go, "");
+      await run.tick();
+      await run.tick();
+      const states = Object.fromEntries((await revisionRuns(run)).map((r) => [r.workflow, r.state]));
+      assert.deepEqual(states, { "revise-catch-up": "failed", "revise-and-merge-base": "delivered" }, "the merge was not checked with the person's commit, so it was not pushed");
+      assert.deepEqual(commands(await run.events()).filter(([name]) => name === "revise"), [["revise", "applied", undefined]]);
+      assert.deepEqual(parents(t, t.head()), [pat, t.head("main")]);
+      assert.equal(t.hosted.git("show", `${t.branch}:src/slug.js`), REVISED.trim());
     });
 
     test("a merge is measured with the revisions used and the commits of people", async () => {

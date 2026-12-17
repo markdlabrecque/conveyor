@@ -53,6 +53,9 @@ export async function played(kind: "github" | "gitlab", play: Play, approving: s
     editOurs: (holds = "foundry-comment: ") => (hosted as any).edit(issue, holds),
     /** What Foundry itself wrote on the issue. */
     ours: () => ("comments" in issue ? issue.comments : issue.notes).filter((c: any) => c.body.includes("<!-- foundry-")).map((c: any) => c.body as string),
+    /** What Foundry itself wrote on the change request. */
+    onChange: () => ((kind === "github" ? (hosted as any).pulls[0].comments : (hosted as any).merges[0].notes) as { body: string }[])
+      .filter((c) => c.body.includes("<!-- foundry-")).map((c) => c.body),
     /** The plan the newest question names. */
     plan: () => /\/foundry approve ([0-9a-f]{10})/.exec(people.ours().at(-1)!)?.[1]!,
   };
@@ -89,7 +92,9 @@ export async function played(kind: "github" | "gitlab", play: Play, approving: s
       await once();
     };
     const events = async () => engine.store.events((await runs())[0]!.runId);
-    return { engine, tick, runs, events, warnings, health: () => intake.health() };
+    /** One poll, which leaves the runs it started under way. */
+    const poll = () => intake.tick();
+    return { engine, tick, poll, runs, events, warnings, health: () => intake.health() };
   };
   const h = hosted as any;
   const change = () => (kind === "github" ? h.pulls[0].number : h.merges[0].iid) as number;

@@ -248,6 +248,8 @@ export class TicketDeliverer implements Deliverer {
     if (!change || (change.state ?? "open") !== "open") throw new Error(`${branch} has no open change request to revise`);
     const tip = await forge.fetchBranch(repository, branch);
     if (!tip) throw new Error(`${branch} no longer exists`);
+    // Its gates ran on this head and the base branch together, and nobody asked for more: a newer head gets a run of its own.
+    if (revise.catchUp === "merge" && tip !== baseCommit) throw new Error(`${branch} got new commits while the merge of ${change.base} was checked`);
     let tree: string;
     if (tip === baseCommit) tree = await treeOf(repository, head);
     else {
@@ -265,7 +267,9 @@ export class TicketDeliverer implements Deliverer {
     const parents = [tip, ...(revise.merge ? [revise.merge] : [])];
     if (tree === (await treeOf(repository, tip)) && !revise.merge) throw new Error("the revision changed nothing, so there is nothing to push");
     const title = ticket.title.replace(/\s+/g, " ").trim() || ticket.id;
-    const message = `Revise: ${title}\n\nRevision ${revise.round} of ${ticketRef(ticket.id)}, run ${runId}.\n\nFoundry-Key: ${key}`;
+    const subject = revise.catchUp === "merge" ? `Merge ${change.base} into ${branch}` : `Revise: ${title}`;
+    const what = revise.catchUp ? `Brings ${ticketRef(ticket.id)} up to date with ${change.base}` : `Revision ${revise.round} of ${ticketRef(ticket.id)}`;
+    const message = `${subject}\n\n${what}, run ${runId}.\n\nFoundry-Key: ${key}`;
     const commit = await commitOf(repository, tree, parents, message, await dateOf(repository, head));
     await forge.pushBranch({ repository, commit, branch });
     return { url: change.url, branch, text: message };
