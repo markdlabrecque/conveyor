@@ -72,7 +72,7 @@ test("Seymour's Updated date commits give the article editor pair on a played Gi
     play: {
       points: ["An editor sees an Updated date on the article editor"],
       // What the checker would write: the editor shows an Updated field. It is run, as written, in the real browser on the old and the new app.
-      checks: [{ name: "editor-shows-updated", source: `import { test, expect } from "@playwright/test";\ntest("editor-shows-updated", async ({ page }) => {\n  await page.goto("/admin/articles/1/edit");\n  await expect(page.getByText("Updated", { exact: true })).toBeVisible({ timeout: 10000 });\n});\n` }],
+      checks: [{ name: "editor-shows-updated", point: 1, already: false, source: `import { test, expect } from "@playwright/test";\ntest("editor-shows-updated", async ({ page }) => {\n  await page.goto("/admin/articles/1/edit");\n  await expect(page.getByText("Updated", { exact: true })).toBeVisible({ timeout: 10000 });\n});\n` }],
       pages: [{ address: "/admin/articles/1/edit", name: "article-editor", signIn: true }],
       planFiles: Object.keys(files), alsoWrites: [{ ...files, "database/seeders/mod.rs": SEEDER }],
     },
@@ -84,7 +84,7 @@ test("Seymour's Updated date commits give the article editor pair on a played Gi
   // The pair, as the pull request links it: by commit, on the pictures branch.
   const shown = [...body.matchAll(/!\[(Before|After)\]\((http[^)]+)\)/g)].map((m) => ({ side: m[1]!, url: m[2]! }));
   assert.deepEqual(shown.map((s) => s.side), ["Before", "After", "Before", "After"], "a pair at 1280 and a pair at 390 px");
-  assert.match(body, /- Ticket checks: 1 of 1 ticket checks fail before the change and pass after it\./, "the check ran on the real old and new app");
+  assert.match(body, /- Ticket points: 1 of 1 met \(1 by this change\)\./, "the check ran on the real old and new app");
   assert.doesNotMatch(body, /outside service/, "a font host that cannot be reached is no offline state");
   assert.match(body, /<details open><summary>Desktop, 1280 px wide<\/summary>/);
   const sizes: { side: string; width: number; height: number }[] = [];
