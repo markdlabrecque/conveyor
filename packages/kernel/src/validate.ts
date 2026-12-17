@@ -10,7 +10,7 @@ const HOST = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/
 const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,98}[A-Za-z0-9])?$/;
 const SERVICE = /^[a-z][a-z0-9-]{0,30}$/;
 const SECOND_LOOK_GIVEN = ["inputs", "points", "diff", "checks", "pages"];
-const KINDS = ["command", "gate", "agent", "mcp", "human", "deliver", "browser"];
+const KINDS = ["command", "gate", "agent", "mcp", "human", "deliver", "browser", "update"];
 /** Tools that start further agents, whose turns the step's limit would not count. */
 const SUBAGENT_TOOLS = ["Agent", "Task", "Workflow"];
 /** Names a prompt or an "in" list gives a meaning of its own, so no step may take them. */
@@ -183,6 +183,20 @@ export function validateWorkflow(flow: Workflow, definitions: Definitions): stri
       } else if ("stop" in node) {
         if (!["needs_person", "failed", "cancelled"].includes(node.stop)) error(`a run cannot stop as "${node.stop}"`);
         stopped = true;
+      } else if ("settle" in node) {
+        const { update, check, fix, review, until, max } = node.settle;
+        if (!Number.isInteger(max) || max < 1) error(`the merge on "${update}" has no max`);
+        enter(update, done);
+        done.add(update);
+        if (flow.steps[update] && flow.steps[update].kind !== "update") error(`"${update}" is not an update step`);
+        const inside = new Set(done);
+        for (const id of [check, fix, review]) {
+          enter(id, inside);
+          inside.add(id);
+        }
+        if (flow.steps[check] && flow.steps[check].kind !== "gate") error(`the merge on "${update}" checks with "${check}", which is not a gate`);
+        if (!["eq", "ne", "empty", "notEmpty"].includes(until?.op)) error(`the merge on "${update}" has no condition for its review`);
+        else reference(until.field, inside, `the merge on "${update}"`);
       } else if ("loop" in node) {
         const { step, onFail, max, until, asks, giveUp } = node.loop;
         if (!Number.isInteger(max) || max! < 1) error(`the loop on "${step}" has no max`);

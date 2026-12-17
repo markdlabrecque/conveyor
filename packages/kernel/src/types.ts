@@ -9,6 +9,7 @@ export interface Condition { field: string; op: "eq" | "ne" | "empty" | "notEmpt
  * A person is asked, instead of the fixer, when a gate in the loop fails in a way only a person can lift: the gate's
  * result says so in `when`. A yes runs the gate again with no round spent; a no goes on to the fixer as before.
  */
+export interface Settle { update: string; check: string; fix: string; review: string; until: Condition; max: number }
 export interface Ask { gate: string; step: string; when: Condition }
 export type RuleName = "protected-path" | "change-size" | "deleted-test" | "binary-or-large" | "secret";
 export type RuleMode = "block" | "warn" | "off";
@@ -60,6 +61,8 @@ export type StepDef = StepBase & (
   | { kind: "mcp"; server: string; tool: string; args: { [key: string]: Json }; out?: Schema }
   | { kind: "human"; question: string; choices: string[] }
   | { kind: "deliver"; in: string[] }
+  /** Merges the target branch as it is now into the run's change, leaving any conflict markers in the files. */
+  | { kind: "update" }
   | { kind: "browser"; in: string[]; checks?: boolean; /** Takes a second look at checks that failed, in a session of its own. */ judge?: AgentDef }
 );
 export type StepKind = StepDef["kind"];
@@ -70,6 +73,12 @@ export type RunState = "queued" | "running" | "waiting" | "parked" | EndState;
 
 export type FlowNode =
   | string
+  /**
+   * `update` merges the newest target branch in; when that brought nothing, the flow goes on. A merge with no conflict
+   * runs `check`. A conflict or a failed check runs `fix`, then `check` and, once it passes, `review` until `until`
+   * holds. After `max` fixes the flow goes on as it stands; delivery then leaves the merge out.
+   */
+  | { settle: Settle }
   | { loop: { step: string; onFail: string[]; max?: number; until?: Condition; asks?: Ask[]; /** Ends the run as needing a person with rounds still left. */ giveUp?: Condition } }
   | { branch: { on: string; cases: { [value: string]: FlowNode[] }; else?: FlowNode[] } }
   | { stop: Exclude<EndState, "delivered"> };

@@ -210,13 +210,13 @@ test("foundry bench run prints the most minutes it could take and starts nothing
   });
   const text = cli("bench", "run", "--trials", "2");
   assert.equal(text.status, 2, text.stderr);
-  assert.match(text.stdout, /12 cases x 2 trials = 24 tickets\.\nUp to 5040 agent minutes, from the agents' limits\. Nothing limits the cost/);
+  assert.match(text.stdout, /12 cases x 2 trials = 24 tickets\.\nUp to 8400 agent minutes, from the agents' limits\. Nothing limits the cost/);
   assert.match(text.stdout, /Nothing ran\. Run again with --yes/);
   const json = cli("bench", "run", "--trials", "1", "--case", "small-fix,docs-change", "--definitions", made.a, "--json");
   assert.equal(json.status, 2);
   assert.deepEqual(
     (({ ran, cases, trials, minutes, tickets }) => ({ ran, cases, trials, minutes, tickets }))(JSON.parse(json.stdout)),
-    { ran: false, cases: 2, trials: 1, minutes: 420, tickets: 2 },
+    { ran: false, cases: 2, trials: 1, minutes: 700, tickets: 2 },
   );
   assert.equal(cli("bench", "run", "--case", "nope").status, 1);
   // Nothing was written: no journal, no results.

@@ -23,6 +23,10 @@ export const implementer = defineAgent("implementer", {
 export const fixer = defineAgent("fixer", {
   model: "claude-opus-5-5", prompt: file("fixer.md"), tools: write, limits: { turns: 40, minutes: 20 },
 });
+// Makes the change and the newest target branch work together before the first delivery.
+export const mender = defineAgent("mender", {
+  model: "claude-opus-5-5", prompt: file("mender.md"), tools: write, limits: { turns: 40, minutes: 20 },
+});
 // Writes the ticket's browser checks in a session of its own, from the ticket, the approved points, the code and the browser
 // step's findings; it never sees the implementer's notes and cannot change a file. 10 minutes at most.
 export const checker = defineAgent("checker", {

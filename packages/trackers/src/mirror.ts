@@ -22,8 +22,19 @@ export async function foreignCopy(dir: string, repository: string): Promise<stri
   return `${dir} is not Foundry's copy of ${repository}. Move it away: Foundry makes its own there`;
 }
 
-/** Makes `dir` a bare copy of the repository's branches, or brings it up to date. */
-export async function updateMirror(dir: string, source: MirrorSource): Promise<void> {
+const updating = new Map<string, Promise<unknown>>();
+
+/**
+ * Makes `dir` a bare copy of the repository's branches, or brings it up to date. One at a time for a folder: the poll
+ * and a run that starts would otherwise take each other's ref locks.
+ */
+export function updateMirror(dir: string, source: MirrorSource): Promise<void> {
+  const next = (updating.get(dir) ?? Promise.resolve()).catch(() => {}).then(() => fetchInto(dir, source));
+  updating.set(dir, next);
+  return next;
+}
+
+async function fetchInto(dir: string, source: MirrorSource): Promise<void> {
   const foreign = await foreignCopy(dir, source.repository);
   if (foreign) throw new Error(foreign);
   // Asked first, so that a repository the token cannot reach leaves no empty copy behind.

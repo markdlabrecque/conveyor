@@ -18,6 +18,8 @@ export const STEP_STATIONS: { [step: string]: number } = {
   writeChecks: CHECK, checks: CHECK, fixChecks: CHECK, recheckChecks: CHECK,
   review: REVIEW, rework: REVIEW, recheck: REVIEW, rebrowse: REVIEW, fixRebrowse: REVIEW, recheckRebrowse: REVIEW,
   rechecks: REVIEW, fixRechecks: REVIEW, recheckRechecks: REVIEW,
+  // The newest target branch is merged in after the review.
+  update: REVIEW, remerged: REVIEW, mend: REVIEW, rereview: REVIEW,
   deliver: PULL,
 };
 /** A step a project's own workflow adds is taken for building. */

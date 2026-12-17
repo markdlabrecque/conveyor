@@ -75,7 +75,7 @@ test("a ticket waits for its plan to be approved, then becomes a branch and a me
   const order = events.flatMap((e) => (e.type === "stage.finished" ? [e.payload.stage] : e.type === "step.finished" ? [e.step] : []));
   assert.deepEqual(order, [
     "snapshot", "provision", "setup", "baseline", "plan", "teardown",
-    "provision", "setup", "approve", "implement", "verify", "review", "deliver", "teardown",
+    "provision", "setup", "approve", "implement", "verify", "review", "update", "deliver", "teardown",
   ]);
 
   const calls = run.calls.length;
@@ -117,7 +117,7 @@ test("a blocking review finding gets one fix round, and the gates run again", as
   assert.equal(await run.approve(), "delivered");
   assert.deepEqual(run.calls.map((c) => c.agent), ["planner", "implementer", "reviewer", "fixer", "reviewer"]);
   assert.deepEqual(run.calls[3]!.input.inputs.review, { blocking: ["src/slug.js: tabs are not handled"], notes: ["Reads well."], made_up: [] });
-  assert.deepEqual((await finished(run)).map((e) => e.step).slice(-4), ["rework", "recheck", "review", "deliver"]);
+  assert.deepEqual((await finished(run)).map((e) => e.step).slice(-5), ["rework", "recheck", "review", "update", "deliver"]);
   // Intent: the reviewer sends every real fault to the one fix round, so it is told which look is the last one, where
   // a block stops the run. Only the fix round's list of made-up data tells it: nothing of the fixer's words.
   const [first, last] = run.calls.filter((c) => c.agent === "reviewer");

@@ -14,7 +14,10 @@ function executions(flow: FlowNode[]): Counts {
   const total: Counts = new Map();
   for (const node of flow) {
     if (typeof node === "string") add(total, new Map([[node, 1]]));
-    else if ("loop" in node) {
+    else if ("settle" in node) {
+      const { update, check, fix, review, max } = node.settle;
+      add(total, new Map([[update, 1], [check, 1 + max], [fix, max], [review, max]]));
+    } else if ("loop" in node) {
       const { step, onFail, max = 1 } = node.loop;
       add(total, new Map([[step, 1 + max], ...onFail.map((s) => [s, max] as const)]));
     } else if ("branch" in node) {

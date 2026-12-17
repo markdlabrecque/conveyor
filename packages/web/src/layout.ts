@@ -30,6 +30,17 @@ export function layout(flow: Workflow): Graph {
         add(id, node.stop, col, row++);
         join(exits, id);
         exits = [];
+      } else if ("settle" in node) {
+        const { update, check, fix, review } = node.settle;
+        add(update, flow.steps[update]!.kind, col, row++);
+        join(exits, update);
+        add(check, flow.steps[check]!.kind, col, row++);
+        graph.edges.push({ from: update, to: check, type: "next" });
+        add(fix, flow.steps[fix]!.kind, col + 1, row++);
+        add(review, flow.steps[review]!.kind, col + 1, row++);
+        graph.edges.push({ from: check, to: fix, type: "fail", label: "fails" }, { from: fix, to: review, type: "next" }, { from: review, to: check, type: "back" });
+        width = Math.max(width, 2);
+        exits = [{ id: check }];
       } else if ("loop" in node) {
         const { step, onFail, until, asks } = node.loop;
         add(step, flow.steps[step]!.kind, col, row++);

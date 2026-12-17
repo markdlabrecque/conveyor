@@ -67,7 +67,8 @@ export function changeText(runId: string, ticket: { id: string }, input: { [k: s
   const given = (input.inputs ?? {}) as { [k: string]: any };
   const plan = given.plan ?? {};
   const change = given.implement ?? {};
-  const review = given.review ?? {};
+  const review = given.rereview ?? given.review ?? {};
+  const unfit = input.unfit as { branch: string | null; conflicts: string[] } | undefined;
   const madeUp = madeUpData(Object.values(given));
   const checks = Object.entries((input.checks ?? {}) as unknown as { [step: string]: Check });
   // Each gate as the last step that ran it saw it.
@@ -106,6 +107,9 @@ export function changeText(runId: string, ticket: { id: string }, input: { [k: s
     ...(pictures.line ? [`- Browser: ${pictures.line}`] : []),
     ...(pictures.facts ?? []).map((f) => `- ${f}`),
     "",
+    ...(unfit ? [unfit.conflicts.length
+      ? `**Conflicts with ${unfit.branch ? quote(unfit.branch) : "the target branch"}** in ${unfit.conflicts.map(quote).join(", ")}. Not resolved; this change stands on the commit it started from.`
+      : `**Does not pass together with the newest ${unfit.branch ? quote(unfit.branch) : "target branch"}**. This change stands on the commit it started from.`, ""] : []),
     ...madeUpText(madeUp),
     // What the ticket asked for and is not met, or was not checked: said first, with the picture right after.
     ...(pictures.open ?? []),
@@ -189,6 +193,10 @@ export class TicketDeliverer implements Deliverer {
   async refuses(project: Project, ticket: Ticket): Promise<string | null> {
     const refused = await workflowRefusal(this.#forge(project), ticket);
     return refused && `ticket "${ticket.id}" asks for "${refused.words}": ${refused.why}`;
+  }
+
+  async refresh(project: Project): Promise<void> {
+    await (this.#forge(project) as Forge & { mirror?(dir: string): Promise<void> }).mirror?.(project.repo);
   }
 
   async find(request: DeliveryRequest): Promise<Delivery | null> {

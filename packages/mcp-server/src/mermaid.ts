@@ -60,6 +60,16 @@ export function mermaid(workflow: Workflow, run?: { [step: string]: StepNumbers 
       } else if ("stop" in node) {
         enter(entries, end(node.stop));
         entries = [];
+      } else if ("settle" in node) {
+        const { update, check, fix, review, max } = node.settle;
+        const [merge, gate, repair, look] = [id(update), id(check), id(fix), id(review)];
+        enter(entries, merge);
+        edge(merge, gate, "merged cleanly");
+        edge(merge, repair, "conflicts");
+        edge(gate, repair, `fails, at most ${max} ${max === 1 ? "round" : "rounds"}`, "-.->");
+        edge(repair, gate, undefined, "-.->");
+        edge(gate, look, "after a fix", "-.->");
+        entries = [{ from: merge, label: "nothing new" }, { from: gate }, { from: look }];
       } else if ("loop" in node) {
         const { step, onFail, max, until } = node.loop;
         const head = id(step);

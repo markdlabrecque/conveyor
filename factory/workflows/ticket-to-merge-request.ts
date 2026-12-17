@@ -1,8 +1,8 @@
 // The standard workflow. The engine does snapshot, provision, setup and teardown
 // around every run and records each in the journal; the steps here are the rest.
 // Dependencies are installed by the environment's setup: a step has no network.
-import { agent, branch, deliver, gate, human, loop, projectGates, TooBig, workflow, type Json, type Schema } from "@foundry/kernel";
-import { fixer, implementer, planner, refiner, replanner, reviewer } from "../agents/agents.ts";
+import { agent, branch, deliver, gate, human, loop, projectGates, settle, TooBig, update, workflow, type Json, type Schema } from "@foundry/kernel";
+import { fixer, implementer, mender, planner, refiner, replanner, reviewer } from "../agents/agents.ts";
 
 const text = { type: "string" };
 const texts = { type: "array", items: text };
@@ -23,6 +23,9 @@ export const Plan = object(
 // The implementer may correct `pages`, never the plan's acceptance points.
 export const Change = object({ summary: text, tests_added: texts, notes: texts, made_up: MadeUp, pages: Pages, too_big: TooBig }, ["summary", "tests_added", "notes", "made_up"]);
 export const Review = object({ blocking: texts, notes: texts, made_up: MadeUp });
+
+// A fix on a merge of the target branch ends no run: it has no `too_big`, and an oversize change fails the check.
+const Mend = object({ summary: text, tests_added: texts, notes: texts, made_up: MadeUp });
 
 export default workflow("ticket-to-merge-request", {
   steps: {
@@ -52,8 +55,13 @@ export default workflow("ticket-to-merge-request", {
     // A blocking finding gets one fix, and the gates run again on what it left.
     rework: agent(fixer, { in: ["plan", "review"], out: Change, retries: 2, backoff: "30s" }),
     recheck: gate(projectGates, { timeout: "10m" }),
+    // The newest target branch is merged in before the delivery, so that the change request opens fitting it.
+    update: update({ timeout: "5m", retries: 2, backoff: "30s" }),
+    remerged: gate(projectGates, { timeout: "10m" }),
+    mend: agent(mender, { in: ["plan", "update", "remerged?", "rereview?"], out: Mend, continues: 2, retries: 2, backoff: "30s" }),
+    rereview: agent(reviewer, { in: ["diff"], out: Review, retries: 2, backoff: "30s" }),
     // The fixers are read for the made-up data they list.
-    deliver: deliver({ in: ["plan", "implement", "fix?", "review", "rework?"], timeout: "5m", retries: 2, backoff: "30s" }),
+    deliver: deliver({ in: ["plan", "implement", "fix?", "review", "rework?", "mend?", "rereview?"], timeout: "5m", retries: 2, backoff: "30s" }),
   },
   flow: [
     "baseline",
@@ -67,6 +75,7 @@ export default workflow("ticket-to-merge-request", {
       onFail: ["rework", "recheck"], max: 1, until: { field: "review.blocking", op: "empty" },
       asks: [{ gate: "recheck", step: "protectCheck", when: { field: "recheck.askProtected", op: "notEmpty" } }],
     }),
+    settle({ update: "update", check: "remerged", fix: "mend", review: "rereview", until: { field: "rereview.blocking", op: "empty" }, max: 2 }),
     "deliver",
   ],
 });

@@ -9,6 +9,7 @@ export function outputSchema(step: StepDef, lock: McpLock | null): Schema | null
     case "command": return object({ exitCode: { type: "integer" }, output: { type: "string" } });
     case "gate": return object({ passed: { type: "boolean" }, results: { type: "array" }, failures: { type: "array" }, failingTests: { type: "array" }, preexisting: { type: "array" }, unchecked: { type: "array" }, unstable: { type: "array" }, askProtected: { type: "array" }, rules: { type: "object" } });
     case "human": return object({ choice: { type: "string", enum: step.choices }, comment: { type: "string" } });
+    case "update": return object({ moved: { type: "boolean" }, target: { type: "string" }, conflicts: { type: "array", items: { type: "string" } }, from: { type: "string" } });
     case "deliver": return object({ url: { type: "string" }, branch: { type: "string" } });
     case "browser": return object({ outcome: { type: "string" }, head: { type: "string" }, line: { type: "string" }, broken: { type: "boolean" }, pages: { type: "array" }, pictures: { type: "array" }, reason: { type: "string" }, notes: { type: "array" }, measured: { type: "array" }, tests: { type: "object" }, results: { type: "array" }, faults: { type: "array" }, of: { type: "string" }, points: { type: "array" }, corrections: { type: "array" }, stuck: { type: "boolean" }, text: { type: "array" }, artifact: { type: "string" } });
     case "agent": return step.out ?? null;

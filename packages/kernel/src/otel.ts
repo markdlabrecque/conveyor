@@ -29,7 +29,8 @@ const nanos = (ms: number) => `${BigInt(ms) * 1_000_000n}`;
 
 export function tracePayload(events: Event[]) {
   const first = events[0]!;
-  const manifest = first.payload.manifest;
+  const based = events.findLast((e) => e.type === "run.based")?.payload.baseCommit;
+  const manifest = { ...first.payload.manifest, ...(based && { baseCommit: based }) };
   const runId = first.runId;
   const end = events.at(-1)!;
   const finished = events.findLast((e) => e.type === "run.finished");

@@ -1,17 +1,42 @@
 // What a step is given. Replay rebuilds it from recorded outputs and compares.
 import { browsingText } from "./browse.ts";
 import { allowedPaths, changeLimits, protectedFiles, type ChangeLimits } from "./rules.ts";
+import { holds } from "./router.ts";
 import { lookup, render, stepReferences, templatePaths } from "./refs.ts";
-import type { Ask, FlowNode, Json, Project, RuleSettings, StepDef, StepRecord, Ticket, Workflow } from "./types.ts";
+import type { Ask, FlowNode, Json, Project, RuleSettings, Settle, StepDef, StepRecord, Ticket, Workflow } from "./types.ts";
 
 /** The limit a step is told: an agent that can say the work is too big for it, in a project that blocks a larger change. */
 export function limitsTold(step: StepDef, project: Project): ChangeLimits | null {
   return step.kind === "agent" && (step.out?.properties as { too_big?: Json } | undefined)?.too_big ? changeLimits(project.rules ?? {}) : null;
 }
 
+/** What the run's merge of the newest target branch came to; null for a run that merged nothing. */
+export interface Fit {
+  /** The target branch's commit that was merged, and the run's own change as it stood before. */
+  target: string; from: string; conflicts: string[];
+  /** The checks, and the review after a fix, passed on the two together. */
+  settled: boolean;
+  /** Where the merge is in the history. */
+  at: number;
+}
+
+export function fitOf(flow: Workflow, history: readonly StepRecord[]): Fit | null {
+  const node = flow.flow.find((n): n is { settle: Settle } => typeof n === "object" && "settle" in n)?.settle;
+  const at = node ? history.findLastIndex((r) => r.step === node.update) : -1;
+  const merged = history[at]?.output as { moved?: boolean; target: string; from: string; conflicts: string[] } | null | undefined;
+  if (!node || !merged?.moved) return null;
+  const last = history.slice(at + 1).findLast((r) => [node.check, node.fix, node.review].includes(r.step));
+  const settled = (last?.step === node.check && last.status === "succeeded")
+    || (last?.step === node.review && holds(node.until, { [node.review]: last.output }));
+  return { target: merged.target, from: merged.from, conflicts: merged.conflicts, settled, at };
+}
+
 /** `diff` and `size` are read from the workspace by the caller: the run's patch, and what a revised change request holds. */
 export function stepInput(flow: Workflow, project: Project, ticket: Ticket, history: readonly StepRecord[], id: string, diff?: string, size?: Json): { [k: string]: Json } {
   const step = flow.steps[id]!;
+  // A merge that could not be made to fit is left out of the delivery, with everything done on it.
+  const fit = step.kind === "deliver" ? fitOf(flow, history) : null;
+  if (fit && !fit.settled) history = history.slice(0, fit.at);
   const outputs: { [k: string]: Json } = {};
   for (const record of history) {
     // A step that may fail hands on nothing when it does, not even a result that was not fit.
@@ -55,6 +80,7 @@ export function stepInput(flow: Workflow, project: Project, ticket: Ticket, hist
     input.inputs = Object.fromEntries(stepReferences(step).map((path) => [path, lookup(source, path) ?? null]));
   }
   if (step.kind === "deliver") {
+    if (fit && !fit.settled) input.unfit = { branch: project.branch ?? null, conflicts: fit.conflicts };
     input.rules = ruleInput(flow, project, history);
     // The last word of every gate, so that the delivery reports the tree it ships.
     const checks: { [step: string]: Json } = {};
@@ -101,6 +127,7 @@ function ruleInput(flow: Workflow, project: Project, history: readonly StepRecor
 function asksOf(nodes: FlowNode[]): Ask[] {
   return nodes.flatMap((node) => {
     if (typeof node === "string" || "stop" in node) return [];
+    if ("settle" in node) return [];
     if ("loop" in node) return node.loop.asks ?? [];
     return [...Object.values(node.branch.cases), ...(node.branch.else ? [node.branch.else] : [])].flatMap(asksOf);
   });

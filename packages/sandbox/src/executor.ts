@@ -402,6 +402,21 @@ class ContainerWorkspace implements SandboxWorkspace {
 
   get repository() { return this.hostRepo; }
 
+  async bring(repo: string, commit: string): Promise<void> {
+    await git(this.hostRepo, "fetch", "--quiet", "--no-tags", repo, `+${commit}:refs/foundry/merge`);
+    const bundle = join(this.#run.dir, "merge.bundle");
+    try {
+      await git(this.hostRepo, "bundle", "create", bundle, "refs/foundry/merge", `^${this.#run.baseCommit}`);
+      await docker(["start", this.container]);
+      await this.#shell(
+        'cat > /tmp/merge.bundle && git fetch --quiet /tmp/merge.bundle "+refs/foundry/merge:refs/foundry/merge" && rm /tmp/merge.bundle',
+        [], { input: await readFile(bundle) },
+      );
+    } finally {
+      await rm(bundle, { force: true });
+    }
+  }
+
   diff(from: string, to: string) { return patch(this.hostRepo, from, to); }
 
   /** The cache file for this project, image and lockfiles of the base commit; null when there is nothing to key it on. */

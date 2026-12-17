@@ -6,6 +6,8 @@ export type EventType =
   | "run.manifest" | "run.started" | "run.resumed" | "run.waiting" | "run.cancel_requested" | "run.finished"
   /** A usage limit stopped it; payload: resumeAt, step, reason. */
   | "run.parked"
+  /** The run starts from a newer commit of its target branch than the one it was made with; payload: baseCommit. */
+  | "run.based"
   /** A finished run goes on from a checkpoint; payload: keep (finished steps reused), from, reason. Nothing before it changes. */
   | "run.retried"
   /** The scheduler holds a queued run back; payload: reason, capUsd, spentUsd. */

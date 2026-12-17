@@ -78,6 +78,8 @@ export interface Deliverer {
   check?(project: Project): Promise<string[]>;
   /** Why this ticket's change could not be delivered, or null; asked before a run is created. */
   refuses?(project: Project, ticket: Ticket): Promise<string | null>;
+  /** Brings the copy of the project's repository up to date, for a project that runs from a copy. */
+  refresh?(project: Project): Promise<void>;
   /** Looks up an earlier delivery, so that a resumed run never delivers twice. */
   find(request: DeliveryRequest): Promise<Delivery | null>;
   deliver(request: DeliveryRequest): Promise<Delivery>;

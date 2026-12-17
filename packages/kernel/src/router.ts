@@ -55,7 +55,26 @@ export function route(flow: Workflow, history: readonly StepRecord[]): Decision 
     for (const node of nodes) {
       if (typeof node === "string") ordinary(take(node));
       else if ("stop" in node) throw new Halt({ type: "end", state: node.stop, reason: "the workflow stops here" });
-      else if ("loop" in node) {
+      else if ("settle" in node) {
+        const { update, check, fix, review, until, max } = node.settle;
+        const merged = take(update);
+        ordinary(merged);
+        const { moved, conflicts } = merged.output as { moved: boolean; conflicts: string[] };
+        if (!moved) continue;
+        let broken = conflicts.length > 0;
+        for (let round = 0; ;) {
+          if (!broken && take(check, round ? { id: check, round } : undefined).status === "succeeded") {
+            // A clean merge whose checks pass needs no second review.
+            if (!round) break;
+            ordinary(take(review, { id: check, round }));
+            if (holds(until, latest)) break;
+          }
+          if (round >= max) break;
+          round++;
+          broken = false;
+          ordinary(take(fix, { id: check, round }));
+        }
+      } else if ("loop" in node) {
         const { step, onFail, max, until, asks, giveUp } = node.loop;
         // A gate that failed only where a person must say yes asks them first, and spends no round: a yes runs the gate
         // again, a no (asked once per question) leaves the failure to the fixer as before.
@@ -113,7 +132,7 @@ export function route(flow: Workflow, history: readonly StepRecord[]): Decision 
   return decision;
 }
 
-function holds(condition: Condition, outputs: { [step: string]: Json }): boolean {
+export function holds(condition: Condition, outputs: { [step: string]: Json }): boolean {
   const value = lookup(outputs, condition.field);
   const empty = value === undefined || value === null || value === "" || (Array.isArray(value) && !value.length);
   switch (condition.op) {

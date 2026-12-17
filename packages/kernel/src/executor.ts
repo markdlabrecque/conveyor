@@ -16,6 +16,8 @@ export interface Workspace {
   /** A git repository on this computer that holds the base commit and every checkpoint. */
   repository: string;
   run(command: string, signal: AbortSignal): Promise<CommandResult>;
+  /** Makes a commit of the project's repository, with its history, available to the run. */
+  bring(repo: string, commit: string): Promise<void>;
   /** Runs the environment's setup, once the workspace stands on the base commit. */
   setup?(): Promise<void>;
   /** Puts every service back as setup left it, so that each gate command starts from the same state. */
@@ -92,6 +94,10 @@ class LocalWorkspace implements Workspace {
   constructor(dir: string) { this.dir = dir; }
 
   get repository() { return this.dir; }
+
+  async bring(repo: string, commit: string): Promise<void> {
+    await git(this.dir, "fetch", "--quiet", "--no-tags", repo, commit);
+  }
 
   diff(from: string, to: string) { return patch(this.dir, from, to); }
 

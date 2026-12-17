@@ -17,7 +17,7 @@ import { runChecks, SECOND_LOOK, type ChecksOutput } from "./ticket-checks.ts";
 import { git, mergeTree, revParse } from "./git.ts";
 import { repoPath } from "./repo-path.ts";
 import { parseJunit, type TestReport, type TestStatus } from "./junit.ts";
-import { limitsTold, stepInput } from "./input.ts";
+import { limitsTold, stepInput, fitOf } from "./input.ts";
 import type { Event, JournalStore } from "./journal.ts";
 import type { Loaded } from "./load.ts";
 import { classify, type ErrorClass } from "./errors.ts";
@@ -39,6 +39,8 @@ export interface Manifest {
   image: string | null;
   claudeCode: string | null;
   baseCommit: string;
+  /** Set when the run starts from its target branch as that is when it first starts, not as it was when it was made. */
+  follows?: boolean;
   agents: { [name: string]: string };
   mcpLockHash: string | null;
   ticket: Ticket;
@@ -56,6 +58,16 @@ export interface Bundle {
   lock: McpLock | null;
   /** The MCP servers the workflow's steps and agents name. */
   mcp: { [name: string]: McpServer };
+}
+
+/** The target branch's commit a run merged in, from which its own change is read; nothing when it merged none. */
+const merged = (bundle: Bundle, past: readonly StepRecord[]): string | undefined => fitOf(bundle.workflow, past)?.target;
+
+/** The manifest a run was made with, on the base commit it started from. */
+export function manifestOf(events: readonly Event[]): Manifest {
+  const based = events.findLast((e) => e.type === "run.based");
+  const manifest: Manifest = events[0]!.payload.manifest;
+  return based ? { ...manifest, baseCommit: based.payload.baseCommit } : manifest;
 }
 
 /** Every gate of the run's workflow, once each. */
@@ -279,6 +291,7 @@ export class Engine {
       project: project.id,
       ...((await this.#executor.describe?.(bundle.environment)) ?? { image: null, claudeCode: null }),
       baseCommit: await revParse(repo, request.base ?? project.branch ?? "HEAD"),
+      ...(request.base === undefined && { follows: true }),
       agents: Object.fromEntries(agentsOf.map((a) => [a.name, a.model])),
       mcpLockHash: definitions.lock ? hashOf(definitions.lock) : null,
       ticket,
@@ -322,9 +335,9 @@ export class Engine {
   }
 
   async manifest(runId: string): Promise<Manifest> {
-    const first = (await this.store.events(runId))[0];
-    if (!first) throw new Error(`run "${runId}" does not exist`);
-    return first.payload.manifest;
+    const events = await this.store.events(runId);
+    if (!events[0]) throw new Error(`run "${runId}" does not exist`);
+    return manifestOf(events);
   }
 
   async bundle(runId: string): Promise<Bundle> {
@@ -341,7 +354,7 @@ export class Engine {
   async #drive(runId: string): Promise<RunState> {
     await this.start();
     if (this.#stopping) return "running";
-    const manifest = await this.manifest(runId);
+    let manifest = await this.manifest(runId);
     const release = await this.store.claim(runId);
     if (!release) return "running";
     try {
@@ -362,6 +375,7 @@ export class Engine {
 
       try {
         const bundle: Bundle = JSON.parse(await this.artifacts.read(runId, manifest.bundle));
+        manifest = await this.#rebase(runId, manifest, bundle, events);
         await this.store.append(runId, { type: events.some((e) => e.type === "run.started") ? "run.resumed" : "run.started" });
         await this.#markInterrupted(runId, events);
         const workspace = await this.#stage(runId, "provision", () => this.#executor.prepare({
@@ -375,7 +389,7 @@ export class Engine {
           const last = this.#lastRef(events);
           await workspace.reset(last ?? manifest.baseCommit);
           // Setup installed what the base commit names; a resumed run's changed packages come back.
-          if (last) await this.#dependencies(runId, bundle, workspace, manifest, manifest.baseCommit, last);
+          if (last) await this.#dependencies(runId, bundle, workspace, manifest, manifest.baseCommit, last, merged(bundle, history(events)));
           for (;;) {
             events = await this.store.events(runId);
             if (await this.store.cancelRequested(runId)) return await this.#finish(runId, "cancelled", "cancelled on request", false);
@@ -402,6 +416,27 @@ export class Engine {
     } finally {
       await release();
     }
+  }
+
+  /** The commit the project's target branch holds now. */
+  async #newest(project: Project): Promise<string> {
+    await this.#backends.deliver?.refresh?.(project);
+    return revParse(project.repo, project.branch ?? "HEAD");
+  }
+
+  /** As a run first starts, its base moves to the target branch of that moment. */
+  async #rebase(runId: string, manifest: Manifest, bundle: Bundle, events: Event[]): Promise<Manifest> {
+    if (!manifest.follows || events.some((e) => e.type === "run.started" || e.type === "run.based")) return manifest;
+    let baseCommit: string;
+    try {
+      baseCommit = await this.#newest(bundle.project);
+    } catch (error) {
+      this.#warn(`${runId} starts from ${manifest.baseCommit.slice(0, 12)}: the target branch could not be read: ${(error as Error).message}`);
+      return manifest;
+    }
+    if (baseCommit === manifest.baseCommit) return manifest;
+    await this.store.append(runId, { type: "run.based", payload: { baseCommit } });
+    return { ...manifest, baseCommit };
   }
 
   async answerGate(runId: string, step: string, choice: string, comment = "", traceparent?: string): Promise<void> {
@@ -542,10 +577,12 @@ export class Engine {
     const finished = async (result: Result, final: boolean, parked = false, mayContinue = false): Promise<Kept | null> => {
       let ref = await workspace.checkpoint(past.length + 1);
       let stop: DependencyStop | undefined;
-      if (step.kind === "agent" || step.kind === "command") {
+      const update = step.kind === "update" ? result.output as { moved: boolean; target: string; conflicts: string[] } | null : null;
+      // A lockfile with conflict markers cannot be fetched from: the fix that resolves it leads to the fetch.
+      if (step.kind === "agent" || step.kind === "command" || (update?.moved && !changedFolders(update.conflicts).length)) {
         // A step that changed a manifest or lockfile leads to the one stage that fetches packages, or stops the run.
         try {
-          if (await this.#dependencies(runId, bundle, workspace, manifest, startRef, ref)) ref = await workspace.checkpoint(past.length + 1);
+          if (await this.#dependencies(runId, bundle, workspace, manifest, startRef, ref, update?.target ?? merged(bundle, past))) ref = await workspace.checkpoint(past.length + 1);
         } catch (error) {
           if (!(error instanceof DependencyStop)) throw error;
           stop = error;
@@ -580,14 +617,14 @@ export class Engine {
 
     if (kept) {
       await workspace.reset(kept.ref);
-      await this.#dependencies(runId, bundle, workspace, manifest, startRef, kept.ref);
+      await this.#dependencies(runId, bundle, workspace, manifest, startRef, kept.ref, merged(bundle, past));
     }
     for (;;) {
       let input: { [k: string]: Json };
       try {
         const wantsDiff = (step.kind === "agent" || step.kind === "deliver") && step.in.includes("diff");
         // A likely secret is never put in front of an agent or into the journal.
-        const diff = wantsDiff ? redact(await workspace.diff(await this.#ownFrom(manifest, workspace), startRef)) : undefined;
+        const diff = wantsDiff ? redact(await workspace.diff(merged(bundle, past) ?? await this.#ownFrom(manifest, workspace), startRef)) : undefined;
         const size = limitsTold(step, bundle.project) ? await this.#size(bundle, manifest, workspace, past, startRef) : undefined;
         input = stepInput(bundle.workflow, bundle.project, manifest.ticket, past, id, diff, size);
       } catch (error) {
@@ -597,7 +634,7 @@ export class Engine {
       }
       await started(input);
       const result = await this.#perform(runId, id, visit, step, input, bundle, manifest, workspace, startRef,
-        kept ? { continues: { from: startRef, error: kept.error } } : {});
+        kept ? { continues: { from: startRef, error: kept.error } } : {}, past);
       // Abandoned by a stop, not failed: nothing is recorded, and the step runs again from its start.
       if (this.#stopper.signal.aborted) return "stopped";
       // Only a passing error is tried again, and a command that exits nonzero.
@@ -632,7 +669,7 @@ export class Engine {
     }
   }
 
-  /** Where the run's own change starts: its base commit, or what git made by itself of merging the base branch into it. */
+  /** Where a revision's own change starts: its base commit, or what git made by itself of merging the base branch into it. */
   async #ownFrom(manifest: Manifest, workspace: Workspace): Promise<string> {
     const merged = manifest.ticket.revise?.merge;
     return merged ? (await mergeTree(workspace.repository, manifest.baseCommit, merged)).tree : manifest.baseCommit;
@@ -654,12 +691,16 @@ export class Engine {
    * run when the project's policy is to stop. What a merged base branch changed is already the project's, so it
    * stops nothing and is fetched. Returns whether it fetched.
    */
-  async #dependencies(runId: string, bundle: Bundle, workspace: Workspace, manifest: Manifest, from: string, to: string): Promise<boolean> {
+  async #dependencies(
+    runId: string, bundle: Bundle, workspace: Workspace, manifest: Manifest, from: string, to: string,
+    /** The target branch's commit the run merged in, from which its own change is then read. */
+    target?: string,
+  ): Promise<boolean> {
     const files = await changedDependencyFiles(workspace.repository, from, to);
     const changed = changedFolders(files);
     if (!changed.length) return false;
     if ((bundle.project.dependencies ?? "fetch-only") === "stop") {
-      const since = manifest.ticket.revise?.merge ? await this.#ownFrom(manifest, workspace) : from;
+      const since = target ?? (manifest.ticket.revise?.merge ? await this.#ownFrom(manifest, workspace) : from);
       const own = await changedDependencyFiles(workspace.repository, since, to);
       if (own.length) {
         const changes = await dependencyChanges(workspace.repository, since, to);
@@ -674,7 +715,7 @@ export class Engine {
     const dirs = [...new Set(folders.map((f) => f.dir))];
     const configs = dirs.flatMap((dir) => CONFIG_FILES.map((c) => (dir === "." ? c : `${dir}/${c}`)));
     await this.#stage(runId, "dependencies", () => workspace.fetchDependencies!({
-      base: manifest.baseCommit, commands: folders.map(stageCommands).map((c) => ({ fetch: c.fetch, build: c.build })),
+      base: target ?? manifest.baseCommit, commands: folders.map(stageCommands).map((c) => ({ fetch: c.fetch, build: c.build })),
       hosts, configs: [...new Set(configs)],
     }));
     return true;
@@ -683,7 +724,7 @@ export class Engine {
   /** Runs one attempt under its timeout, stopping it too when the run is cancelled. */
   async #perform(
     runId: string, id: string, visit: number, step: StepDef, input: { [k: string]: Json },
-    bundle: Bundle, manifest: Manifest, workspace: Workspace, head: string, going: Going,
+    bundle: Bundle, manifest: Manifest, workspace: Workspace, head: string, going: Going, past: StepRecord[],
   ): Promise<Result> {
     const stopper = new AbortController();
     const timer = setTimeout(() => stopper.abort(new Error(`timed out after ${step.timeout}`)), durationMs(step.timeout)!);
@@ -700,7 +741,7 @@ export class Engine {
     const context = { runId, signal: stopper.signal, traceparent: traceparent(runId, id, visit), workspace };
     try {
       // The race ends an attempt even when a backend ignores the signal.
-      return await Promise.race([this.#kind(step, input, context, bundle, manifest, id, visit, head, going), aborted]);
+      return await Promise.race([this.#kind(step, input, context, bundle, manifest, id, visit, head, going, past), aborted]);
     } catch (error) {
       const { usage, transcript, limit } = error as { usage?: Usage; transcript?: string; limit?: "turns" };
       const artifacts = transcript === undefined ? undefined : { transcript: await this.artifacts.write(runId, transcript) };
@@ -725,7 +766,7 @@ export class Engine {
 
   async #kind(
     step: StepDef, input: { [k: string]: Json }, context: { runId: string; signal: AbortSignal; traceparent: string; workspace: Workspace },
-    bundle: Bundle, manifest: Manifest, id: string, visit: number, head: string, going: Going,
+    bundle: Bundle, manifest: Manifest, id: string, visit: number, head: string, going: Going, past: StepRecord[],
   ): Promise<Result> {
     const { runId, workspace, signal } = context;
     const checked = (output: Json): Result => {
@@ -808,7 +849,7 @@ export class Engine {
         }
         // The rules read the run's own diff, so no workflow can leave them out of a gate.
         const rules = input.rules && !baseline
-          ? await evaluate(workspace.repository, manifest.baseCommit, head, input.rules as unknown as RuleInput, manifest.ticket.revise?.merge, targetOf(manifest.ticket.revise)) : undefined;
+          ? await evaluate(workspace.repository, merged(bundle, past) ?? manifest.baseCommit, head, input.rules as unknown as RuleInput, manifest.ticket.revise?.merge, targetOf(manifest.ticket.revise)) : undefined;
         const ruleFailures = (rules?.blocked ?? []).map((r) => `rule:${r}`);
         const failing = baseline ? failed : [...failures, ...ruleFailures];
         // Only a protected file the plan did not list stops the gate: that is for a person to allow, not for the fixer.
@@ -823,6 +864,19 @@ export class Engine {
           },
           artifacts: logs,
         };
+      }
+      case "update": {
+        const base = manifest.baseCommit;
+        const target = await this.#newest(bundle.project);
+        const unmoved: Result = { status: "succeeded", output: { moved: false, target: base, conflicts: [], from: head } };
+        if (target === base) return unmoved;
+        await workspace.bring(bundle.project.repo, target);
+        // A branch moved back holds nothing the run lacks.
+        if (await git(workspace.repository, "merge-base", "--is-ancestor", target, base).then(() => true, () => false)) return unmoved;
+        const { conflicted } = await mergeTree(workspace.repository, head, target);
+        const { exitCode, output } = await workspace.run(`git merge --no-commit --no-ff ${target} || git ls-files --unmerged | grep -q .`, signal);
+        if (exitCode !== 0) throw new Error(`the target branch could not be merged in: ${tail(output.trim(), 2000)}`);
+        return { status: "succeeded", output: { moved: true, target, conflicts: conflicted, from: head } };
       }
       case "agent": {
         const pictures = step.pictures ? await picturesFor(this.artifacts, runId, (input.inputs as { [k: string]: Json } | undefined)?.[step.pictures]) : [];
@@ -851,13 +905,17 @@ export class Engine {
       case "deliver": {
         const key = `foundry:${runId}:${id}:${visit}`;
         const deliverer = this.#backends.deliver!;
+        // A run that merged the newest target branch is delivered on it; one that could not make that fit, as it was before.
+        const fit = fitOf(bundle.workflow, past);
+        const baseCommit = fit?.settled ? fit.target : manifest.baseCommit;
+        const shipped = fit && !fit.settled ? fit.from : head;
         // Once more, on exactly what is about to be pushed, so that a later fix cannot skip the rules.
-        const rules = await evaluate(workspace.repository, manifest.baseCommit, head, (input.rules ?? { settings: {}, allowed: [] }) as unknown as RuleInput, manifest.ticket.revise?.merge, targetOf(manifest.ticket.revise));
+        const rules = await evaluate(workspace.repository, baseCommit, shipped, (input.rules ?? { settings: {}, allowed: [] }) as unknown as RuleInput, manifest.ticket.revise?.merge, targetOf(manifest.ticket.revise));
         if (rules.blocked.length) {
           return { status: "failed", output: { passed: false, failures: rules.blocked.map((r) => `rule:${r}`), rules: asJson(rules) } };
         }
         const request = {
-          ...context, key, input: { ...input, ruleFindings: asJson(rules) }, ticket: manifest.ticket, project: bundle.project, baseCommit: manifest.baseCommit, head,
+          ...context, key, input: { ...input, ruleFindings: asJson(rules) }, ticket: manifest.ticket, project: bundle.project, baseCommit, head: shipped,
           picture: (artifact: string) => this.artifacts.readBytes(runId, artifact),
         };
         const delivery = (await deliverer.find(request)) ?? (await deliverer.deliver(request));
