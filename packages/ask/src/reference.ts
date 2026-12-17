@@ -109,7 +109,7 @@ export async function settings(source: Source, { project }: { project?: string }
   }
   lines.push("", `change rules block by default; default limits: ${JSON.stringify(DEFAULT_LIMITS)}`, "", "agents");
   for (const a of agents) {
-    lines.push(`${a.name}: ${a.model}, ${a.limits ? `at most ${a.limits.turns} turns, $${a.limits.usd}, ${a.limits.minutes} minutes` : "no limits of its own"}, tools ${a.tools.join(", ") || "none"}`);
+    lines.push(`${a.name}: ${a.model}, ${a.limits ? `at most ${a.limits.turns} turns, ${a.limits.minutes} minutes` : "no limits of its own"}, tools ${a.tools.join(", ") || "none"}`);
   }
   lines.push("", "workflows");
   for (const id of workflows) {
