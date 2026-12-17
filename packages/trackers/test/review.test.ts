@@ -212,18 +212,18 @@ for (const kind of ["github", "gitlab"] as const) {
     // Intent: "After each revision Foundry checks the whole pull or merge request against the project's change-size limit,
     // not only the revision's own work, and tells the agent the size left; it never delivers a revision that takes the
     // change over the limit without saying so." Fleet's pull request 33 went over its 1,500 lines by revisions, each small.
-    test("a revision that takes the whole change over the size limit is not pushed, and says so; the base's lines do not count", async () => {
+    for (const moved of [true, false]) test(`a revision that takes the whole change over the size limit is not pushed, and says so; the base ${moved ? "moved on, and its lines do not count" : "is as it was"}`, async () => {
       const longer = REVISED + "// one more line\n".repeat(20);
       // The first run leaves 32 changed lines; 20 more pass the limit of 47, though the 20 alone would not.
       const { t, run } = await delivered(kind, { alsoWrites: [{ "docs/slugs.md": "A line about slugs.\n".repeat(LINES) }], writes: [FIXED, longer, longer], revises: [longer] },
         `rules: { maxLines: ${LINES + CHANGED + 15} },`);
       const first = t.head();
       assert.deepEqual(size(t, first), { files: 2, lines: LINES + CHANGED });
-      t.pushAs("main", { "docs/guide.md": "A line of the guide.\n".repeat(200) }, "docs: add the guide");
+      if (moved) t.pushAs("main", { "docs/guide.md": "A line of the guide.\n".repeat(200) }, "docs: add the guide");
       t.say("alice", "/foundry revise Treat underscores as separators too.");
       await run.tick();
 
-      const revision = (await revisionRuns(run)).find((r) => r.workflow === "revise-and-merge-base")!;
+      const revision = (await revisionRuns(run)).find((r) => r.workflow === (moved ? "revise-and-merge-base" : "revise-merge-request"))!;
       assert.equal(revision.state, "needs_person");
       assert.deepEqual(size(t, first), { files: 2, lines: LINES + CHANGED });
       assert.ok(!t.hosted.git("show", `${t.branch}:src/slug.js`).includes("one more line"), "it was not pushed");
