@@ -54,8 +54,9 @@ export async function replay(engine: Engine, runId: string, definitions?: Defini
     if (!started) return null;
     let input: { [k: string]: Json };
     try {
-      const diff = (started.payload.input as { inputs?: { diff?: string } }).inputs?.diff;
-      input = stepInput(flow, project, manifest.ticket, past, step, diff);
+      // What was read from the workspace is taken as recorded: the diff, and the size of a revised change request.
+      const { inputs, changeSize } = started.payload.input as { inputs?: { diff?: string }; changeSize?: Json };
+      input = stepInput(flow, project, manifest.ticket, past, step, inputs?.diff, changeSize);
     } catch (error) {
       return { execution, step, reason: (error as Error).message, changed: [] };
     }

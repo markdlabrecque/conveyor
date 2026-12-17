@@ -42,6 +42,13 @@ export async function played(kind: "github" | "gitlab", play: Play, approving: s
     git(dir, "-c", "user.name=Pat", "-c", "user.email=pat@example.com", "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", message);
     git(dir, "push", "--quiet", "origin", `HEAD:refs/heads/${onBranch}`);
   };
+  /** What a person's "Update branch" does: merges one branch of the repository into another. */
+  const pullInto = (onBranch: string, from: string) => {
+    const dir = join(made.base, `person-${Math.random().toString(36).slice(2)}`);
+    git(made.base, "clone", "--quiet", "--branch", onBranch, bare, dir);
+    git(dir, "-c", "user.name=Pat", "-c", "user.email=pat@example.com", "-c", "commit.gpgsign=false", "merge", "--quiet", "--no-edit", `origin/${from}`);
+    git(dir, "push", "--quiet", "origin", `HEAD:refs/heads/${onBranch}`);
+  };
   const people = {
     labels: () => issue.labels.slice().sort(),
     say: (login: Login, body: string, options?: { at?: number; edited?: boolean; trusted?: boolean }) => (hosted as any).say(issue, login, body, options),
@@ -98,7 +105,7 @@ export async function played(kind: "github" | "gitlab", play: Play, approving: s
   };
   const h = hosted as any;
   const change = () => (kind === "github" ? h.pulls[0].number : h.merges[0].iid) as number;
-  return { ...people, issue, made, model, start, hosted: h, branch, pushAs, change,
+  return { ...people, issue, made, model, start, hosted: h, branch, pushAs, pullInto, change,
     thread: (thread: { login: "bob" | "mallory"; body: string; path?: string; line?: number; resolved?: boolean }) => h.thread(change(), thread),
     sayOnChange: (login: Login, body: string) => h.sayOnChange(change(), login, body),
     finish: (how: "merged" | "closed") => h.finish(change(), how),

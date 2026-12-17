@@ -3,7 +3,7 @@
 // its rule, the file and the reason, and never the text that triggered it.
 import { posix } from "node:path";
 import { git, mergeTree } from "./git.ts";
-import type { Json, RuleMode, RuleName, RuleSettings, Schema } from "./types.ts";
+import type { Json, RuleMode, RuleName, RuleSettings, Schema, Ticket } from "./types.ts";
 
 export const RULES: readonly RuleName[] = ["protected-path", "change-size", "deleted-test", "binary-or-large", "secret"];
 export const MODES: readonly RuleMode[] = ["block", "warn", "off"];
@@ -24,6 +24,38 @@ export function changeLimits(settings: RuleSettings): ChangeLimits | null {
   return { maxFiles: settings.maxFiles ?? DEFAULT_LIMITS.maxFiles, maxLines: settings.maxLines ?? DEFAULT_LIMITS.maxLines };
 }
 export interface ChangeLimits { maxFiles: number; maxLines: number }
+
+/** What a change holds: its files, a rename as two, and its added plus removed lines. */
+export interface ChangeSize { files: number; lines: number }
+
+/** Measured as `git diff --no-renames --shortstat` counts. Against the target branch a change holds, that branch's own lines are on both sides and do not count. */
+export async function changeSize(repository: string, from: string, to: string): Promise<ChangeSize> {
+  const text = await git(repository, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--numstat", "-z", from, to, "--");
+  const rows = text.split("\0").filter(Boolean).map((row) => row.split("\t"));
+  // A binary file has no lines: git writes "-".
+  return { files: rows.length, lines: rows.reduce((n, [added, removed]) => n + (Number(added) || 0) + (Number(removed) || 0), 0) };
+}
+
+/** The target branch's commit a revised change request is measured against: the newest one, which it holds or merges in. */
+export const targetOf = (revise: Ticket["revise"]): string | undefined => revise?.merge ?? revise?.originalBase;
+
+/**
+ * What a change request held before its revision did anything: measured with the newest target branch merged in where git
+ * does that by itself, and as its branch stood where the two conflict, since the conflict markers are nobody's lines.
+ */
+export async function sizeBefore(repository: string, base: string, target: string, merged?: string): Promise<ChangeSize> {
+  const merge = merged ? await mergeTree(repository, base, merged) : null;
+  if (!merge || merge.clean) return changeSize(repository, target, merge?.tree ?? base);
+  return changeSize(repository, (await git(repository, "merge-base", base, target)).trim(), base);
+}
+
+/** What a person is told of a change request over its project's limit; null when it is within it, or the project does not look. */
+export function oversize(settings: RuleSettings, size: ChangeSize): string | null {
+  if (modeOf(settings, "change-size") === "off") return null;
+  const { maxFiles, maxLines } = { ...DEFAULT_LIMITS, ...settings };
+  if (size.files <= maxFiles && size.lines <= maxLines) return null;
+  return `The whole change request holds ${size.lines} changed lines in ${size.files} files, over the project's limit of ${maxLines} lines in ${maxFiles} files.`;
+}
 
 /**
  * What an agent says when the whole work cannot fit in the project's change-size limit. An agent whose result may hold
@@ -131,8 +163,12 @@ function parseRaw(text: string): Entry[] {
  * `merged` is a commit the run merged into its base. What git merged by itself is then not the run's change, so the
  * diff starts from that, and a conflict resolved by keeping one side's file as it was is no change either: both sides
  * are already in the project or in the change request. Everything else in the merge is the run's own.
+ *
+ * `target` is set for a revision: the target branch's commit its change request holds. The size is then that of the whole
+ * change request, earlier commits included. One already over the limit that the revision did not make larger only warns:
+ * the revision did not take it there, and could otherwise never be made.
  */
-export async function evaluate(repository: string, base: string, head: string, input: RuleInput, merged?: string): Promise<RuleResult> {
+export async function evaluate(repository: string, base: string, head: string, input: RuleInput, merged?: string, target: string | undefined = merged): Promise<RuleResult> {
   const { settings } = input;
   const limits = { ...DEFAULT_LIMITS, ...settings };
   const findings: Finding[] = [];
@@ -182,9 +218,17 @@ export async function evaluate(repository: string, base: string, head: string, i
   }
 
   if (modeOf(settings, "change-size") !== "off") {
-    const lines = [...counts.values()].reduce((n, [a, d]) => n + (a ?? 0) + (d ?? 0), 0);
-    if (entries.length > limits.maxFiles) add("change-size", "(whole change)", `${entries.length} files changed, over the limit of ${limits.maxFiles}`);
-    if (lines > limits.maxLines) add("change-size", "(whole change)", `${lines} lines changed, over the limit of ${limits.maxLines}`);
+    const size = target ? await changeSize(repository, target, head)
+      : { files: entries.length, lines: [...counts.values()].reduce((n, [a, d]) => n + (a ?? 0) + (d ?? 0), 0) };
+    const before = target ? await sizeBefore(repository, base, target, merged) : null;
+    for (const [what, max] of [["files", limits.maxFiles], ["lines", limits.maxLines]] as const) {
+      if (size[what] <= max) continue;
+      if (!before) add("change-size", "(whole change)", `${size[what]} ${what} changed, over the limit of ${max}`);
+      else {
+        add("change-size", "(whole change)", `The whole change request would hold ${size[what]} changed ${what}, over the limit of ${max}; it held ${before[what]} before this revision`,
+          undefined, size[what] > before[what] ? undefined : "warn");
+      }
+    }
   }
 
   if (modeOf(settings, "deleted-test") !== "off") {

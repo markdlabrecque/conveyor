@@ -56,6 +56,8 @@ export interface Delivery {
   branch: string;
   /** The change request's title and description, which the journal keeps. */
   text?: string;
+  /** Set when a revised change request, as it was pushed, is over the project's size limit: what a person is told. */
+  oversize?: string;
 }
 
 export type DeliveryRequest = StepContext & {

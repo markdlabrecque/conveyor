@@ -1,10 +1,16 @@
 // What a step is given. Replay rebuilds it from recorded outputs and compares.
 import { browsingText } from "./browse.ts";
-import { allowedPaths, changeLimits, protectedFiles } from "./rules.ts";
+import { allowedPaths, changeLimits, protectedFiles, type ChangeLimits } from "./rules.ts";
 import { lookup, render, stepReferences, templatePaths } from "./refs.ts";
-import type { Ask, FlowNode, Json, Project, RuleSettings, StepRecord, Ticket, Workflow } from "./types.ts";
+import type { Ask, FlowNode, Json, Project, RuleSettings, StepDef, StepRecord, Ticket, Workflow } from "./types.ts";
 
-export function stepInput(flow: Workflow, project: Project, ticket: Ticket, history: readonly StepRecord[], id: string, diff?: string): { [k: string]: Json } {
+/** The limit a step is told: an agent that can say the work is too big for it, in a project that blocks a larger change. */
+export function limitsTold(step: StepDef, project: Project): ChangeLimits | null {
+  return step.kind === "agent" && (step.out?.properties as { too_big?: Json } | undefined)?.too_big ? changeLimits(project.rules ?? {}) : null;
+}
+
+/** `diff` and `size` are read from the workspace by the caller: the run's patch, and what a revised change request holds. */
+export function stepInput(flow: Workflow, project: Project, ticket: Ticket, history: readonly StepRecord[], id: string, diff?: string, size?: Json): { [k: string]: Json } {
   const step = flow.steps[id]!;
   const outputs: { [k: string]: Json } = {};
   for (const record of history) {
@@ -43,8 +49,9 @@ export function stepInput(flow: Workflow, project: Project, ticket: Ticket, hist
     const allowed = (ruleInput(flow, project, history) as { allowed: string[] }).allowed;
     if (step.kind === "agent" && allowed.length) input.allowedProtected = allowed;
     // Told before the work, so that it is not first found after the money is spent.
-    const limits = step.kind === "agent" && (step.out?.properties as { too_big?: Json } | undefined)?.too_big ? changeLimits(project.rules ?? {}) : null;
+    const limits = limitsTold(step, project);
     if (limits) input.changeLimits = limits as unknown as Json;
+    if (limits && size !== undefined) input.changeSize = size;
     input.inputs = Object.fromEntries(stepReferences(step).map((path) => [path, lookup(source, path) ?? null]));
   }
   if (step.kind === "deliver") {

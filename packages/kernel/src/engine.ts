@@ -17,13 +17,13 @@ import { runChecks, SECOND_LOOK, type ChecksOutput } from "./ticket-checks.ts";
 import { git, mergeTree, revParse } from "./git.ts";
 import { repoPath } from "./repo-path.ts";
 import { parseJunit, type TestReport, type TestStatus } from "./junit.ts";
-import { stepInput } from "./input.ts";
+import { limitsTold, stepInput } from "./input.ts";
 import type { Event, JournalStore } from "./journal.ts";
 import type { Loaded } from "./load.ts";
 import { classify, type ErrorClass } from "./errors.ts";
 import { exportTrace, traceparent } from "./otel.ts";
 import { route, type Decision } from "./router.ts";
-import { asJson, evaluate, redact, tooBig, type ChangeLimits, type RuleInput } from "./rules.ts";
+import { asJson, changeSize, evaluate, redact, sizeBefore, targetOf, tooBig, type ChangeLimits, type RuleInput } from "./rules.ts";
 import { mismatch, outputSchema } from "./schema.ts";
 import type {
   Environment, GateCommand, Json, McpLock, McpServer, Project, RunState, StepDef, StepRecord, Ticket, Usage, Workflow,
@@ -588,7 +588,8 @@ export class Engine {
         const wantsDiff = (step.kind === "agent" || step.kind === "deliver") && step.in.includes("diff");
         // A likely secret is never put in front of an agent or into the journal.
         const diff = wantsDiff ? redact(await workspace.diff(await this.#ownFrom(manifest, workspace), startRef)) : undefined;
-        input = stepInput(bundle.workflow, bundle.project, manifest.ticket, past, id, diff);
+        const size = limitsTold(step, bundle.project) ? await this.#size(bundle, manifest, workspace, past, startRef) : undefined;
+        input = stepInput(bundle.workflow, bundle.project, manifest.ticket, past, id, diff, size);
       } catch (error) {
         await started({ definition: step as unknown as Json });
         await finished({ status: "error", output: null, error: (error as Error).message, errorClass: "engine" }, true);
@@ -635,6 +636,17 @@ export class Engine {
   async #ownFrom(manifest: Manifest, workspace: Workspace): Promise<string> {
     const merged = manifest.ticket.revise?.merge;
     return merged ? (await mergeTree(workspace.repository, manifest.baseCommit, merged)).tree : manifest.baseCommit;
+  }
+
+  /** What a revised change request holds as a step starts, and the commit it is measured against; nothing for any other run. */
+  async #size(bundle: Bundle, manifest: Manifest, workspace: Workspace, past: StepRecord[], startRef: string): Promise<Json | undefined> {
+    const target = targetOf(manifest.ticket.revise);
+    if (!target) return undefined;
+    // Until an agent has worked, the tree can still hold the merge's conflict markers.
+    const touched = past.some((r) => bundle.workflow.steps[r.step]?.kind === "agent");
+    const size = touched ? await changeSize(workspace.repository, target, startRef)
+      : await sizeBefore(workspace.repository, manifest.baseCommit, target, manifest.ticket.revise?.merge);
+    return { ...size, against: target };
   }
 
   /**
@@ -796,7 +808,7 @@ export class Engine {
         }
         // The rules read the run's own diff, so no workflow can leave them out of a gate.
         const rules = input.rules && !baseline
-          ? await evaluate(workspace.repository, manifest.baseCommit, head, input.rules as unknown as RuleInput, manifest.ticket.revise?.merge) : undefined;
+          ? await evaluate(workspace.repository, manifest.baseCommit, head, input.rules as unknown as RuleInput, manifest.ticket.revise?.merge, targetOf(manifest.ticket.revise)) : undefined;
         const ruleFailures = (rules?.blocked ?? []).map((r) => `rule:${r}`);
         const failing = baseline ? failed : [...failures, ...ruleFailures];
         // Only a protected file the plan did not list stops the gate: that is for a person to allow, not for the fixer.
@@ -840,7 +852,7 @@ export class Engine {
         const key = `foundry:${runId}:${id}:${visit}`;
         const deliverer = this.#backends.deliver!;
         // Once more, on exactly what is about to be pushed, so that a later fix cannot skip the rules.
-        const rules = await evaluate(workspace.repository, manifest.baseCommit, head, (input.rules ?? { settings: {}, allowed: [] }) as unknown as RuleInput, manifest.ticket.revise?.merge);
+        const rules = await evaluate(workspace.repository, manifest.baseCommit, head, (input.rules ?? { settings: {}, allowed: [] }) as unknown as RuleInput, manifest.ticket.revise?.merge, targetOf(manifest.ticket.revise));
         if (rules.blocked.length) {
           return { status: "failed", output: { passed: false, failures: rules.blocked.map((r) => `rule:${r}`), rules: asJson(rules) } };
         }
@@ -850,7 +862,7 @@ export class Engine {
         };
         const delivery = (await deliverer.find(request)) ?? (await deliverer.deliver(request));
         const artifacts = delivery.text === undefined ? undefined : { request: await this.artifacts.write(runId, delivery.text) };
-        return { status: "succeeded", output: { url: delivery.url, branch: delivery.branch }, ...(artifacts && { artifacts }) };
+        return { status: "succeeded", output: { url: delivery.url, branch: delivery.branch, ...(delivery.oversize && { oversize: delivery.oversize }) }, ...(artifacts && { artifacts }) };
       }
       case "browser": {
         const settings = bundle.project.browser;

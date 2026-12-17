@@ -4,7 +4,7 @@
 import { execFile } from "node:child_process";
 import { NO_PICTURES, postPictures, type Posted } from "./pictures.ts";
 import {
-  dependencyChanges, describeChanges, git, noDependencyChanges, type DependencyChanges, type BrowserOutput, type ChecksOutput, type Deliverer, type Delivery, type DeliveryRequest, type Forge, type Json, type Project, type Ticket,
+  changeSize, dependencyChanges, describeChanges, git, noDependencyChanges, oversize, targetOf, type DependencyChanges, type BrowserOutput, type ChangeRequest, type ChecksOutput, type Deliverer, type Delivery, type DeliveryRequest, type Forge, type Json, type Project, type Ticket,
 } from "@foundry/kernel";
 import { changeTitle } from "./title.ts";
 import { workflowRefusal } from "./workflow-files.ts";
@@ -200,7 +200,7 @@ export class TicketDeliverer implements Deliverer {
       if (!(await forge.fetchBranch(repository, branch))) return null;
       const found = (await git(repository, "log", "--fixed-strings", `--grep=Foundry-Key: ${request.key}`, "--format=%H", "-1", `${request.baseCommit}..refs/foundry/tip`)).trim();
       const change = found ? await forge.findChangeRequest(branch) : null;
-      return change ? { url: change.url, branch, text: found } : null;
+      return change ? { url: change.url, branch, text: found, ...(await this.#oversize(request, forge, change, found)) } : null;
     }
     const found = await forge.findChangeRequest(branch);
     if (found?.key !== request.key) return null;
@@ -271,7 +271,20 @@ export class TicketDeliverer implements Deliverer {
     const what = revise.catchUp ? `Brings ${ticketRef(ticket.id)} up to date with ${change.base}` : `Revision ${revise.round} of ${ticketRef(ticket.id)}`;
     const message = `${subject}\n\n${what}, run ${runId}.\n\nFoundry-Key: ${key}`;
     const commit = await commitOf(repository, tree, parents, message, await dateOf(repository, head));
+    const size = await this.#oversize(request, forge, change, commit);
     await forge.pushBranch({ repository, commit, branch });
-    return { url: change.url, branch, text: message };
+    return { url: change.url, branch, text: message, ...size };
+  }
+
+  /**
+   * What is said of a revised change request whose pushed commit is over the size limit. The rules measured the run's own
+   * tree; this one can also hold what a person pushed meanwhile, a newer target branch they merged in included.
+   */
+  async #oversize(request: DeliveryRequest, forge: Forge, change: ChangeRequest, commit: string): Promise<{ oversize?: string }> {
+    const { repository } = request.workspace;
+    const newest = await forge.fetchBranch(repository, change.base);
+    const target = newest ? (await git(repository, "merge-base", commit, newest)).trim() : targetOf(request.ticket.revise);
+    const said = target ? oversize(request.project.rules ?? {}, await changeSize(repository, target, commit)) : null;
+    return said ? { oversize: said } : {};
   }
 }

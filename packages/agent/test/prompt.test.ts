@@ -75,7 +75,7 @@ test("an agent that can only read is told the gates, the services and where pack
 // must count what the rule counts: new files, and a rename as both of its sides.
 test("an agent that can run commands is told the size limit and a command that measures the change as the rule does", async (t) => {
   const limits = { maxFiles: 25, maxLines: 1000 };
-  const text = sizeLimit(limits, { canRun: true, merging: false });
+  const text = sizeLimit(limits, { canRun: true });
   assert.match(text, /at most 1000 changed lines .* in at most 25 files/);
   assert.match(text, /Never leave out, undo or shorten a part of what the ticket asks/);
 
@@ -94,7 +94,37 @@ test("an agent that can run commands is told the size limit and a command that m
   const found = await evaluate(dir, base, commitAll(dir, "foundry: step 2"), { settings: { maxFiles: 1, maxLines: 1 }, allowed: [] });
   assert.deepEqual(found.findings.map((f) => f.reason), ["4 files changed, over the limit of 1", "9 lines changed, over the limit of 1"]);
 
-  assert.doesNotMatch(sizeLimit(limits, { canRun: false, merging: false }), /git add/);
-  assert.doesNotMatch(sizeLimit(limits, { canRun: true, merging: true }), /git add/, "staging would mark conflicts resolved");
-  assert.equal(sizeLimit(undefined, { canRun: true, merging: false }), "");
+  assert.doesNotMatch(sizeLimit(limits, { canRun: false }), /git add/);
+  assert.equal(sizeLimit(undefined, { canRun: true }), "");
+});
+
+// Intent: "After each revision Foundry checks the whole pull or merge request against the project's change-size limit ... and
+// tells the agent the size left". An agent was given no way to measure once the base branch had been merged in.
+test("in a revision the agent is told the size left, and a command that counts the whole change request without the base's lines", async (t) => {
+  const limits = { maxFiles: 25, maxLines: 1500 };
+  const dir = scratch("size-left");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  git(dir, "init", "--quiet", "--initial-branch=main");
+  write(dir, { "probe.rs": "one\ntwo\n" });
+  commitAll(dir, "chore: start");
+  git(dir, "checkout", "--quiet", "-b", "change");
+  write(dir, { "probe.rs": "one\nours\n", "apache.rs": "a\nb\nc\n" });
+  const branch = commitAll(dir, "feat: the delivered change");
+  git(dir, "checkout", "--quiet", "main");
+  write(dir, { "probe.rs": "one\ntheirs\n", "sites.rs": "s\n".repeat(40) });
+  const against = commitAll(dir, "feat: the base branch goes on");
+  git(dir, "checkout", "--quiet", "--detach", branch);
+  assert.throws(() => git(dir, "merge", "--no-commit", "--no-ff", against));
+  // Foundry commits the merge as it stopped, before the agent starts.
+  commitAll(dir, "foundry: step 1");
+
+  const text = sizeLimit(limits, { canRun: true, size: { files: 2, lines: 1490, against } });
+  assert.match(text, /It now holds 1490 changed lines in 2 files, so 10 lines and 23 files are left\./);
+  write(dir, { "probe.rs": "one\ntheirs\nours\n", "more.rs": "m\n" });
+  const command = /`(git add .*)`/.exec(text)![1]!;
+  assert.equal(execFileSync("sh", ["-c", command], { cwd: dir, encoding: "utf8" }).trim(), "3 files changed, 5 insertions(+)");
+
+  const over = sizeLimit(limits, { canRun: true, size: { files: 2, lines: 1560, against } });
+  assert.match(over, /over the limit already\. Foundry refuses this revision if it makes that larger\./);
+  assert.match(over, /Return `too_big` only when what is asked cannot be done without making the change request larger/);
 });

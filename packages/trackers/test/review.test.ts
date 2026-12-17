@@ -33,6 +33,14 @@ const revisionRuns = async (run: { runs: () => Promise<{ workflow: string; state
   (await run.runs()).filter((r) => r.workflow.startsWith("revise"));
 const commands = (events: { type: string; payload: any }[]) =>
   events.filter((e) => e.type === "ticket.command").map((e) => [e.payload.command, e.payload.outcome, e.payload.reason]);
+/** The lines of docs/slugs.md, and what FIXED and REVISED each change in src/slug.js: one line out, one in. */
+const LINES = 30;
+const CHANGED = 2;
+/** What the change request holds against its base, as its page counts it. */
+const size = (t: Played, commit: string) => {
+  const rows = t.hosted.git("diff", "--no-renames", "--numstat", `main...${commit}`).split("\n").map((row: string) => row.split("\t"));
+  return { files: rows.length, lines: rows.reduce((n: number, [added, removed]: string[]) => n + Number(added) + Number(removed), 0) };
+};
 const parents = (t: Played, commit: string) => t.hosted.git("rev-list", "--parents", "-n", "1", commit).split(" ").slice(1) as string[];
 
 for (const kind of ["github", "gitlab"] as const) {
@@ -190,7 +198,8 @@ for (const kind of ["github", "gitlab"] as const) {
       assert.match(file, /slug\(title = ""\)/);
       assert.match(file, /\.trim\(\)/);
       // The reviser saw the markers git left, and the gates ran on what it made.
-      const given = t.model.calls.find((c) => c.agent === "reviser")!.input.inputs.merge;
+      const { changeSize, inputs: { merge: given } } = t.model.calls.find((c) => c.agent === "reviser")!.input;
+      assert.deepEqual(changeSize, { files: 1, lines: CHANGED, against: base }, "neither the markers nor the base's 31 pages are counted");
       assert.match(given.output, /CONFLICT \(content\): Merge conflict in src\/slug\.js/);
       const events = await run.engine.store.events(revision!.runId);
       const verify = events.filter((e) => e.type === "step.finished" && e.step === "verify").map((e) => e.payload.status);
@@ -198,6 +207,56 @@ for (const kind of ["github", "gitlab"] as const) {
       assert.equal(t.hosted.git("merge-tree", "--write-tree", "--no-messages", t.branch, "main").length, 40, "it merges cleanly now");
       await run.tick();
       assert.equal(t.ours().filter((c) => c.includes("conflicts with main")).length, 1, "and is not told again");
+    });
+
+    // Intent: "After each revision Foundry checks the whole pull or merge request against the project's change-size limit,
+    // not only the revision's own work, and tells the agent the size left; it never delivers a revision that takes the
+    // change over the limit without saying so." Fleet's pull request 33 went over its 1,500 lines by revisions, each small.
+    test("a revision that takes the whole change over the size limit is not pushed, and says so; the base's lines do not count", async () => {
+      const longer = REVISED + "// one more line\n".repeat(20);
+      // The first run leaves 32 changed lines; 20 more pass the limit of 47, though the 20 alone would not.
+      const { t, run } = await delivered(kind, { alsoWrites: [{ "docs/slugs.md": "A line about slugs.\n".repeat(LINES) }], writes: [FIXED, longer, longer], revises: [longer] },
+        `rules: { maxLines: ${LINES + CHANGED + 15} },`);
+      const first = t.head();
+      assert.deepEqual(size(t, first), { files: 2, lines: LINES + CHANGED });
+      t.pushAs("main", { "docs/guide.md": "A line of the guide.\n".repeat(200) }, "docs: add the guide");
+      t.say("alice", "/foundry revise Treat underscores as separators too.");
+      await run.tick();
+
+      const revision = (await revisionRuns(run)).find((r) => r.workflow === "revise-and-merge-base")!;
+      assert.equal(revision.state, "needs_person");
+      assert.deepEqual(size(t, first), { files: 2, lines: LINES + CHANGED });
+      assert.ok(!t.hosted.git("show", `${t.branch}:src/slug.js`).includes("one more line"), "it was not pushed");
+      const told = t.model.calls.find((c) => c.agent === "reviser")!.input;
+      assert.deepEqual(told.changeSize, { files: 2, lines: LINES + CHANGED, against: t.head("main") }, "main's 200 lines are not counted");
+      assert.match(t.ours().at(-1)!, new RegExp(`needs a person\\. Nothing was pushed\\.\\nFailing gates: rule:change-size\\nThe whole change request would hold ${LINES + CHANGED + 20} changed lines, over the limit of ${LINES + CHANGED + 15}; it held ${LINES + CHANGED} before this revision\\.`));
+      assert.deepEqual((await replay(run.engine, revision.runId)).difference, null);
+    });
+
+    test("a change request that a person took over the size limit is still revised when the revision adds nothing, and the size is said", async () => {
+      const { t, run } = await delivered(kind, {}, "rules: { maxLines: 50 },");
+      t.pushAs(t.branch, { "NOTES.md": "Pat's note.\n".repeat(60) }, "docs: add notes");
+      t.say("alice", "/foundry revise Treat underscores as separators too.");
+      await run.tick();
+      assert.equal((await revisionRuns(run))[0]!.state, "delivered");
+      assert.match(t.ours().at(-1)!, new RegExp(`The whole change request holds ${60 + CHANGED} changed lines in 2 files, over the project's limit of 50 lines in 30 files\\.`));
+    });
+
+    test("a person's commit that takes the change over the limit while a revision runs is told with the push, newer main lines left out", async () => {
+      let t!: Played;
+      const d = await delivered(kind, {
+        before: (agent) => {
+          if (agent !== "reviser") return;
+          t.pushAs("main", { "docs/guide.md": "A line of the guide.\n".repeat(200) }, "docs: add the guide");
+          t.pushAs(t.branch, { "NOTES.md": "Pat's note.\n".repeat(60) }, "docs: add notes");
+          t.pullInto(t.branch, "main");
+        },
+      }, "rules: { maxLines: 50 },");
+      t = d.t;
+      t.say("alice", "/foundry revise");
+      await d.run.tick();
+      assert.equal((await revisionRuns(d.run))[0]!.state, "delivered");
+      assert.match(t.ours().at(-1)!, new RegExp(`The whole change request holds ${60 + CHANGED} changed lines in 2 files, over the project's limit of 50 lines`));
     });
 
     test("failed checks are told once, with the command, and nothing is revised unasked", async () => {

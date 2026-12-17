@@ -5,7 +5,7 @@
 import { resolve } from "node:path";
 import {
   BACKOFF_FROM, backoff, git, pagesOf, type BrowserOutput, type Json, hashOf, history, loadDefinitions, protectedFiles, repoPath, type ChangeRequest, type Engine, type Event, type Forge, type GateRow,
-  type PollHealth, type Project, type ReviewForge, type RunRow, type Scheduler, type Ticket, type TicketComment, type TicketSource,
+  type PollHealth, type Project, type ReviewForge, type RuleResult, type RunRow, type Scheduler, type Ticket, type TicketComment, type TicketSource,
 } from "@foundry/kernel";
 import { meansCommand, parseCommand, readCommands, readTrusted, type Given } from "./commands.ts";
 import { branchName, captureText, FOUNDRY_EMAIL, madeUpData, madeUpText } from "./deliver.ts";
@@ -1079,20 +1079,21 @@ export function reviseText(run: RunRow, events: Event[], pictures: Posted = NO_P
   const steps = history(events);
   const delivery = events.findLast((e) => e.type === "step.finished" && e.payload.kind === "deliver" && e.payload.status === "succeeded");
   const finished = events.findLast((e) => e.type === "run.finished")!.payload;
-  const stopped = finished.stopped?.output as { failures?: string[]; blocking?: string[]; reason?: string; too_big?: unknown } | undefined;
+  const stopped = finished.stopped?.output as { failures?: string[]; blocking?: string[]; reason?: string; too_big?: unknown; rules?: RuleResult } | undefined;
   const summary = (steps.findLast((s) => s.step === "revise")?.output as { summary?: string } | undefined)?.summary ?? "";
   const round = manifest.ticket.revise?.round ?? 0;
   const catchUp = !!manifest.ticket.revise?.catchUp;
   const named = catchUp ? "bringing the branch up to date" : `revision ${round}`;
-  const to = (delivery?.payload.output as { branch?: string } | undefined)?.branch ?? "the branch";
+  const { branch: to = "the branch", oversize } = (delivery?.payload.output ?? {}) as { branch?: string; oversize?: string };
   const lines =
     run.state === "delivered" ? [
       catchUp ? `Foundry brought ${to} up to date with its target branch. It is not counted: ${round} of ${MAX_REVISIONS} revisions are used.` : `Foundry pushed revision ${round} of ${MAX_REVISIONS} to ${to}.`,
-      ...(summary ? [summary.split("\n")[0]!.slice(0, 300)] : [])]
+      ...(summary ? [summary.split("\n")[0]!.slice(0, 300)] : []), ...(oversize ? [oversize] : [])]
     : run.state === "cancelled" ? [`Foundry cancelled ${named}. Nothing was pushed.`]
     : run.state === "needs_person" ? [
       `Foundry could not finish ${named} and needs a person. Nothing was pushed.`,
       ...(stopped?.failures?.length ? [`Failing gates: ${stopped.failures.join(", ")}`] : []),
+      ...(stopped?.rules?.findings ?? []).filter((f) => f.rule === "change-size" && f.mode === "block").map((f) => `${f.reason}.`),
       ...(stopped?.too_big ? [finished.reason] : []),
       ...(stopped?.blocking ?? []).map((b) => `Blocking: ${b}`),
     ]

@@ -6,7 +6,7 @@
 import { randomBytes } from "node:crypto";
 import { createInterface } from "node:readline";
 import {
-  classify, mismatch, StepError, type AgentBackend, type ChangeLimits, type ErrorClass, type Json, type McpCaller, type McpSession, type Schema, type Usage,
+  classify, mismatch, StepError, type AgentBackend, type ChangeLimits, type ChangeSize, type ErrorClass, type Json, type McpCaller, type McpSession, type Schema, type Usage,
 } from "@foundry/kernel";
 import type { ModelRoute, SandboxWorkspace } from "@foundry/sandbox";
 import { allowance, checks, goingOn, instructions, readOnlyChecks, renderPrompt, sizeLimit } from "./prompt.ts";
@@ -302,8 +302,7 @@ export class ClaudeCode implements AgentBackend {
     const prompt = [renderPrompt(agent.prompt.text ?? "", input), ...(request.continues ? [goingOn(request.continues)] : [])].join("\n\n");
     const told = await instructions(workspace.hostRepo);
     const canRun = agent.tools.includes("Bash");
-    const merging = Boolean((input.ticket as { revise?: { merge?: string } } | null)?.revise?.merge);
-    const size = sizeLimit(input.changeLimits as unknown as ChangeLimits | undefined, { canRun, merging });
+    const size = sizeLimit(input.changeLimits as unknown as ChangeLimits | undefined, { canRun, size: input.changeSize as unknown as (ChangeSize & { against: string }) | undefined });
     const system = [told.text, allowance((input.allowedProtected ?? []) as string[]), size, canRun ? checks(gates, services) : readOnlyChecks(gates, services, packages)].filter(Boolean).join("\n\n");
 
     const mcp = new Map<string, McpSession>();

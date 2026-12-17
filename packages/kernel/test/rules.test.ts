@@ -140,3 +140,24 @@ test("a revision that merged its base branch in answers for its own work only, c
   const many = Object.fromEntries(Array.from({ length: 31 }, (_, n) => [`src/new-${n}.js`, "x\n"]));
   assert.deepEqual(await check({ ...resolved, ...many }), ["change-size:block:(whole change)"]);
 });
+
+// Intent: "After each revision Foundry checks the whole pull or merge request against the project's change-size limit, not
+// only the revision's own work"; "Lines that come from main do not count."
+test("a revision's size is that of the whole change request, and blocks only where the revision made one over the limit larger", async () => {
+  const r = repo({ "src/a.js": "a\n" });
+  write(r.dir, { "src/apache.js": "x\n".repeat(30) });
+  const branch = commitAll(r.dir, "feat: the delivered change");
+  const sizes = async (files: { [path: string]: string }, maxLines: number) => {
+    git(r.dir, "checkout", "--quiet", "--force", "--detach", branch);
+    write(r.dir, files);
+    const found = await evaluate(r.dir, branch, commitAll(r.dir, "revise"), { settings: { maxLines }, allowed: [] }, undefined, r.base);
+    return found.findings.map((f) => `${f.mode}: ${f.reason}`);
+  };
+  const more = { "src/more.js": "y\n".repeat(15) };
+  assert.deepEqual(await sizes(more, 45), []);
+  assert.deepEqual(await sizes(more, 44), ["block: The whole change request would hold 45 changed lines, over the limit of 44; it held 30 before this revision"]);
+  assert.deepEqual(await sizes(more, 20), ["block: The whole change request would hold 45 changed lines, over the limit of 20; it held 30 before this revision"]);
+  assert.deepEqual(await sizes({ "src/apache.js": "z\n".repeat(25) }, 20), ["warn: The whole change request would hold 25 changed lines, over the limit of 20; it held 30 before this revision"]);
+  // Forty changed lines of its own, and the change request is smaller for it.
+  assert.deepEqual(await sizes({ "src/apache.js": "z\n".repeat(10) }, 30), []);
+});

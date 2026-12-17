@@ -1,4 +1,4 @@
-import { git, lookup, render, type ChangeLimits, type GateCommand, type Json, type Service } from "@foundry/kernel";
+import { git, lookup, render, type ChangeLimits, type ChangeSize, type GateCommand, type Json, type Service } from "@foundry/kernel";
 
 /** The prompt file filled from the ticket and the results the step is given. An unknown name is an error. */
 export function renderPrompt(text: string, input: { [k: string]: Json }): string {
@@ -44,17 +44,25 @@ export function allowance(files: readonly string[]): string {
 }
 
 /**
- * What an agent is told about the project's change-size limit. An agent with a shell is told how to measure, except
- * during a merge: that tree holds lines which are not the run's own, and staging it would mark its conflicts resolved.
+ * What an agent is told about the project's change-size limit. An agent with a shell is told how to measure. `size` is
+ * given in a revision: what the whole change request held as the step began, and the target branch's commit it is measured
+ * against. Staging is safe after a merge too: Foundry committed it, conflict markers included, before the agent starts.
  */
-export function sizeLimit(limits: ChangeLimits | undefined, { canRun, merging }: { canRun: boolean; merging: boolean }): string {
+export function sizeLimit(limits: ChangeLimits | undefined, { canRun, size }: { canRun: boolean; size?: ChangeSize & { against: string } }): string {
   if (!limits) return "";
+  const left = size && { lines: limits.maxLines - size.lines, files: limits.maxFiles - size.files };
+  const over = !!left && (left.lines < 0 || left.files < 0);
   return [
     `The whole change may hold at most ${limits.maxLines} changed lines (added plus removed, tests and lockfiles included) in at most ${limits.maxFiles} files. Foundry's code measures it and refuses a larger one, however good it is.`,
-    ...(canRun && !merging ? ["Measure it as you work, at the repository's root: `git add --all && git diff --cached --no-renames --shortstat refs/foundry/base`"] : []),
-    ...(merging ? ["What git merged by itself from the base branch does not count."] : []),
+    ...(canRun ? [`Measure it as you work, at the repository's root: \`git add --all && git diff --cached --no-renames --shortstat ${size?.against ?? "refs/foundry/base"}\``] : []),
+    ...(size && left ? [
+      `The whole change is the whole change request: what its branch already holds and what you add, against its target branch. Lines that come from the target branch do not count. It now holds ${size.lines} changed lines in ${size.files} files, ${over
+        ? "which is over the limit already. Foundry refuses this revision if it makes that larger."
+        : `so ${left.lines} lines and ${left.files} files are left. Changing a line the change request added does not count twice.`}`,
+    ] : []),
     "Plan for the limit from the start, and write what is asked compactly. Never leave out, undo or shorten a part of what the ticket asks, or its tests, to get under it.",
-    "When the whole work cannot fit, do not go on: return `too_big` at once, with the files and lines the whole work would take, unfinished parts included, and in `why` what takes the room and how the ticket could be split. A person then splits it. When it fits, leave `too_big` out.",
+    over ? "Return `too_big` only when what is asked cannot be done without making the change request larger: the files and lines it would then hold in all, and in `why` what takes the room and how the work could be split. Otherwise leave `too_big` out."
+    : "When the whole work cannot fit, do not go on: return `too_big` at once, with the files and lines the whole work would take, unfinished parts included, and in `why` what takes the room and how the ticket could be split. A person then splits it. When it fits, leave `too_big` out.",
   ].join("\n");
 }
 
