@@ -23,7 +23,7 @@ import type { Loaded } from "./load.ts";
 import { classify, type ErrorClass } from "./errors.ts";
 import { exportTrace, traceparent } from "./otel.ts";
 import { route, type Decision } from "./router.ts";
-import { asJson, evaluate, redact, type RuleInput } from "./rules.ts";
+import { asJson, evaluate, redact, tooBig, type ChangeLimits, type RuleInput } from "./rules.ts";
 import { mismatch, outputSchema } from "./schema.ts";
 import type {
   Environment, GateCommand, Json, McpLock, McpServer, Project, RunState, StepDef, StepRecord, Ticket, Usage, Workflow,
@@ -116,7 +116,7 @@ export function finals(events: Event[]): Event[] {
 
 /** The finished step executions, which is all routing reads. */
 export function history(events: Event[]): StepRecord[] {
-  return finals(events).map((e) => ({ step: e.step!, status: e.payload.status, output: e.payload.output }));
+  return finals(events).map((e) => ({ step: e.step!, status: e.payload.status, output: e.payload.output, ...(e.payload.error && { error: e.payload.error }) }));
 }
 
 /**
@@ -479,7 +479,9 @@ export class Engine {
     const stopped = records.at(-1);
     // A person's no to a protected file is the last record; the rule is named by the gate it answered.
     const named = [stopped, records.at(-2)].map((r) => (r?.output as { rules?: { blocked?: string[] } } | null)?.rules?.blocked ?? []).find((b) => b.length) ?? [];
-    if (named.length) reason = `${reason} (rule: ${named.join(", ")})`;
+    // An agent that found the work too big says why itself; the rule that may have led to it adds nothing.
+    if (stopped?.status === "failed" && stopped.error) reason = `stopped at "${stopped.step}": ${stopped.error}`;
+    else if (named.length) reason = `${reason} (rule: ${named.join(", ")})`;
     await this.store.append(runId, {
       type: "run.finished",
       payload: { state, reason, routed, ...(errorClass && { errorClass }), ...(stopped && { stopped: { step: stopped.step, output: stopped.output } }) },
@@ -812,7 +814,10 @@ export class Engine {
         // A backend that answers after the stop has not met the step's limit.
         signal.throwIfAborted();
         const artifacts = done.transcript === undefined ? undefined : { transcript: await this.artifacts.write(runId, done.transcript) };
-        return { ...checked(done.output), usage: done.usage, ...(artifacts && { artifacts }) };
+        const result = checked(done.output);
+        // The agent's own numbers for the whole work are over the limit: a person splits the ticket, and nothing more is spent.
+        const big = result.status === "succeeded" ? tooBig(result.output, input.changeLimits as unknown as ChangeLimits | undefined) : null;
+        return { ...result, ...(big && { status: "failed" as const, error: `too big for one change: ${big}` }), usage: done.usage, ...(artifacts && { artifacts }) };
       }
       case "mcp": {
         const done = await this.#backends.mcp!.call({

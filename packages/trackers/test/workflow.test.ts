@@ -305,3 +305,42 @@ test("a protected file beside a failing test goes to the fixer first, and asks o
   assert.deepEqual(run.calls.map((c) => c.agent), ["planner", "implementer", "fixer"]);
   assert.equal(await run.answer("protect", "approve"), "delivered");
 });
+
+// Intent: "A Foundry run keeps within its change-size limit without dropping ticket items, or stops early and says the
+// ticket is too big." The numbers are those of the Seymour run that paid for a whole change and found out at its gates.
+const PAID = { files: 25, lines: 1391, why: "Upload, paste and drop each need a test. Split off paste and drop." };
+const SAID = "too big for one change: about 1391 lines in 25 files, and one change may hold 1000 lines in 30 files. Upload, paste and drop each need a test. Split off paste and drop.";
+
+test("a ticket the planner finds too big for the limit it was told stops before a person is asked or anything is built", async () => {
+  const run = await start({ planTooBig: PAID });
+  assert.equal(run.state, "needs_person");
+  assert.deepEqual(run.calls.map((c) => c.agent), ["planner"]);
+  assert.deepEqual(run.calls[0]!.input.changeLimits, { maxFiles: 30, maxLines: 1000 });
+  assert.equal((await run.engine.store.run(run.runId))!.reason, `stopped at "plan": ${SAID}`);
+  assert.deepEqual((await replay(run.engine, run.runId)).difference, null);
+});
+
+test("a change over the limit that cannot be made smaller whole stops at the fixer, with no further round or review", async () => {
+  const run = await start({ alsoWrites: [{ "src/media.js": "export {};\n".repeat(1391) }], tooBig: [undefined, PAID] });
+  assert.equal(await run.approve(), "needs_person");
+  assert.deepEqual(run.calls.map((c) => c.agent), ["planner", "implementer", "fixer"]);
+  assert.deepEqual(run.calls.slice(1).map((c) => c.input.changeLimits), [{ maxFiles: 30, maxLines: 1000 }, { maxFiles: 30, maxLines: 1000 }]);
+  assert.match((await run.engine.store.run(run.runId))!.reason!, /^stopped at "fix": too big for one change: about 1391 lines in 25 files/);
+  assert.deepEqual((await replay(run.engine, run.runId)).difference, null);
+});
+
+test("an agent's word that a ticket is too big stops nothing when its own numbers are within the limit", async () => {
+  const run = await start({ planTooBig: { ...PAID, lines: 995 } });
+  assert.equal(await run.approve(), "delivered");
+  assert.equal("changeLimits" in run.calls.find((c) => c.agent === "reviewer")!.input, false, "a reviewer cannot say so, and is not told");
+});
+
+test("a project that only warns of a large change gives no limit and is not stopped by one", async () => {
+  const made = box();
+  const file = join(made.factory, "factory/projects/sample.ts");
+  write(made.factory, { "factory/projects/sample.ts": readFileSync(file, "utf8").replace("  workflow:", '  rules: { modes: { "change-size": "warn" } },\n  workflow:') });
+  commitAll(made.factory, "chore: warn of large changes");
+  const run = await start({ planTooBig: PAID }, { box: made });
+  assert.equal(await run.approve(), "delivered");
+  assert.equal("changeLimits" in run.calls[0]!.input, false);
+});

@@ -2,7 +2,7 @@
 // commit on it. The ticket's body holds what to revise from (the plan, the diff, review threads, failed
 // checks), each marked as data. Delivery is a new commit on the same branch; nothing is overwritten.
 // The second workflow merges the base branch in first, for a change request that conflicts with it.
-import { agent, command, deliver, gate, loop, projectGates, workflow, type Json, type Schema } from "@foundry/kernel";
+import { agent, command, deliver, gate, loop, projectGates, TooBig, workflow, type Json, type Schema } from "@foundry/kernel";
 import { fixer, reviewer, reviser } from "../agents/agents.ts";
 
 const text = { type: "string" };
@@ -10,7 +10,7 @@ const texts = { type: "array", items: text };
 const object = (properties: { [name: string]: Json }, required = Object.keys(properties)): Schema =>
   ({ type: "object", required, properties, additionalProperties: false });
 
-const Change = object({ summary: text, tests_added: texts, notes: texts });
+const Change = object({ summary: text, tests_added: texts, notes: texts, too_big: TooBig }, ["summary", "tests_added", "notes"]);
 const Review = object({ blocking: texts, notes: texts });
 
 const after = (merge: boolean) => ({

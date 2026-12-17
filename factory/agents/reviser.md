@@ -16,3 +16,4 @@ Return:
 - summary: what you changed, in one short sentence a person reads first.
 - tests_added: the tests you added, or an empty list.
 - notes: anything a reviewer should know, or an empty list.
+- too_big: only when Foundry gives a size limit and the whole ticket cannot fit in it: files, lines and why. Leave it out otherwise.

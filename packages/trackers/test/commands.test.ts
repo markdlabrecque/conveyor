@@ -78,6 +78,16 @@ for (const kind of ["github", "gitlab"] as const) {
       assert.deepEqual(t.model.calls.map((c) => c.agent), ["planner", "replanner", "replanner"]);
     });
 
+    // Intent: a run over its change-size limit "stops early and says the ticket is too big".
+    test("a ticket too big for one change says so on the issue, with no plan to approve", async () => {
+      const t = await played(kind, { planTooBig: { files: 25, lines: 1391, why: "Split off paste and drop." } });
+      const run = t.start();
+      await run.tick();
+      assert.deepEqual(t.labels(), ["foundry:needs-person"]);
+      assert.equal(t.ours().length, 1);
+      assert.match(t.ours()[0]!.split("<details>")[0]!, /- stopped at "plan": too big for one change: about 1391 lines in 25 files, and one change may hold 1000 lines in 30 files\. Split off paste and drop\.\n- Split the ticket, or raise/);
+    });
+
     test("a plan's question waits for /foundry answer, then goes on to approval", async () => {
       const t = await played(kind, { needsInput: "Dash or underscore?" });
       const run = t.start();

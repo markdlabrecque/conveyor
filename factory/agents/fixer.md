@@ -8,9 +8,10 @@ What you are given: the approved plan, and either the failed checks with their o
 
 {{inputs}}
 
-Fix what is named and nothing else. There is no network. Failures named "rule:..." come from checks on the change itself, with the file and the reason in "rules"; undo that part of the change (a protected file, a deleted test, a secret, a change too large) instead of working around it. Do not weaken or remove a test to get it to pass; if the ticket cannot be met, say so in notes. Do not commit; your files are committed for you.
+Fix what is named and nothing else. There is no network. Failures named "rule:..." come from checks on the change itself, with the file and the reason in "rules"; undo that part of the change (a protected file, a deleted test, a secret) instead of working around it. For "rule:change-size", make the same change in fewer lines or files: never remove or cut down a part of what the ticket asks, or its tests, to get under the limit. When it cannot fit whole, return too_big. Do not weaken or remove a test to get it to pass; if the ticket cannot be met, say so in notes. Do not commit; your files are committed for you.
 
 Return:
 - summary: what you fixed, in one or two sentences.
 - tests_added: the tests you added, or an empty list.
 - notes: anything a reviewer should know, or an empty list.
+- too_big: only when Foundry gives a size limit and the whole ticket cannot fit in it: files, lines and why. Leave it out otherwise.

@@ -1,4 +1,4 @@
-import { git, lookup, render, type GateCommand, type Json, type Service } from "@foundry/kernel";
+import { git, lookup, render, type ChangeLimits, type GateCommand, type Json, type Service } from "@foundry/kernel";
 
 /** The prompt file filled from the ticket and the results the step is given. An unknown name is an error. */
 export function renderPrompt(text: string, input: { [k: string]: Json }): string {
@@ -40,6 +40,21 @@ export function allowance(files: readonly string[]): string {
   return [
     `A person has allowed these protected files to be changed: ${files.join(", ")}.`,
     "That lifts the project's block on exactly those files, and nothing else. It is not a list of the files to change or the only files that may change, and it does not narrow or widen this ticket's scope. Every other file is unaffected: change what the ticket and the approved plan ask for, as you would without this note. Do not ask whether the allowance covers the scope, and do not report the allowance as a doubt. Protection of every other protected file is still enforced by Foundry's code on the real change.",
+  ].join("\n");
+}
+
+/**
+ * What an agent is told about the project's change-size limit. An agent with a shell is told how to measure, except
+ * during a merge: that tree holds lines which are not the run's own, and staging it would mark its conflicts resolved.
+ */
+export function sizeLimit(limits: ChangeLimits | undefined, { canRun, merging }: { canRun: boolean; merging: boolean }): string {
+  if (!limits) return "";
+  return [
+    `The whole change may hold at most ${limits.maxLines} changed lines (added plus removed, tests and lockfiles included) in at most ${limits.maxFiles} files. Foundry's code measures it and refuses a larger one, however good it is.`,
+    ...(canRun && !merging ? ["Measure it as you work, at the repository's root: `git add --all && git diff --cached --no-renames --shortstat refs/foundry/base`"] : []),
+    ...(merging ? ["What git merged by itself from the base branch does not count."] : []),
+    "Plan for the limit from the start, and write what is asked compactly. Never leave out, undo or shorten a part of what the ticket asks, or its tests, to get under it.",
+    "When the whole work cannot fit, do not go on: return `too_big` at once, with the files and lines the whole work would take, unfinished parts included, and in `why` what takes the room and how the ticket could be split. A person then splits it. When it fits, leave `too_big` out.",
   ].join("\n");
 }
 
