@@ -75,6 +75,21 @@ for (const kind of ["github", "gitlab"] as const) {
       assert.equal(t.model.calls.length, calls, "replay called the model");
     });
 
+    // Intent: the pull or merge request itself says which data is made up, also when a revision made it up: its description
+    // is not written again.
+    test("a revision's made-up data is said on the ticket and on the change request", async () => {
+      const made = { file: "test/captures/akismet.json", stands_for: "wordpress.org's answer about Akismet", capture: "GET https://api.wordpress.org/plugins/info/1.2/" };
+      const { t, run } = await delivered(kind, { madeUp: { reviser: [made] } });
+      t.say("alice", "/foundry revise Test it on a saved answer.");
+      await run.tick();
+      const said = /\*\*Made-up data, not real: a real capture is still needed\*\*\n\n- `test\/captures\/akismet\.json`: wordpress\.org's answer about Akismet\n\n<details>/;
+      assert.match(t.ours().at(-1)!, said);
+      const change = kind === "github" ? t.hosted.pulls[0].comments : t.hosted.merges[0].notes;
+      const comments = change.filter((c: { body: string }) => said.test(c.body));
+      assert.equal(comments.length, 1);
+      assert.match(comments[0].body, /For agents[\s\S]*GET https:\/\/api\.wordpress\.org\/plugins\/info\/1\.2\//);
+    });
+
     test("a command on the change request itself revises it, and builds on a person's commit", async () => {
       const { t, run } = await delivered(kind);
       t.pushAs(t.branch, { "NOTES.md": "Pat's note.\n" }, "docs: add a note");

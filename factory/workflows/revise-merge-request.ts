@@ -5,14 +5,15 @@
 // request lacks, conflicting or not, so that the agent and every gate work on the two together.
 import { agent, command, deliver, gate, loop, projectGates, TooBig, workflow, type Json, type Schema } from "@foundry/kernel";
 import { fixer, reviewer, reviser } from "../agents/agents.ts";
+import { MadeUp } from "./ticket-to-merge-request.ts";
 
 const text = { type: "string" };
 const texts = { type: "array", items: text };
 const object = (properties: { [name: string]: Json }, required = Object.keys(properties)): Schema =>
   ({ type: "object", required, properties, additionalProperties: false });
 
-const Change = object({ summary: text, tests_added: texts, notes: texts, too_big: TooBig }, ["summary", "tests_added", "notes"]);
-const Review = object({ blocking: texts, notes: texts });
+const Change = object({ summary: text, tests_added: texts, notes: texts, made_up: MadeUp, too_big: TooBig }, ["summary", "tests_added", "notes", "made_up"]);
+const Review = object({ blocking: texts, notes: texts, made_up: MadeUp });
 
 const after = (merge: boolean) => ({
   // Conflicts are left in the files for the agent: the command succeeds when it merged, or stopped on conflicts.

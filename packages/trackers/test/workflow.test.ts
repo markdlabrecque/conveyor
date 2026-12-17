@@ -116,8 +116,25 @@ test("a blocking review finding gets one fix round, and the gates run again", as
   const run = await start({ blocking: [["src/slug.js: tabs are not handled"]] });
   assert.equal(await run.approve(), "delivered");
   assert.deepEqual(run.calls.map((c) => c.agent), ["planner", "implementer", "reviewer", "fixer", "reviewer"]);
-  assert.deepEqual(run.calls[3]!.input.inputs.review, { blocking: ["src/slug.js: tabs are not handled"], notes: ["Reads well."] });
+  assert.deepEqual(run.calls[3]!.input.inputs.review, { blocking: ["src/slug.js: tabs are not handled"], notes: ["Reads well."], made_up: [] });
   assert.deepEqual((await finished(run)).map((e) => e.step).slice(-4), ["rework", "recheck", "review", "deliver"]);
+});
+
+// Intent: no agent may leave made-up data unsaid, whichever step wrote it (two Fleet tickets got hand-written "real answers").
+test("made-up data that only a fixer lists reaches the merge request", async () => {
+  const made = { file: "test/captures/akismet.json", stands_for: "wordpress.org's answer about Akismet", capture: "GET https://api.wordpress.org/plugins/info/1.2/" };
+  const run = await start({ blocking: [["test/captures/akismet.json: calls made-up data real"]], madeUp: { fixer: [made] } });
+  assert.equal(await run.approve(), "delivered");
+  const text = readFileSync(join(run.box.forge, "change-requests", `${BRANCH.replace("/", "--")}.md`), "utf8");
+  assert.match(text.split("<details>")[0]!, /\*\*Made-up data, not real: a real capture is still needed\*\*\n\n- `test\/captures\/akismet\.json`: wordpress\.org's answer about Akismet\n/);
+});
+
+test("an agent that writes or reviews and does not say whether data is made up has no valid result", async () => {
+  const { definitions } = await loadDefinitions(box().factory);
+  const asked = Object.values(definitions.workflows).flatMap((flow) => Object.entries(flow.steps).flatMap(([id, step]) =>
+    step.kind === "agent" && ["implementer", "fixer", "reviser", "reviewer"].includes(step.agent.name) ? [[`${flow.id}: ${id}`, (step.out!.required as string[]).includes("made_up")] as const] : []));
+  assert.ok(asked.length >= 4);
+  assert.deepEqual(asked.filter(([, required]) => !required), []);
 });
 
 test("a finding that stays after its fix round needs a person", async () => {

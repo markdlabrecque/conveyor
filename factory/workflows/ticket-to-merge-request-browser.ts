@@ -24,6 +24,6 @@ const browsing = withBrowser(base, "ticket-to-merge-request-browser", {
 });
 
 export default workflow("ticket-to-merge-request-browser", {
-  steps: { ...browsing.steps, deliver: deliver({ in: [...(base.steps.deliver as { in: string[] }).in, "browse", "checks?"], timeout: "5m", retries: 2, backoff: "30s" }) },
+  steps: { ...browsing.steps, deliver: deliver({ in: [...(base.steps.deliver as { in: string[] }).in, "browse", "checks?", "fixBrowse?", "fixChecks?", "fixRebrowse?", "fixRechecks?"], timeout: "5m", retries: 2, backoff: "30s" }) },
   flow: browsing.flow,
 });

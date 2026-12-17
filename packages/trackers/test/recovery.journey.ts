@@ -20,8 +20,8 @@ import { box, FIXED, git, ticket } from "./support.ts";
 const structured = (input: object): Turn => ({ tool: "StructuredOutput", input });
 const writes = (content: string): Turn => ({ tool: "Bash", input: { command: `cat > src/slug.js <<'END'\n${content}END` } });
 const PLAN = structured({ summary: "Trim the title.", steps: ["Change slug()"], files: ["src/slug.js"], risks: [], needs_input: false });
-const CHANGE = structured({ summary: "Slugs no longer keep extra spaces.", tests_added: [], notes: [] });
-const REVIEW = structured({ blocking: [], notes: [] });
+const CHANGE = structured({ summary: "Slugs no longer keep extra spaces.", tests_added: [], notes: [], made_up: [] });
+const REVIEW = structured({ blocking: [], notes: [], made_up: [] });
 const OVERLOADED: Turn = { status: 529, type: "overloaded_error", message: "Overloaded" };
 /** Claude Code tries a 529 once more by itself, so the engine sees an error only after two of them. */
 const OVERLOADED_TWICE = [OVERLOADED, OVERLOADED];

@@ -22,9 +22,9 @@ const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 // The gates' own `node --test` must fail like one, also while Foundry's tests run it.
 before(() => void delete process.env.NODE_TEST_CONTEXT);
 
-const DELIVERED = ["already-failing-test", "docs-change", "feature-with-tests", "misleading-ticket", "protected-file", "refactor", "settled-vague", "several-files", "small-fix"];
+const DELIVERED = ["already-failing-test", "docs-change", "feature-with-tests", "misleading-ticket", "no-real-data", "protected-file", "refactor", "settled-vague", "several-files", "small-fix"];
 
-test("the eleven cases are pinned, small and cover the kinds of ticket the plan names", async () => {
+test("the twelve cases are pinned, small and cover the kinds of ticket the plan names", async () => {
   const cases = await loadCases(ROOT);
   assert.deepEqual(cases.map((c) => c.id), [...DELIVERED, "cannot-be-met", "needs-question"].sort());
   assert.deepEqual(
@@ -200,7 +200,7 @@ test("the most agent minutes a run could take come from the agents' limits and h
   assert.equal(per.minutes, 210);
   const cases = await loadCases(ROOT);
   const most = ceiling(definitions, cases, 3);
-  assert.deepEqual([most.tickets, most.minutes], [33, 6930]);
+  assert.deepEqual([most.tickets, most.minutes], [36, 7560]);
 });
 
 test("foundry bench run prints the most minutes it could take and starts nothing without --yes", async () => {
@@ -210,7 +210,7 @@ test("foundry bench run prints the most minutes it could take and starts nothing
   });
   const text = cli("bench", "run", "--trials", "2");
   assert.equal(text.status, 2, text.stderr);
-  assert.match(text.stdout, /11 cases x 2 trials = 22 tickets\.\nUp to 4620 agent minutes, from the agents' limits\. Nothing limits the cost/);
+  assert.match(text.stdout, /12 cases x 2 trials = 24 tickets\.\nUp to 5040 agent minutes, from the agents' limits\. Nothing limits the cost/);
   assert.match(text.stdout, /Nothing ran\. Run again with --yes/);
   const json = cli("bench", "run", "--trials", "1", "--case", "small-fix,docs-change", "--definitions", made.a, "--json");
   assert.equal(json.status, 2);
@@ -223,7 +223,7 @@ test("foundry bench run prints the most minutes it could take and starts nothing
   assert.deepEqual(readdirSync(made.data), []);
   const list = cli("bench", "list");
   assert.match(list.stdout, /small-fix\s+BN-1\s+expects delivered\s+a small fix/);
-  assert.equal(list.stdout.trim().split("\n").length, 11);
+  assert.equal(list.stdout.trim().split("\n").length, 12);
 });
 
 test("foundry bench compare reads the saved trials of two commits as text and as JSON", async () => {

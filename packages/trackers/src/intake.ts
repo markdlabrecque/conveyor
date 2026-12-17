@@ -8,7 +8,7 @@ import {
   type PollHealth, type Project, type ReviewForge, type RunRow, type Scheduler, type Ticket, type TicketComment, type TicketSource,
 } from "@foundry/kernel";
 import { meansCommand, parseCommand, readCommands, readTrusted, type Given } from "./commands.ts";
-import { branchName, FOUNDRY_EMAIL } from "./deliver.ts";
+import { branchName, captureText, FOUNDRY_EMAIL, madeUpData, madeUpText } from "./deliver.ts";
 import { postPictures, NO_PICTURES, type Posted } from "./pictures.ts";
 import { workflowFiles, workflowRefusal } from "./workflow-files.ts";
 import { changeDiff, isRevision, MAX_REVISIONS, mergeConflicts, reviseBody } from "./revise.ts";
@@ -598,6 +598,11 @@ export class Intake {
           { heading: "Before and after, compared with the target branch" },
         ).catch((error: Error) => ({ ...NO_PICTURES, line: `Pictures were not posted: ${error.message.split("\n")[0]}` }));
         await tracker.source.comment(run.ticket, reviseText(run, events, pictures) + mention(project), key);
+        // A revision leaves the change request's description as it is, so what it made up is said in a comment there too.
+        const madeUp = run.state === "delivered" ? madeUpData(history(events).map((s) => s.output)) : [];
+        const { branch } = (await engine.manifest(run.runId)).ticket;
+        const change = madeUp.length && branch ? await tracker.forge.findChangeRequest(branch) : null;
+        if (change) await tracker.forge.comment(change, [...madeUpText(madeUp), "<details><summary>For agents</summary>", "", `Run: ${run.runId}`, "", ...captureText(madeUp), "</details>", ""].join("\n"), `${key}:made-up`);
         await engine.store.append(run.runId, { type: "ticket.reported", payload: { state: run.state } });
         return;
       }
@@ -1009,10 +1014,11 @@ export function reviseText(run: RunRow, events: Event[], pictures: Posted = NO_P
     : [`Foundry's revision ${round} failed. Nothing was pushed.`];
   const unread = manifest.ticket.revise?.checksUnread;
   if (unread) lines.push(`Foundry could not read the failed checks (${unread}), so this revision was made without them.`);
+  const madeUp = run.state === "delivered" ? madeUpData(steps.map((s) => s.output)) : [];
   return [
-    ...lines, ...(pictures.line ? [`Browser: ${pictures.line}`] : []), ...(pictures.section.length ? ["", ...pictures.section] : []),
+    ...lines, ...(pictures.line ? [`Browser: ${pictures.line}`] : []), ...(madeUp.length ? ["", ...madeUpText(madeUp).slice(0, -1)] : []), ...(pictures.section.length ? ["", ...pictures.section] : []),
     "", "<details><summary>For agents</summary>", "", `Run: ${run.runId}`, `State: ${run.state}`, `Workflow: ${run.workflow}`, "",
-    ...(pictures.agents.length ? [...pictures.agents, ""] : []),
+    ...(pictures.agents.length ? [...pictures.agents, ""] : []), ...captureText(madeUp),
     ...steps.map((s) => `- ${s.step}: ${s.status}`), "", "</details>", "",
   ].join("\n");
 }

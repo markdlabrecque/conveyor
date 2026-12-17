@@ -25,3 +25,42 @@ test("the change request names unchecked, unstable, removed and skipped, and kee
   assert.match(people!, /- Tests newly skipped: 1/);
   assert.match(agents!, /- `unit: gone @someone 'x'`/);
 });
+
+// Intent: "the pull or merge request says plainly which data is made up and still needs a real capture". A Fleet ticket
+// asked for checks on saved real answers; the change held hand-written ones, said only in a note folded under "For agents".
+// The ticket, the files and the words are that change's own.
+test("the change request names made-up data in the open, and how to capture the real data for agents", () => {
+  const dir = "crates/fleet/tests/captures/wordpress-api";
+  const text = changeText("r-mxritx1g-545d4b", { id: "GH-16" }, {
+    inputs: {
+      plan: { summary: "Add a `fleet updates [host]` command." },
+      implement: {
+        summary: "I added `fleet updates [host]`.",
+        made_up: [
+          { file: `${dir}/plugin-akismet.json`, stands_for: "an answer", capture: "Ask for it." },
+          { file: `${dir}/version-check.json`, stands_for: "WordPress.org's list of\ncore releases", capture: "GET https://api.wordpress.org/core/version-check/1.7/" },
+        ],
+      },
+      fix: null,
+      review: {
+        blocking: [], notes: [],
+        made_up: [{ file: `${dir}/plugin-akismet.json`, stands_for: "WordPress.org's answer about Akismet", capture: "GET https://api.wordpress.org/plugins/info/1.2/" }],
+      },
+      rework: null,
+    },
+    checks: {},
+  } as never);
+  const [people, agents] = text.split("<details>");
+  // A file two steps name is told once, in the later step's words.
+  assert.ok(people!.includes([
+    "**Made-up data, not real: a real capture is still needed**", "",
+    `- \`${dir}/plugin-akismet.json\`: WordPress.org's answer about Akismet`,
+    `- \`${dir}/version-check.json\`: WordPress.org's list of core releases`, "",
+  ].join("\n")), people);
+  assert.ok(agents!.includes(`- \`${dir}/version-check.json\`: GET https://api.wordpress.org/core/version-check/1.7/`), agents);
+});
+
+test("a change request with no made-up data says nothing about it", () => {
+  const text = changeText("r-1", { id: "T-1" }, { inputs: { plan: {}, implement: { summary: "Fixed.", made_up: [] }, review: { made_up: [] } }, checks: {} } as never);
+  assert.doesNotMatch(text, /made-up|capture/i);
+});

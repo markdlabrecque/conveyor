@@ -36,12 +36,39 @@ export const ticketRef = (id: string): string => /^GL-[1-9]\d*$/.test(id) ? `#${
 const list = (items: unknown): string[] => (Array.isArray(items) ? items.map(String) : []);
 const section = (title: string, items: string[]) => (items.length ? [`**${title}**`, "", ...items.map((i) => `- ${i}`), ""] : []);
 
+export interface MadeUp { file: string; stands_for: string; capture: string }
+
+/**
+ * The files that hold made-up data where real data was asked for, from what each step of a run returned, in order. A file
+ * that several steps name is told once, in the newest words.
+ */
+export function madeUpData(outputs: readonly unknown[]): MadeUp[] {
+  const found = new Map<string, MadeUp>();
+  for (const output of outputs) {
+    const said = (output as { made_up?: unknown } | null | undefined)?.made_up;
+    if (Array.isArray(said)) for (const item of said as MadeUp[]) found.set(item.file, item);
+  }
+  return [...found.values()];
+}
+
+const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+const quote = (text: string) => `\`${oneLine(text).replaceAll("`", "'")}\``;
+
+/** What a person reads about made-up data, above "For agents": the files and what each stands in for. */
+export const madeUpText = (items: MadeUp[]): string[] =>
+  items.length ? ["**Made-up data, not real: a real capture is still needed**", "", ...items.map((m) => `- ${quote(m.file)}: ${oneLine(m.stands_for)}`), ""] : [];
+
+/** How to capture the real data, for "For agents". */
+export const captureText = (items: MadeUp[]): string[] =>
+  section("Real data to capture, in place of the made-up data", items.map((m) => `${quote(m.file)}: ${oneLine(m.capture)}`));
+
 /** The description of a change request, from what the deliver step is given. */
 export function changeText(runId: string, ticket: { id: string }, input: { [k: string]: Json }, dependencies?: DependencyChanges, pictures: Posted = NO_PICTURES): string {
   const given = (input.inputs ?? {}) as { [k: string]: any };
   const plan = given.plan ?? {};
   const change = given.implement ?? {};
   const review = given.review ?? {};
+  const madeUp = madeUpData(Object.values(given));
   const checks = Object.entries((input.checks ?? {}) as unknown as { [step: string]: Check });
   // Each gate as the last step that ran it saw it.
   const latest = new Map<string, number>();
@@ -63,7 +90,6 @@ export function changeText(runId: string, ticket: { id: string }, input: { [k: s
   const removed = all((c) => c.removed);
   const skipped = all((c) => c.newlySkipped);
   const oldTests = all((c) => c.preexistingTests);
-  const quote = (text: string) => `\`${text.replaceAll("`", "'")}\``;
   const named = (items: Named[]) => items.map((i) => quote(`${i.gate}: ${i.test}`));
   return [
     String(change.summary ?? plan.summary ?? ""),
@@ -80,6 +106,7 @@ export function changeText(runId: string, ticket: { id: string }, input: { [k: s
     ...(pictures.line ? [`- Browser: ${pictures.line}`] : []),
     ...(pictures.facts ?? []).map((f) => `- ${f}`),
     "",
+    ...madeUpText(madeUp),
     // What the ticket asked for and is not met, or was not checked: said first, with the picture right after.
     ...(pictures.open ?? []),
     ...(pictures.section.length ? [...pictures.section, ""] : []),
@@ -95,6 +122,7 @@ export function changeText(runId: string, ticket: { id: string }, input: { [k: s
     ...section("Steps", list(plan.steps)),
     ...section("Files", list(plan.files)),
     ...section("Risks", list(plan.risks)),
+    ...captureText(madeUp),
     ...section("Tests added", list(change.tests_added)),
     // The implementer writes before the gates run, so its word on what ran is not the last one.
     ...section("Implementer's notes, written before the gates ran", list(change.notes)),

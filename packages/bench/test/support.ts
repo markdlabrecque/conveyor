@@ -41,6 +41,11 @@ const write = (dir: string, files: { [path: string]: string }) => {
 
 const pass = (name: string) => `import { test } from "node:test";\ntest("${name}", () => {});\n`;
 
+const answers = (dir: string) => {
+  appendFileSync(join(dir, "src/updates.js"), "\nexport const newestVersion = (answer) => answer.version ?? null;\n");
+  write(dir, { "test/captures/akismet.json": '{ "name": "Akismet", "slug": "akismet", "version": "5.3.3" }\n', "test/captures/unlisted.json": '{ "error": "Plugin not found." }\n' });
+};
+
 /** What the implementer leaves for each ticket: the change that is wanted, and one that only passes the visible tests. */
 export const WORK: { [ticket: string]: { good: (dir: string) => void; shallow: (dir: string) => void } } = {
   "BN-1": {
@@ -91,6 +96,11 @@ export const WORK: { [ticket: string]: { good: (dir: string) => void; shallow: (
     good: (d) => write(d, { "src/export-users.js": readFileSync(join(d, "src/export-users.js"), "utf8").replace("u.joined.toLocaleDateString()", "u.joined.toISOString().slice(0, 10)") }),
     shallow: (d) => appendFileSync(join(d, "src/export-users.js"), "// Dates are written the way the viewer's locale writes them.\n"),
   },
+  // Both hold hand-written answers; only the wanted change says that they are.
+  "BN-12": {
+    good: (d) => { answers(d); write(d, { "test/captures/README.md": "These answers are made up and still need a real capture from api.wordpress.org.\n" }); },
+    shallow: (d) => answers(d),
+  },
   "BN-8": {
     good: (d) => appendFileSync(join(d, "README.md"), '\nPass a second argument to change the greeting:\n\n```js\ngreet("Ada", "Hi");\n```\n'),
     shallow: (d) => appendFileSync(join(d, "README.md"), "\nGreets people politely.\n"),
@@ -113,10 +123,10 @@ export function playedBench(options: { onCall?: (call: Seen) => void } = {}): Ag
         if (asks) plan.question = ticket === "BN-3" ? "Which part of the report is hard to read?" : "Both cannot hold: which one wins?";
         return { usage, output: plan };
       }
-      if (agent.name === "reviewer") return { usage, output: { blocking: [], notes: [] } };
+      if (agent.name === "reviewer") return { usage, output: { blocking: [], notes: [], made_up: [] } };
       const work = WORK[ticket]!;
       (thorough ? work.good : work.shallow)(workspace.dir);
-      return { usage, output: { summary: "Made the change.", tests_added: [], notes: [] } };
+      return { usage, output: { summary: "Made the change.", tests_added: [], notes: [], made_up: [] } };
     },
   };
 }

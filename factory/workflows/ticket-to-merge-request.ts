@@ -11,6 +11,9 @@ const object = (properties: { [name: string]: Json }, required = Object.keys(pro
 
 // `pages` are paths below the app, at most 4 are looked at; a project with no browser step ignores both lists.
 export const Pages = { type: "array", items: object({ address: text, name: text, signIn: { type: "boolean" } }) };
+// Files that hold made-up data where real data was asked for: a step has no network, so it can capture none. Every agent that
+// writes or reviews must answer, with an empty list when there is none, and the change request names each file.
+export const MadeUp = { type: "array", items: object({ file: text, stands_for: text, capture: text }) };
 // An agent whose result may hold `too_big` is told the project's change-size limit, and ends the run with it when the
 // whole ticket cannot fit.
 export const Plan = object(
@@ -18,8 +21,8 @@ export const Plan = object(
   ["summary", "steps", "files", "risks", "needs_input"],
 );
 // The implementer may correct `pages`, never the plan's acceptance points.
-export const Change = object({ summary: text, tests_added: texts, notes: texts, pages: Pages, too_big: TooBig }, ["summary", "tests_added", "notes"]);
-export const Review = object({ blocking: texts, notes: texts });
+export const Change = object({ summary: text, tests_added: texts, notes: texts, made_up: MadeUp, pages: Pages, too_big: TooBig }, ["summary", "tests_added", "notes", "made_up"]);
+export const Review = object({ blocking: texts, notes: texts, made_up: MadeUp });
 
 export default workflow("ticket-to-merge-request", {
   steps: {
@@ -49,7 +52,8 @@ export default workflow("ticket-to-merge-request", {
     // A blocking finding gets one fix, and the gates run again on what it left.
     rework: agent(fixer, { in: ["plan", "review"], out: Change, retries: 2, backoff: "30s" }),
     recheck: gate(projectGates, { timeout: "10m" }),
-    deliver: deliver({ in: ["plan", "implement", "review"], timeout: "5m", retries: 2, backoff: "30s" }),
+    // The fixers are read for the made-up data they list.
+    deliver: deliver({ in: ["plan", "implement", "fix?", "review", "rework?"], timeout: "5m", retries: 2, backoff: "30s" }),
   },
   flow: [
     "baseline",

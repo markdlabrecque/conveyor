@@ -17,7 +17,7 @@ import { box, BROKEN, FIXED, git, ticket } from "./support.ts";
 const structured = (input: object): Turn => ({ tool: "StructuredOutput", input });
 const writes = (content: string): Turn => ({ tool: "Bash", input: { command: `cat > src/slug.js <<'END'\n${content}END` } });
 const PLAN = structured({ summary: "Trim the title.", steps: ["Change slug()"], files: ["src/slug.js"], risks: [], needs_input: false });
-const CHANGE = structured({ summary: "Slugs no longer keep extra spaces.", tests_added: [], notes: [] });
+const CHANGE = structured({ summary: "Slugs no longer keep extra spaces.", tests_added: [], notes: [], made_up: [] });
 
 /** Plans, approves, and drives the rest, with what the model says in each of the two drives. */
 async function through(work: Ticket, rest: Turn[]) {
@@ -46,7 +46,7 @@ async function through(work: Ticket, rest: Turn[]) {
 }
 
 test("a ticket becomes a branch and a merge request from steps run in containers", async () => {
-  const run = await through(ticket("slug-spaces"), [writes(FIXED), CHANGE, structured({ blocking: [], notes: [] })]);
+  const run = await through(ticket("slug-spaces"), [writes(FIXED), CHANGE, structured({ blocking: [], notes: [], made_up: [] })]);
   assert.equal(run.state, "delivered", run.errors.join("\n"));
   const branch = "foundry/sa-1-slugs-keep-extra-spaces-as-dashes";
   assert.equal(git(run.made.forge, "show", `${branch}:src/slug.js`), FIXED.trim());

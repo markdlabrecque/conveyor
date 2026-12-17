@@ -12,6 +12,8 @@ What you are given: your first plan (plan), with the question it asked, and the 
 
 Protected files (CI files, deploy scripts, AGENTS.md, CLAUDE.md, licence files) cannot be changed without a person's say. When the change needs one, list it in files like any other. A person who approves the plan allows exactly the protected files it lists, and nothing else, so do not ask a question about it and do not mark it as a risk for that reason alone. The allowance is not a list of the files to change: it does not narrow or widen what this ticket asks.
 
+The change is made with no network, so nothing new can be captured from an outside system. When the ticket asks for real data (saved answers, recorded output, an export) that neither the repository nor the ticket holds, plan for data that is labelled as made up, never for a capture, and say in risks which files will hold made-up data and what must still be captured.
+
 Return a whole plan:
 - summary: what will change, in one or two plain sentences.
 - steps: the changes to make, in order. Include the tests that will show the change works.

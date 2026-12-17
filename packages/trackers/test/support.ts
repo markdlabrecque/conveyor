@@ -81,6 +81,8 @@ export interface Play {
   /** The second look's answers to the checks it is asked about. Without it, the page is wrong every time. */
   judge?: (asked: { name: string }[]) => { name: string; verdict: string; reason: string; source?: string }[];
   faults?: string[];
+  /** The made-up data the implementer, the reviser and the reviewer list. Without it each lists none. */
+  madeUp?: { [agent: string]: { file: string; stands_for: string; capture: string }[] };
   /** Runs when an agent is called, before it answers. */
   before?: (agent: string) => void | Promise<void>;
 }
@@ -127,7 +129,7 @@ export function playedModel(play: Play) {
       if (agent.name === "reviser") {
         const list = play.revises ?? [REVISED];
         await put(workspace, "src/slug.js", list[Math.min(revisions++, list.length - 1)]!);
-        return { usage, output: { summary: "Handled the review.\nMore words.", tests_added: [], notes: [] } };
+        return { usage, output: { summary: "Handled the review.\nMore words.", tests_added: [], notes: [], made_up: (play.madeUp?.reviser ?? []) as Json } };
       }
       if (agent.name === "planner") {
         const plan: { [k: string]: Json } = {
@@ -156,7 +158,7 @@ export function playedModel(play: Play) {
         return { usage, output: { checks: answers as unknown as Json } };
       }
       if (agent.name === "reviewer") {
-        return { usage, output: { blocking: play.blocking?.[reviews++] ?? [], notes: ["Reads well."] } };
+        return { usage, output: { blocking: play.blocking?.[reviews++] ?? [], notes: ["Reads well."], made_up: (play.madeUp?.reviewer ?? []) as Json } };
       }
       if (play.hangs) await new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
       const list = play.writes ?? [FIXED];
@@ -165,7 +167,7 @@ export function playedModel(play: Play) {
       for (const [path, text] of Object.entries(play.alsoWrites?.[call] ?? {})) await put(workspace, path, text);
       return {
         usage,
-        output: { summary: "Slugs no longer keep extra spaces.", tests_added: [], notes: [], ...(play.tooBig?.[call] ? { too_big: play.tooBig[call]! } : {}), ...(play.implementPages ? { pages: play.implementPages } : {}) },
+        output: { summary: "Slugs no longer keep extra spaces.", tests_added: [], notes: [], made_up: (play.madeUp?.[agent.name] ?? []) as Json, ...(play.tooBig?.[call] ? { too_big: play.tooBig[call]! } : {}), ...(play.implementPages ? { pages: play.implementPages } : {}) },
       };
     },
   };
