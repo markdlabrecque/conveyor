@@ -54,6 +54,7 @@ const USAGE = `foundry <command> [options]
                                        Install copies Foundry at --commit (default HEAD) of --source (default: this checkout) to
                                        <data>/versions and runs the copy; data is $XDG_DATA_HOME/foundry/<name> (~/.local/share), refused
                                        inside a git worktree unless --force; --move-existing moves the checkout's .foundry there
+                                       --port <n> is the port it serves on (default 4680; 0 takes a free one at each start)
   service upgrade [--to <commit>] [--source <checkout>]
                                        validates the new copy, backs up the journal, stops (steps finish or checkpoint), switches,
                                        checks health, and goes back by itself when it does not start; keeps the last two versions
@@ -408,6 +409,13 @@ async function backupBeforeUpgrade(): Promise<void> {
   writeFileSync(file, `${VERSION}\n`);
 }
 
+function portFlag(): number | undefined {
+  if (flags.port === undefined) return undefined;
+  const port = Number(flags.port);
+  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("--port must be a port number");
+  return port;
+}
+
 async function serveCommand(): Promise<void> {
   const server = await import("@foundry/mcp-server");
   if (flags.stdio) {
@@ -424,8 +432,7 @@ async function serveCommand(): Promise<void> {
   // A server that was killed may have left containers; they go now, not at the first run.
   await served.engine.start();
   if (flags.stdio) return server.serveOverStdio(served);
-  const port = Number(flags.port ?? 4680);
-  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("--port must be a port number");
+  const port = portFlag() ?? 4680;
   const given = secret("mcp-token");
   const path = join(dataDir, "mcp-token");
   const token = given || (await server.bearerToken(path));
@@ -601,6 +608,7 @@ async function serviceCommand(action: string | undefined, argument: string | und
     name, ...(flags.factory && { factory: root }), data: dataDir, credentials, stopSeconds: stopLimitMs() / 1000,
     executor: (flags.executor ?? "docker") as "docker" | "local", start: !flags["no-start"],
     retention: (["workspaces", "artifacts", "images"] as const).flatMap((k) => (flags[k] ? [`--${k}`, flags[k]!] : [])),
+    ...(flags.port !== undefined && { port: portFlag()! }),
   });
   const say = (line: string) => console.error(line);
   const report = ({ ok, lines }: { ok: boolean; lines: string[] }) => {

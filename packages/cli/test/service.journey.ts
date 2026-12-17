@@ -2,7 +2,8 @@
 // service restarts and finishes its run" and "no token appears in unit, journal,
 // logs or process list". It installs a unit under a scratch name, with a temporary
 // data folder and a fake credential, and removes both afterwards. It never touches
-// the real service. Skipped where there is no user manager or systemd-creds.
+// the real service, and takes free ports, so it passes while a real one holds the
+// default port (a bug: it timed out there). Skipped where there is no user manager or systemd-creds.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -26,7 +27,7 @@ test("a killed service restarts and finishes its run, and no token appears anywh
   const name = `foundry-test-${Math.random().toString(36).slice(2, 8)}`;
   const credentials = join(box.base, "credentials");
   const source = scratchSource();
-  const flags = ["--name", name, "--factory", box.factory, "--data", box.data, "--executor", "local", "--credentials", credentials, "--stop-seconds", "3", "--source", source.dir];
+  const flags = ["--name", name, "--factory", box.factory, "--data", box.data, "--executor", "local", "--credentials", credentials, "--stop-seconds", "3", "--port", "0", "--source", source.dir];
   const foundry = (...args: string[]) => sh(process.execPath, [CLI, ...args, ...flags]);
   const unitFile = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "systemd", "user", `${name}.service`);
   t.after(() => {
@@ -117,7 +118,7 @@ test("a service outlives its source, upgrades with a waiting run, goes back from
   const name = `foundry-test-${Math.random().toString(36).slice(2, 8)}`;
   const credentials = join(box.base, "credentials");
   const home = box.data;
-  const flags = ["--name", name, "--factory", box.factory, "--data", home, "--executor", "local", "--credentials", credentials, "--stop-seconds", "3"];
+  const flags = ["--name", name, "--factory", box.factory, "--data", home, "--executor", "local", "--credentials", credentials, "--stop-seconds", "3", "--port", "0"];
   const foundry = (...args: string[]) => sh(process.execPath, [CLI, ...args, ...flags]);
   t.after(() => {
     foundry("service", "uninstall", "--purge-credentials");
@@ -192,7 +193,7 @@ test("a service installed from a task's worktree upgrades after that worktree is
   const source = scratchSource();
   const name = `foundry-test-${Math.random().toString(36).slice(2, 8)}`;
   const tree = `${source.dir}-task`;
-  const flags = ["--name", name, "--factory", box.factory, "--data", box.data, "--executor", "local", "--credentials", join(box.base, "credentials"), "--stop-seconds", "3"];
+  const flags = ["--name", name, "--factory", box.factory, "--data", box.data, "--executor", "local", "--credentials", join(box.base, "credentials"), "--stop-seconds", "3", "--port", "0"];
   const foundry = (...args: string[]) => sh(process.execPath, [CLI, ...args, ...flags]);
   t.after(() => {
     foundry("service", "uninstall", "--purge-credentials");
@@ -216,7 +217,7 @@ test("a service installed from a task's worktree upgrades after that worktree is
   git(source.dir, "commit", "--quiet", "-am", "docs: on main");
   assert.match(foundry("status").stdout, /source: 1 newer commit/);
   const upgraded = foundry("service", "upgrade");
-  // Whether the new version then starts depends on the computer (another service may hold the port); that the source was found does not.
+  assert.equal(upgraded.status, 0, upgraded.stderr + upgraded.stdout);
   const main = git(source.dir, "rev-parse", "main");
   assert.ok(!/is gone/.test(upgraded.stderr + upgraded.stdout), upgraded.stderr + upgraded.stdout);
   assert.match(upgraded.stderr + upgraded.stdout, new RegExp(`copying ${main.slice(0, 12)} from ${source.dir}`), upgraded.stderr + upgraded.stdout);

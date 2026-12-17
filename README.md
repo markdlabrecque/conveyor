@@ -158,7 +158,7 @@ A project with a `browser` setting shows what a change looks like. Its workflow 
 
 ```sh
 printf '%s' "$TOKEN" | npm run foundry -- service credential github-token   # also gitlab-token, mcp-token, claude-oauth-token, anthropic-api-key
-npm run foundry -- service install [--name foundry] [--commit <c>] [--source <checkout>] [--data <dir>] [--force] [--move-existing] [--no-start]
+npm run foundry -- service install [--name foundry] [--commit <c>] [--source <checkout>] [--data <dir>] [--force] [--move-existing] [--no-start] [--port <n>]
 npm run foundry -- service upgrade [--to <commit>] [--source <checkout>]
 npm run foundry -- service rollback
 npm run foundry -- service status
@@ -170,6 +170,7 @@ npm run foundry -- status    # holder of the lock, last poll per project, last e
 - The service's data (journal, mirrors, cache, runs, backups) is in `$XDG_DATA_HOME/foundry/<name>` (default `~/.local/share/foundry/<name>`), outside every checkout. `install` refuses a data folder inside a git worktree unless `--force`, and `--move-existing` moves the checkout's `.foundry` there (never over a journal). A project's `repo: "./.foundry/mirrors/x.git"` means `mirrors/x.git` in that data folder, so existing project files keep working.
 - `install` copies Foundry at `--commit` (default HEAD) of `--source` (default: the checkout it runs from) to `<data>/versions/<commit>`, installs its packages (`npm ci --omit=dev`) and validates its definitions. The unit runs that copy with the copy's own `factory/` (or the `--factory` named), so removing the checkout, or committing in it, changes nothing until `service upgrade`.
 - `upgrade [--to <commit>]` makes and validates the new copy (a copy that does not validate is refused, the service untouched), stops the service (steps under way finish within `--stop-seconds` or are left at their checkpoint), backs up the journal to `<data>/backups/`, switches, and waits until the new process holds the factory's lock and stays up. If it does not, it starts the previous version again by itself and exits 1. The last two versions are kept; `rollback` switches to the previous one the same way. Runs waiting for a person are in the journal and are untouched. A new version that changes the journal's format cannot be undone by going back: restore the backup then.
+- The service listens on port 4680. For a second service on one computer, give `install --port <n>`, or `--port 0` for a free port at each start (`service logs` shows it). Like `--stop-seconds`, it goes into the unit each time a command writes it: give it again to `upgrade`, `rollback` and `service credential`.
 - The unit's `PATH` never comes from the shell that runs the command. A first `install` writes Node's folder and the `PATH` of the systemd user manager; after that every command keeps the unit's `Environment=PATH=` line, so you can edit it. `service uninstall` and `install` write it afresh.
 - `replay <run>` without `--definitions` or `--dirty` compares a run with its own recorded definitions. A run recorded before Foundry gave agents the allowed protected files replays as the same. If such a replay still differs, Foundry itself has changed: the answer says that the version that recorded the run is needed, and names the commit its definitions came from.
 - `stats`, `replay`, `gate list` and `status` read the installed service's data folder when neither `--data` nor `FOUNDRY_HOME` is given (`--name` for a service not called `foundry`). The first three name the folder on stderr. Commands that start, change or remove runs (`run`, `gate answer`, `retry`, `cancel`, `clean`) use the checkout's `.foundry`: give them `--data` to act on the service's runs. A service installed with its own `--data` is not found this way: name that folder.
@@ -180,7 +181,7 @@ npm run foundry -- status    # holder of the lock, last poll per project, last e
 - A project whose poll fails twice in a row is asked less often (the interval doubled each time, to 30 minutes). Its last error and failure count show in `foundry status` and in the line under the web page's title.
 - `foundry clean` and a daily pass remove, for runs that have ended, the workspace and logs after `--workspaces` (default 14d), all of the run's files after `--artifacts` (default 90d), and Docker images Foundry built (labelled `foundry.owned=1`) after `--images` (default 30d) unless an unfinished run uses them. The journal and a waiting run's files are never removed. Images built before this label existed are not touched.
 - Before the first start of a different Foundry version, the journal is copied to `<data>/backups/`.
-- `npm run test:service` installs a unit under a scratch name with fake credentials, kills it, and removes it again.
+- `npm run test:service` installs a unit under a scratch name with fake credentials and a free port, kills it, and removes it again.
 
 ## Web page
 

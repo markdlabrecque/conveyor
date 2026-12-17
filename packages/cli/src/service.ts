@@ -118,6 +118,8 @@ export interface ServiceFlags {
   stopSeconds: number;
   start: boolean;
   retention: string[];
+  /** The port serve listens on; serve's own default when absent, a free one at each start when 0. */
+  port?: number;
 }
 
 /** What the data folder remembers about the installed versions. */
@@ -172,7 +174,7 @@ async function writeUnit(flags: ServiceFlags, state: State): Promise<string> {
   const text = unitText({
     name: flags.name, node: process.execPath, cli: join(copy, "packages", "cli", "src", "foundry.ts"),
     factory: state.factory ?? copy, data: flags.data, executor: flags.executor, credentials: presentCredentials(flags.credentials),
-    stopSeconds: flags.stopSeconds, extra: [...flags.retention, "--credentials", flags.credentials], path: kept ? "" : await servicePath(),
+    stopSeconds: flags.stopSeconds, extra: [...flags.retention, ...(flags.port !== undefined ? ["--port", String(flags.port)] : []), "--credentials", flags.credentials], path: kept ? "" : await servicePath(),
   });
   mkdirSync(unitDirectory(), { recursive: true });
   writeFileSync(file, kept ? text.replace(PATH_LINE, () => kept) : text);
