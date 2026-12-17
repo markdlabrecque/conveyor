@@ -595,7 +595,7 @@ export class Intake {
         // A picture that cannot be posted is left out; the comment about the revision is still made.
         const pictures = run.state !== "delivered" || !browse ? NO_PICTURES : await postPictures(
           browse, (artifact) => engine.artifacts.readBytes(run.runId, artifact), tracker.forge, `${run.ticket}-${run.runId}`,
-          { heading: "Before and after, compared with the original base" },
+          { heading: "Before and after, compared with the target branch" },
         ).catch((error: Error) => ({ ...NO_PICTURES, line: `Pictures were not posted: ${error.message.split("\n")[0]}` }));
         await tracker.source.comment(run.ticket, reviseText(run, events, pictures) + mention(project), key);
         await engine.store.append(run.runId, { type: "ticket.reported", payload: { state: run.state } });
@@ -766,7 +766,9 @@ export class Intake {
     const mirror = repoPath(root, engine.dataDir, project.repo);
     const head = (await git(mirror, "rev-parse", "--verify", `refs/heads/${change.branch}^{commit}`)).trim();
     const base = (await git(mirror, "rev-parse", "--verify", `refs/heads/${change.base}^{commit}`)).trim();
-    const conflicts = await mergeConflicts(mirror, head, base);
+    // Always worked on together with the newest target branch: a branch can merge cleanly and still not build with it.
+    const behind = (await git(mirror, "merge-base", head, base)).trim() !== base;
+    const conflicts = behind && (await mergeConflicts(mirror, head, base));
     const original = (await engine.manifest(run.runId)).ticket;
     const past = history(await engine.store.events(run.runId));
     const plan = past.findLast((r) => ["plan", "refine", "replan"].includes(r.step) && r.status === "succeeded")?.output;
@@ -781,16 +783,16 @@ export class Intake {
     const body = reviseBody({
       ticket: original, plan: (plan ?? null) as any, diff: await changeDiff(mirror, head, base),
       threads: await tracker.forge.threads(change), checks, ...(checksUnread && { checksUnread }),
-      said, base: change.base, conflicts, round,
+      said, base: change.base, behind, conflicts, round,
     });
     const ticket: Ticket = {
       id: original.id, title: original.title, body, comments: [], labels: original.labels, priority: original.priority,
       branch: change.branch,
-      revise: { head, round, command, originalBase: (await engine.manifest(run.runId)).baseCommit, ...(pages.length && { pages: pages as unknown as Json[] }), ...(conflicts && { merge: base }), ...(checksUnread && { checksUnread }) },
+      revise: { head, round, command, originalBase: base, ...(pages.length && { pages: pages as unknown as Json[] }), ...(behind && { merge: base }), ...(checksUnread && { checksUnread }) },
     };
     return engine.createRun({
       loaded, root, project: project.id, ticket, base: head,
-      workflow: `${conflicts ? "revise-and-merge-base" : "revise-merge-request"}${project.browser ? "-browser" : ""}`,
+      workflow: `${behind ? "revise-and-merge-base" : "revise-merge-request"}${project.browser ? "-browser" : ""}`,
     });
   }
 

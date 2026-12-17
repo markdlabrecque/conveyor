@@ -260,8 +260,8 @@ export interface Ticket {
   priority: number;
   /** The branch a delivery goes to, when it is not the one the ticket's id and title name. Set by Foundry, never read from a tracker. */
   branch?: string;
-  /** Set when the run revises a change request that was delivered: the branch head it starts from, and a commit to merge in. */
-  revise?: { head: string; /** The commit the change request was first made on, which the pictures of a revision are compared with. */ originalBase?: string; /** The pages the first run looked at, as it named them. */ pages?: Json[]; merge?: string; round: number; /** The comment that asked for it, so that a restart never starts it twice. */ command?: string; /** Why the failed checks could not be read, when they could not. */ checksUnread?: string };
+  /** Set when the run revises a change request that was delivered: the branch head it starts from, and the target branch's commit to merge in when the branch lacks it. */
+  revise?: { head: string; /** The target branch's newest commit, which the revised branch holds and its pictures are compared with. Older runs hold the commit the change request was first made on. */ originalBase?: string; /** The pages the first run looked at, as it named them. */ pages?: Json[]; merge?: string; round: number; /** The comment that asked for it, so that a restart never starts it twice. */ command?: string; /** Why the failed checks could not be read, when they could not. */ checksUnread?: string };
 }
 
 export interface Usage { inputTokens: number; outputTokens: number; costUsd: number; turns: number }

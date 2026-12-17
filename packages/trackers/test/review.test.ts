@@ -1,6 +1,7 @@
 // Intent: the review-followup piece's done-when, on both played trackers - a review
 // comment becomes a second commit on the same branch; a person's commit survives;
-// a conflict is resolved; a stranger's command does nothing; the fourth revision is
+// newer commits on the base are always merged in (a revision once changed nothing,
+// though its branch did not compile with the newer main, because git found no conflict); a conflict is resolved; a stranger's command does nothing; the fourth revision is
 // refused; a merge is measured; replay calls no model. The factory, the engine, git
 // and the gates are the real ones; the tracker and the model are played.
 import assert from "node:assert/strict";
@@ -15,8 +16,8 @@ before(() => void delete process.env.NODE_TEST_CONTEXT);
 type Played = Awaited<ReturnType<typeof played>>;
 
 /** A run taken through its approval to a delivered change request, and the intake that polls it. */
-async function delivered(kind: "github" | "gitlab", play: Parameters<typeof played>[1] = {}) {
-  const t = await played(kind, play);
+async function delivered(kind: "github" | "gitlab", play: Parameters<typeof played>[1] = {}, settings?: string) {
+  const t = await played(kind, play, undefined, undefined, settings);
   const run = t.start();
   await run.tick();
   t.say("alice", `/foundry approve ${t.plan()}`);
@@ -109,6 +110,33 @@ for (const kind of ["github", "gitlab"] as const) {
       assert.deepEqual(parents(t, t.head()), [pushed]);
       assert.equal(t.hosted.git("show", `${t.branch}:NOTES.md`), "Pat, mid-run.");
       assert.equal(t.hosted.git("show", `${t.branch}:src/slug.js`), REVISED.trim());
+    });
+
+    test("what fails only with the newer base, with no textual conflict, is seen and fixed in one revision", async () => {
+      // The reviser finds nothing to do; the gates, run on the two together, send the fixer what newer main now asks.
+      const { t, run } = await delivered(kind, { writes: [FIXED, REVISED], revises: [FIXED] }, 'dependencies: "stop",');
+      const first = t.head();
+      t.pushAs("main", {
+        "test/underscores.test.js": 'import assert from "node:assert/strict";\nimport { test } from "node:test";\nimport { slug } from "../src/slug.js";\n\ntest("underscores separate words", () => assert.equal(slug("a_b"), "a-b"));\n',
+        "tools/package.json": '{ "name": "tools", "private": true }\n',
+      }, "feat: separate words at underscores");
+      const base = t.head("main");
+      assert.equal(t.hosted.git("merge-tree", "--write-tree", "--no-messages", t.branch, "main").length, 40, "there is no textual conflict");
+      t.say("alice", "/foundry revise");
+      await run.tick();
+
+      const [revision] = await revisionRuns(run);
+      const events = await run.engine.store.events(revision!.runId);
+      assert.equal(revision!.state, "delivered", JSON.stringify(events.at(-1)!.payload));
+      const verify = events.filter((e) => e.type === "step.finished" && e.step === "verify").map((e) => e.payload.status);
+      assert.deepEqual(verify, ["failed", "succeeded"]);
+      assert.deepEqual(parents(t, t.head()), [first, base]);
+      assert.equal(t.hosted.git("show", `${t.branch}:src/slug.js`), REVISED.trim());
+      assert.match(t.model.calls.find((c) => c.agent === "reviser")!.input.ticket.body, /main has moved on since this branch left it/);
+      // The reviewer is shown the revision's own work, not what the base branch brought.
+      const shown: string = t.model.calls.findLast((c) => c.agent === "reviewer")!.input.inputs.diff;
+      assert.match(shown, /src\/slug\.js/);
+      assert.doesNotMatch(shown, /underscores\.test\.js|tools\/package\.json/);
     });
 
     test("a conflict with the base is told once, resolved on request, and every gate runs again", async () => {

@@ -28,6 +28,8 @@ export interface Revision {
   /** What the approver wrote after /foundry revise. */
   said: string;
   base: string;
+  /** The base branch holds commits the branch lacks, so it is merged in; and whether that conflicts. */
+  behind: boolean;
   conflicts: boolean;
   /** Why the failed checks could not be read, when they could not. */
   checksUnread?: string;
@@ -47,6 +49,7 @@ export function reviseBody(r: Revision): string {
     ...(r.plan ? ["## The approved plan", "", r.plan.summary ?? "", "", "Steps:", list(r.plan.steps), ""] : []),
     ...(r.said ? ["## What the approver asked for", "", r.said, ""] : []),
     ...(r.conflicts ? [`## Conflicts`, "", `The branch conflicts with its base branch, ${r.base}. The base branch is being merged in; the files below hold the conflicts.`, ""] : []),
+    ...(r.behind && !r.conflicts ? ["## The base branch", "", `${r.base} has moved on since this branch left it, and its newest commit has been merged in, with no textual conflict. The two may still not build or pass together.`, ""] : []),
     "## Review threads still open",
     "",
     ...(r.threads.length

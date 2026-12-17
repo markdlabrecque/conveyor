@@ -1,7 +1,8 @@
 // Revises a change request that was delivered: the branch as it stands is the base, and the work is one more
 // commit on it. The ticket's body holds what to revise from (the plan, the diff, review threads, failed
 // checks), each marked as data. Delivery is a new commit on the same branch; nothing is overwritten.
-// The second workflow merges the base branch in first, for a change request that conflicts with it.
+// The second workflow merges the base branch in first. Intake starts it whenever the base branch has commits the change
+// request lacks, conflicting or not, so that the agent and every gate work on the two together.
 import { agent, command, deliver, gate, loop, projectGates, TooBig, workflow, type Json, type Schema } from "@foundry/kernel";
 import { fixer, reviewer, reviser } from "../agents/agents.ts";
 

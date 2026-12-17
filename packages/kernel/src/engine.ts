@@ -14,7 +14,7 @@ import {
 import { asOutput, picturesFor, runBrowser, type BrowserOutput } from "./browse.ts";
 import { acceptChecks, keepChecks } from "./checks.ts";
 import { runChecks, SECOND_LOOK, type ChecksOutput } from "./ticket-checks.ts";
-import { git, revParse } from "./git.ts";
+import { git, mergeTree, revParse } from "./git.ts";
 import { repoPath } from "./repo-path.ts";
 import { parseJunit, type TestReport, type TestStatus } from "./junit.ts";
 import { stepInput } from "./input.ts";
@@ -375,7 +375,7 @@ export class Engine {
           const last = this.#lastRef(events);
           await workspace.reset(last ?? manifest.baseCommit);
           // Setup installed what the base commit names; a resumed run's changed packages come back.
-          if (last) await this.#dependencies(runId, bundle, workspace, manifest.baseCommit, manifest.baseCommit, last);
+          if (last) await this.#dependencies(runId, bundle, workspace, manifest, manifest.baseCommit, last);
           for (;;) {
             events = await this.store.events(runId);
             if (await this.store.cancelRequested(runId)) return await this.#finish(runId, "cancelled", "cancelled on request", false);
@@ -545,7 +545,7 @@ export class Engine {
       if (step.kind === "agent" || step.kind === "command") {
         // A step that changed a manifest or lockfile leads to the one stage that fetches packages, or stops the run.
         try {
-          if (await this.#dependencies(runId, bundle, workspace, manifest.baseCommit, startRef, ref)) ref = await workspace.checkpoint(past.length + 1);
+          if (await this.#dependencies(runId, bundle, workspace, manifest, startRef, ref)) ref = await workspace.checkpoint(past.length + 1);
         } catch (error) {
           if (!(error instanceof DependencyStop)) throw error;
           stop = error;
@@ -580,14 +580,14 @@ export class Engine {
 
     if (kept) {
       await workspace.reset(kept.ref);
-      await this.#dependencies(runId, bundle, workspace, manifest.baseCommit, startRef, kept.ref);
+      await this.#dependencies(runId, bundle, workspace, manifest, startRef, kept.ref);
     }
     for (;;) {
       let input: { [k: string]: Json };
       try {
         const wantsDiff = (step.kind === "agent" || step.kind === "deliver") && step.in.includes("diff");
         // A likely secret is never put in front of an agent or into the journal.
-        const diff = wantsDiff ? redact(await workspace.diff(manifest.baseCommit, startRef)) : undefined;
+        const diff = wantsDiff ? redact(await workspace.diff(await this.#ownFrom(manifest, workspace), startRef)) : undefined;
         input = stepInput(bundle.workflow, bundle.project, manifest.ticket, past, id, diff);
       } catch (error) {
         await started({ definition: step as unknown as Json });
@@ -631,18 +631,29 @@ export class Engine {
     }
   }
 
+  /** Where the run's own change starts: its base commit, or what git made by itself of merging the base branch into it. */
+  async #ownFrom(manifest: Manifest, workspace: Workspace): Promise<string> {
+    const merged = manifest.ticket.revise?.merge;
+    return merged ? (await mergeTree(workspace.repository, manifest.baseCommit, merged)).tree : manifest.baseCommit;
+  }
+
   /**
    * After a step: when it changed a manifest or lockfile, fetches the packages in one recorded stage, or ends the
-   * run when the project's policy is to stop. Returns whether it fetched.
+   * run when the project's policy is to stop. What a merged base branch changed is already the project's, so it
+   * stops nothing and is fetched. Returns whether it fetched.
    */
-  async #dependencies(runId: string, bundle: Bundle, workspace: Workspace, base: string, from: string, to: string): Promise<boolean> {
+  async #dependencies(runId: string, bundle: Bundle, workspace: Workspace, manifest: Manifest, from: string, to: string): Promise<boolean> {
     const files = await changedDependencyFiles(workspace.repository, from, to);
     const changed = changedFolders(files);
     if (!changed.length) return false;
     if ((bundle.project.dependencies ?? "fetch-only") === "stop") {
-      const changes = await dependencyChanges(workspace.repository, from, to);
-      const named = describeChanges(changes) || `changed ${files.join(", ")}`;
-      throw new DependencyStop(`dependencies changed: ${named}`);
+      const since = manifest.ticket.revise?.merge ? await this.#ownFrom(manifest, workspace) : from;
+      const own = await changedDependencyFiles(workspace.repository, since, to);
+      if (own.length) {
+        const changes = await dependencyChanges(workspace.repository, since, to);
+        const named = describeChanges(changes) || `changed ${own.join(", ")}`;
+        throw new DependencyStop(`dependencies changed: ${named}`);
+      }
     }
     if (!workspace.fetchDependencies) return false;
     const folders = await lockedFolders(workspace.repository, to, changed);
@@ -651,7 +662,7 @@ export class Engine {
     const dirs = [...new Set(folders.map((f) => f.dir))];
     const configs = dirs.flatMap((dir) => CONFIG_FILES.map((c) => (dir === "." ? c : `${dir}/${c}`)));
     await this.#stage(runId, "dependencies", () => workspace.fetchDependencies!({
-      base, commands: folders.map(stageCommands).map((c) => ({ fetch: c.fetch, build: c.build })),
+      base: manifest.baseCommit, commands: folders.map(stageCommands).map((c) => ({ fetch: c.fetch, build: c.build })),
       hosts, configs: [...new Set(configs)],
     }));
     return true;
@@ -889,7 +900,7 @@ export class Engine {
                 secondLook: async (asked: Json, stop: AbortSignal) => {
                   // The session reads the change as committed, without what the app left in the tree.
                   await workspace.reset(head);
-                  const diff = redact(await workspace.diff(manifest.baseCommit, head));
+                  const diff = redact(await workspace.diff(await this.#ownFrom(manifest, workspace), head));
                   const pictures = await picturesFor(this.artifacts, runId, given.browse);
                   return this.#backends.agent!.run({
                     ...context, signal: stop, agent: judge, schema: SECOND_LOOK, lock: bundle.lock,

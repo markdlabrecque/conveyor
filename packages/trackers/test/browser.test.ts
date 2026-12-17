@@ -1,7 +1,7 @@
 // Intent: FOUN-48 piece 1 - on a played GitLab and a played model, a change that shows in the app is photographed
 // between verify and review, the pair is uploaded and shown in a short "Before and after" section of the merge
 // request, a new version that does not start goes to the fixer for 2 rounds, a rework is photographed again, a revision
-// posts fresh pictures compared with the original base, and replay calls no model. The factory, engine, git, gates,
+// posts fresh pictures compared with the newest target branch, and replay calls no model. The factory, engine, git, gates,
 // tracker client and upload are real; the model and the host are played, and the app and its browser are a stand-in
 // (their own journeys are packages/sandbox/test/browser.journey.ts and registry-browser.journey.ts).
 import assert from "node:assert/strict";
@@ -11,7 +11,7 @@ import { before, describe, test } from "node:test";
 import { parseJunit, replay, StepError, type CheckResult, type Measure, type TestRun } from "@foundry/kernel";
 import { Browsers, PAGES, SETTINGS, prepared } from "./browser-stand-in.ts";
 import { played } from "./harness.ts";
-import { BROKEN, FIXED, REVISED, git } from "./support.ts";
+import { BROKEN, FIXED, REVISED } from "./support.ts";
 
 before(() => void delete process.env.NODE_TEST_CONTEXT);
 
@@ -132,23 +132,23 @@ describe("the browser step on a played GitLab", () => {
     assert.equal(t.model.calls.filter((c) => c.agent === "fixer").length, 0);
   });
 
-  test("a revision posts fresh pictures, compared with the original base", async () => {
+  test("a revision posts fresh pictures, compared with the newest target branch", async () => {
     const browsers = new Browsers();
     const { t, run } = await delivered(browsers);
     t.say("alice", `/foundry approve ${t.plan()}`);
     await run.tick();
-    const originalBase = git(t.made.repo, "rev-parse", "main");
+    t.pushAs("main", { "NOTES.md": "Newer.\n" }, "docs: add a note");
     const before = t.hosted.uploads.size;
     t.say("alice", "/foundry revise Treat underscores as separators too.");
     await run.tick();
     const revision = (await run.runs()).find((r) => r.workflow.startsWith("revise"))!;
-    assert.equal(revision.workflow, "revise-merge-request-browser");
+    assert.equal(revision.workflow, "revise-and-merge-base-browser");
     assert.equal(revision.state, "delivered");
     assert.equal(t.hosted.git("show", `${t.branch}:src/slug.js`), REVISED.trim());
     assert.equal(t.hosted.uploads.size, before + 4);
     assert.match(t.ours().at(-1)!, /Before and after/);
     assert.match(t.ours().at(-1)!, /!\[After\]\(.*\/uploads\//);
-    assert.equal(browsers.bases.at(-1), originalBase, "the old pictures came from the commit the change request was first made on");
+    assert.equal(browsers.bases.at(-1), t.head("main"), "the old pictures show the target branch, so that its own changes are not shown as the revision's");
     assert.notEqual(browsers.bases.at(-1), t.head(t.branch), "not from the branch's own tip");
   });
 });
