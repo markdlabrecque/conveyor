@@ -122,6 +122,7 @@ async function get(path) {
 }
 
 let drawn = "";
+let shown = "";
 let asked = 0;
 
 /** Redraws only when what was read has changed, so that a chart under the pointer stays put. */
@@ -149,7 +150,11 @@ async function refresh(picked) {
     if (next === drawn || (!picked && document.activeElement?.tagName === "SELECT")) return;
     drawn = next;
     const focused = document.activeElement?.id;
+    // A new table starts at its left edge, so the same page's tables go back to the column being read.
+    const lefts = shown === hash ? [...main.querySelectorAll(".scroll")].map((s) => s.scrollLeft) : [];
+    shown = hash;
     main.replaceChildren(...page === "measures" ? measuresPage(data, () => refresh(true)) : { now: nowPage, events: runsPage, run: runPage }[page](data));
+    main.querySelectorAll(".scroll").forEach((s, i) => { if (lefts[i]) s.scrollLeft = lefts[i]; });
     if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
   } catch (error) {
     if (mine !== asked) return;
