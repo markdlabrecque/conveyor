@@ -117,13 +117,13 @@ test("a browser container that was refused processes, ran out of memory or stopp
 // of the page; and the second look and the checker are given each page's text with its links, from a failed check only
 // what the page said and none of what Playwright's own account asks of its reader.
 test("each check runs on its own, a refused sign-in runs none, and the page's text comes with a failure", { timeout: 20 * 60_000 }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), "foundry-checks-app-"));
+  const dir = scratch("checks-app");
   git(dir, "init", "--quiet", "--initial-branch=main");
   write(dir, { "server.js": page("<h1>Retainers</h1><a href=/edit>Edit project</a>"), "package-lock.json": LOCK });
   commitAll(dir, "chore: start");
   const head = git(dir, "rev-parse", "HEAD");
-  const data = mkdtempSync(join(tmpdir(), "foundry-checks-data-"));
-  const executor = new DockerExecutor({ cacheDir: mkdtempSync(join(tmpdir(), "foundry-cache-")) });
+  const data = scratch("checks-data");
+  const executor = new DockerExecutor({ cacheDir: scratch("cache") });
   const env = environment("node-24", { image: "node:24-slim", setup: [], egress: [], limits: { cpus: 2, memoryMb: 2048, pids: 512 } });
   const described = await executor.describe?.(env);
   const id = `checks-own-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
