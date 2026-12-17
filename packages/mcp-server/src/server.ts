@@ -5,6 +5,7 @@ import {
   compare, GROUPS, loadDefinitions, parseSince, parseTraceparent, stats, validate, ValidationError, VERSION,
   type Definitions, type Group, type RunRow, type StepRow, type Ticket,
 } from "@foundry/kernel";
+import { askTools } from "@foundry/ask";
 import type { Foundry } from "./foundry.ts";
 import { mermaid, type StepNumbers } from "./mermaid.ts";
 
@@ -329,6 +330,15 @@ export function createServer({ engine, root, scheduler, check }: Foundry): McpSe
       return { ...result };
     },
   );
+
+  // The read-only tools for questions about Foundry, which answer in short text.
+  for (const ask of askTools({ store: engine.store, artifacts: engine.artifacts, dataDir: engine.dataDir, root, ...(scheduler.dailyCapUsd !== undefined && { dailyCapUsd: scheduler.dailyCapUsd }) })) {
+    server.registerTool(
+      ask.name,
+      { description: ask.description, inputSchema: fromJsonSchema<{ [key: string]: unknown }>(ask.inputSchema as never), annotations: { readOnlyHint: true } },
+      async (args) => ({ content: [{ type: "text" as const, text: await ask.answer(args) }] }),
+    );
+  }
 
   // Every run id and artifact name is checked before it becomes part of a path.
   const resource = (name: string, template: string, description: string, mimeType: string, read: (runId: string, artifact: string) => Promise<string>) => {

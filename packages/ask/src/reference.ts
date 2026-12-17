@@ -1,0 +1,120 @@
+// The measures, the README and the committed definitions.
+import { readFile } from "node:fs/promises";
+import {
+  compare, DEFAULT_LIMITS, formatMeasure, git, loadDefinitions, parseSince, stats,
+  type Definitions, type Group, type Project, type Workflow,
+} from "@foundry/kernel";
+import { brief } from "./page.ts";
+import type { Source } from "./source.ts";
+
+const heading = (group: { [key: string]: string }) => Object.entries(group).map(([k, v]) => `${k}=${k === "commit" ? v.slice(0, 12) : v}`).join(" ") || "all runs";
+
+export interface MeasureArgs { by?: Group[]; since?: string; project?: string; workflow?: string; run?: string; compare?: [string, string] }
+
+export async function measures(source: Source, args: MeasureArgs): Promise<string> {
+  const filter = {
+    ...(args.since && { since: parseSince(args.since) }),
+    ...(args.project && { project: args.project }),
+    ...(args.workflow && { workflow: args.workflow }),
+    ...(args.run && { run: args.run }),
+  };
+  const lines: string[] = [];
+  if (args.compare) {
+    const result = await compare(source.store, args.compare[0], args.compare[1], args.by, filter);
+    lines.push(`Measures as foundry stats --compare gives them. A = ${result.a.slice(0, 12)}, B = ${result.b.slice(0, 12)}.`);
+    const since = filter.since ?? -Infinity;
+    const tickets = (commit: string) => source.store.runs().then((runs) => new Set(runs
+      .filter((r) => (r.definitions ?? "unpinned") === commit && r.createdAt >= since && (!filter.run || r.runId === filter.run)
+        && (!filter.project || r.project === filter.project) && (!filter.workflow || r.workflow === filter.workflow))
+      .map((r) => `${r.project} ${r.ticket}`)));
+    const [a, b] = [await tickets(result.a), await tickets(result.b)];
+    if (![...a].some((t) => b.has(t))) lines.push("Warning: the two versions share no ticket, so a difference between them says nothing about the versions.");
+    for (const [title, rows] of [["runs", result.runs], ["steps", result.steps]] as const) {
+      lines.push("", `${title} (A, then B)`);
+      for (const row of rows) {
+        lines.push(`  ${heading(row.group)}`);
+        const [first, second] = [row.a, row.b] as unknown as (Record<string, number | null> | null)[];
+        for (const name of Object.keys((first ?? second)!)) lines.push(`    ${name}: ${formatMeasure(name, first?.[name] ?? null)} | ${formatMeasure(name, second?.[name] ?? null)}`);
+      }
+    }
+  } else {
+    const result = await stats(source.store, args.by, filter);
+    lines.push("Measures as foundry stats gives them; money is list price.", `spent by every run in the last 24 hours: $${result.spentLast24hUsd.toFixed(4)}`);
+    for (const [title, rows] of [["runs", result.runs], ["steps", result.steps]] as const) {
+      lines.push("", title);
+      if (!rows.length) lines.push("  none match");
+      for (const row of rows) {
+        lines.push(`  ${heading(row.group)}`);
+        for (const [name, value] of Object.entries(row.measures)) lines.push(`    ${name}: ${formatMeasure(name, value)}`);
+      }
+    }
+  }
+  return lines.join("\n");
+}
+
+// The README of the Foundry that is running, not of a factory repository elsewhere.
+const README = new URL("../../../README.md", import.meta.url);
+
+export async function guide({ section }: { section?: string }): Promise<string> {
+  const sections = (await readFile(README, "utf8")).split(/^(?=## )/m).map((text, i) => ({
+    title: i ? text.slice(3, text.indexOf("\n")).trim() : "Introduction", text: text.trim(),
+  }));
+  const list = sections.map((s) => `- ${s.title} (${s.text.length} characters)`).join("\n");
+  if (!section) return `Sections of Foundry's guide; call guide with section to read one.\n${list}`;
+  const wanted = section.toLowerCase();
+  const found = sections.find((s) => s.title.toLowerCase() === wanted) ?? sections.find((s) => s.title.toLowerCase().includes(wanted));
+  return found ? found.text : `No section "${brief(section, 100)}". The sections are:\n${list}`;
+}
+
+const cache = new Map<string, Definitions>();
+
+/** The definitions of the factory's last commit, never of a commit a caller names. */
+async function committed(root: string): Promise<{ definitions: Definitions; commit: string }> {
+  const head = (await git(root, "rev-parse", "HEAD")).trim();
+  const key = `${root} ${head}`;
+  let definitions = cache.get(key);
+  if (!definitions) cache.set(key, definitions = (await loadDefinitions(root, { commit: head })).definitions);
+  return { definitions, commit: head };
+}
+
+const sorted = <T>(table: { [id: string]: T }) => Object.entries(table).sort(([a], [b]) => (a < b ? -1 : 1)).map(([, v]) => v);
+const workflowsOf = (project: Project) => [...new Set([project.workflow, ...Object.values(project.labels ?? {})])];
+const stepsOf = (workflow: Workflow) => Object.entries(workflow.steps)
+  .map(([id, step]) => `${id} (${step.kind}${step.kind === "agent" ? ` ${step.agent.name}` : ""}${step.timeout ? `, ${step.timeout}` : ""})`).join(", ");
+
+export async function settings(source: Source, { project }: { project?: string }): Promise<string> {
+  const { definitions, commit } = await committed(source.root);
+  const projects = sorted(definitions.projects);
+  if (project && !Object.hasOwn(definitions.projects, project)) {
+    throw new Error(`no project "${brief(project, 100)}"; there are ${projects.map((p) => p.id).join(", ")}`);
+  }
+  const chosen = project ? [definitions.projects[project]!] : projects;
+  const workflows = project ? [...new Set(chosen.flatMap(workflowsOf))] : Object.keys(definitions.workflows).sort();
+  const agents = sorted(definitions.agents);
+  const lines = [
+    `Settings committed at ${commit.slice(0, 12)}.${source.dailyCapUsd === undefined ? "" : ` Daily cap: $${source.dailyCapUsd}.`}${project ? "" : " Call settings with project for one project's gate commands."}`,
+    ...definitions.loadErrors.map((e) => `load error: ${brief(e, 300)}`),
+    "", "projects",
+  ];
+  for (const p of chosen) {
+    const tracker = p.tracker as { kind: string; repository?: string; path?: string } | undefined;
+    lines.push(`${p.id}${p.paused ? " (paused)" : ""}: workflow ${p.workflow}, branch ${p.branch ?? "default"}, environment ${p.environment}, tracker ${tracker ? `${tracker.kind} ${tracker.repository ?? tracker.path}` : "none"}`);
+    if (p.labels) lines.push(`  labels that pick another workflow: ${Object.entries(p.labels).map(([l, w]) => `${l} -> ${w}`).join(", ")}`);
+    lines.push(`  plan approval: ${p.approval ?? "command"}, approvers: ${p.approvers?.join(", ") || "none (only the CLI and MCP answer)"}, dependencies: ${p.dependencies ?? "fetch-only"}, browser step: ${p.browser ? "yes" : "no"}`);
+    lines.push(project ? "  gates:" : `  gates: ${p.gates?.map((g) => g.name).join(", ") || "none"}`);
+    if (project) for (const gate of p.gates ?? []) lines.push(`    ${gate.name}: ${gate.run}`);
+    if (p.rules) lines.push(`  change rules: ${JSON.stringify(p.rules)}`);
+    const limits = definitions.environments[p.environment]?.limits;
+    if (limits) lines.push(`  container limits: ${JSON.stringify(limits)}`);
+  }
+  lines.push("", `change rules block by default; default limits: ${JSON.stringify(DEFAULT_LIMITS)}`, "", "agents");
+  for (const a of agents) {
+    lines.push(`${a.name}: ${a.model}, ${a.limits ? `at most ${a.limits.turns} turns, $${a.limits.usd}, ${a.limits.minutes} minutes` : "no limits of its own"}, tools ${a.tools.join(", ") || "none"}`);
+  }
+  lines.push("", "workflows");
+  for (const id of workflows) {
+    const workflow = definitions.workflows[id];
+    if (workflow) lines.push(`${id}: ${stepsOf(workflow)}`);
+  }
+  return lines.join("\n");
+}

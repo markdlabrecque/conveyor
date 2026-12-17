@@ -2,7 +2,7 @@
 
 An automated software factory. Each ticket becomes a run: a fixed step graph, with every step's input and result written to an append-only journal.
 
-This repository holds the kernel (`packages/kernel`), the sandbox (`packages/sandbox`), MCP servers as steps (`packages/mcp-steps`), agent steps (`packages/agent`), Foundry's own MCP server (`packages/mcp-server`), the command line (`packages/cli`), a web page of runs (`packages/web`), the bench (`packages/bench`) and delivery to a local forge (`packages/trackers`). `factory/` holds the standard workflow. GitHub is the first hosted tracker (`packages/trackers`); the interfaces an adapter implements are in `packages/kernel/src/backends.ts`.
+This repository holds the kernel (`packages/kernel`), the sandbox (`packages/sandbox`), MCP servers as steps (`packages/mcp-steps`), agent steps (`packages/agent`), Foundry's own MCP server (`packages/mcp-server`), its read-only tools for questions (`packages/ask`), the command line (`packages/cli`), a web page of runs (`packages/web`), the bench (`packages/bench`) and delivery to a local forge (`packages/trackers`). `factory/` holds the standard workflow. GitHub is the first hosted tracker (`packages/trackers`); the interfaces an adapter implements are in `packages/kernel/src/backends.ts`.
 
 `command`, `gate` and `agent` steps run in one Docker container per run. `--executor local` runs them on your machine instead, with your environment, and **isolates nothing**. Loading definitions runs the TypeScript in `factory/` on your machine either way, and a Dockerfile's build has full network access, so use only definitions you trust.
 
@@ -192,6 +192,8 @@ npm run foundry -- status    # holder of the lock, last poll per project, last e
 Foundry's tools over MCP (protocol 2026-07-28; older clients are served too):
 
 `run_start`, `run_get`, `run_list`, `run_events`, `run_cancel`, `run_resume`, `run_retry`, `gate_list`, `gate_answer`, `workflow_list`, `workflow_describe`, `definitions_validate`, `project_list`, `stats_get`
+
+Eight more only read, and answer questions about Foundry's operations in short text: `now`, `find_runs`, `run_story`, `step_detail`, `search_log`, `measures`, `guide`, `settings`. Each answer is at most 8,000 characters, says what it left out and how to ask for it (`offset`), and has likely secrets replaced. `settings` reads the definitions of the factory's last commit and takes no commit; `guide` reads this file. `measures` gives the figures of `foundry stats`.
 
 A run's manifest, journal and artifacts are resources under `foundry://runs/<id>/`. No tool edits a definition: that takes a git commit.
 

@@ -1,0 +1,159 @@
+// Intent: FOUN-91, the read-tools part of FOUN-88's approved plan - eight
+// read-only tools over Foundry's records, each answer at most 8,000 characters,
+// saying what was left out and how to ask for it, redacted; definitions read
+// only as committed; figures that match foundry stats.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { writeHealth } from "@foundry/kernel";
+import { askTools, MAX_ANSWER, type Source } from "@foundry/ask";
+import { clean, sandbox, write } from "../../kernel/test/support.ts";
+import { ALL, FIRST_46, OUT_OF_TURNS, recording, replayed, RETRIED, REVISION, SECOND_46, type Recording } from "./recordings.ts";
+
+const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
+const CLI = fileURLToPath(new URL("../../cli/src/foundry.ts", import.meta.url));
+
+async function asking(recordings: Recording[] = ALL.map(recording), more: Partial<Source> = {}) {
+  const records = await replayed(recordings);
+  const tools = askTools({ ...records, root: ROOT, ...more });
+  const ask = (name: string, args: { [key: string]: unknown } = {}) => tools.find((t) => t.name === name)!.answer(args);
+  return { ...records, tools, ask };
+}
+
+/** What `foundry stats` prints for the same journal, each measure as `name value`. */
+function cliStats(dataDir: string, ...args: string[]): string[] {
+  const run = spawnSync(process.execPath, [CLI, "stats", "--data", dataDir, ...args], { encoding: "utf8", env: clean() });
+  assert.equal(run.status, 0, run.stderr);
+  return run.stdout.split("\n").filter((l) => l.startsWith("    ")).map((l) => l.trim().split(/\s+/).join(" "));
+}
+const measured = (answer: string) => answer.split("\n").filter((l) => l.startsWith("    ")).map((l) => l.trim().replace(":", ""));
+
+/** Every page of an answer, following the offset each one names. */
+async function pages(ask: (name: string, args: { [key: string]: unknown }) => Promise<string>, name: string, args: { [key: string]: unknown }) {
+  const all: string[] = [];
+  for (let offset: number | undefined = 0; offset !== undefined;) {
+    const answer: string = await ask(name, { ...args, offset });
+    assert.ok(answer.length <= MAX_ANSWER, `${answer.length} characters`);
+    all.push(answer);
+    const next = /call \w+ again with the same arguments and offset=(\d+)/.exec(answer);
+    offset = next ? Number(next[1]) : undefined;
+  }
+  return all;
+}
+
+test("a retried run's story is told in order, with its cost, gates, retry and change outcome", async () => {
+  const { ask } = await asking();
+  const story = await ask("run_story", { run: RETRIED });
+  const order = [
+    /gate approve opened \[approve\|reject\]/, /gate approve answered approve after 14m 10s/, /implement: succeeded 6m 24s, \$2\.3260, 54 turns/,
+    /recheckChecks: failed .*failed: test/, /run finished needs_person/, /RUN RETRIED from recheckChecks, 9 finished steps kept/,
+    /recheckChecks, attempt 2: succeeded/, /run finished delivered/, /change request merged; 0 commits by people, 1 revisions/,
+  ];
+  const at = order.map((line) => story.search(line));
+  assert.ok(at.every((i) => i >= 0), `${at}\n${story}`);
+  assert.deepEqual(at, [...at].sort((a, b) => a - b));
+  // The sum of what the recording's finished steps cost.
+  assert.match(story, /cost \$4\.2233 list price.*1 retry of the run/);
+});
+
+test("a ticket with several runs gives its newest run and names the others", async () => {
+  const { ask } = await asking();
+  const story = await ask("run_story", { run: "gh-85" });
+  assert.ok(story.startsWith(`${REVISION}: seymour GH-85`), story);
+  assert.ok(story.includes(`other runs of GH-85: ${RETRIED} (delivered`), story);
+  const found = await ask("find_runs", { ticket: "GH-46" });
+  assert.match(found, /^2 runs match/);
+  assert.deepEqual(found.split("\n").slice(1).map((l) => l.split(" ")[0]), [SECOND_46, FIRST_46]);
+  assert.match(await ask("find_runs", { state: "failed", since: "2026-12-16" }), new RegExp(`^1 runs match[^\n]*\n${OUT_OF_TURNS} seymour GH-84 failed`));
+  await assert.rejects(ask("run_story", { run: "GH-9999" }), /no run or ticket "GH-9999"; find_runs lists them/);
+});
+
+test("step_detail gives a step's error, its failing tests and the plan", async () => {
+  const { ask } = await asking();
+  assert.match(await ask("step_detail", { run: "GH-84", step: "implement" }), /error \(limit\): the agent reached its limit of 60 turns/);
+  assert.match(await ask("step_detail", { run: RETRIED, step: "recheckChecks" }), /recheckChecks visit 1[^]*attempt 1: failed[^]*attempt 2: succeeded/);
+  assert.match(await ask("step_detail", { run: RETRIED, step: "plan" }), /plan:\n\s+summary: The Media page and the picker will show the smallest resized copy/);
+  await assert.rejects(ask("step_detail", { run: RETRIED, step: "nope" }), /has no step "nope"; it has .*implement/);
+});
+
+test("measures gives the figures of foundry stats, for one run and for everything", async () => {
+  const { ask, dataDir } = await asking();
+  assert.deepEqual(measured(await ask("measures", { run: RETRIED })), cliStats(dataDir, "--run", RETRIED));
+  const everything = (await pages(ask, "measures", { by: ["project"] })).join("\n");
+  assert.deepEqual(measured(everything), cliStats(dataDir, "--by", "project"));
+});
+
+test("a long answer is cut at 8,000 characters and says how to read the rest, which loses nothing", async () => {
+  const { ask, dataDir } = await asking();
+  const by = ["commit", "step", "model"];
+  const answers = await pages(ask, "measures", { by });
+  assert.ok(answers.length > 1, "the answer was not long enough to be cut");
+  assert.match(answers[0]!, /\[left out after this: \d+ characters, about \d+ lines\. To read them, call measures again/);
+  const rest = answers.map((a) => a.split("\n").filter((l) => !l.startsWith("[left out")).join("\n")).join("\n");
+  assert.deepEqual(measured(rest), cliStats(dataDir, "--by", by.join(",")));
+});
+
+test("a secret in a log is not shown, and a picture is not searched", async () => {
+  // The recorded run that ran out of turns, with a token printed into its first log.
+  const run = recording(OUT_OF_TURNS);
+  const [name, text] = Object.entries(run.artifacts)[0]!;
+  const token = `ghp_${"a1B2".repeat(9)}`;
+  run.artifacts[name] = `cloning with ${token}\n${text}`;
+  const { ask } = await asking([run]);
+  const found = await ask("search_log", { run: OUT_OF_TURNS, text: "cloning with" });
+  assert.match(found, /^1 lines of [^]*cloning with \[redacted GitHub token\]/);
+  assert.match(await ask("search_log", { run: OUT_OF_TURNS, text: token }), /^0 lines/);
+});
+
+test("search_log shows a few matches with their neighbours and says how many it left out", async () => {
+  const { ask } = await asking();
+  const one = await ask("search_log", { run: "GH-84", text: "duplicate entries for crate", context: 1 });
+  assert.match(one, /from line 1 of 50\n1: warning\[duplicate\]: found 2 duplicate entries for crate 'block-buffer'\n2: /);
+  const many = await ask("search_log", { run: "GH-84", text: "Compiling", matches: 2, context: 0 });
+  assert.match(many, /Only the first 2 are shown, \d+ left out: raise matches/);
+  assert.equal(many.split("\n").filter((l) => /^\d+: .*Compiling/.test(l)).length, 2, many);
+});
+
+test("now shows the health, a run waiting at its gate and the spending", async () => {
+  // The retried run as it stood while its plan waited for a person.
+  const run = recording(RETRIED);
+  run.events = run.events.slice(0, run.events.findIndex((e) => e.type === "run.waiting") + 1);
+  const { ask, dataDir } = await asking([run], { dailyCapUsd: 40 });
+  writeHealth(dataDir, { pid: 7, writtenAt: Date.now(), diskBytes: null, polls: [{ project: "seymour", lastPollAt: null, lastOkAt: null, lastError: "rate limited", failures: 2, nextPollAt: null }] });
+  const answer = await ask("now");
+  assert.match(answer, /0 queued, 0 running, 1 waiting; seymour: not yet polled, failing ×2: rate limited/);
+  assert.match(answer, new RegExp(`Runs not finished: 1\n${RETRIED} seymour GH-85 waiting at approve`));
+  assert.match(answer, /Open gates, waiting for a person: 1\n[^\n]*step approve \[approve\|reject\]/);
+  assert.match(answer, /last 24 hours: \$[\d.]+ of a daily cap of \$40/);
+});
+
+test("measures warns when the two versions share no ticket, and not when they share one", async () => {
+  const { ask } = await asking();
+  assert.match(await ask("measures", { compare: ["25dd7fb", "c6e78a8"] }), /Warning: the two versions share no ticket/);
+  // The same recording once more, as a run of the same ticket at another version.
+  const again = recording(SECOND_46);
+  again.runId = "r-mxow8e7l-000000";
+  again.events[0]!.payload.manifest.definitions.commit = "0".repeat(40);
+  const shared = await asking([recording(SECOND_46), again]);
+  assert.doesNotMatch(await shared.ask("measures", { compare: ["25dd7fb", "0000000"] }), /Warning/);
+});
+
+test("settings reads the committed definitions, and takes no commit", async () => {
+  const box = sandbox();
+  write(box.factory, { "factory/projects/uncommitted.ts": 'import { project } from "@foundry/kernel";\nexport default project("uncommitted", { repo: "x", environment: "node", gates: [], workflow: "docs-change" });\n' });
+  const { ask, tools } = await asking([], { root: box.factory });
+  const answer = await ask("settings");
+  assert.match(answer, /^greeter: workflow /m);
+  assert.doesNotMatch(answer, /uncommitted/);
+  const schema = tools.find((t) => t.name === "settings")!.inputSchema;
+  assert.deepEqual(Object.keys(schema.properties), ["project", "offset"]);
+  assert.equal(schema.additionalProperties, false);
+  await assert.rejects(ask("settings", { project: "uncommitted" }), /no project "uncommitted"/);
+});
+
+test("guide lists the README's sections and gives the one asked for", async () => {
+  const { ask } = await asking([]);
+  assert.match(await ask("guide"), /- Recovery \(\d+ characters\)/);
+  assert.match(await ask("guide", { section: "recovery" }), /^## Recovery\n[^]*foundry retry <run>/);
+});

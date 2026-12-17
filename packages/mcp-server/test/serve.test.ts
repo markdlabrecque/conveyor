@@ -25,6 +25,7 @@ const MODERN = "2026-07-28";
 const TOOLS = [
   "run_start", "run_get", "run_list", "run_events", "run_cancel", "run_resume", "run_retry", "gate_list", "gate_answer",
   "workflow_list", "workflow_describe", "definitions_validate", "project_list", "stats_get",
+  "now", "find_runs", "run_story", "step_detail", "search_log", "measures", "guide", "settings",
 ];
 
 const serveArgs = (box: Sandbox, more: string[]) => [CLI, "serve", "--factory", box.factory, "--data", box.data, ...more];
@@ -76,7 +77,11 @@ test("over stdio a client starts a run, follows it, answers its gate and reads t
   for (let time = 0; time < 2; time++) {
     const { tools } = await client.listTools(undefined, { cacheMode: "refresh" });
     assert.deepEqual(tools.map((tool) => tool.name), TOOLS);
+    // The tools for questions about Foundry only read.
+    assert.ok(tools.slice(TOOLS.indexOf("now")).every((tool) => tool.annotations?.readOnlyHint === true));
   }
+  const settings = await client.callTool({ name: "settings", arguments: {} });
+  assert.match((settings.content as { text: string }[])[0]!.text, /^Settings committed at [0-9a-f]{12}/);
   assert.deepEqual((await call(client, "project_list")).projects.map((p: any) => [p.id, p.workflow]),
     [["greeter", "fix-and-test"], ["handbook", "docs-change"]]);
   assert.deepEqual((await call(client, "workflow_list")).workflows.map((w: any) => [w.id, w.projects]),
