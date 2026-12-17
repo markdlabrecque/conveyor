@@ -590,7 +590,7 @@ async function renewCredential(name: string, credential: service.CredentialName,
     // The running process holds the old token, which GitLab has ended.
     await service.restart(name);
     console.log(`${name}.service restarted to use it`);
-  } else if (existsSync(join(service.unitDirectory(), `${name}.service`))) service.refreshUnit(settings);
+  } else if (existsSync(join(service.unitDirectory(), `${name}.service`))) await service.refreshUnit(settings);
   return 0;
 }
 
@@ -630,7 +630,7 @@ async function serviceCommand(action: string | undefined, argument: string | und
       console.log(`${argument}: encrypted to ${file}`);
       // The unit names the credentials present, so it is written again to name this one.
       if (existsSync(join(service.unitDirectory(), `${name}.service`))) {
-        service.refreshUnit(settings());
+        await service.refreshUnit(settings());
         console.log(`the unit now loads it; restart to use it: systemctl --user restart ${name}.service`);
       }
       return 0;

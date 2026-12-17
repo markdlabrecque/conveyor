@@ -39,9 +39,9 @@ test("only the named credentials are read", () => {
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { repoPath } from "@foundry/kernel";
-import { dataDirectory, install, moveExisting, worktreeAround } from "../src/service.ts";
+import { dataDirectory, install, moveExisting, refreshUnit, worktreeAround } from "../src/service.ts";
 import { scratch } from "../../kernel/test/scratch.ts";
 
 test("the data folder is under XDG_DATA_HOME, or ~/.local/share", () => {
@@ -88,6 +88,41 @@ test("an existing .foundry moves to the data folder, and never over a journal", 
     assert.throws(() => moveExisting(join(base, "again"), data), /already holds a journal/);
     assert.throws(() => moveExisting(join(base, "none"), join(base, "fresh")), /no .* to move/);
   } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+// Intent: a bug - an upgrade run from a short-lived shell wrote that shell's temporary command
+// folders into the running service's unit. Install, upgrade and rollback write the unit the same way.
+test("the unit's PATH is not the calling shell's, and a unit that is there keeps its own", async () => {
+  const base = scratch("path");
+  const before = { PATH: process.env.PATH, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME };
+  try {
+    const data = join(base, "data");
+    mkdirSync(data);
+    writeFileSync(join(data, "service.json"), JSON.stringify({ source: base, factory: null, current: "e96a6d6884d3", previous: null }));
+    process.env.XDG_CONFIG_HOME = join(base, "config");
+    process.env.PATH = [join(base, "session-bin"), before.PATH].join(delimiter);
+    const flags = { name: "foundry-test-path", data, executor: "local" as const, credentials: join(base, "c"), stopSeconds: 3, start: false, retention: [] };
+    const file = join(base, "config", "systemd", "user", "foundry-test-path.service");
+    const line = () => readFileSync(file, "utf8").split("\n").filter((l) => l.includes("PATH="));
+
+    await refreshUnit(flags);
+    const [written] = line();
+    assert.ok(written?.includes(`PATH=${dirname(process.execPath)}:`), `Node's folder comes first: ${written}`);
+    assert.ok(written.split(/[:"]/).includes("/usr/bin"), written);
+    assert.ok(!written.includes("session-bin"), written);
+
+    const edited = 'Environment="PATH=%h/my tools:/usr/bin"';
+    writeFileSync(file, readFileSync(file, "utf8").replace(written, () => edited).replace("RestartSec=5", "RestartSec=6"));
+    await refreshUnit(flags);
+    assert.deepEqual(line(), [edited]);
+    assert.match(readFileSync(file, "utf8"), /^RestartSec=5$/m, "the rest of the unit is written again");
+  } finally {
+    for (const [name, value] of Object.entries(before)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
     rmSync(base, { recursive: true, force: true });
   }
 });

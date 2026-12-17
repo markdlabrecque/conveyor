@@ -150,15 +150,32 @@ function writeState(data: string, state: State): void {
   writeFileSync(statePath(data), `${JSON.stringify(state, null, 2)}\n`);
 }
 
-function writeUnit(flags: ServiceFlags, state: State): string {
+const PATH_LINE = /^Environment="?PATH=.*$/m;
+
+/** The PATH of a new unit: Node's own folder, then the user manager's PATH. Never the calling shell's, whose folders may be temporary. */
+async function servicePath(): Promise<string> {
+  const shown = await tryRun("systemctl", ["--user", "show-environment", "--output=json"]);
+  let manager: string | undefined;
+  try {
+    if (shown.ok) manager = (JSON.parse(shown.out) as { PATH?: string }).PATH;
+  } catch {
+    // An older systemd prints no JSON here.
+  }
+  return [...new Set([dirname(process.execPath), ...(manager || "/usr/local/bin:/usr/bin:/bin").split(":")])].join(":");
+}
+
+/** Writes the unit. A unit that is there keeps its PATH line as it is, also one a person edited. */
+async function writeUnit(flags: ServiceFlags, state: State): Promise<string> {
   const file = join(unitDirectory(), `${flags.name}.service`);
   const copy = versionDirectory(flags.data, state.current);
-  mkdirSync(unitDirectory(), { recursive: true });
-  writeFileSync(file, unitText({
+  const kept = existsSync(file) ? PATH_LINE.exec(readFileSync(file, "utf8"))?.[0] : undefined;
+  const text = unitText({
     name: flags.name, node: process.execPath, cli: join(copy, "packages", "cli", "src", "foundry.ts"),
     factory: state.factory ?? copy, data: flags.data, executor: flags.executor, credentials: presentCredentials(flags.credentials),
-    stopSeconds: flags.stopSeconds, extra: [...flags.retention, "--credentials", flags.credentials], path: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
-  }));
+    stopSeconds: flags.stopSeconds, extra: [...flags.retention, "--credentials", flags.credentials], path: kept ? "" : await servicePath(),
+  });
+  mkdirSync(unitDirectory(), { recursive: true });
+  writeFileSync(file, kept ? text.replace(PATH_LINE, () => kept) : text);
   return file;
 }
 
@@ -290,7 +307,7 @@ async function switchTo(flags: ServiceFlags, state: State, target: State, log: (
   if (backup) lines.push(`journal backed up: ${backup}`);
   const start = async (to: State) => {
     writeState(flags.data, to);
-    writeUnit(flags, to);
+    await writeUnit(flags, to);
     await systemctl("daemon-reload");
     await tryRun("systemctl", ["--user", "reset-failed", unit]);
     await systemctl("restart", unit);
@@ -328,7 +345,7 @@ export async function install(flags: ServiceFlags, options: InstallOptions, log:
   const earlier = readState(flags.data);
   const state: State = { source: from.checkout, factory: flags.factory ?? null, current: commit, previous: earlier && earlier.current !== commit ? earlier.current : earlier?.previous ?? null };
   writeState(flags.data, state);
-  const file = writeUnit(flags, state);
+  const file = await writeUnit(flags, state);
   await systemctl("daemon-reload");
   await systemctl("enable", `${flags.name}.service`);
   prune(flags.data, state);
@@ -506,7 +523,7 @@ export async function restart(name: string): Promise<void> {
   await systemctl("restart", `${name}.service`);
 }
 
-export function refreshUnit(flags: ServiceFlags): void {
+export async function refreshUnit(flags: ServiceFlags): Promise<void> {
   const state = readState(flags.data);
-  if (state) writeUnit(flags, state);
+  if (state) await writeUnit(flags, state);
 }
