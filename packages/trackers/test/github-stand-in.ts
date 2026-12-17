@@ -323,6 +323,9 @@ export async function standIn(gitRoot: string, app?: StandInApp) {
       response.writeHead(status as number, { "content-type": "application/json" }).end(JSON.stringify(answer));
     });
   });
+  // The client closes idle connections. Were the server to, a test process that stalls past the 5 seconds node allows would
+  // send its next request on a closed one: that poll fails, and the run stays "waiting".
+  server.keepAliveTimeout = 0;
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   server.unref();
   url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;

@@ -22,7 +22,7 @@ async function delivered(browsers = new Browsers()) {
   t.say("alice", `/foundry approve ${t.plan()}`);
   await run.tick();
   const [row] = await run.runs();
-  assert.equal(row!.state, "delivered", row!.reason ?? "");
+  assert.equal(row!.state, "delivered", [row!.reason, ...run.warnings].filter(Boolean).join("\n"));
   return { t, run, row: row! };
 }
 
