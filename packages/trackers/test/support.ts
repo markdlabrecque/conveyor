@@ -63,6 +63,9 @@ export interface Play {
   /** Other files the implementer and the fixer leave, call by call: a path and its text, or null to remove it. */
   alsoWrites?: { [path: string]: string | null }[];
   needsInput?: string;
+  /** What the planner, or the implementer and the fixer call by call, say of work that does not fit the size limit. */
+  planTooBig?: Json;
+  tooBig?: (Json | undefined)[];
   /** The files the planner lists, instead of src/slug.js alone. */
   planFiles?: string[];
   /** The implementer goes on until it is stopped. */
@@ -132,6 +135,7 @@ export function playedModel(play: Play) {
           risks: [], needs_input: play.needsInput !== undefined,
         };
         if (play.needsInput) plan.question = play.needsInput;
+        if (play.planTooBig) plan.too_big = play.planTooBig;
         if (play.points) plan.points = play.points;
         if (play.pages) plan.pages = play.pages;
         return { usage, output: plan };
@@ -161,7 +165,7 @@ export function playedModel(play: Play) {
       for (const [path, text] of Object.entries(play.alsoWrites?.[call] ?? {})) await put(workspace, path, text);
       return {
         usage,
-        output: { summary: "Slugs no longer keep extra spaces.", tests_added: [], notes: [], ...(play.implementPages ? { pages: play.implementPages } : {}) },
+        output: { summary: "Slugs no longer keep extra spaces.", tests_added: [], notes: [], ...(play.tooBig?.[call] ? { too_big: play.tooBig[call]! } : {}), ...(play.implementPages ? { pages: play.implementPages } : {}) },
       };
     },
   };

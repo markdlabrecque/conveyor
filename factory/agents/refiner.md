@@ -20,3 +20,4 @@ Return a whole plan:
 - needs_input: false. The question has been answered; if something is still unclear, state your assumption in risks.
 - points: when the change shows on a page, the acceptance points: what a person looking at the result should be able to see, one short sentence each. Otherwise an empty list.
 - pages: when the change shows on a page, up to 4 pages to photograph, each with address (a path below the app, such as /support?q=soylent, never a full web address), name (a word or two), and signIn (true when the page needs the signed-in test account). Otherwise an empty list.
+- too_big: only when Foundry gives a size limit and the whole ticket cannot fit in it: files, lines and why. Leave it out otherwise.

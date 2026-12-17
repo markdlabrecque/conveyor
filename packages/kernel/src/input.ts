@@ -1,6 +1,6 @@
 // What a step is given. Replay rebuilds it from recorded outputs and compares.
 import { browsingText } from "./browse.ts";
-import { allowedPaths, protectedFiles } from "./rules.ts";
+import { allowedPaths, changeLimits, protectedFiles } from "./rules.ts";
 import { lookup, render, stepReferences, templatePaths } from "./refs.ts";
 import type { Ask, FlowNode, Json, Project, RuleSettings, StepRecord, Ticket, Workflow } from "./types.ts";
 
@@ -42,6 +42,9 @@ export function stepInput(flow: Workflow, project: Project, ticket: Ticket, hist
     // Which protected files a person has allowed, so that an agent is told in plain words what that does and does not mean.
     const allowed = (ruleInput(flow, project, history) as { allowed: string[] }).allowed;
     if (step.kind === "agent" && allowed.length) input.allowedProtected = allowed;
+    // Told before the work, so that it is not first found after the money is spent.
+    const limits = step.kind === "agent" && (step.out?.properties as { too_big?: Json } | undefined)?.too_big ? changeLimits(project.rules ?? {}) : null;
+    if (limits) input.changeLimits = limits as unknown as Json;
     input.inputs = Object.fromEntries(stepReferences(step).map((path) => [path, lookup(source, path) ?? null]));
   }
   if (step.kind === "deliver") {

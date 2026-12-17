@@ -1,11 +1,13 @@
 // Intent: the agent step's goal: "a prompt file rendered as a strict template"
 // and "pass the target repository's instruction files explicitly".
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { evaluate } from "@foundry/kernel";
 import { commitAll, git, write } from "../../kernel/test/support.ts";
-import { checks, instructions, readOnlyChecks, renderPrompt } from "../src/prompt.ts";
+import { checks, instructions, readOnlyChecks, renderPrompt, sizeLimit } from "../src/prompt.ts";
 import { scratch } from "../../kernel/test/scratch.ts";
 
 const input = {
@@ -67,4 +69,32 @@ test("an agent that can only read is told the gates, the services and where pack
   assert.match(text, /db \(postgres:18-alpine\)\. Never plan to start them, for example with docker compose\./);
   assert.match(text, /^- \/home\/foundry\/\.cargo\/registry\/src, the source of the Rust crates$/m);
   assert.equal(readOnlyChecks([], [], []), "");
+});
+
+// Intent: "A Foundry run keeps within its change-size limit without dropping ticket items". The command an agent is told
+// must count what the rule counts: new files, and a rename as both of its sides.
+test("an agent that can run commands is told the size limit and a command that measures the change as the rule does", async (t) => {
+  const limits = { maxFiles: 25, maxLines: 1000 };
+  const text = sizeLimit(limits, { canRun: true, merging: false });
+  assert.match(text, /at most 1000 changed lines .* in at most 25 files/);
+  assert.match(text, /Never leave out, undo or shorten a part of what the ticket asks/);
+
+  const dir = scratch("size");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  git(dir, "init", "--quiet");
+  write(dir, { "old.js": "1\n2\n3\n", "kept.js": "a\nb\n" });
+  const base = commitAll(dir, "chore: start");
+  git(dir, "update-ref", "refs/foundry/base", base);
+  rmSync(join(dir, "old.js"));
+  write(dir, { "new.js": "1\n2\n3\n" });
+  commitAll(dir, "foundry: step 1");
+  write(dir, { "kept.js": "a\nc\n", "added.js": "x\n" });
+  const command = /`(git add .*)`/.exec(text)![1]!;
+  assert.equal(execFileSync("sh", ["-c", command], { cwd: dir, encoding: "utf8" }).trim(), "4 files changed, 5 insertions(+), 4 deletions(-)");
+  const found = await evaluate(dir, base, commitAll(dir, "foundry: step 2"), { settings: { maxFiles: 1, maxLines: 1 }, allowed: [] });
+  assert.deepEqual(found.findings.map((f) => f.reason), ["4 files changed, over the limit of 1", "9 lines changed, over the limit of 1"]);
+
+  assert.doesNotMatch(sizeLimit(limits, { canRun: false, merging: false }), /git add/);
+  assert.doesNotMatch(sizeLimit(limits, { canRun: true, merging: true }), /git add/, "staging would mark conflicts resolved");
+  assert.equal(sizeLimit(undefined, { canRun: true, merging: false }), "");
 });

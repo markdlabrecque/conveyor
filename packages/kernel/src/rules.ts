@@ -3,7 +3,7 @@
 // its rule, the file and the reason, and never the text that triggered it.
 import { posix } from "node:path";
 import { git, mergeTree } from "./git.ts";
-import type { Json, RuleMode, RuleName, RuleSettings } from "./types.ts";
+import type { Json, RuleMode, RuleName, RuleSettings, Schema } from "./types.ts";
 
 export const RULES: readonly RuleName[] = ["protected-path", "change-size", "deleted-test", "binary-or-large", "secret"];
 export const MODES: readonly RuleMode[] = ["block", "warn", "off"];
@@ -17,6 +17,35 @@ export const DEFAULT_PROTECTED = [
   "LICENSE*", "LICENCE*", "COPYING*", "UNLICENSE*",
 ];
 export const DEFAULT_LIMITS = { maxFiles: 30, maxLines: 1000, maxFileBytes: 1_000_000 };
+
+/** The most one change may hold, when the project blocks a larger one; null when it only warns or does not look. */
+export function changeLimits(settings: RuleSettings): ChangeLimits | null {
+  if (modeOf(settings, "change-size") !== "block") return null;
+  return { maxFiles: settings.maxFiles ?? DEFAULT_LIMITS.maxFiles, maxLines: settings.maxLines ?? DEFAULT_LIMITS.maxLines };
+}
+export interface ChangeLimits { maxFiles: number; maxLines: number }
+
+/**
+ * What an agent says when the whole work cannot fit in the project's change-size limit. An agent whose result may hold
+ * it, as `too_big`, is told the limit; when its numbers are over that limit the run ends there, needing a person.
+ */
+export const TooBig: Schema = {
+  type: "object", required: ["files", "lines", "why"], additionalProperties: false,
+  description: "Leave out unless Foundry gave a size limit and the whole work cannot fit in it.",
+  properties: {
+    files: { type: "integer", description: "Files the whole change would touch." },
+    lines: { type: "integer", description: "Added plus removed lines of the whole change, tests included." },
+    why: { type: "string", description: "Which parts take the room, and how the work could be split into smaller tickets." },
+  },
+};
+
+/** The sentence a person reads when an agent's own numbers for the whole work are over the limit; null when they are not. */
+export function tooBig(output: Json, limits: ChangeLimits | null | undefined): string | null {
+  const said = (output as { too_big?: { files?: Json; lines?: Json; why?: Json } | null } | null)?.too_big;
+  if (!limits || typeof said?.files !== "number" || typeof said.lines !== "number") return null;
+  if (said.files <= limits.maxFiles && said.lines <= limits.maxLines) return null;
+  return `about ${said.lines} lines in ${said.files} files, and one change may hold ${limits.maxLines} lines in ${limits.maxFiles} files. ${redact(String(said.why ?? "")).replace(/\s+/g, " ").trim().slice(0, 600)}`.trim();
+}
 
 export interface Finding { rule: RuleName; mode: "block" | "warn"; path: string; reason: string; line?: number; /** The path whose allowing lifts a protected-path block, when it is not `path` (a symlink's target). */ allow?: string }
 export interface RuleResult { blocked: RuleName[]; findings: Finding[] }

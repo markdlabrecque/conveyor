@@ -1,7 +1,7 @@
 // The standard workflow. The engine does snapshot, provision, setup and teardown
 // around every run and records each in the journal; the steps here are the rest.
 // Dependencies are installed by the environment's setup: a step has no network.
-import { agent, branch, deliver, gate, human, loop, projectGates, workflow, type Json, type Schema } from "@foundry/kernel";
+import { agent, branch, deliver, gate, human, loop, projectGates, TooBig, workflow, type Json, type Schema } from "@foundry/kernel";
 import { fixer, implementer, planner, refiner, replanner, reviewer } from "../agents/agents.ts";
 
 const text = { type: "string" };
@@ -11,12 +11,14 @@ const object = (properties: { [name: string]: Json }, required = Object.keys(pro
 
 // `pages` are paths below the app, at most 4 are looked at; a project with no browser step ignores both lists.
 export const Pages = { type: "array", items: object({ address: text, name: text, signIn: { type: "boolean" } }) };
+// An agent whose result may hold `too_big` is told the project's change-size limit, and ends the run with it when the
+// whole ticket cannot fit.
 export const Plan = object(
-  { summary: text, steps: texts, files: texts, risks: texts, needs_input: { type: "boolean" }, question: text, points: texts, pages: Pages },
+  { summary: text, steps: texts, files: texts, risks: texts, needs_input: { type: "boolean" }, question: text, points: texts, pages: Pages, too_big: TooBig },
   ["summary", "steps", "files", "risks", "needs_input"],
 );
 // The implementer may correct `pages`, never the plan's acceptance points.
-export const Change = object({ summary: text, tests_added: texts, notes: texts, pages: Pages }, ["summary", "tests_added", "notes"]);
+export const Change = object({ summary: text, tests_added: texts, notes: texts, pages: Pages, too_big: TooBig }, ["summary", "tests_added", "notes"]);
 export const Review = object({ blocking: texts, notes: texts });
 
 export default workflow("ticket-to-merge-request", {

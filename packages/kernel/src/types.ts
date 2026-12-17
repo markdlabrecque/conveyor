@@ -267,4 +267,4 @@ export interface Ticket {
 export interface Usage { inputTokens: number; outputTokens: number; costUsd: number; turns: number }
 
 /** A finished step execution. Routing reads nothing else. */
-export interface StepRecord { step: string; status: "succeeded" | "failed" | "error"; output: Json }
+export interface StepRecord { step: string; status: "succeeded" | "failed" | "error"; output: Json; error?: string }

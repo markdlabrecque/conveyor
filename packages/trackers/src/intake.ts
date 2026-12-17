@@ -856,7 +856,7 @@ export function endText(run: RunRow, events: Event[], noun: string = "pull reque
   const finished = events.findLast((e) => e.type === "run.finished")!.payload;
   const steps = history(events);
   const delivery = events.findLast((e) => e.type === "step.finished" && e.payload.kind === "deliver" && e.payload.status === "succeeded");
-  const stopped = finished.stopped?.output as { failures?: string[]; blocking?: string[]; reason?: string } | undefined;
+  const stopped = finished.stopped?.output as { failures?: string[]; blocking?: string[]; reason?: string; too_big?: unknown } | undefined;
   const refused = refusedPlan(events);
   const lines =
     run.state === "cancelled" && refused ? [
@@ -871,6 +871,7 @@ export function endText(run: RunRow, events: Event[], noun: string = "pull reque
       "",
       ...(stopped?.failures?.length ? [`- Failing gates: ${stopped.failures.join(", ")}`] : []),
       ...(stopped?.reason ? [`- ${stopped.reason.split("\n")[0]!.slice(0, 300)}`] : []),
+      ...(stopped?.too_big ? [`- ${finished.reason}`, "- Split the ticket, or raise the project's limit (`maxLines`, `maxFiles`), and label it again."] : []),
       ...(stopped?.blocking ?? []).map((b) => `- Blocking: ${b}`),
     ]
     : ["Foundry's run failed. Nothing was delivered."];
@@ -991,7 +992,7 @@ export function reviseText(run: RunRow, events: Event[], pictures: Posted = NO_P
   const steps = history(events);
   const delivery = events.findLast((e) => e.type === "step.finished" && e.payload.kind === "deliver" && e.payload.status === "succeeded");
   const finished = events.findLast((e) => e.type === "run.finished")!.payload;
-  const stopped = finished.stopped?.output as { failures?: string[]; blocking?: string[]; reason?: string } | undefined;
+  const stopped = finished.stopped?.output as { failures?: string[]; blocking?: string[]; reason?: string; too_big?: unknown } | undefined;
   const summary = (steps.findLast((s) => s.step === "revise")?.output as { summary?: string } | undefined)?.summary ?? "";
   const round = manifest.ticket.revise?.round ?? 0;
   const lines =
@@ -1000,6 +1001,7 @@ export function reviseText(run: RunRow, events: Event[], pictures: Posted = NO_P
     : run.state === "needs_person" ? [
       `Foundry could not finish revision ${round} and needs a person. Nothing was pushed.`,
       ...(stopped?.failures?.length ? [`Failing gates: ${stopped.failures.join(", ")}`] : []),
+      ...(stopped?.too_big ? [finished.reason] : []),
       ...(stopped?.blocking ?? []).map((b) => `Blocking: ${b}`),
     ]
     : [`Foundry's revision ${round} failed. Nothing was pushed.`];

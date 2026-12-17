@@ -6,10 +6,10 @@
 import { randomBytes } from "node:crypto";
 import { createInterface } from "node:readline";
 import {
-  classify, mismatch, StepError, type AgentBackend, type ErrorClass, type Json, type McpCaller, type McpSession, type Schema, type Usage,
+  classify, mismatch, StepError, type AgentBackend, type ChangeLimits, type ErrorClass, type Json, type McpCaller, type McpSession, type Schema, type Usage,
 } from "@foundry/kernel";
 import type { ModelRoute, SandboxWorkspace } from "@foundry/sandbox";
-import { allowance, checks, goingOn, instructions, readOnlyChecks, renderPrompt } from "./prompt.ts";
+import { allowance, checks, goingOn, instructions, readOnlyChecks, renderPrompt, sizeLimit } from "./prompt.ts";
 
 export interface ClaudeCodeOptions {
   /** Needed by agents that name MCP servers. */
@@ -303,7 +303,10 @@ export class ClaudeCode implements AgentBackend {
     // Before anything that costs: a prompt that cannot be filled ends the step.
     const prompt = [renderPrompt(agent.prompt.text ?? "", input), ...(request.continues ? [goingOn(request.continues)] : [])].join("\n\n");
     const told = await instructions(workspace.hostRepo);
-    const system = [told.text, allowance((input.allowedProtected ?? []) as string[]), agent.tools.includes("Bash") ? checks(gates, services) : readOnlyChecks(gates, services, packages)].filter(Boolean).join("\n\n");
+    const canRun = agent.tools.includes("Bash");
+    const merging = Boolean((input.ticket as { revise?: { merge?: string } } | null)?.revise?.merge);
+    const size = sizeLimit(input.changeLimits as unknown as ChangeLimits | undefined, { canRun, merging });
+    const system = [told.text, allowance((input.allowedProtected ?? []) as string[]), size, canRun ? checks(gates, services) : readOnlyChecks(gates, services, packages)].filter(Boolean).join("\n\n");
 
     const mcp = new Map<string, McpSession>();
     const dir = `/tmp/foundry-agent-${randomBytes(8).toString("hex")}`;
