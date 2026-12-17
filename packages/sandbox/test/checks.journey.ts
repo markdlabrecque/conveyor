@@ -115,7 +115,8 @@ test("a browser container that was refused processes, ran out of memory or stopp
 
 // Intent: FOUN-70's approved plan - a check that does not compile never affects another; a failed sign-in is not a failure
 // of the page; and the second look and the checker are given each page's text with its links, from a failed check only
-// what the page said and none of what Playwright's own account asks of its reader.
+// what the page said and none of what Playwright's own account asks of its reader. FOUN-75 - a check written in TypeScript
+// runs as it was written, beside plain JavaScript ones.
 test("each check runs on its own, a refused sign-in runs none, and the page's text comes with a failure", { timeout: 20 * 60_000 }, async () => {
   const dir = scratch("checks-app");
   git(dir, "init", "--quiet", "--initial-branch=main");
@@ -134,6 +135,7 @@ test("each check runs on its own, a refused sign-in runs none, and the page's te
     { name: "tier", source: spec('await expect(page.getByRole("heading", { name: "Retainers" })).toBeVisible();') },
     { name: "broken", source: spec("await expect(page.getByText(;") },
     { name: "other-tier", source: spec('await expect(page.getByRole("link", { name: "Edit workspace" })).toBeVisible({ timeout: 1000 });') },
+    { name: "typed", source: `import { test, expect, type Page } from "@playwright/test";\nconst title = (page: Page): Promise<string | null> => page.locator("h1").textContent();\ntest("x", async ({ page }) => {\n  await page.goto("/");\n  expect((await title(page)) as string).toBe("Retainers");\n});\n` },
   ];
   const signal = AbortSignal.timeout(15 * 60_000);
   try {
@@ -143,7 +145,7 @@ test("each check runs on its own, a refused sign-in runs none, and the page's te
     assert.match(seen.shots.find((s) => s.view === "desktop")!.text!, /link "Edit project"[\s\S]*\/url: \/edit/);
 
     const ran = (await workspace.browse!({ ...request, pages: [], pictures: false, checks: { files } }, signal)).checks!;
-    assert.deepEqual(ran.map((r) => [r.name, r.status, r.notRun]), [["tier", "passed", undefined], ["broken", "failed", "compile"], ["other-tier", "failed", undefined]]);
+    assert.deepEqual(ran.map((r) => [r.name, r.status, r.notRun]), [["tier", "passed", undefined], ["broken", "failed", "compile"], ["other-tier", "failed", undefined], ["typed", "passed", undefined]]);
     assert.match(ran[1]!.message, /SyntaxError/);
     assert.match(ran[2]!.page!, /link "Edit project"/);
     assert.doesNotMatch(ran[2]!.page!, /Instructions|Explain why|Error details/);

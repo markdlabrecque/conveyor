@@ -22,7 +22,7 @@ What each page says, with its links, on the old version and the new one is under
 
 Write Playwright checks, one file each, for the acceptance points. One check tests one point, and passes on the new version when that point is met. Never test part of another point to make a check fail on the old version: a point can have been true before the change, and the old version's run will show that. The app is running and `baseURL` is its address; use paths such as `page.goto("/support")`. The test account, when a check needs a signed-in page, is already signed in. There is no network beyond the app, so check only what the app itself shows.
 
-Rules for each check: `source` is a whole ES module whose only import is `import { test, expect } from "@playwright/test";`, with one or more `test(...)` calls. It reads no file, starts no process and uses no `process`, `require` or `eval`. At most 8 checks; `name` is lowercase letters, digits and hyphens.
+Rules for each check: `source` is a whole ES module, in TypeScript or plain JavaScript, whose only import is `import { test, expect } from "@playwright/test";`, with one or more `test(...)` calls. It reads no file, starts no process and uses no `process`, `require` or `eval`. At most 8 checks; `name` is at most 40 lowercase letters, digits and hyphens, and no two checks share one.
 
 Also name visual faults you see in the pictures or the measured list that the change caused, such as text over other text, clipped or covered content, broken alignment or spacing, or a page that scrolls sideways. The measured list does not cover everything, so look at the pictures for faults it does not name. Leave out what was there before.
 

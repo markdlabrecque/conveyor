@@ -301,9 +301,10 @@ if (request.signIn) {
     process.exit(0);
   }
 }
-for (const file of request.files) writeFileSync(dir + "/" + file.name + ".spec.mjs", file.source);
+// Saved as TypeScript, which plain JavaScript also is: a check that carries types runs as it was written.
+for (const file of request.files) writeFileSync(dir + "/" + file.name + ".spec.mts", file.source);
 writeFileSync(dir + "/playwright.config.mjs", "export default " + JSON.stringify({
-  testDir: dir, testMatch: "*.spec.mjs", outputDir: "/tmp/results", retries: 0, workers: 1, timeout: 30000, reporter: [["json", { outputFile: "/tmp/report.json" }]],
+  testDir: dir, testMatch: "*.spec.mts", outputDir: "/tmp/results", retries: 0, workers: 1, timeout: 30000, reporter: [["json", { outputFile: "/tmp/report.json" }]],
   use: { baseURL: origin, viewport: { width: 1280, height: 800 }, locale: "en-CA", timezoneId: "America/Vancouver", reducedMotion: "reduce", ...(state && { storageState: state }) },
 }));
 const plain = (text) => String(text).replace(/\\u001b\\[[0-9;]*m/g, "");
@@ -319,7 +320,7 @@ const pageOf = (result) => {
 // One run to a check: one that cannot be read as a test, or that takes the runner down, leaves the others' results alone.
 for (const name of request.only ?? request.files.map((f) => f.name)) {
   rmSync("/tmp/report.json", { force: true });
-  const child = spawn("node", ["/pw/node_modules/@playwright/test/cli.js", "test", "--config", dir + "/playwright.config.mjs", "/" + name + "\\.spec\\.mjs$"], { stdio: ["ignore", "ignore", "pipe"], cwd: dir });
+  const child = spawn("node", ["/pw/node_modules/@playwright/test/cli.js", "test", "--config", dir + "/playwright.config.mjs", "/" + name + "\\.spec\\.mts$"], { stdio: ["ignore", "ignore", "pipe"], cwd: dir });
   let err = "";
   child.stderr.on("data", (c) => (err += c));
   await new Promise((resolve) => child.on("close", resolve));

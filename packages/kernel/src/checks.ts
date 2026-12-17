@@ -25,18 +25,31 @@ export interface CheckResult {
 /** What the checker hands on: checks to run, and visual faults it names from the pictures and the measured list. */
 export interface CheckerOutput { checks: CheckFile[]; faults: string[]; notes: string[] }
 
-const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const NAME = /^[a-z0-9][a-z0-9-]*$/;
+/** Longer names are cut to this: a name is only a label, so its length never costs a check. */
+const MAX_NAME = 40;
 /** Only Playwright's own test module may be imported; a check has no other way to reach a file or a process. */
 const FORBIDDEN = /\brequire\s*\(|\bimport\s*\(|\bprocess\b|\bchild_process\b|\bnode:|\beval\s*\(|\bFunction\s*\(/;
+
+/** The name, or one cut to fit that no other check has. */
+function fit(name: string, taken: Set<string>): string {
+  if (name.length <= MAX_NAME) return name;
+  for (let n = 1; ; n++) {
+    const end = n === 1 ? "" : `-${n}`;
+    const short = name.slice(0, MAX_NAME - end.length).replace(/-+$/, "") + end;
+    if (!taken.has(short)) return short;
+  }
+}
 
 /** The checks that are fit to run, and why the others are not. A check is code written by a model: nothing else about it is trusted. */
 export function acceptChecks(value: unknown, points = 0): { checks: CheckFile[]; rejected: string[] } {
   const checks: CheckFile[] = [];
   const rejected: string[] = [];
   const list = Array.isArray((value as { checks?: unknown } | null)?.checks) ? ((value as { checks: unknown[] }).checks) : [];
+  const given = list.map((raw) => String((raw as { name?: unknown } | null)?.name ?? ""));
   for (const raw of list) {
     const item = raw as { name?: unknown; source?: unknown; point?: unknown; already?: unknown };
-    const name = typeof item?.name === "string" ? item.name : "";
+    const name = fit(typeof item?.name === "string" ? item.name : "", new Set([...given, ...checks.map((c) => c.name)]));
     const source = typeof item?.source === "string" ? item.source : "";
     if (!NAME.test(name)) rejected.push(`a check named "${name.slice(0, 40)}" has no usable name`);
     else if (checks.some((c) => c.name === name)) rejected.push(`${name}: the name is used twice`);

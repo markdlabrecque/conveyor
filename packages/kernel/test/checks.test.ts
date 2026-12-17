@@ -45,6 +45,16 @@ test("only a Playwright test that reaches for nothing else is accepted", () => {
   assert.match(rejected.join("\n"), /other-import: it imports something other than @playwright\/test/);
 });
 
+// Intent: FOUN-75 - a check is never lost to the length of its name. The first is the name Foundry dropped on Registry #302.
+test("a name over 40 characters is cut to fit, and no two checks end up with one name", () => {
+  const names = ["microsite-notice-lists-sections-and-links", "microsite-notice-lists-sections-and-link-targets", "microsite-notice-lists-sections-and-link", "workspace-notice-shows-on-phone-in-dark-mode"];
+  const { checks, rejected } = acceptChecks({ checks: names.map((name) => ({ name, source: SOURCE })) });
+  assert.deepEqual(rejected, []);
+  assert.deepEqual(checks.map((c) => c.name), [
+    "microsite-notice-lists-sections-and-li-2", "microsite-notice-lists-sections-and-li-3", "microsite-notice-lists-sections-and-link", "workspace-notice-shows-on-phone-in-dark",
+  ]);
+});
+
 const shot = (view: "desktop" | "phone", measure: { sideways: boolean; overlaps: string[] }): Shot => ({ page: "retainers", view, png: Buffer.alloc(0), failedHosts: [], offline: false, measure });
 
 test("a column heading that newly overlaps another, and a page that newly scrolls sideways, are listed; what was there before is not", () => {
