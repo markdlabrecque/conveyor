@@ -44,7 +44,7 @@ export function graph(spec: AgentRun = {}) {
     prompt: { file: "inline.md", text: spec.prompt ?? "Ticket {{ticket.id}}: {{ticket.body}}" },
     tools: spec.tools ?? ["Read", "Edit", "Write", "Bash"],
     mcp: spec.mcp ?? [],
-    limits: { turns: 8, usd: 1, minutes: 3, ...spec.limits },
+    limits: { turns: 8, minutes: 3, ...spec.limits },
   });
   const implement = agent(definition, { out: spec.schema ?? Change, ...(spec.continues !== undefined && { continues: spec.continues }) });
   if (spec.gates) return workflow("probe", { steps: { before: gate(spec.gates, { timeout: "1m" }), implement }, flow: ["before", "implement"] });

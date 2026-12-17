@@ -1,4 +1,4 @@
-// The most a bench run could cost, from the agents' own limits and how often the
+// The most agent minutes a bench run could take, from the agents' own limits and how often the
 // workflow's flow can run each agent step. It is a ceiling, not a forecast.
 import type { Definitions, FlowNode, Workflow } from "@foundry/kernel";
 import type { BenchCase } from "./cases.ts";
@@ -27,25 +27,24 @@ function executions(flow: FlowNode[]): Counts {
   return total;
 }
 
-export interface AgentCost { step: string; agent: string; model: string; runs: number; limitUsd: number; usd: number; minutes: number }
+export interface AgentCost { step: string; agent: string; model: string; runs: number; minutes: number }
 
-/** The most one ticket can cost in this workflow. */
-export function ticketCeiling(workflow: Workflow): { usd: number; minutes: number; agents: AgentCost[] } {
+/** The most agent minutes one ticket can take in this workflow. */
+export function ticketCeiling(workflow: Workflow): { minutes: number; agents: AgentCost[] } {
   const counts = executions(workflow.flow);
   const agents: AgentCost[] = [];
   for (const [step, def] of Object.entries(workflow.steps)) {
     const agent = def.kind === "agent" ? def.agent : def.kind === "browser" ? def.judge : undefined;
     if (!agent) continue;
     const runs = counts.get(step) ?? 0;
-    // Tries that go on from one another share the dollars; each has its own minutes.
+    // Tries that go on from one another each have their own minutes.
     const tries = 1 + (def.kind === "agent" ? def.continues ?? 0 : 0);
-    const limit = agent.limits ?? { usd: 0, minutes: 0, turns: 0 };
-    agents.push({ step, agent: agent.name, model: agent.model, runs, limitUsd: limit.usd, usd: runs * limit.usd, minutes: runs * tries * limit.minutes });
+    agents.push({ step, agent: agent.name, model: agent.model, runs, minutes: runs * tries * (agent.limits?.minutes ?? 0) });
   }
-  return { usd: agents.reduce((s, a) => s + a.usd, 0), minutes: agents.reduce((s, a) => s + a.minutes, 0), agents };
+  return { minutes: agents.reduce((s, a) => s + a.minutes, 0), agents };
 }
 
-export interface Ceiling { tickets: number; usd: number; minutes: number; perCase: { id: string; usd: number }[] }
+export interface Ceiling { tickets: number; minutes: number; perCase: { id: string; minutes: number }[] }
 
 export function ceiling(definitions: Definitions, cases: BenchCase[], trials: number): Ceiling {
   const perCase = cases.map((c) => {
@@ -55,8 +54,7 @@ export function ceiling(definitions: Definitions, cases: BenchCase[], trials: nu
   });
   return {
     tickets: cases.length * trials,
-    usd: perCase.reduce((s, c) => s + c.usd * trials, 0),
     minutes: perCase.reduce((s, c) => s + c.minutes * trials, 0),
-    perCase: perCase.map((c) => ({ id: c.id, usd: c.usd })),
+    perCase: perCase.map((c) => ({ id: c.id, minutes: c.minutes })),
   };
 }

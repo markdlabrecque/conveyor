@@ -9,8 +9,8 @@ const num = (v: number | null) => (v === null ? "-" : v.toFixed(v >= 100 ? 0 : 2
 export function formatCeiling(c: Ceiling, trials: number, cases: number): string {
   return [
     `${cases} cases x ${trials} trials = ${c.tickets} tickets.`,
-    `Most it could cost, from the agents' limits: $${c.usd.toFixed(2)}, and up to ${c.minutes} agent minutes.`,
-    ...c.perCase.map((p) => `  ${p.id.padEnd(22)} $${p.usd.toFixed(2)} per trial`),
+    `Up to ${c.minutes} agent minutes, from the agents' limits. Nothing limits the cost unless --stop-at-usd is given.`,
+    ...c.perCase.map((p) => `  ${p.id.padEnd(22)} ${p.minutes} minutes per trial`),
     "Nothing ran. Run again with --yes to start.",
   ].join("\n");
 }

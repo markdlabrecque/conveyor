@@ -273,8 +273,8 @@ function checkStep(id: string, step: StepDef, definitions: Definitions, report: 
   const agent = step.kind === "agent" ? step.agent : step.kind === "browser" ? step.judge : undefined;
   if (agent) {
     if (!MODEL_ID.test(agent.model ?? "")) error(`uses "${agent.model}", which is not a full model id`);
-    const { turns, usd, minutes } = agent.limits ?? {};
-    if (![turns, usd, minutes].every((n) => typeof n === "number" && n > 0)) error(`runs agent "${agent.name}" without limits of turns, usd and minutes`);
+    const { turns, minutes } = agent.limits ?? {};
+    if (![turns, minutes].every((n) => typeof n === "number" && n > 0)) error(`runs agent "${agent.name}" without limits of turns and minutes`);
     if (typeof turns === "number" && !Number.isInteger(turns)) error(`runs agent "${agent.name}" with a turn limit that is not a whole number`);
     for (const tool of agent.tools ?? []) {
       if (SUBAGENT_TOOLS.includes(tool)) error(`runs agent "${agent.name}" with the tool "${tool}", whose turns the limit cannot count`);

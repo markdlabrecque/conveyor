@@ -118,9 +118,8 @@ class Step {
 
   /** The limit that leaves no room for another try, or null. */
   spent(): string | null {
-    const { turns, usd, minutes } = this.request.agent.limits!;
+    const { turns, minutes } = this.request.agent.limits!;
     if (this.turns.size >= turns) return `its limit of ${turns} turns`;
-    if (this.costUsd >= usd) return `its limit of $${usd}`;
     if (Date.now() >= this.deadline - 1000) return `its limit of ${minutes} minutes`;
     return null;
   }
@@ -140,7 +139,6 @@ class Step {
       "--permission-mode", "bypassPermissions", "--permission-prompts", "none",
       // --max-turns is not in the help of 2.1.347; the journeys check that it holds.
       "--max-turns", String(limits.turns - this.turns.size),
-      "--max-budget-usd", (limits.usd - this.costUsd).toFixed(6),
       ...(systemFile ? ["--append-system-prompt-file", systemFile] : []),
       ...(this.session ? ["--resume", this.session] : []),
     ];
@@ -354,7 +352,6 @@ export class ClaudeCode implements AgentBackend {
       if (run.timedOut) throw step.fail(`the agent reached its limit of ${limits.minutes} minutes`, "limit");
       if (!result) throw step.fail(`Claude Code ended without a result: ${run.stderr.trim()}`);
       if (result.subtype === "error_max_turns") throw step.fail(`the agent reached its limit of ${limits.turns} turns`, "limit", undefined, "turns");
-      if (result.subtype === "error_max_budget_usd") throw step.fail(`the agent reached its limit of $${Number(limits.usd.toFixed(4))}`, "limit");
 
       let problem: string;
       if (result.subtype === "error_max_structured_output_retries") {

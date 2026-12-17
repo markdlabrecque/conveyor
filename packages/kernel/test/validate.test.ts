@@ -60,7 +60,7 @@ test("a step without a timeout is refused", () => {
 
 test("an agent without limits or an output schema is refused", () => {
   assert.match(errorsAfter((_, steps) => { delete steps.plan.agent.limits; }), /step "plan" runs agent "planner" without limits/);
-  assert.match(errorsAfter((_, steps) => { delete steps.plan.agent.limits.usd; }), /without limits/);
+  assert.match(errorsAfter((_, steps) => { delete steps.plan.agent.limits.minutes; }), /without limits/);
   assert.match(errorsAfter((_, steps) => { delete steps.plan.out; }), /step "plan" has no output schema/);
 });
 
@@ -133,7 +133,7 @@ test("a definition holding a function, or one id defined twice, is refused at lo
 });
 
 // Intent: the agent step's "a prompt file rendered as a strict template (an
-// unknown variable is an error)" and "limits of turns, dollars and minutes".
+// unknown variable is an error)" and limits of turns and minutes.
 test("a prompt that reads what its step is not given is refused", () => {
   assert.match(errorsAfter((_, steps) => { steps.plan.agent.prompt.text = "Fix {{review.blocking}}"; }), /prompt of step "plan" reads "\{\{review\.blocking\}\}", which the step is not given/);
   assert.match(errorsAfter((_, steps) => { steps.implement.agent.prompt.text = "Do {{plan.files}}"; }), /reads "plan\.files", which step "plan" does not declare/);

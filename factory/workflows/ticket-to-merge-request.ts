@@ -39,7 +39,7 @@ export default workflow("ticket-to-merge-request", {
     // exactly those files; a no sends the failure to the fixer, which undoes that part.
     protect: human("{{ticket.id}}, {{ticket.title}}: the change touches protected files the plan did not list: {{verify.askProtected}}\nAllow them?", { timeout: "7d" }),
     protectCheck: human("{{ticket.id}}, {{ticket.title}}: after the fixes the change touches protected files the plan did not list: {{recheck.askProtected}}\nAllow them?", { timeout: "7d" }),
-    // Out of turns, the work goes on from its files in a new session, at most 2 times and within the implementer's dollars.
+    // Out of turns, the work goes on from its files in a new session, at most 2 times.
     implement: agent(implementer, { in: ["plan"], out: Change, continues: 2, retries: 2, backoff: "30s" }),
     verify: gate(projectGates, { timeout: "10m" }),
     fix: agent(fixer, { in: ["plan", "verify"], out: Change, retries: 2, backoff: "30s" }),

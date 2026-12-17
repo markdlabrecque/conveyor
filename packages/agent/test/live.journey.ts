@@ -70,7 +70,7 @@ async function live(spec: AgentRun, ticket: string, box = sandbox()) {
 }
 
 const options = { skip: token ? false : "CLAUDE_CODE_OAUTH_TOKEN is not set", timeout: 600_000 };
-const cheap = { turns: 10, usd: 0.5, minutes: 3 };
+const cheap = { turns: 10, minutes: 3 };
 
 test("a real model edits a file, follows the repository's instructions and returns a typed result", options, async () => {
   const box = sandbox();
@@ -103,9 +103,11 @@ test("the turn limit stops a real model", options, async () => {
   assert.equal(ran.finished.usage.turns, 2);
 });
 
-test("the dollar limit stops a real model", options, async () => {
-  const ran = await live({ limits: { ...cheap, usd: 0.001 } }, slow);
-  assert.match(ran.finished.error, /reached its limit of \$0\.001/);
+test("a dollar limit left in a run's recorded definitions does not stop a real model", options, async () => {
+  const limits = { ...cheap, turns: 2, usd: 0.001 };
+  const ran = await live({ limits }, slow);
+  assert.match(ran.finished.error, /reached its limit of 2 turns/);
+  assert.ok(ran.finished.usage.costUsd > 0.001);
 });
 
 test("the minute limit stops a real model", options, async () => {

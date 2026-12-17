@@ -347,19 +347,19 @@ test("foundry retry goes on with a failed run, and --daily-cap says why a run di
 });
 
 // Intent: "A ticket whose implementer reaches its turn limit continues from the work it has". The numbers are those of the
-// run it was seen in: 60 turns and $2.33 of the implementer's $5.
+// run it was seen in: 60 turns and $2.33.
 const OUT_OF_TURNS = { limit: "turns", usage: { inputTokens: 100, outputTokens: 10, costUsd: 2.33, turns: 60 } } as const;
 
 /** An implementer that leaves one more line in WORK.md each call and runs out of turns while `stops` says so. */
 function worker(stops: (call: number) => StepError | null) {
   const inner = agentStandIn();
-  const seen: { usd: number; work: string; continues: { from: string; error: string } | undefined }[] = [];
+  const seen: { work: string; continues: { from: string; error: string } | undefined }[] = [];
   const backend: AgentBackend = {
     async run(request) {
       if (request.agent.name !== "implementer") return inner.run(request);
       const file = join(request.workspace.dir, "WORK.md");
       const work = existsSync(file) ? readFileSync(file, "utf8") : "";
-      seen.push({ usd: Number(request.agent.limits!.usd.toFixed(2)), work, continues: request.continues });
+      seen.push({ work, continues: request.continues });
       writeFileSync(file, `${work}${seen.length}\n`);
       const stopped = stops(seen.length);
       if (stopped) throw stopped;
@@ -372,25 +372,26 @@ function worker(stops: (call: number) => StepError | null) {
 function continuing(continues: number): Sandbox {
   const box = recovering();
   write(box.factory, {
-    "factory/workflows/recovering.ts": RECOVERING.replace('implement: agent(implementer, { in: ["plan"], out,', `implement: agent({ ...implementer, limits: { turns: 60, usd: 5, minutes: 30 } }, { in: ["plan"], out, continues: ${continues},`),
+    "factory/workflows/recovering.ts": RECOVERING.replace('implement: agent(implementer, { in: ["plan"], out,', `implement: agent({ ...implementer, limits: { turns: 60, minutes: 30 } }, { in: ["plan"], out, continues: ${continues},`),
   });
   commitAll(box.factory, "feat: an implementer that goes on");
   return box;
 }
 const outOfTurns = (usd = 2.33) => new StepError("the agent reached its limit of 60 turns", "limit", { ...OUT_OF_TURNS, usage: { ...OUT_OF_TURNS.usage, costUsd: usd } });
 
-test("out of turns, the step goes on from its files with the dollars that are left, also past a passing error", async () => {
+// Also "Remove the cap from spend on all Foundry projects": the first try costs more than the $5 that once ended the step.
+test("out of turns, the step goes on from its files whatever it has cost, also past a passing error", async () => {
   const box = continuing(2);
-  const { backend, seen } = worker((call) => call === 1 ? outOfTurns() : call === 2 ? new StepError("API Error: 529 Overloaded", "passing") : null);
+  const { backend, seen } = worker((call) => call === 1 ? outOfTurns(9) : call === 2 ? new StepError("API Error: 529 Overloaded", "passing") : null);
   const { engine, store, create } = library(box, { backends: { agent: backend, deliver: forgeStandIn() } });
   const runId = await create("greeter", { id: "RC-9" });
   assert.equal(await engine.drive(runId), "delivered");
   const base = (await engine.manifest(runId)).baseCommit;
   const goingOn = { from: base, error: "the agent reached its limit of 60 turns" };
   assert.deepEqual(seen, [
-    { usd: 5, work: "", continues: undefined },
-    { usd: 2.67, work: "1\n", continues: goingOn },
-    { usd: 2.67, work: "1\n", continues: goingOn },
+    { work: "", continues: undefined },
+    { work: "1\n", continues: goingOn },
+    { work: "1\n", continues: goingOn },
   ]);
   assert.deepEqual((await replay(engine, runId)).difference, null);
   await store.close();
@@ -399,8 +400,8 @@ test("out of turns, the step goes on from its files with the dollars that are le
 // Intent: "When a subscription usage limit parks a Foundry run in the middle of an agent step, the run goes on from the files
 // already written instead of starting that step over and paying for it twice". The step may go on once when out of turns,
 // and does so after the park: the limit is not the step's, so it takes none of those tries.
-test("a step parked by a usage limit goes on from its files after a restart, with the dollars that are left", async () => {
-  for (const [spent, left] of [[2.33, 2.67], [4.9, 1]] as const) {
+test("a step parked by a usage limit goes on from its files after a restart, whatever it has cost", async () => {
+  for (const spent of [2.33, 9]) {
     const box = continuing(1);
     const resumeAt = Date.now() + 1000;
     const limit = "You've hit your 5-hour limit";
@@ -416,26 +417,26 @@ test("a step parked by a usage limit goes on from its files after a restart, wit
     const state = await engine.drive(runId);
     const base = (await engine.manifest(runId)).baseCommit;
     assert.deepEqual(seen.slice(0, 2), [
-      { usd: 5, work: "", continues: undefined },
-      { usd: left, work: "1\n", continues: { from: base, error: limit } },
+      { work: "", continues: undefined },
+      { work: "1\n", continues: { from: base, error: limit } },
     ]);
-    // Out of turns with $2.17 left it goes on once more; with less than a fifth left it ends, as without the park.
-    assert.deepEqual([state, seen.length], spent === 2.33 ? ["delivered", 3] : ["failed", 2]);
+    // Out of turns after the park, it goes on once more.
+    assert.deepEqual([state, seen.length], ["delivered", 3]);
     assert.deepEqual((await replay(engine, runId)).difference, null);
     await store.close();
   }
 });
 
-test("the step still ends at its turn limit when it may not go on, has too few dollars left, or changed nothing", async () => {
-  for (const [name, continues, usd, idle, calls] of [["count", 1, 1, false, 2], ["dollars", 2, 4.2, false, 1], ["no work", 2, 1, true, 1]] as const) {
+test("the step still ends at its turn limit when it may not go on or changed nothing", async () => {
+  for (const [name, continues, idle, calls] of [["count", 1, false, 2], ["no work", 2, true, 1]] as const) {
     const box = continuing(continues);
-    const working = worker(() => outOfTurns(usd));
+    const working = worker(() => outOfTurns());
     let idleCalls = 0;
     const backend: AgentBackend = idle ? {
       run: async (request) => {
         if (request.agent.name !== "implementer") return working.backend.run(request);
         idleCalls++;
-        throw outOfTurns(usd);
+        throw outOfTurns();
       },
     } : working.backend;
     const { engine, store, create } = library(box, { backends: { agent: backend, deliver: forgeStandIn() } });
@@ -449,7 +450,7 @@ test("the step still ends at its turn limit when it may not go on, has too few d
 test("a retry goes on from the files a limit left, also when the workspace then fails, and --from starts over", async () => {
   for (const from of [undefined, "implement"]) {
     const box = continuing(0);
-    const { backend, seen } = worker((call) => call === 1 ? new StepError("the agent reached its limit of $5", "limit") : null);
+    const { backend, seen } = worker((call) => call === 1 ? new StepError("the agent reached its limit of 30 minutes", "limit") : null);
     const local = new LocalExecutor();
     let prepared = 0;
     const executor: Executor = {

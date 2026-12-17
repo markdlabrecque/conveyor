@@ -132,12 +132,6 @@ function keptWork(events: Event[], step: string, visit: number): Kept | null {
   return kept?.step === step && kept.visit === visit ? kept : null;
 }
 
-/**
- * A further try costs at least reading the work again, so it is not begun with less than this part of the dollars left.
- * After a usage limit, which is none of the step's doing, it is begun with this part at the least.
- */
-const LEAST_LEFT = 0.2;
-
 export function selectWorkflow(project: Project, ticket: Ticket): string {
   const match = Object.entries(project.labels ?? {}).find(([label]) => ticket.labels.includes(label));
   return match ? match[1] : project.workflow;
@@ -161,8 +155,8 @@ export function parseTicket(value: unknown): Ticket {
   };
 }
 
-/** What a try is told of the tries it goes on from: their dollars, and the work they left. */
-interface Going { spent: number; continues?: { from: string; error: string } }
+/** What a try is told of the tries it goes on from: the work they left. */
+interface Going { continues?: { from: string; error: string } }
 
 const AGENT_STOP_MS = 20_000;
 
@@ -531,9 +525,7 @@ export class Engine {
     // A try stopped by a usage limit, or followed by one that goes on from it, is not a failure of the step.
     const tries = mine.filter((e) => e.type === "step.finished");
     let failures = tries.filter((e) => !e.payload.parked && !e.payload.continues).length;
-    // Tries that go on from one another share the agent's one dollar limit; a person's retry starts it anew.
     let continued = tries.filter((e) => e.payload.continues && !e.payload.parked).length;
-    let spent = tries.reduce((sum, e) => sum + (e.payload.continues ? e.payload.usage?.costUsd ?? 0 : 0), 0);
     let kept = keptWork(events, id, visit);
     const append = (type: Event["type"], payload: { [k: string]: unknown }) =>
       this.store.append(runId, { type, step: id, attempt, payload: { visit, ...payload } });
@@ -602,7 +594,7 @@ export class Engine {
       }
       await started(input);
       const result = await this.#perform(runId, id, visit, step, input, bundle, manifest, workspace, startRef,
-        { spent, ...(kept && { continues: { from: startRef, error: kept.error } }) });
+        kept ? { continues: { from: startRef, error: kept.error } } : {});
       // Abandoned by a stop, not failed: nothing is recorded, and the step runs again from its start.
       if (this.#stopper.signal.aborted) return "stopped";
       // Only a passing error is tried again, and a command that exits nonzero.
@@ -612,10 +604,9 @@ export class Engine {
       const retry = retryable && failures < (step.retries ?? 0) && !stopped;
       // A subscription usage limit parks the run until its limit lifts; an agent then goes on from the files it has here.
       const park = result.status === "error" && result.errorClass === "limit" && result.resumeAt !== undefined && !stopped;
-      // Out of turns with dollars left: the next try goes on from these files in a session of its own.
-      const total = spent + (result.usage?.costUsd ?? 0);
+      // Out of turns: the next try goes on from these files in a session of its own.
       const mayContinue = step.kind === "agent" && (park || (result.limit === "turns" && !stopped
-        && continued < (step.continues ?? 0) && total <= step.agent.limits!.usd * (1 - LEAST_LEFT)));
+        && continued < (step.continues ?? 0)));
       const next = await finished(result, !retry && !park, park, mayContinue);
       if (park) {
         await this.store.append(runId, {
@@ -626,7 +617,6 @@ export class Engine {
       }
       if (next) {
         kept = next;
-        spent = total;
         continued++;
         if (this.#stopping) return "stopped";
         await workspace.reset(kept.ref);
@@ -811,10 +801,8 @@ export class Engine {
       }
       case "agent": {
         const pictures = step.pictures ? await picturesFor(this.artifacts, runId, (input.inputs as { [k: string]: Json } | undefined)?.[step.pictures]) : [];
-        const { limits } = step.agent;
-        const agent = limits && going.spent ? { ...step.agent, limits: { ...limits, usd: Math.max(limits.usd - going.spent, limits.usd * LEAST_LEFT) } } : step.agent;
         const done = await this.#backends.agent!.run({
-          ...context, agent, input, schema: step.out!, lock: bundle.lock,
+          ...context, agent: step.agent, input, schema: step.out!, lock: bundle.lock,
           servers: step.agent.mcp.map((name) => bundle.mcp[name]!),
           gates: gatesOf(bundle), services: bundle.environment.services ?? [],
           ...(bundle.environment.packages && { packages: bundle.environment.packages }),

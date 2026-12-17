@@ -1,7 +1,7 @@
 // What kind of error ended a step attempt. Only a passing error is worth trying
 // again unchanged; the other classes need a different input, a person or time.
 //   passing  the model's service (429, 529, 5xx), the network, a registry or a forge push: it passes by itself
-//   limit    a limit was reached: the step's own (turns, dollars, minutes) or the subscription's usage limit
+//   limit    a limit was reached: the step's own (turns, minutes) or the subscription's usage limit
 //            (which carries a resume time, and parks the run instead of failing it)
 //   invalid  the result did not match its schema
 //   refused  the step did not run as defined: another model, a missing tool, an unreachable MCP server

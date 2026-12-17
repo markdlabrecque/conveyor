@@ -169,12 +169,13 @@ test("a retry of a step that reached its limit goes on from its files in a new c
   assert.equal(git(join(ran.box.data, "runs", ran.runId, "repo.git"), "show", "refs/foundry/steps/1:WORK.md"), "half\nwhole");
 });
 
-test("the dollar limit stops a step", async () => {
-  const ran = await run({ turns: [bash("true")], spec: { limits: { usd: 0.001 } } });
-  assert.match(ran.finished.error, /reached its limit of \$0\.001/);
-  assert.ok(ran.asked.length < 8, `${ran.asked.length} calls`);
-  assert.ok(ran.finished.usage.costUsd >= 0.001);
-  assert.ok(ran.transcript.includes("error_max_budget_usd"));
+// Intent: "Remove the cap from spend on all Foundry projects". A run started before then has a dollar limit in its
+// recorded definitions, and goes on without it.
+test("no dollar limit stops a step, and its cost is still recorded", async () => {
+  const limits = { usd: 0.0001 } as object;
+  const ran = await run({ turns: [bash("true"), bash("true"), structured({ summary: "Finished." })], spec: { limits } });
+  assert.equal(ran.state, "delivered", ran.finished.error);
+  assert.ok(ran.finished.usage.costUsd > 0.0001, `cost ${ran.finished.usage.costUsd}`);
 });
 
 test("the minute limit stops a step, keeping what it used", async () => {

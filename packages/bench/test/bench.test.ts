@@ -191,32 +191,32 @@ test("a case's hidden check runs after the run ended, from the delivered tree pl
   assert.equal(result!.hidden!.exitCode, 0);
 });
 
-test("the most a run could cost comes from the agents' limits and how often the flow can run them", async () => {
+test("the most agent minutes a run could take come from the agents' limits and how often the flow can run them", async () => {
   const { definitions } = await loadDefinitions(ROOT);
   const workflow = definitions.workflows["ticket-to-merge-request"]!;
   const per = ticketCeiling(workflow);
-  // planner 2 once, 2 to refine after an answer and 2 in each of 2 replans; implementer 5 once; fixer 3 in 2 verify rounds and 1 rework; reviewer 2 in a review that can run twice.
-  assert.deepEqual(per.agents.map((a) => [a.step, a.runs, a.usd]), [["plan", 1, 2], ["refine", 1, 2], ["replan", 2, 4], ["implement", 1, 5], ["fix", 2, 6], ["review", 2, 4], ["rework", 1, 3]]);
-  assert.equal(per.usd, 26);
+  // planner 10 once, 10 to refine after an answer and 10 in each of 2 replans; implementer 30 in each of 3 tries; fixer 20 in 2 verify rounds and 1 rework; reviewer 10 in a review that can run twice.
+  assert.deepEqual(per.agents.map((a) => [a.step, a.runs, a.minutes]), [["plan", 1, 10], ["refine", 1, 10], ["replan", 2, 20], ["implement", 1, 90], ["fix", 2, 40], ["review", 2, 20], ["rework", 1, 20]]);
+  assert.equal(per.minutes, 210);
   const cases = await loadCases(ROOT);
   const most = ceiling(definitions, cases, 3);
-  assert.deepEqual([most.tickets, most.usd], [33, 858]);
+  assert.deepEqual([most.tickets, most.minutes], [33, 6930]);
 });
 
-test("foundry bench run prints the most it could cost and starts nothing without --yes", async () => {
+test("foundry bench run prints the most minutes it could take and starts nothing without --yes", async () => {
   const made = factoryWithTwoPrompts();
   const cli = (...args: string[]) => spawnSync(process.execPath, [CLI, ...args, "--factory", made.factory, "--data", made.data], {
     encoding: "utf8", env: { ...process.env, OTEL_EXPORTER_OTLP_ENDPOINT: "", FOUNDRY_EXECUTOR: "local", ANTHROPIC_API_KEY: "", CLAUDE_CODE_OAUTH_TOKEN: "" },
   });
   const text = cli("bench", "run", "--trials", "2");
   assert.equal(text.status, 2, text.stderr);
-  assert.match(text.stdout, /11 cases x 2 trials = 22 tickets\.\nMost it could cost, from the agents' limits: \$572\.00/);
+  assert.match(text.stdout, /11 cases x 2 trials = 22 tickets\.\nUp to 4620 agent minutes, from the agents' limits\. Nothing limits the cost/);
   assert.match(text.stdout, /Nothing ran\. Run again with --yes/);
   const json = cli("bench", "run", "--trials", "1", "--case", "small-fix,docs-change", "--definitions", made.a, "--json");
   assert.equal(json.status, 2);
   assert.deepEqual(
-    (({ ran, cases, trials, usd, tickets }) => ({ ran, cases, trials, usd, tickets }))(JSON.parse(json.stdout)),
-    { ran: false, cases: 2, trials: 1, usd: 52, tickets: 2 },
+    (({ ran, cases, trials, minutes, tickets }) => ({ ran, cases, trials, minutes, tickets }))(JSON.parse(json.stdout)),
+    { ran: false, cases: 2, trials: 1, minutes: 420, tickets: 2 },
   );
   assert.equal(cli("bench", "run", "--case", "nope").status, 1);
   // Nothing was written: no journal, no results.

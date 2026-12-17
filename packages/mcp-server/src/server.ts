@@ -188,7 +188,7 @@ export function createServer({ engine, root, scheduler, check }: Foundry): McpSe
     "run_retry",
     "Go on with a failed or needs_person run from a recorded checkpoint, as new journal events: finished steps are reused, so "
     + "their model calls are not paid for again. By default it goes on at the step that failed; from names an earlier finished "
-    + "step to run again from. A step that reached its own turns, dollars or minutes goes on from the files it left; naming it in "
+    + "step to run again from. A step that reached its own turns or minutes goes on from the files it left; naming it in "
     + "from starts it over and pays for that work again. Poll run_events afterwards. A run that is parked on a usage limit needs no retry; it goes on by itself.",
     object({ run_id: RUN_ID, from: string("A finished step of the run to start again from.") }, ["run_id"]),
     false,
