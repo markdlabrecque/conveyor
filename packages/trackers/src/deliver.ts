@@ -56,7 +56,7 @@ const quote = (text: string) => `\`${oneLine(text).replaceAll("`", "'")}\``;
 
 /** What a person reads about made-up data, above "For agents": the files and what each stands in for. */
 export const madeUpText = (items: MadeUp[]): string[] =>
-  items.length ? ["**Made-up data, not real: a real capture is still needed**", "", ...items.map((m) => `- ${quote(m.file)}: ${oneLine(m.stands_for)}`), ""] : [];
+  items.length ? ["**Made-up data, not real: a real capture is still needed**", "", ...items.map((m) => `- ${quote(m.file)} stands in for ${oneLine(m.stands_for)}`), ""] : [];
 
 /** How to capture the real data, for "For agents". */
 export const captureText = (items: MadeUp[]): string[] =>

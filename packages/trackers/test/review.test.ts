@@ -82,7 +82,7 @@ for (const kind of ["github", "gitlab"] as const) {
       const { t, run } = await delivered(kind, { madeUp: { reviser: [made] } });
       t.say("alice", "/foundry revise Test it on a saved answer.");
       await run.tick();
-      const said = /\*\*Made-up data, not real: a real capture is still needed\*\*\n\n- `test\/captures\/akismet\.json`: wordpress\.org's answer about Akismet\n\n<details>/;
+      const said = /\*\*Made-up data, not real: a real capture is still needed\*\*\n\n- `test\/captures\/akismet\.json` stands in for wordpress\.org's answer about Akismet\n\n<details>/;
       assert.match(t.ours().at(-1)!, said);
       const change = kind === "github" ? t.hosted.pulls[0].comments : t.hosted.merges[0].notes;
       const comments = change.filter((c: { body: string }) => said.test(c.body));

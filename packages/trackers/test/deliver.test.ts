@@ -54,8 +54,8 @@ test("the change request names made-up data in the open, and how to capture the 
   // A file two steps name is told once, in the later step's words.
   assert.ok(people!.includes([
     "**Made-up data, not real: a real capture is still needed**", "",
-    `- \`${dir}/plugin-akismet.json\`: WordPress.org's answer about Akismet`,
-    `- \`${dir}/version-check.json\`: WordPress.org's list of core releases`, "",
+    `- \`${dir}/plugin-akismet.json\` stands in for WordPress.org's answer about Akismet`,
+    `- \`${dir}/version-check.json\` stands in for WordPress.org's list of core releases`, "",
   ].join("\n")), people);
   assert.ok(agents!.includes(`- \`${dir}/version-check.json\`: GET https://api.wordpress.org/core/version-check/1.7/`), agents);
 });

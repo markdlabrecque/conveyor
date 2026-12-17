@@ -126,7 +126,7 @@ test("made-up data that only a fixer lists reaches the merge request", async () 
   const run = await start({ blocking: [["test/captures/akismet.json: calls made-up data real"]], madeUp: { fixer: [made] } });
   assert.equal(await run.approve(), "delivered");
   const text = readFileSync(join(run.box.forge, "change-requests", `${BRANCH.replace("/", "--")}.md`), "utf8");
-  assert.match(text.split("<details>")[0]!, /\*\*Made-up data, not real: a real capture is still needed\*\*\n\n- `test\/captures\/akismet\.json`: wordpress\.org's answer about Akismet\n/);
+  assert.match(text.split("<details>")[0]!, /\*\*Made-up data, not real: a real capture is still needed\*\*\n\n- `test\/captures\/akismet\.json` stands in for wordpress\.org's answer about Akismet\n/);
 });
 
 test("an agent that writes or reviews and does not say whether data is made up has no valid result", async () => {
