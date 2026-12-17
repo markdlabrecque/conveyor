@@ -84,13 +84,15 @@ describe("the pictures a change request shows", () => {
     assert.match(failed.section.join("\n"), /The old version did not start\./);
   });
 
-  test("uploads that hang use one shared budget, and the pictures not posted by then are left out, not waited for", { timeout: 5_000 }, async () => {
+  test("uploads that hang use one shared budget, and the pictures not posted by then are left out, not waited for", { timeout: 5_000 }, async (t) => {
+    // FOUN-101: a timer can fire while the clock is still short of the budget's end, and one more upload started. The clock stands still here, so the timer is always the early one.
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
     let calls = 0;
-    const started = Date.now();
+    const started = performance.now();
     const posted = await postPictures(output([
       picture("support", "desktop", "support-before", "support-after"), picture("support", "phone", "phone-before", "phone-after"),
     ]), read, { upload: () => (calls++, new Promise<never>(() => {})) } as any, "GL-7", { budgetMs: 150 });
-    assert.ok(Date.now() - started < 2_000, "the delivery waited for hanging uploads");
+    assert.ok(performance.now() - started < 2_000, "the delivery waited for hanging uploads");
     assert.equal(calls, 1, "the second upload was not started once the budget was spent");
     assert.match(posted.agents.join("\n"), /was not posted: the upload was too slow/);
     assert.match(posted.agents.join("\n"), /was not posted: the time for uploads was used up/);

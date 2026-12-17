@@ -89,6 +89,7 @@ async function postPicturesOnly(
   }
   const posted = new Map<Picture, { before?: string; after?: string }>();
   const until = Date.now() + (options.budgetMs ?? UPLOAD_BUDGET_MS);
+  let spent = false; // Set when the timer fires: it can fire a moment before the clock reaches `until`.
   for (const picture of output.pictures) {
     const urls: { before?: string; after?: string } = {};
     for (const side of ["before", "after"] as const) {
@@ -99,9 +100,9 @@ async function postPicturesOnly(
         const checked = checkPng(bytes);
         if (!checked.ok) throw new Error(checked.reason);
         const left = until - Date.now();
-        if (left <= 0) throw new Error("the time for uploads was used up");
+        if (spent || left <= 0) throw new Error("the time for uploads was used up");
         let timer: NodeJS.Timeout | undefined;
-        const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("the upload was too slow")), left); });
+        const late = new Promise<never>((_, reject) => { timer = setTimeout(() => { spent = true; reject(new Error("the upload was too slow")); }, left); });
         try {
           urls[side] = (await Promise.race([forge.upload({ name: `${safe(label)}-${safe(picture.page)}-${picture.view}-${side}.png`, bytes }), late])).url;
         } finally {
