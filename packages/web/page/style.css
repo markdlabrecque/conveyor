@@ -103,10 +103,45 @@ details .scroll th, details .scroll td { white-space: nowrap; }
 .plot u { position: absolute; top: 10.5px; height: 3px; background: var(--g); }
 .plot i { position: absolute; top: 6px; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; background: var(--a); box-shadow: 0 0 0 2px var(--surface); }
 .plot i.old { background: var(--g); }
-@media (max-width: 700px) {
+@container main (max-width: 660px) {
   .qb { grid-template-columns: minmax(0, 1fr); }
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .outcome { grid-template-columns: 112px minmax(0, 1fr) 20px; font-size: 12.5px; }
   .versus { grid-template-columns: minmax(0, 1fr) 118px; }
   .versus .plot { grid-column: 1 / -1; grid-row: 2; }
+}
+
+/* The Ask panel: a column beside the page, under it when the window is narrow. */
+main { container: main / inline-size; }
+.unseen { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.bad { color: var(--bad); }
+#ask-toggle { margin-left: auto; align-self: center; }
+#ask-toggle[aria-expanded="true"] { border-color: var(--a); }
+/* The panel takes a column of the whole window's height, so its field is in view from the top of the page. */
+body.ask-open { display: grid; grid-template-columns: minmax(0, 1fr) 360px; grid-template-rows: auto 1fr; min-height: 100vh; }
+.ask-open header, .ask-open main { box-sizing: border-box; width: 100%; min-width: 0; grid-column: 1; }
+#ask { grid-column: 2; grid-row: 1 / span 2; align-self: start; position: sticky; top: 0; box-sizing: border-box; height: 100vh; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; background: var(--raised); border-left: 1px solid var(--line); min-width: 0; }
+#ask[hidden], #ask button[hidden] { display: none; }
+#ask p { margin: 0; }
+#ask h2 { margin: 0; font-size: 14px; }
+#ask button, #ask textarea { background: var(--surface); }
+#ask button { min-height: 32px; }
+#ask button:disabled { color: var(--muted); cursor: default; }
+.ask-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.ask-examples, .ask-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.ask-examples button { text-align: left; font-size: 13px; }
+.ask-log { flex: 1; min-height: 80px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; overflow-wrap: anywhere; }
+.ask-log > div { display: flex; flex-direction: column; gap: 6px; }
+.ask-q { align-self: flex-end; max-width: 90%; border: 1px solid var(--a); border-radius: 8px; padding: 6px 10px; white-space: pre-wrap; }
+.ask-answer { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; white-space: pre-wrap; }
+.ask-answer:empty, .ask-reads:empty { display: none; }
+.ask-reads { font-size: 12px; }
+#ask textarea { box-sizing: border-box; width: 100%; font: inherit; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; resize: vertical; }
+#ask form { display: flex; flex-direction: column; gap: 6px; }
+#ask form .muted, #ask-spent { font-size: 12px; }
+@media (min-width: 821px) { .ask-open td a, .ask-open td:nth-child(2) { white-space: nowrap; } }
+@media (max-width: 820px) {
+  body.ask-open { display: block; }
+  #ask { position: static; height: auto; border-left: 0; border-top: 1px solid var(--line); margin-top: 16px; padding: 14px 20px; }
+  .ask-log { flex: none; max-height: 60vh; }
 }

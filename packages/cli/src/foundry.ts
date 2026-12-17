@@ -33,7 +33,7 @@ const USAGE = `foundry <command> [options]
   stats [--by workflow,step,project,model,commit] [--since 7d] [--project <id>] [--workflow <id>]
         [--run <id>] [--compare <commit> <commit>] [--json]
   export [<workflow>] [--commit <c> | --dirty]
-  serve [--port <n>]                   on 127.0.0.1 (default port 4680): the read-only web page of runs, and the MCP
+  serve [--port <n>]                   on 127.0.0.1 (default port 4680): the web page of runs with its Ask panel, and the MCP
                                        server at /mcp, which asks for a bearer token; and the intake of GitHub
                                        and GitLab projects, every 30 seconds, with the tokens in
                                        FOUNDRY_GITHUB_TOKEN and FOUNDRY_GITLAB_TOKEN (server: FOUNDRY_GITLAB_URL)

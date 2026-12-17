@@ -1,5 +1,6 @@
 // The web page of runs: GET requests only, answered from the journal and the
-// kernel's measures. The journal is opened read-only.
+// kernel's measures. The journal is opened read-only. The page's Ask panel posts
+// to the Ask agent's addresses, which `foundry serve` answers beside these.
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -17,6 +18,8 @@ const FILES: { [path: string]: [string, string] } = {
   "/": ["index.html", "text/html; charset=utf-8"],
   "/app.js": ["app.js", "text/javascript; charset=utf-8"],
   "/measures.js": ["measures.js", "text/javascript; charset=utf-8"],
+  "/ask.js": ["ask.js", "text/javascript; charset=utf-8"],
+  "/answer.js": ["answer.js", "text/javascript; charset=utf-8"],
   "/style.css": ["style.css", "text/css; charset=utf-8"],
 };
 

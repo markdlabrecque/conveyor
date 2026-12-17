@@ -11,10 +11,13 @@
 <header>
   <h1>Foundry</h1>
   <nav><a href="#/runs" id="nav-runs">Runs</a><a href="#/measures" id="nav-measures">Measures</a></nav>
+  <button id="ask-toggle" type="button" aria-controls="ask" aria-expanded="false" hidden>Ask</button>
   <p id="problem" role="alert" hidden></p>
   <p id="health" aria-label="Service health"></p>
 </header>
 <main id="main"></main>
+<aside id="ask" aria-labelledby="ask-title" hidden></aside>
 <script src="/app.js" type="module"></script>
+<script src="/ask.js" type="module"></script>
 </body>
 </html>

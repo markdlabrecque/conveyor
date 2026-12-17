@@ -185,14 +185,14 @@ npm run foundry -- status    # holder of the lock, last poll per project, last e
 
 ## Web page
 
-`foundry serve` lists the runs, draws a run's step graph with its live position, and charts the measures with two definitions commits side by side. It listens on 127.0.0.1 only, opens the journal read-only and loads nothing from outside. Anyone who can reach that port on this computer can read it.
+`foundry serve` lists the runs, draws a run's step graph with its live position, and charts the measures with two definitions commits side by side. It listens on 127.0.0.1 only, opens the journal read-only and loads nothing from outside. Anyone who can reach that port on this computer can read it, and ask questions that use the subscription ([Ask](#ask)). Run records stay read-only: nothing on the page changes a run.
 
 ## Ask
 
-`foundry serve` also answers questions about its own operations, such as why a run stopped or what something cost. The page has no input for it yet; it is an HTTP address. The agent only reads: it has the eight read tools of the MCP server and no other tool, and Foundry refuses to run it when Claude Code reports another. It never approves, retries or cancels; it gives the command.
+`foundry serve` also answers questions about its own operations, such as why a run stopped or what something cost. Every page has an Ask panel beside it (below it in a narrow window) that folds away. It tells the agent which run is open, streams the answer, names what is being read, offers Stop, follow-up questions and examples, links named runs to their pages and shows the chat's spending against `dailyUsd` when that is set. Enter sends, Shift+Enter adds a line and Escape folds the panel. Answers are drawn as plain text. The agent only reads: it has the eight read tools of the MCP server and no other tool, and Foundry refuses to run it when Claude Code reports another. It never approves, retries or cancels; it gives the command.
 
 - Each conversation has a container of its own with the pinned Claude Code, no repository and no built-in tools. The model is reached through a proxy that adds `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`; neither enters the container. It needs Docker, also with `--executor local`.
-- A conversation ends when it is ended or after 30 idle minutes, and its container is removed. A start removes what a killed process left. Nothing of a conversation is kept; `<data>/ask-costs.jsonl` holds each question's time, tools and cost.
+- A conversation ends on New conversation, when the page is closed or reloaded, or after 30 idle minutes, and its container is removed. A start removes what a killed process left. Nothing of a conversation is kept; `<data>/ask-costs.jsonl` holds each question's time, tools and cost.
 - One question runs at a time, and stops at 12 turns, $0.50 at list price or 2 minutes. `packages/ask-agent/settings.json` sets these, the model and `dailyUsd`, a limit on what questions may cost in 24 hours (`null`: none). Questions are not counted in the runs' `--daily-cap`, but use the same subscription.
 
 The address takes requests made to `127.0.0.1` or `localhost`. A `POST` also needs that same address as its `Origin` and a JSON body.
