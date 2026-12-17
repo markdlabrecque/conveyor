@@ -6,9 +6,10 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { ClaudeCode } from "@foundry/agent";
+import { askService } from "@foundry/ask-agent";
 import { ceiling, compareBench, formatCeiling, formatComparison, formatTrials, loadCases, pinCases, runBench, savedResults } from "@foundry/bench";
 import {
-  acquire, checkProject, MERGED_LOOKED_AT, clean as cleanUp, compare, diskUsed, durationMs, Engine, formatCheck, formatMeasure, GROUPS, healthLine, loadDefinitions, lockPath, LocalExecutor,
+  acquire, Artifacts, checkProject, MERGED_LOOKED_AT, clean as cleanUp, compare, diskUsed, durationMs, Engine, formatCheck, formatMeasure, GROUPS, healthLine, loadDefinitions, lockPath, LocalExecutor,
   parseSince, parseTicket, queue, readHealth, readHolder, type TokenHealth, replay, repoPath, Scheduler, SqliteJournal, stats, validate, ValidationError, VERSION, writeHealth,
   type Executor, type Group, type PollHealth, type Project, type Workflow,
 } from "@foundry/kernel";
@@ -138,13 +139,20 @@ function executor(): Executor {
   const name = flags.executor ?? (process.env.FOUNDRY_EXECUTOR || "docker");
   if (name === "local") return new LocalExecutor();
   if (name !== "docker") throw new Error(`--executor takes docker or local, not "${name}"`);
+  return docker();
+}
+
+let madeDocker: DockerExecutor | undefined;
+/** One per process: it removes its own containers on a signal. */
+function docker(): DockerExecutor {
+  if (madeDocker) return madeDocker;
   // The proxy adds the credential outside the run's container. A subscription token comes first.
   const upstream = "https://api.anthropic.com";
   const oauth = secret("claude-oauth-token");
   const key = secret("anthropic-api-key");
   const model = oauth ? { upstream, header: "authorization" as const, value: oauth }
     : key ? { upstream, header: "x-api-key" as const, value: key } : undefined;
-  const sandbox = new DockerExecutor({ cacheDir: join(dataDir, "cache"), ...(model && { model }) });
+  const sandbox = (madeDocker = new DockerExecutor({ cacheDir: join(dataDir, "cache"), ...(model && { model }) }));
   for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]] as const) {
     process.once(signal, () => {
       sandbox.disposeAllSync();
@@ -436,7 +444,19 @@ async function serveCommand(): Promise<void> {
   const given = secret("mcp-token");
   const path = join(dataDir, "mcp-token");
   const token = given || (await server.bearerToken(path));
-  const listening = await server.serveOverHttp(served, { token, port, other: viewHandler({ dataDir, factory: root }) });
+  // The Ask agent only reads, and always runs in a container of its own.
+  const ask = askService({
+    source: {
+      store: new SqliteJournal(join(dataDir, "journal.sqlite"), Date.now, { readOnly: true }),
+      artifacts: new Artifacts(dataDir), dataDir, root, ...(dailyCap() !== undefined && { dailyCapUsd: dailyCap()! }),
+    },
+    sandbox: docker(), warn,
+  });
+  await ask.start();
+  const view = viewHandler({ dataDir, factory: root });
+  const listening = await server.serveOverHttp(served, {
+    token, port, other: (request, response) => void (ask.owns(request.url ?? "") ? ask.handle(request, response) : view(request, response)),
+  });
   const url = `http://127.0.0.1:${(listening.address() as { port: number }).port}/`;
   console.log(`runs: ${url}`);
   console.log(`mcp: ${url}mcp`);
@@ -464,6 +484,7 @@ async function serveCommand(): Promise<void> {
       console.log(`${signal}: stopping; no new steps, steps under way may finish for ${stopLimitMs() / 1000}s`);
       timers.forEach(clearInterval);
       void (async () => {
+        await ask.close();
         await intake?.stop();
         await foundry.stop(stopLimitMs());
         listening.close();

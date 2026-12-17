@@ -29,7 +29,7 @@ const CLAUDE = "/usr/local/bin/claude";
 const STOP_SECONDS = 10;
 
 /** Keeps Claude Code to what the definition says: one model, one attempt at a valid result, nothing found on its own. */
-const FIXED_ENV = {
+export const FIXED_ENV = {
   // One invalid result ends the invocation; the backend's one repair is the only other try.
   MAX_STRUCTURED_OUTPUT_RETRIES: "1",
   CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",

@@ -2,7 +2,7 @@
 
 An automated software factory. Each ticket becomes a run: a fixed step graph, with every step's input and result written to an append-only journal.
 
-This repository holds the kernel (`packages/kernel`), the sandbox (`packages/sandbox`), MCP servers as steps (`packages/mcp-steps`), agent steps (`packages/agent`), Foundry's own MCP server (`packages/mcp-server`), its read-only tools for questions (`packages/ask`), the command line (`packages/cli`), a web page of runs (`packages/web`), the bench (`packages/bench`) and delivery to a local forge (`packages/trackers`). `factory/` holds the standard workflow. GitHub is the first hosted tracker (`packages/trackers`); the interfaces an adapter implements are in `packages/kernel/src/backends.ts`.
+This repository holds the kernel (`packages/kernel`), the sandbox (`packages/sandbox`), MCP servers as steps (`packages/mcp-steps`), agent steps (`packages/agent`), Foundry's own MCP server (`packages/mcp-server`), its read-only tools for questions (`packages/ask`) and the agent that answers with them (`packages/ask-agent`), the command line (`packages/cli`), a web page of runs (`packages/web`), the bench (`packages/bench`) and delivery to a local forge (`packages/trackers`). `factory/` holds the standard workflow. GitHub is the first hosted tracker (`packages/trackers`); the interfaces an adapter implements are in `packages/kernel/src/backends.ts`.
 
 `command`, `gate` and `agent` steps run in one Docker container per run. `--executor local` runs them on your machine instead, with your environment, and **isolates nothing**. Loading definitions runs the TypeScript in `factory/` on your machine either way, and a Dockerfile's build has full network access, so use only definitions you trust.
 
@@ -15,7 +15,7 @@ npm install
 npm run check            # type check and tests
 npm run test:collector   # needs Docker; run when the trace export changes
 npm run test:sandbox     # needs Docker and the npm registry; run when the sandbox, the executor or Seymour's test gate changes; its joined.journey.ts runs the browser workflow from ticket to merge request
-npm run test:agent       # needs Docker and the npm and crates registries; run when the agent step or Seymour's environment changes; the model API is played
+npm run test:agent       # needs Docker and the npm and crates registries; run when the agent step, the Ask agent or Seymour's environment changes; the model API is played
 npm run test:workflow    # needs Docker; run when factory/ or the delivery changes; the model API is played
 npm run test:workflow:live  # real model calls on CLAUDE_CODE_OAUTH_TOKEN; run when a prompt changes
 npm run test:agent:live  # real model calls on CLAUDE_CODE_OAUTH_TOKEN; run when Claude Code's version changes, report kept in .foundry/live.log
@@ -186,6 +186,25 @@ npm run foundry -- status    # holder of the lock, last poll per project, last e
 ## Web page
 
 `foundry serve` lists the runs, draws a run's step graph with its live position, and charts the measures with two definitions commits side by side. It listens on 127.0.0.1 only, opens the journal read-only and loads nothing from outside. Anyone who can reach that port on this computer can read it.
+
+## Ask
+
+`foundry serve` also answers questions about its own operations, such as why a run stopped or what something cost. The page has no input for it yet; it is an HTTP address. The agent only reads: it has the eight read tools of the MCP server and no other tool, and Foundry refuses to run it when Claude Code reports another. It never approves, retries or cancels; it gives the command.
+
+- Each conversation has a container of its own with the pinned Claude Code, no repository and no built-in tools. The model is reached through a proxy that adds `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`; neither enters the container. It needs Docker, also with `--executor local`.
+- A conversation ends when it is ended or after 30 idle minutes, and its container is removed. A start removes what a killed process left. Nothing of a conversation is kept; `<data>/ask-costs.jsonl` holds each question's time, tools and cost.
+- One question runs at a time, and stops at 12 turns, $0.50 at list price or 2 minutes. `packages/ask-agent/settings.json` sets these, the model and `dailyUsd`, a limit on what questions may cost in 24 hours (`null`: none). Questions are not counted in the runs' `--daily-cap`, but use the same subscription.
+
+The address takes requests made to `127.0.0.1` or `localhost`. A `POST` also needs that same address as its `Origin` and a JSON body.
+
+| Request | What it does |
+| --- | --- |
+| `POST /api/ask` `{"question": "...", "session": "...", "run": "..."}` | streams one JSON object a line: `session`, then `tool` (its name) and `text`, then `done` or `error`. Without `session` it starts a conversation; `run` is the run the person is looking at |
+| `POST /api/ask/stop` `{"session": "..."}` | ends the question under way |
+| `POST /api/ask/end` `{"session": "..."}` | ends the conversation |
+| `GET /api/ask` | the last 24 hours' cost, the limit and whether a question is running |
+
+`done` and `error` carry `costUsd`, `ms`, `spentUsd` and `limitUsd`; at a usage limit `error` also has `resumesAt`, in milliseconds.
 
 ## MCP server
 

@@ -1,0 +1,8 @@
+{
+  "model": "claude-sonnet-5-5",
+  "turns": 12,
+  "usd": 0.5,
+  "minutes": 2,
+  "idleMinutes": 30,
+  "dailyUsd": null
+}

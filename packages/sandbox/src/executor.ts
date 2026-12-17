@@ -44,6 +44,14 @@ export interface ModelRoute {
   close(): Promise<void>;
 }
 
+/** A container with no repository and nothing of this computer's: the image's programs, and a model route through its proxy. */
+export interface Box {
+  container: string;
+  openModelRoute(): Promise<ModelRoute>;
+  spawn(args: string[], env?: { [name: string]: string }): ChildProcessWithoutNullStreams;
+  dispose(): Promise<void>;
+}
+
 export interface Telemetry { path: string; type: string; body: Buffer }
 
 export interface SandboxWorkspace extends Workspace {
@@ -135,6 +143,43 @@ export class DockerExecutor implements Executor {
     }
   }
 
+  /**
+   * A container for work that has no repository: read-only, with a memory-held
+   * /tmp, no volume, and no way out but its proxy's model route. It is labelled
+   * as a run is, so that sweep() and disposeAllSync() remove it too.
+   */
+  async box(id: string): Promise<Box> {
+    const image = await runImage({ type: "environment", id, image: NODE_IMAGE });
+    const name = `foundry-${id}`;
+    const [internal, external, proxy] = [`${name}-internal`, `${name}-external`, `${name}-proxy`];
+    const dispose = async () => {
+      await removeRun(id);
+      this.#live.delete(id);
+    };
+    this.#live.add(id);
+    try {
+      await docker(["network", "create", "--internal", "--opt", "com.docker.network.bridge.gateway_mode_ipv4=isolated", ...labels(id), internal]);
+      await docker(["network", "create", ...labels(id), external]);
+      await startProxy(id, proxy, internal, external, this.#options.model);
+      await docker([
+        "run", "--detach", "--name", name, "--hostname", "foundry", ...labels(id), ...confined, "--user", "1000:1000",
+        "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,size=256m,mode=1777",
+        "--pids-limit", "256", "--memory", "1g", "--memory-swap", "1g", "--cpus", "1", "--network", internal,
+        "--workdir", "/tmp", "--env", "HOME=/tmp", "--env", "NO_PROXY=foundry-proxy", "--env", `HTTP_PROXY=http://${PROXY}`, "--env", `HTTPS_PROXY=http://${PROXY}`,
+        "--entrypoint", "sh", image, "-c", "while :; do sleep 3600 & wait $!; done",
+      ]);
+    } catch (error) {
+      await dispose().catch(() => {});
+      throw error;
+    }
+    return {
+      container: name,
+      openModelRoute: () => openRoute(proxy, this.#options.model, async () => []),
+      spawn: (args, env = {}) => execSpawn(name, args, env),
+      dispose,
+    };
+  }
+
   /** For a signal handler: removes this process's runs before it exits. */
   disposeAllSync(): void {
     for (const runId of this.#live) {
@@ -174,25 +219,7 @@ export class DockerExecutor implements Executor {
     await docker(["network", "create", ...labels(runId), external]);
     await docker(["volume", "create", ...labels(runId), volume]);
 
-    await ensureImage(NODE_IMAGE);
-    const model = this.#options.model;
-    const source = await readFile(new URL("./proxy.mjs", import.meta.url), "utf8");
-    await docker([
-      "create", "--name", proxy, ...labels(runId), ...confined, "--user", "1000:1000", "--read-only", "--pids-limit", "256",
-      "--memory", "256m", "--network", internal, "--network-alias", "foundry-proxy",
-      // Named without values, so that the credential is never on a command line.
-      "--env", "FOUNDRY_UPSTREAM", "--env", "FOUNDRY_HEADER_NAME", "--env", "FOUNDRY_HEADER_VALUE",
-      "--entrypoint", "node", NODE_IMAGE, "--input-type=module", "--eval", source,
-    ], {
-      env: {
-        FOUNDRY_UPSTREAM: model?.upstream ?? "",
-        FOUNDRY_HEADER_NAME: model?.header ?? "",
-        FOUNDRY_HEADER_VALUE: model ? (model.header === "authorization" ? `Bearer ${model.value}` : model.value) : "",
-      },
-    });
-    await docker(["network", "connect", external, proxy]);
-    await docker(["start", proxy]);
-    await workspace.control({});
+    await startProxy(runId, proxy, internal, external, this.#options.model);
 
     const services = environment.services ?? [];
     for (const service of services) await startService(runId, internal, `${container}-${service.name}`, service);
@@ -222,6 +249,56 @@ export class DockerExecutor implements Executor {
     await docker(["exec", container, "sh", "-c", 'git config --file /tmp/foundry.gitconfig user.name Foundry && git config --file /tmp/foundry.gitconfig user.email foundry@localhost']);
     await workspace.cloneIn();
   }
+}
+
+/** The proxy of one run or box, joined to its internal network and to the outside. It waits until it answers. */
+async function startProxy(id: string, proxy: string, internal: string, external: string, model: DockerExecutorOptions["model"]): Promise<void> {
+  await ensureImage(NODE_IMAGE);
+  const source = await readFile(new URL("./proxy.mjs", import.meta.url), "utf8");
+  await docker([
+    "create", "--name", proxy, ...labels(id), ...confined, "--user", "1000:1000", "--read-only", "--pids-limit", "256",
+    "--memory", "256m", "--network", internal, "--network-alias", "foundry-proxy",
+    // Named without values, so that the credential is never on a command line.
+    "--env", "FOUNDRY_UPSTREAM", "--env", "FOUNDRY_HEADER_NAME", "--env", "FOUNDRY_HEADER_VALUE",
+    "--entrypoint", "node", NODE_IMAGE, "--input-type=module", "--eval", source,
+  ], {
+    env: {
+      FOUNDRY_UPSTREAM: model?.upstream ?? "",
+      FOUNDRY_HEADER_NAME: model?.header ?? "",
+      FOUNDRY_HEADER_VALUE: model ? (model.header === "authorization" ? `Bearer ${model.value}` : model.value) : "",
+    },
+  });
+  await docker(["network", "connect", external, proxy]);
+  await docker(["start", proxy]);
+  await control(proxy, {});
+}
+
+/** Tells a proxy what is open now. It waits for a proxy that is still starting. */
+async function control(proxy: string, change: { hosts?: string[]; model?: string | null; drain?: true }, stdoutFile?: string): Promise<void> {
+  const send = `for (let n = 0; ; n++) {
+      try { process.stdout.write(await (await fetch("http://127.0.0.1:9000/", { method: "POST", body: process.argv[1] })).text()); break; }
+      catch (error) { if (n > 200) throw error; await new Promise((r) => setTimeout(r, 50)); }
+    }`;
+  await docker(["exec", "--env", "NODE_USE_ENV_PROXY=0", proxy, "node", "--input-type=module", "--eval", send, JSON.stringify(change)], { ...(stdoutFile && { stdoutFile }) });
+}
+
+/** Opens the model route with a token of its own, which opens nothing else. */
+async function openRoute(proxy: string, model: DockerExecutorOptions["model"], drain: () => Promise<Telemetry[]>): Promise<ModelRoute> {
+  if (!model) throw new Error("no model credential is configured");
+  const token = `foundry-route-${randomBytes(24).toString("hex")}`;
+  await control(proxy, { model: token });
+  const name = model.header === "authorization" ? "CLAUDE_CODE_OAUTH_TOKEN" : "ANTHROPIC_API_KEY";
+  return {
+    env: { ANTHROPIC_BASE_URL: `http://${PROXY}`, [name]: token },
+    telemetry: drain,
+    close: () => control(proxy, { model: null }),
+  };
+}
+
+/** `docker exec` with its pipes left open. Variables are named, never put on the command line. */
+function execSpawn(container: string, args: string[], env: { [name: string]: string }): ChildProcessWithoutNullStreams {
+  const names = Object.keys(env).flatMap((name) => ["--env", name]);
+  return spawn("docker", ["exec", "--interactive", ...names, container, ...args], { env: { ...process.env, ...env } });
 }
 
 async function startService(runId: string, network: string, name: string, service: Service): Promise<void> {
@@ -295,13 +372,8 @@ class ContainerWorkspace implements SandboxWorkspace {
     this.#released = released;
   }
 
-  /** Tells the proxy what is open now. It waits for a proxy that is still starting. */
-  async control(change: { hosts?: string[]; model?: string | null; drain?: true }, stdoutFile?: string): Promise<void> {
-    const send = `for (let n = 0; ; n++) {
-      try { process.stdout.write(await (await fetch("http://127.0.0.1:9000/", { method: "POST", body: process.argv[1] })).text()); break; }
-      catch (error) { if (n > 200) throw error; await new Promise((r) => setTimeout(r, 50)); }
-    }`;
-    await docker(["exec", "--env", "NODE_USE_ENV_PROXY=0", this.names.proxy, "node", "--input-type=module", "--eval", send, JSON.stringify(change)], { ...(stdoutFile && { stdoutFile }) });
+  control(change: Parameters<typeof control>[1], stdoutFile?: string): Promise<void> {
+    return control(this.names.proxy, change, stdoutFile);
   }
 
   #exec(args: string[], options: Parameters<typeof tryDocker>[1] = {}): Promise<DockerResult> {
@@ -526,17 +598,8 @@ class ContainerWorkspace implements SandboxWorkspace {
     );
   }
 
-  async openModelRoute(): Promise<ModelRoute> {
-    const model = this.#options.model;
-    if (!model) throw new Error("no model credential is configured");
-    const token = `foundry-route-${randomBytes(24).toString("hex")}`;
-    await this.control({ model: token });
-    const name = model.header === "authorization" ? "CLAUDE_CODE_OAUTH_TOKEN" : "ANTHROPIC_API_KEY";
-    return {
-      env: { ANTHROPIC_BASE_URL: `http://${PROXY}`, [name]: token },
-      telemetry: () => this.#drain(),
-      close: () => this.control({ model: null }),
-    };
+  openModelRoute(): Promise<ModelRoute> {
+    return openRoute(this.names.proxy, this.#options.model, () => this.#drain());
   }
 
   async #drain(): Promise<Telemetry[]> {
@@ -571,8 +634,7 @@ class ContainerWorkspace implements SandboxWorkspace {
   }
 
   spawn(args: string[], env: { [name: string]: string } = {}): ChildProcessWithoutNullStreams {
-    const names = Object.keys(env).flatMap((name) => ["--env", name]);
-    return spawn("docker", ["exec", "--interactive", ...names, this.container, ...args], { env: { ...process.env, ...env } });
+    return execSpawn(this.container, args, env);
   }
 
   /** Keeps the proxy's log with the run, then removes everything the run has in Docker. */

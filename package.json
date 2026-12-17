@@ -19,7 +19,7 @@
     "test:workflow:live": "mkdir -p .foundry && node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=spec --test-reporter-destination=.foundry/live-workflow.log packages/trackers/test/live.journey.ts",
     "test:sandbox": "node --test --test-concurrency=1 \"packages/sandbox/test/*.journey.ts\"",
     "check": "npm run typecheck && npm test",
-    "test:agent": "node --test --test-concurrency=1 packages/agent/test/agent.journey.ts packages/agent/test/seymour-packages.journey.ts",
+    "test:agent": "node --test --test-concurrency=1 packages/agent/test/agent.journey.ts packages/agent/test/seymour-packages.journey.ts packages/ask-agent/test/ask-agent.journey.ts",
     "test:agent:live": "mkdir -p .foundry && node --test --test-concurrency=1 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=spec --test-reporter-destination=.foundry/live.log packages/agent/test/live.journey.ts",
     "test:service": "node --test --test-concurrency=1 packages/cli/test/service.journey.ts"
   },
