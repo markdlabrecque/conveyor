@@ -195,12 +195,12 @@ test("the most agent minutes a run could take come from the agents' limits and h
   const { definitions } = await loadDefinitions(ROOT);
   const workflow = definitions.workflows["ticket-to-merge-request"]!;
   const per = ticketCeiling(workflow);
-  // planner 10 once, 10 to refine after an answer and 10 in each of 2 replans; implementer 30 in each of 3 tries; fixer 20 in 2 verify rounds and 1 rework; reviewer 10 in a review that can run twice.
-  assert.deepEqual(per.agents.map((a) => [a.step, a.runs, a.minutes]), [["plan", 1, 10], ["refine", 1, 10], ["replan", 2, 20], ["implement", 1, 90], ["fix", 2, 40], ["review", 2, 20], ["rework", 1, 20]]);
-  assert.equal(per.minutes, 210);
+  // planner 10 once, 10 to refine after an answer and 10 in each of 2 replans; implementer 30 in each of 3 tries; fixer 20 in 2 verify rounds and 1 rework; reviewer 10 in a review that can run twice; and, when the target branch moved, mender 20 in each of 3 tries and rereview 10, each in 2 rounds.
+  assert.deepEqual(per.agents.map((a) => [a.step, a.runs, a.minutes]), [["plan", 1, 10], ["refine", 1, 10], ["replan", 2, 20], ["implement", 1, 90], ["fix", 2, 40], ["review", 2, 20], ["rework", 1, 20], ["mend", 2, 120], ["rereview", 2, 20]]);
+  assert.equal(per.minutes, 350);
   const cases = await loadCases(ROOT);
   const most = ceiling(definitions, cases, 3);
-  assert.deepEqual([most.tickets, most.minutes], [36, 7560]);
+  assert.deepEqual([most.tickets, most.minutes], [36, 12600]);
 });
 
 test("foundry bench run prints the most minutes it could take and starts nothing without --yes", async () => {
