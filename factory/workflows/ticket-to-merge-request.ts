@@ -48,7 +48,7 @@ export default workflow("ticket-to-merge-request", {
     implement: agent(implementer, { in: ["plan"], out: Change, continues: 2, retries: 2, backoff: "30s" }),
     verify: gate(projectGates, { timeout: "10m" }),
     fix: agent(fixer, { in: ["plan", "verify"], out: Change, retries: 2, backoff: "30s" }),
-    review: agent(reviewer, { in: ["diff"], out: Review, retries: 2, backoff: "30s" }),
+    review: agent(reviewer, { in: ["diff", "rework.made_up?"], out: Review, retries: 2, backoff: "30s" }),
     // A blocking finding gets one fix, and the gates run again on what it left.
     rework: agent(fixer, { in: ["plan", "review"], out: Change, retries: 2, backoff: "30s" }),
     recheck: gate(projectGates, { timeout: "10m" }),

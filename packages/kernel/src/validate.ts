@@ -164,7 +164,9 @@ export function validateWorkflow(flow: Workflow, definitions: Definitions): stri
     for (const path of templatePaths(step.agent?.prompt?.text ?? "")) {
       // "inputs" is everything the step is given, as one value.
       if (path === "inputs") continue;
-      const given = path === "ticket" || path.startsWith("ticket.") || (step.in ?? []).some((i) => path === i || path.startsWith(`${i}.`));
+      const given = path === "ticket" || path.startsWith("ticket.") || (step.in ?? []).map((i) => i.replace(/\?$/, "")).some((i) => path === i || path.startsWith(`${i}.`));
+      // An optional input's step may not have run: the prompt then reads null.
+      if (given && isOptional(step, path) && flow.steps[path.split(".")[0]!]) continue;
       if (given) reference(path, done, `the prompt of step "${id}"`);
       else error(`the prompt of step "${id}" reads "{{${path}}}", which the step is not given`);
     }

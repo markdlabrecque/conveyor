@@ -27,7 +27,7 @@ const after = (merge: boolean) => ({
   revise: agent(reviser, { in: merge ? ["merge"] : [], out: Change, continues: 2 }),
   verify: gate(projectGates, { timeout: "10m" }),
   fix: agent(fixer, { in: ["revise", "verify"], out: Change }),
-  review: agent(reviewer, { in: ["diff"], out: Review }),
+  review: agent(reviewer, { in: ["diff", "rework.made_up?"], out: Review }),
   rework: agent(fixer, { in: ["revise", "review"], out: Change }),
   recheck: gate(projectGates, { timeout: "10m" }),
   deliver: deliver({ in: ["revise", "review"], timeout: "5m" }),
