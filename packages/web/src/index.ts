@@ -1,5 +1,6 @@
 export { layout } from "./layout.ts";
 export type { Graph, GraphEdge, GraphNode } from "./layout.ts";
 export { serveView, viewHandler } from "./server.ts";
+export type { Approvals, ViewOptions } from "./server.ts";
 export { STATIONS, STEP_STATIONS } from "./now.ts";
 export type { Now, NowState, NowTicket } from "./now.ts";

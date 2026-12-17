@@ -67,6 +67,12 @@ export interface IntakeOptions {
   warn?: (message: string) => void;
 }
 
+/** A waiting plan that may be approved from the web page: the id of the plan, and the protected files approving it allows. */
+export interface PageOffer { plan: string; allows: string[] }
+
+/** Why an approval from the web page was not applied: 403 for who asked, 409 for how the run stands. */
+export interface PageRefusal { refused: 403 | 409; reason: string }
+
 /** A revision that started from these two commits. */
 const sameCommits = (revise: NonNullable<Ticket["revise"]>, at: Standing): boolean => revise.head === at.head && revise.merge === at.base;
 
@@ -108,6 +114,8 @@ interface Revisions {
 
 export class Intake {
   #options: IntakeOptions;
+  /** The definitions of the last poll. */
+  #loaded: Awaited<ReturnType<typeof loadDefinitions>> | undefined;
   #warn: (message: string) => void;
   #timer: NodeJS.Timeout | undefined;
   #ticking: Promise<void> = Promise.resolve();
@@ -150,6 +158,7 @@ export class Intake {
 
   async tick(): Promise<void> {
     const loaded = await loadDefinitions(this.#options.root);
+    this.#loaded = loaded;
     this.#ids = new Map();
     const interval = this.#options.intervalMs ?? 30_000;
     for (const project of Object.values(loaded.definitions.projects)) {
@@ -204,6 +213,65 @@ export class Intake {
       health.nextPollAt = health.failures ? Date.now() + backoff(health.failures, interval) : null;
       this.#options.onHealth?.(this.health());
     }
+  }
+
+  /** The plan of this run that this person may approve from the web page now, or null. `identity` is their Tailscale login. */
+  async pageOffer(runId: string, identity: string): Promise<PageOffer | null> {
+    // Asked every second by an open page: the definitions of the last poll are new enough to draw a button from.
+    const found = await this.#pageGate(runId, identity, this.#loaded ?? await loadDefinitions(this.#options.root));
+    return "refused" in found ? null : { plan: planId(found.run, found.gate), allows: found.allows };
+  }
+
+  /**
+   * Approves a waiting plan for a person who asked from the web page. The caller has established who they are; this
+   * decides whether they may, against the definitions as committed now, and allows what a thumbs-up on the ticket
+   * would. The journal records who, and that it came from the page. Null when it was applied.
+   */
+  async approveFromPage(runId: string, plan: string, identity: string): Promise<PageRefusal | null> {
+    const { engine, scheduler } = this.#options;
+    const found = await this.#pageGate(runId, identity, await loadDefinitions(this.#options.root));
+    if ("refused" in found) return found;
+    const { run, gate, tracker, approver, allows } = found;
+    const stale = (reason: string): PageRefusal => ({ refused: 409, reason });
+    if (plan !== planId(run, gate)) return stale("That plan is no longer the one waiting; reload the page.");
+    // The ticket may have been closed, or taken back from Foundry, since the last poll.
+    const ticket = await tracker.source.get(run.ticket);
+    if (!ticket?.open || ![tracker.label, LABELS.running, LABELS.approval].some((l) => ticket.ticket.labels.includes(l))) {
+      return stale("The ticket is closed or no longer Foundry's.");
+    }
+    try {
+      await engine.answerGate(runId, gate.step, "approve", allows.length ? allowLine(allows) : "");
+    } catch (error) {
+      return stale((error as Error).message);
+    }
+    await engine.store.append(runId, {
+      type: "ticket.command",
+      payload: { comment: `page:${gate.step}:${gate.visit}`, command: "approve", outcome: "applied", via: "page", by: approver, identity, ...(allows.length && { allowed: allows }) },
+    });
+    scheduler.submit(runId);
+    return null;
+  }
+
+  /** The waiting plan of a run and who this person is to its project, or why they may not approve it here. */
+  async #pageGate(runId: string, identity: string, loaded: Awaited<ReturnType<typeof loadDefinitions>>) {
+    const { engine, owns } = this.#options;
+    const no = (refused: 403 | 409, reason: string): PageRefusal => ({ refused, reason });
+    const run = (await engine.store.runs()).find((r) => r.runId === runId);
+    if (!run) return no(409, "There is no such run.");
+    const project = Object.values(loaded.definitions.projects).find((p) => p.id === run.project);
+    const named = Object.entries(project?.pageApprovers ?? {}).find(([login]) => login.toLowerCase() === identity.toLowerCase())?.[1];
+    const approver = project?.approvers?.find((a) => a.toLowerCase() === named?.toLowerCase());
+    if (!project || !approver) return no(403, `${identity} is not an approver of this project.`);
+    const tracker = owns(run.ticket) && !project.paused ? this.#options.tracker(project) : null;
+    if (!tracker) return no(409, "Foundry is not watching this ticket.");
+    const gate = (await engine.store.gates(runId)).find((g) => g.answeredAt === null);
+    if (!gate || gate.step !== PLAN_STEP || run.finishedAt !== null || Date.now() > gate.expiresAt) return no(409, "No plan of this run waits for approval.");
+    const events = await engine.store.events(runId);
+    // Once the plan is on the ticket it has passed the checks that can end a run before anyone answers.
+    if (!events.some((e) => e.type === "ticket.asked" && e.step === gate.step && e.payload.visit === gate.visit)) return no(409, "The plan is not on its ticket yet.");
+    const allows = plannedProtected(project, events);
+    if (allows.length && project.protectedOk === "typed") return no(409, "This plan lists protected files, so its allow line must be typed on the ticket.");
+    return { run, gate, tracker, approver, allows };
   }
 
   /** An error on one ticket: warned, and kept in the project's health until its next poll. */

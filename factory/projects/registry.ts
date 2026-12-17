@@ -10,6 +10,7 @@ export default project("registry", {
   branch: "develop",
   environment: "registry",
   approvers: ["mark"],
+  pageApprovers: { "markdlabrecque@github": "mark" },
   approval: "thumbs-up",
   // Its AGENTS.md: a merge request is titled "docs: #211 subject", the type taken from the issue's label, never chosen by
   // a model. Foundry takes off the stage it set before; a stage a person set, such as stage::ready, stays. The issue

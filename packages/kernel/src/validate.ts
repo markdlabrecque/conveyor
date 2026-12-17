@@ -60,6 +60,13 @@ export function validate(definitions: Definitions): string[] {
     if (project.approvers !== undefined && (!Array.isArray(project.approvers) || project.approvers.some((a) => typeof a !== "string" || !LOGIN.test(a)))) {
       errors.push(`${at}: approvers must be a list of tracker logins`);
     }
+    const page: unknown = project.pageApprovers;
+    if (page !== undefined) {
+      const listed = new Set((Array.isArray(project.approvers) ? project.approvers : []).map((a) => String(a).toLowerCase()));
+      if (typeof page !== "object" || page === null || Array.isArray(page) || Object.values(page).some((a) => typeof a !== "string" || !listed.has(a.toLowerCase()))) {
+        errors.push(`${at}: pageApprovers maps each Tailscale login to one of the approvers`);
+      }
+    }
     if (project.paused !== undefined && typeof project.paused !== "boolean") errors.push(`${at}: paused is true or false`);
     if (project.approval !== undefined && !["command", "thumbs-up", "plain-words"].includes(project.approval)) {
       errors.push(`${at}: approval is "command", "thumbs-up" or "plain-words"`);

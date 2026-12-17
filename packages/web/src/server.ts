@@ -1,6 +1,7 @@
-// The web page: the tickets in progress, the measures and the log of runs. GET requests only,
-// answered from the journal and the kernel's measures. The journal is opened
-// read-only. The page's Ask panel posts
+// The web page: the tickets in progress, the measures and the log of runs, answered
+// from the journal and the kernel's measures. The journal is opened read-only. The
+// one request that changes anything is the approval of a waiting plan, which the
+// caller applies after this has established who asks. The page's Ask panel posts
 // to the Ask agent's addresses, which `foundry serve` answers beside these.
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -13,6 +14,7 @@ import {
   Artifacts, formatMeasure, healthLine, pageOrigin, queue, readHealth, runFigures, SqliteJournal, stats,
   type Bundle, type Manifest, type RunRow, type StepRow,
 } from "@foundry/kernel";
+import { tailscaleLogin } from "./identity.ts";
 import { layout } from "./layout.ts";
 import { now, nowCache } from "./now.ts";
 
@@ -158,8 +160,42 @@ async function measures(store: SqliteJournal, factory: string | undefined, asked
   };
 }
 
+/** Approves waiting plans for people who ask from the page. It decides whether a person may; `identity` is their Tailscale login. */
+export interface Approvals {
+  offer(runId: string, identity: string): Promise<{ plan: string; allows: string[] } | null>;
+  /** Null when the approval was applied. */
+  approve(runId: string, plan: string, identity: string): Promise<{ refused: 403 | 409; reason: string } | null>;
+}
+
+export interface ViewOptions {
+  dataDir: string;
+  factory?: string;
+  allowHost?: string | null;
+  gitlabUrl?: string;
+  /** Without it the page approves nothing. */
+  approvals?: Approvals;
+  /** The user Tailscale's daemon runs as, whose connections alone may say who is asking. Root when not set. */
+  proxyUid?: number;
+}
+
+/** A request's JSON body, or null when it is not a small JSON object. */
+async function body(request: IncomingMessage): Promise<{ [key: string]: unknown } | null> {
+  if (request.headers["content-type"]?.split(";")[0] !== "application/json") return null;
+  let text = "";
+  for await (const chunk of request.setEncoding("utf8")) {
+    text += chunk;
+    if (text.length > 1000) return null;
+  }
+  try {
+    const value: unknown = JSON.parse(text);
+    return typeof value === "object" && value !== null ? value as { [key: string]: unknown } : null;
+  } catch {
+    return null;
+  }
+}
+
 /** A request handler for the page, for any server bound to loopback. It answers to loopback names, and to `allowHost` when one is given. */
-export function viewHandler(options: { dataDir: string; factory?: string; allowHost?: string | null; gitlabUrl?: string }) {
+export function viewHandler(options: ViewOptions) {
   const dataDir = resolve(options.dataDir);
   const path = join(dataDir, "journal.sqlite");
   const artifacts = new Artifacts(dataDir);
@@ -168,7 +204,22 @@ export function viewHandler(options: { dataDir: string; factory?: string; allowH
   // Null until the first run has made the journal.
   const journal = () => (store ??= existsSync(path) ? new SqliteJournal(path, Date.now, { readOnly: true }) : undefined) ?? null;
 
-  const data = async (url: URL): Promise<unknown> => {
+  const whoAsks = (request: IncomingMessage) => tailscaleLogin(request, options.allowHost, options.proxyUid ?? 0);
+
+  /** The tickets in progress, with the plans the person asking may approve. */
+  const inProgressFor = async (open: SqliteJournal, request: IncomingMessage) => {
+    const read = await now(open, artifacts, seen, options.gitlabUrl ?? "https://gitlab.com");
+    const identity = options.approvals && await whoAsks(request);
+    if (!identity) return read;
+    for (const ticket of read.tickets.filter((t) => t.state === "plan")) {
+      // A project's definitions that cannot be read take the button away, not the page.
+      const offer = await options.approvals!.offer(ticket.runId, identity).catch(() => null);
+      if (offer) ticket.approve = offer;
+    }
+    return read;
+  };
+
+  const data = async (url: URL, request: IncomingMessage): Promise<unknown> => {
     const open = journal();
     if (url.pathname === "/api/health") {
       const health = readHealth(dataDir);
@@ -177,7 +228,7 @@ export function viewHandler(options: { dataDir: string; factory?: string; allowH
     }
     if (url.pathname === "/api/runs") return open ? runList(open) : [];
     if (url.pathname === "/api/now") {
-      return open ? now(open, artifacts, seen, options.gitlabUrl ?? "https://gitlab.com") : { tickets: [], usual: [], lastMerged: null };
+      return open ? inProgressFor(open, request) : { tickets: [], usual: [], lastMerged: null };
     }
     if (url.pathname === "/api/measures") {
       const asked = url.searchParams;
@@ -204,12 +255,23 @@ export function viewHandler(options: { dataDir: string; factory?: string; allowH
     const json = (status: number, value: unknown) => send(status, "application/json; charset=utf-8", JSON.stringify(value));
     try {
       // Another site's name that resolves to 127.0.0.1 must not read the journal.
-      if (!pageOrigin(request.headers.host, options.allowHost)) return json(403, { error: "unknown host" });
-      if (request.method !== "GET" && request.method !== "HEAD") return json(405, { error: "this page is read-only" });
+      const page = pageOrigin(request.headers.host, options.allowHost);
+      if (!page) return json(403, { error: "unknown host" });
       const url = new URL(request.url ?? "/", "http://127.0.0.1");
+      if (request.method === "POST" && url.pathname === "/api/approve" && options.approvals) {
+        // Only the page itself may ask: another site's page sends its own origin.
+        if (request.headers.origin !== page) return json(403, { error: "Only this page, opened through Tailscale Serve, may approve." });
+        const identity = await whoAsks(request);
+        if (!identity) return json(403, { error: "Tailscale Serve did not say who is asking, so nothing was approved." });
+        const asked = await body(request);
+        if (typeof asked?.runId !== "string" || typeof asked.plan !== "string") return json(400, { error: "an approval names a run and a plan, as JSON" });
+        const refusal = await options.approvals.approve(asked.runId, asked.plan, identity);
+        return refusal ? json(refusal.refused, { error: refusal.reason }) : json(200, { approved: true });
+      }
+      if (request.method !== "GET" && request.method !== "HEAD") return json(405, { error: "this page is read-only" });
       const file = FILES[url.pathname];
       if (file) return send(200, file[1], await readFile(new URL(`../page/${file[0]}`, import.meta.url), "utf8"));
-      json(200, await data(url));
+      json(200, await data(url, request));
     } catch (error) {
       const status = error instanceof NotFound ? 404 : error instanceof BadRequest ? 400 : 500;
       json(status, { error: (error as Error).message });
@@ -217,7 +279,7 @@ export function viewHandler(options: { dataDir: string; factory?: string; allowH
   };
 }
 
-export async function serveView(options: { dataDir: string; factory?: string; port?: number; allowHost?: string | null; gitlabUrl?: string }): Promise<{ url: string; server: Server }> {
+export async function serveView(options: ViewOptions & { port?: number }): Promise<{ url: string; server: Server }> {
   const server = createServer(viewHandler(options));
   await new Promise<void>((done, failed) => {
     server.once("error", failed);

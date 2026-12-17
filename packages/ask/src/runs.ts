@@ -145,7 +145,7 @@ function happened(event: Event, started: Map<string, number>): string | null {
     case "run.cancel_requested": return "cancel requested";
     case "run.finished": return `run finished ${p.state}: ${brief(p.reason ?? "", 300)}`;
     case "ticket.fast": return `no-plan-review label: ${brief(JSON.stringify(p), 160)}`;
-    case "ticket.command": return `ticket command ${p.command}: ${p.outcome}${p.via ? ` by ${p.via}` : ""}`;
+    case "ticket.command": return `ticket command ${p.command}: ${p.outcome}${p.via ? ` by ${p.via}` : ""}${p.by ? ` (${p.by})` : ""}`;
     case "ticket.refused": return `ticket refused: ${brief(p.reason ?? JSON.stringify(p), 200)}`;
     case "change.reported": return `change request problem told on the ticket: ${brief(JSON.stringify(p), 200)}`;
     case "change.outcome": return `change request ${p.state}; ${p.peopleCommits} commits by people, ${p.revisions} revisions${p.url ? `, ${p.url}` : ""}`;

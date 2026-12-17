@@ -459,7 +459,15 @@ async function serveCommand(): Promise<void> {
     sandbox: docker(), warn, ...(allowHost && { allowHost }),
   });
   await ask.start();
-  const view = viewHandler({ dataDir, factory: root, gitlabUrl: gitlabServer, ...(allowHost && { allowHost }) });
+  let intake: Intake | null = null;
+  const view = viewHandler({
+    dataDir, factory: root, gitlabUrl: gitlabServer, ...(allowHost && { allowHost }),
+    // The intake starts after the page does, and holds who may approve what.
+    approvals: {
+      offer: async (runId, identity) => intake?.pageOffer(runId, identity) ?? null,
+      approve: async (runId, plan, identity) => intake ? intake.approveFromPage(runId, plan, identity) : { refused: 409, reason: "Foundry is not watching tickets." },
+    },
+  });
   const listening = await server.serveOverHttp(served, {
     token, port, ...(allowHost && { allowHost }), other: (request, response) => void (ask.owns(request.url ?? "") ? ask.handle(request, response) : view(request, response)),
   });
@@ -478,7 +486,6 @@ async function serveCommand(): Promise<void> {
   const measure = () => { diskBytes = diskUsed(dataDir); flush(); };
   measure();
   const timers = [setInterval(measure, 5 * 60_000)];
-  let intake: Intake | null = null;
 
   // The first signal stops gracefully; a second is the executor's own, which removes containers and exits.
   const hard = { SIGINT: process.listeners("SIGINT"), SIGTERM: process.listeners("SIGTERM") };

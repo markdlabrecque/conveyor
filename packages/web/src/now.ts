@@ -52,6 +52,8 @@ export interface NowTicket {
   forge: "github" | "gitlab" | null;
   issueUrl: string | null;
   change: { url: string; number: string | null } | null;
+  /** Set for a waiting plan the person reading may approve here. */
+  approve?: { plan: string; allows: string[] };
 }
 
 export interface Now {

@@ -193,11 +193,11 @@ npm run foundry -- status    # holder of the lock, last poll per project, last e
 
 `foundry serve` serves a web page with three tabs:
 
-- **Now** (`#/now`, the first page): the tickets in progress across all projects, each at its step along one line (In line, Plan, Your answer, Build, Check, Review, Pull request), with how long it has been there and the usual time at each step. Orange stops wait for a person; the link under a ticket goes to the issue or change request on GitHub or GitLab, where you approve, answer, review and merge. A ticket is in progress from when Foundry takes it until its change request is merged or closed. A stopped ticket stays until it is started again or its issue is closed, and a cancelled one leaves. On a narrow window the line runs top to bottom. The page reads `GET /api/now`.
+- **Now** (`#/now`, the first page): the tickets in progress across all projects, each at its step along one line (In line, Plan, Your answer, Build, Check, Review, Pull request), with how long it has been there and the usual time at each step. Orange stops wait for a person; the link under a ticket goes to the issue or change request on GitHub or GitLab, where you approve, answer, review and merge. A waiting plan can also be [approved here](#approving-a-plan-on-the-page). A ticket is in progress from when Foundry takes it until its change request is merged or closed. A stopped ticket stays until it is started again or its issue is closed, and a cancelled one leaves. On a narrow window the line runs top to bottom. The page reads `GET /api/now`.
 - **Measures** (`#/measures`): the measures, with two definitions commits side by side.
 - **Event Log** (`#/events`): every run, newest first. `#/runs` goes here, and `#/runs/<id>` draws one run's step graph with its live position.
 
-It listens on 127.0.0.1 only, opens the journal read-only and loads nothing from outside. Anyone who can reach that port on this computer can read it, and ask questions that use the subscription ([Ask](#ask)). Run records stay read-only: nothing on the page changes a run.
+It listens on 127.0.0.1 only, opens the journal read-only and loads nothing from outside. Anyone who can reach that port on this computer can read it, and ask questions that use the subscription ([Ask](#ask)). Apart from [approving a waiting plan](#approving-a-plan-on-the-page), nothing on the page changes a run.
 
 ### Another host name
 
@@ -210,6 +210,19 @@ tailscale serve --bg --https=4680 http://127.0.0.1:4680                  # then 
 ```
 
 Give one full name, without scheme, port or path. Foundry still listens on 127.0.0.1 only. The page and its Ask panel answer to that name on any port, and questions are taken only from its own `https://` page. Every other name and origin stays refused, and `/mcp` keeps to loopback names. Everyone who can reach the name can read the runs and ask questions, so keep it to people you trust. The name must reach the service unchanged in the `Host` header, port included, as Tailscale Serve sends it.
+
+### Approving a plan on the page
+
+A waiting plan on **Now** has an Approve button for a person the project lists. Name them in the project file, each Tailscale login with the approver it is:
+
+```ts
+approvers: ["octocat"],
+pageApprovers: { "octocat@github": "octocat" },
+```
+
+The button appears, and works, only when the page is opened through Tailscale Serve's https proxy at the [configured host name](#another-host-name). Foundry takes who is asking from the `Tailscale-User-Login` header that Serve adds, and only from a connection that Tailscale's daemon opened: the daemon must run as root, and the system must be Linux. A header written by any other program on the computer is ignored. Requests to `127.0.0.1`, from another origin, from a tagged device or through Funnel approve nothing. Do not put the port behind a TCP forward, which passes a client's own headers on.
+
+Approving allows the protected files the plan lists, as a thumbs-up on the ticket does; the button names them. With `protectedOk: "typed"` such a plan is approved on the ticket only. The journal records the approver, their Tailscale login and that the approval came from the page. Approval on the ticket works as before.
 
 ## Ask
 

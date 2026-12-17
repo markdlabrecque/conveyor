@@ -101,7 +101,7 @@ export async function played(kind: "github" | "gitlab", play: Play, approving: s
     const events = async () => engine.store.events((await runs())[0]!.runId);
     /** One poll, which leaves the runs it started under way. */
     const poll = () => intake.tick();
-    return { engine, tick, poll, runs, events, warnings, health: () => intake.health() };
+    return { engine, intake, tick, poll, runs, events, warnings, health: () => intake.health() };
   };
   const h = hosted as any;
   const change = () => (kind === "github" ? h.pulls[0].number : h.merges[0].iid) as number;

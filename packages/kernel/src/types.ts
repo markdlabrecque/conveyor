@@ -159,6 +159,11 @@ export interface Project {
   egress?: string[];
   /** Tracker logins that may answer a waiting plan in an issue comment. None: only the CLI and MCP can. */
   approvers?: string[];
+  /**
+   * Who may approve a plan from the web page's Now page: each Tailscale login, as Tailscale Serve passes it on, and the
+   * approver it is, one of `approvers`. None: plans are not approved from the page.
+   */
+  pageApprovers?: { [tailscaleLogin: string]: string };
   /** True while the project is not watched, such as one whose repository the token was not given: no error is reported for it. */
   paused?: boolean;
   /**

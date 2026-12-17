@@ -8,6 +8,7 @@ export default project("fleet", {
   branch: "main",
   environment: "fleet",
   approvers: ["markdlabrecque"],
+  pageApprovers: { "markdlabrecque@github": "markdlabrecque" },
   approval: "thumbs-up",
   dependencies: "fetch-only",
   // Fleet's titles are "fix: keep showing refresh results". The type comes from the issue's label. Most of Fleet's issues

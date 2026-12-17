@@ -15,6 +15,7 @@ export default project("seymour", {
   branch: "develop",
   environment: "seymour",
   approvers: ["markdlabrecque"],
+  pageApprovers: { "markdlabrecque@github": "markdlabrecque" },
   approval: "thumbs-up",
   dependencies: "fetch-only",
   // A merged change closes its issue.

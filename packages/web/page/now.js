@@ -1,6 +1,7 @@
 // The Now page: the tickets in progress across all projects, each at its station
 // along one line. It draws what /api/now read; text reaches the page through
-// textContent alone. It only links out: nothing here starts or approves work.
+// textContent alone. It links out, and offers one thing to do: approving a waiting
+// plan, to a person the server says may.
 
 const STATIONS = ["In line", "Plan", "Your answer", "Build", "Check", "Review", "Pull request"];
 /** The stations where the next move is a person's. */
@@ -47,6 +48,36 @@ function action(ticket) {
   return [change.number ? `${named(noun(ticket))} #${change.number}` : `Open ${noun(ticket)}`, change.url];
 }
 
+/** The plans being approved from this page, and why one was not. */
+const approving = new Set();
+const refused = new Map();
+
+function approveButton(ticket, key) {
+  if (!ticket.approve) return null;
+  const { plan } = ticket.approve;
+  const button = h("button", { type: "button", id: `b-${key}`, "aria-label": `Approve the plan: ${ticket.title}` }, approving.has(plan) ? "Approving…" : "Approve");
+  button.disabled = approving.has(plan);
+  button.addEventListener("click", async () => {
+    approving.add(plan);
+    refused.delete(plan);
+    button.disabled = true;
+    button.textContent = "Approving…";
+    try {
+      const response = await fetch("/api/approve", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ runId: ticket.runId, plan }) });
+      // The next read shows the ticket in line.
+      if (response.ok) return;
+      throw new Error((await response.json()).error);
+    } catch (error) {
+      approving.delete(plan);
+      refused.set(plan, error.message);
+      button.disabled = false;
+      button.textContent = "Approve";
+      button.closest(".token").querySelector(".refused").textContent = error.message;
+    }
+  });
+  return button;
+}
+
 function token(ticket) {
   const key = `${ticket.project}-${ticket.ticket}`;
   const tone = ticket.state === "stop" ? " stop" : YOUR_MOVE.includes(ticket.state) ? " yours" : ["line", "approved", "held", "paused"].includes(ticket.state) ? " idle" : "";
@@ -56,7 +87,9 @@ function token(ticket) {
     h("a", { class: "title", id: `t-${key}`, href: `#/runs/${ticket.runId}` }, ticket.title || ticket.ticket),
     h("span", { class: "status" }, `${status(ticket)} · ${duration(Date.now() - ticket.since)}`),
     // A ticket's own buttons and links go here.
-    move ? h("span", { class: "acts" }, h("a", { id: `a-${key}`, href: move[1], target: "_blank", rel: "noreferrer", "aria-label": `${move[0]}: ${ticket.title}` }, move[0])) : null);
+    ticket.approve?.allows.length ? h("span", { class: "allows" }, `Approving also allows these protected files: ${ticket.approve.allows.join(", ")}`) : null,
+    move ? h("span", { class: "acts" }, h("a", { id: `a-${key}`, href: move[1], target: "_blank", rel: "noreferrer", "aria-label": `${move[0]}: ${ticket.title}` }, move[0]), approveButton(ticket, key)) : null,
+    ticket.approve ? h("span", { class: "refused", role: "alert" }, refused.get(ticket.approve.plan) ?? "") : null);
 }
 
 export function nowPage({ tickets, usual, lastMerged }) {
