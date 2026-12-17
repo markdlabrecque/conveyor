@@ -63,6 +63,29 @@ test("a question is taken only from Foundry's own page on this computer, as JSON
   }
 });
 
+// Intent: a defect - the page opened through Tailscale Serve was refused, and so was its Ask panel.
+test("with an extra host name, a question is also taken from that name's https page, and no other", async () => {
+  const name = "machine.example.ts.net";
+  const box = unused();
+  const served = await serving({ sandbox: box.sandbox, allowHost: name });
+  try {
+    // An empty question passes the address checks and is refused after them, with 400.
+    const status = async (host: string, origin: string) => (await served.send("/api/ask", { question: "" }, { host, origin })).status;
+    assert.equal(await status(`${name}:4680`, `https://${name}:4680`), 400);
+    assert.equal(await status(name, `https://${name}`), 400);
+    assert.equal(await status(served.host, `http://${served.host}`), 400, "the loopback page still asks");
+    assert.equal(await status(`${name}:4680`, `http://${name}:4680`), 403, "not over https");
+    assert.equal(await status(`${name}:4680`, `https://${name}`), 403, "another port of that name");
+    assert.equal(await status(`${name}:4680`, "https://evil.example"), 403, "another site's page");
+    assert.equal(await status(served.host, `https://${name}:4680`), 403, "that name's page, asking the loopback name");
+    assert.equal(await status(served.host, `https://${served.host}`), 403, "https on a loopback name");
+    for (const other of ["other.example.ts.net", `x.${name}`, `${name}.evil.example`]) assert.equal(await status(other, `https://${other}`), 403, other);
+    assert.equal((await served.send("/api/ask", undefined, { host: `${name}:4680` }, "GET")).status, 200);
+  } finally {
+    await served.close();
+  }
+});
+
 test("the chat's own spending of the last 24 hours holds it at its limit, and is no run's", async () => {
   const box = unused();
   const served = await serving({ sandbox: box.sandbox, settings: { ...settings(), dailyUsd: 1 } });

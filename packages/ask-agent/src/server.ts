@@ -7,6 +7,7 @@
 import { randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { readFileSync } from "node:fs";
+import { pageOrigin } from "@foundry/kernel";
 import type { AskTool, Source } from "@foundry/ask";
 import type { Box } from "@foundry/sandbox";
 import { ask, fixedTools, type Answered, type Conversation, type Settings } from "./agent.ts";
@@ -23,6 +24,8 @@ export interface AskOptions {
   source: Source;
   sandbox: { box(id: string): Promise<Box>; sweep(): Promise<void> };
   settings?: Settings;
+  /** One more name the page is opened with, over https, besides the loopback ones. */
+  allowHost?: string | null;
   warn?: (message: string) => void;
 }
 
@@ -141,16 +144,16 @@ export function askService(options: AskOptions): AskService {
 
     async handle(request, response) {
       try {
-        const hostHeader = request.headers.host ?? "";
+        const origin = pageOrigin(request.headers.host, options.allowHost);
         // Another site's name that resolves to 127.0.0.1 is refused.
-        if (!["127.0.0.1", "localhost"].includes(hostHeader.replace(/:\d+$/, ""))) return json(response, 403, { error: "unknown host" });
+        if (!origin) return json(response, 403, { error: "unknown host" });
         const path = (request.url ?? "").split("?")[0]!;
         if (request.method === "GET" && path === "/api/ask") {
           const { spentUsd, limitUsd } = await chat();
           return json(response, 200, { spentUsd, limitUsd, busy });
         }
         if (request.method !== "POST") return json(response, 405, { error: "POST only" });
-        if (request.headers.origin !== `http://${hostHeader}`) return json(response, 403, { error: "only Foundry's own page may ask" });
+        if (request.headers.origin !== origin) return json(response, 403, { error: "only Foundry's own page may ask" });
         if ((request.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase() !== "application/json") return json(response, 415, { error: "the body must be JSON" });
         const text = await read(request);
         if (text === null) return json(response, 413, { error: "the body is too large" });

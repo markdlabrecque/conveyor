@@ -10,7 +10,7 @@ import { askService } from "@foundry/ask-agent";
 import { ceiling, compareBench, formatCeiling, formatComparison, formatTrials, loadCases, pinCases, runBench, savedResults } from "@foundry/bench";
 import {
   acquire, Artifacts, checkProject, MERGED_LOOKED_AT, clean as cleanUp, compare, diskUsed, durationMs, Engine, formatCheck, formatMeasure, GROUPS, healthLine, loadDefinitions, lockPath, LocalExecutor,
-  parseSince, parseTicket, queue, readHealth, readHolder, type TokenHealth, replay, repoPath, Scheduler, SqliteJournal, stats, validate, ValidationError, VERSION, writeHealth,
+  parseAllowHost, parseSince, parseTicket, queue, readHealth, readHolder, type TokenHealth, replay, repoPath, Scheduler, SqliteJournal, stats, validate, ValidationError, VERSION, writeHealth,
   type Executor, type Group, type PollHealth, type Project, type Workflow,
 } from "@foundry/kernel";
 import { McpSteps, writeLock } from "@foundry/mcp-steps";
@@ -37,6 +37,9 @@ const USAGE = `foundry <command> [options]
                                        server at /mcp, which asks for a bearer token; and the intake of GitHub
                                        and GitLab projects, every 30 seconds, with the tokens in
                                        FOUNDRY_GITHUB_TOKEN and FOUNDRY_GITLAB_TOKEN (server: FOUNDRY_GITLAB_URL)
+                                       --allow-host <name> is one more host name the page and its Ask panel answer to, over https
+                                       through a proxy on this computer such as Tailscale Serve (default: FOUNDRY_ALLOW_HOST, or
+                                       none); /mcp stays on loopback names
   serve --stdio                        the MCP server alone, on stdin and stdout
   bench list                           the cases in factory/bench
   bench run [--definitions <commit>] [--trials <n>] [--case <id,...>] [--stop-at-usd <n>] [--yes] [--json]
@@ -56,6 +59,7 @@ const USAGE = `foundry <command> [options]
                                        <data>/versions and runs the copy; data is $XDG_DATA_HOME/foundry/<name> (~/.local/share), refused
                                        inside a git worktree unless --force; --move-existing moves the checkout's .foundry there
                                        --port <n> is the port it serves on (default 4680; 0 takes a free one at each start)
+                                       --allow-host <name|none> is serve's; install, upgrade and rollback keep the one set before
   service upgrade [--to <commit>] [--source <checkout>]
                                        validates the new copy, backs up the journal, stops (steps finish or checkpoint), switches,
                                        checks health, and goes back by itself when it does not start; keeps the last two versions
@@ -90,7 +94,7 @@ const { values: flags, positionals } = parseArgs({
     project: { type: "string" }, ticket: { type: "string", multiple: true }, graph: { type: "string" }, resume: { type: "boolean" },
     definitions: { type: "string" }, by: { type: "string" }, since: { type: "string" }, workflow: { type: "string" },
     compare: { type: "string" }, json: { type: "boolean" }, choice: { type: "string" }, comment: { type: "string" },
-    concurrency: { type: "string" }, "daily-cap": { type: "string" }, from: { type: "string" }, trials: { type: "string" }, case: { type: "string" }, "stop-at-usd": { type: "string" }, yes: { type: "boolean" }, run: { type: "string" }, port: { type: "string" }, executor: { type: "string" }, stdio: { type: "boolean" }, "otlp-endpoint": { type: "string" }, name: { type: "string" }, "app-name": { type: "string" }, organization: { type: "string" }, credentials: { type: "string" },
+    concurrency: { type: "string" }, "daily-cap": { type: "string" }, from: { type: "string" }, trials: { type: "string" }, case: { type: "string" }, "stop-at-usd": { type: "string" }, yes: { type: "boolean" }, run: { type: "string" }, port: { type: "string" }, "allow-host": { type: "string" }, executor: { type: "string" }, stdio: { type: "boolean" }, "otlp-endpoint": { type: "string" }, name: { type: "string" }, "app-name": { type: "string" }, organization: { type: "string" }, credentials: { type: "string" },
     "stop-seconds": { type: "string" }, workspaces: { type: "string" }, artifacts: { type: "string" }, images: { type: "string" },
     "dry-run": { type: "boolean" }, source: { type: "string" }, to: { type: "string" }, force: { type: "boolean" }, "move-existing": { type: "boolean" }, "no-start": { type: "boolean" }, "purge-credentials": { type: "boolean" }, renew: { type: "boolean" }, follow: { type: "boolean" }, lines: { type: "string" }, help: { type: "boolean" },
   },
@@ -428,7 +432,9 @@ async function serveCommand(): Promise<void> {
   const server = await import("@foundry/mcp-server");
   if (flags.stdio) {
     if (flags.port !== undefined) throw new Error("--port does not go with --stdio");
+    if (flags["allow-host"] !== undefined) throw new Error("--allow-host does not go with --stdio");
   }
+  const allowHost = flags.stdio ? null : parseAllowHost(flags["allow-host"] ?? process.env.FOUNDRY_ALLOW_HOST);
   // Only one process polls a factory: a second would start a second run of every ticket.
   const release = flags.stdio ? () => {} : acquire(lockPath(root), root, dataDir);
   await backupBeforeUpgrade();
@@ -450,12 +456,12 @@ async function serveCommand(): Promise<void> {
       store: new SqliteJournal(join(dataDir, "journal.sqlite"), Date.now, { readOnly: true }),
       artifacts: new Artifacts(dataDir), dataDir, root, ...(dailyCap() !== undefined && { dailyCapUsd: dailyCap()! }),
     },
-    sandbox: docker(), warn,
+    sandbox: docker(), warn, ...(allowHost && { allowHost }),
   });
   await ask.start();
-  const view = viewHandler({ dataDir, factory: root });
+  const view = viewHandler({ dataDir, factory: root, ...(allowHost && { allowHost }) });
   const listening = await server.serveOverHttp(served, {
-    token, port, other: (request, response) => void (ask.owns(request.url ?? "") ? ask.handle(request, response) : view(request, response)),
+    token, port, ...(allowHost && { allowHost }), other: (request, response) => void (ask.owns(request.url ?? "") ? ask.handle(request, response) : view(request, response)),
   });
   const url = `http://127.0.0.1:${(listening.address() as { port: number }).port}/`;
   console.log(`runs: ${url}`);
@@ -463,6 +469,7 @@ async function serveCommand(): Promise<void> {
   const loaded = Object.keys(service.CREDENTIALS).filter((name) => fromFile(name));
   if (loaded.length) console.log(`credentials: ${loaded.join(", ")}`);
   console.log(`bearer token: ${given ? "from the environment or a credential" : path}`);
+  if (allowHost) console.log(`the web page also answers to: https://${allowHost}`);
 
   let diskBytes: number | null = null;
   let polls: PollHealth[] = [];
@@ -630,6 +637,7 @@ async function serviceCommand(action: string | undefined, argument: string | und
     executor: (flags.executor ?? "docker") as "docker" | "local", start: !flags["no-start"],
     retention: (["workspaces", "artifacts", "images"] as const).flatMap((k) => (flags[k] ? [`--${k}`, flags[k]!] : [])),
     ...(flags.port !== undefined && { port: portFlag()! }),
+    ...(flags["allow-host"] !== undefined && { allowHost: parseAllowHost(flags["allow-host"])! }),
   });
   const say = (line: string) => console.error(line);
   const report = ({ ok, lines }: { ok: boolean; lines: string[] }) => {

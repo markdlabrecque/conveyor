@@ -226,6 +226,17 @@ test("the page only reads, and answers only for a loopback name", async () => {
   assert.equal(foreign, 403);
 });
 
+test("with an extra host name the page answers to it as well, and to no other", async (t) => {
+  const named = await serveView({ dataDir: box.data, allowHost: "machine.example.ts.net" });
+  t.after(() => void named.server.close());
+  const status = (host: string, url = named.url) => new Promise<number>((done, failed) => {
+    request(new URL("/api/runs", url), { headers: { host } }, (response) => done(response.resume().statusCode!)).on("error", failed).end();
+  });
+  assert.deepEqual([await status("machine.example.ts.net:4680"), await status("machine.example.ts.net"), await status("localhost")], [200, 200, 200]);
+  assert.deepEqual([await status("other.example.ts.net"), await status("machine.example.ts.net.evil.example")], [403, 403]);
+  assert.equal(await status("machine.example.ts.net", view.url), 403, "with none configured");
+});
+
 test("reading writes nothing: no journal is made, and an open one takes no event", async (t) => {
   const empty = join(box.base, "nothing-yet");
   const other = await serveView({ dataDir: empty });

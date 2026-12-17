@@ -159,8 +159,8 @@ A project with a `browser` setting shows what a change looks like. Its workflow 
 
 ```sh
 printf '%s' "$TOKEN" | npm run foundry -- service credential github-token   # also gitlab-token, mcp-token, claude-oauth-token, anthropic-api-key
-npm run foundry -- service install [--name foundry] [--commit <c>] [--source <checkout>] [--data <dir>] [--force] [--move-existing] [--no-start] [--port <n>]
-npm run foundry -- service upgrade [--to <commit>] [--source <checkout>]
+npm run foundry -- service install [--name foundry] [--commit <c>] [--source <checkout>] [--data <dir>] [--force] [--move-existing] [--no-start] [--port <n>] [--allow-host <name|none>]
+npm run foundry -- service upgrade [--to <commit>] [--source <checkout>] [--allow-host <name|none>]
 npm run foundry -- service rollback
 npm run foundry -- service status
 npm run foundry -- service logs [--follow]
@@ -172,6 +172,7 @@ npm run foundry -- status    # holder of the lock, last poll per project, last e
 - `install` copies Foundry at `--commit` (default HEAD) of `--source` (default: the checkout it runs from) to `<data>/versions/<commit>`, installs its packages (`npm ci --omit=dev`) and validates its definitions. The unit runs that copy with the copy's own `factory/` (or the `--factory` named), so removing the checkout, or committing in it, changes nothing until `service upgrade`.
 - `upgrade [--to <commit>]` makes and validates the new copy (a copy that does not validate is refused, the service untouched), stops the service (steps under way finish within `--stop-seconds` or are left at their checkpoint), backs up the journal to `<data>/backups/`, switches, and waits until the new process holds the factory's lock and stays up. If it does not, it starts the previous version again by itself and exits 1. The last two versions are kept; `rollback` switches to the previous one the same way. Runs waiting for a person are in the journal and are untouched. A new version that changes the journal's format cannot be undone by going back: restore the backup then.
 - The service listens on port 4680. For a second service on one computer, give `install --port <n>`, or `--port 0` for a free port at each start (`service logs` shows it). Like `--stop-seconds`, it goes into the unit each time a command writes it: give it again to `upgrade`, `rollback` and `service credential`.
+- `--allow-host <name>` on `install` or `upgrade` lets the web page answer to one more host name ([Another host name](#another-host-name)). It is kept in `<data>/service.json`, so later commands keep it without the option; `--allow-host none` takes it away. `upgrade --allow-host` with no newer commit restarts the service with the new setting.
 - The unit's `PATH` never comes from the shell that runs the command. A first `install` writes Node's folder and the `PATH` of the systemd user manager; after that every command keeps the unit's `Environment=PATH=` line, so you can edit it. `service uninstall` and `install` write it afresh.
 - `replay <run>` without `--definitions` or `--dirty` compares a run with its own recorded definitions. A run recorded before Foundry gave agents the allowed protected files replays as the same. If such a replay still differs, Foundry itself has changed: the answer says that the version that recorded the run is needed, and names the commit its definitions came from.
 - `stats`, `replay`, `gate list` and `status` read the installed service's data folder when neither `--data` nor `FOUNDRY_HOME` is given (`--name` for a service not called `foundry`). The first three name the folder on stderr. Commands that start, change or remove runs (`run`, `gate answer`, `retry`, `cancel`, `clean`) use the checkout's `.foundry`: give them `--data` to act on the service's runs. A service installed with its own `--data` is not found this way: name that folder.
@@ -188,6 +189,18 @@ npm run foundry -- status    # holder of the lock, last poll per project, last e
 
 `foundry serve` lists the runs, draws a run's step graph with its live position, and charts the measures with two definitions commits side by side. It listens on 127.0.0.1 only, opens the journal read-only and loads nothing from outside. Anyone who can reach that port on this computer can read it, and ask questions that use the subscription ([Ask](#ask)). Run records stay read-only: nothing on the page changes a run.
 
+### Another host name
+
+The page refuses every request not made to `127.0.0.1` or `localhost`. To open it through a proxy on the same computer that ends TLS, such as Tailscale Serve, name the host:
+
+```sh
+npm run foundry -- serve --allow-host machine.example.ts.net             # or FOUNDRY_ALLOW_HOST=machine.example.ts.net
+npm run foundry -- service upgrade --allow-host machine.example.ts.net   # for an installed service; later upgrades keep it
+tailscale serve --bg --https=4680 http://127.0.0.1:4680                  # then https://machine.example.ts.net:4680
+```
+
+Give one full name, without scheme, port or path. Foundry still listens on 127.0.0.1 only. The page and its Ask panel answer to that name on any port, and questions are taken only from its own `https://` page. Every other name and origin stays refused, and `/mcp` keeps to loopback names. Everyone who can reach the name can read the runs and ask questions, so keep it to people you trust. The name must reach the service unchanged in the `Host` header, port included, as Tailscale Serve sends it.
+
 ## Ask
 
 `foundry serve` also answers questions about its own operations, such as why a run stopped or what something cost. Every page has an Ask panel beside it (below it in a narrow window) that folds away. It tells the agent which run is open, streams the answer, names what is being read, offers Stop, follow-up questions and examples, links named runs to their pages and shows the chat's spending against `dailyUsd` when that is set. Enter sends, Shift+Enter adds a line and Escape folds the panel. Answers are drawn as plain text. The agent only reads: it has the eight read tools of the MCP server and no other tool, and Foundry refuses to run it when Claude Code reports another. It never approves, retries or cancels; it gives the command.
@@ -196,7 +209,7 @@ npm run foundry -- status    # holder of the lock, last poll per project, last e
 - A conversation ends on New conversation, when the page is closed or reloaded, or after 30 idle minutes, and its container is removed. A start removes what a killed process left. Nothing of a conversation is kept; `<data>/ask-costs.jsonl` holds each question's time, tools and cost.
 - One question runs at a time, and stops at 12 turns, $0.50 at list price or 2 minutes. `packages/ask-agent/settings.json` sets these, the model and `dailyUsd`, a limit on what questions may cost in 24 hours (`null`: none). Questions are not counted in the runs' `--daily-cap`, but use the same subscription. The agent can say what this limit is and what the chat has spent: its `now` and `settings` give both, as `GET /api/ask` does.
 
-The address takes requests made to `127.0.0.1` or `localhost`. A `POST` also needs that same address as its `Origin` and a JSON body.
+The address takes requests made to `127.0.0.1` or `localhost`, or to the [configured host name](#another-host-name). A `POST` also needs that same address as its `Origin` (`https://` for the configured name) and a JSON body.
 
 | Request | What it does |
 | --- | --- |

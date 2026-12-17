@@ -40,7 +40,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
-import { repoPath } from "@foundry/kernel";
+import { parseAllowHost, repoPath } from "@foundry/kernel";
 import { dataDirectory, install, moveExisting, refreshUnit, worktreeAround } from "../src/service.ts";
 import { scratch } from "../../kernel/test/scratch.ts";
 
@@ -94,6 +94,41 @@ test("an existing .foundry moves to the data folder, and never over a journal", 
 
 // Intent: a bug - an upgrade run from a short-lived shell wrote that shell's temporary command
 // folders into the running service's unit. Install, upgrade and rollback write the unit the same way.
+// Intent: the web page's extra host name outlives the command that set it, and a unit without one is as before.
+test("the extra host name goes into the unit's environment, from the state every command keeps", async () => {
+  assert.equal(unitText({ ...options, allowHost: null }), unitText(options));
+  const base = scratch("host");
+  const before = process.env.XDG_CONFIG_HOME;
+  try {
+    process.env.XDG_CONFIG_HOME = join(base, "config");
+    const state = { source: base, factory: null, current: "e96a6d6884d3", previous: null };
+    const flags = { name: "foundry-test-host", data: base, executor: "local" as const, credentials: join(base, "c"), stopSeconds: 3, start: false, retention: [] };
+    const unit = async (more: object) => {
+      writeFileSync(join(base, "service.json"), JSON.stringify({ ...state, ...more }));
+      await refreshUnit(flags);
+      return readFileSync(join(base, "config", "systemd", "user", "foundry-test-host.service"), "utf8");
+    };
+    const named = await unit({ allowHost: "machine.example.ts.net" });
+    assert.match(named, /^Environment=FOUNDRY_ALLOW_HOST=machine\.example\.ts\.net$/m);
+    assert.doesNotMatch(named, /allow-host/, "a version from before the setting would refuse an argument it does not know");
+    assert.doesNotMatch(await unit({}), /ALLOW_HOST/);
+  } finally {
+    if (before === undefined) delete process.env.XDG_CONFIG_HOME;
+    else process.env.XDG_CONFIG_HOME = before;
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("the extra host name is one full name, or none", () => {
+  assert.equal(parseAllowHost(undefined), undefined);
+  assert.equal(parseAllowHost("none"), null);
+  assert.equal(parseAllowHost(""), null);
+  assert.equal(parseAllowHost("Machine.Example.ts.net"), "machine.example.ts.net");
+  for (const bad of ["https://a.example", "a.example:4680", "a.example/x", "*.example", "a.example,b.example", "a.example b.example", "127.0.0.1", "machine"]) {
+    assert.throws(() => parseAllowHost(bad), /one full host name/, bad);
+  }
+});
+
 test("the unit's PATH is not the calling shell's, and a unit that is there keeps its own", async () => {
   const base = scratch("path");
   const before = { PATH: process.env.PATH, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME };

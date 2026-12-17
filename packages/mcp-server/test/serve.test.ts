@@ -259,12 +259,12 @@ test("a gate is answered, and a run cancelled, while the workspace is still bein
   }
 });
 
-test("over HTTP the server asks for the token and listens on loopback only", { timeout: 60_000 }, async (t) => {
-  const box = sandbox();
-  const server = spawn(process.execPath, serveArgs(box, ["--port", "0"]), { env: env(), stdio: ["ignore", "pipe", "pipe"] });
+/** Runs `foundry serve` on a free port, and gives the address of its MCP server. */
+async function overHttp(t: TestContext, box: Sandbox, more: string[] = []): Promise<URL> {
+  const server = spawn(process.execPath, serveArgs(box, ["--port", "0", ...more]), { env: env(), stdio: ["ignore", "pipe", "pipe"] });
   t.after(() => void server.kill());
   let said = "";
-  const url = await new Promise<URL>((resolve, reject) => {
+  return new Promise<URL>((resolve, reject) => {
     server.stderr!.on("data", (chunk) => (said += chunk));
     server.stdout!.on("data", (chunk) => {
       said += chunk;
@@ -273,6 +273,11 @@ test("over HTTP the server asks for the token and listens on loopback only", { t
     });
     server.on("exit", () => reject(new Error(said)));
   });
+}
+
+test("over HTTP the server asks for the token and listens on loopback only", { timeout: 60_000 }, async (t) => {
+  const box = sandbox();
+  const url = await overHttp(t, box);
   const tokenFile = join(box.data, "mcp-token");
   assert.equal(statSync(tokenFile).mode & 0o777, 0o600);
   const token = readFileSync(tokenFile, "utf8").trim();
@@ -296,4 +301,38 @@ test("over HTTP the server asks for the token and listens on loopback only", { t
     assert.equal(client.getProtocolEra(), era);
     assert.deepEqual((await client.listTools()).tools.map((tool) => tool.name), TOOLS);
   }
+});
+
+// Intent: a defect - the web page opened through Tailscale Serve got 403 "Invalid Host".
+test("serve --allow-host answers to that name's page, and keeps /mcp on loopback names", { timeout: 60_000 }, async (t) => {
+  const name = "machine.example.ts.net";
+  const ask = async (url: URL, path: string, headers: { [k: string]: string }, body?: string) => new Promise<number>((resolve, reject) => {
+    request(new URL(path, url), { method: body === undefined ? "GET" : "POST", headers }, (response) => resolve(response.resume().statusCode!)).on("error", reject).end(body);
+  });
+  const box = sandbox();
+  const url = await overHttp(t, box, ["--allow-host", name]);
+  const host = `${name}:4680`;
+  const origin = `https://${host}`;
+  for (const path of ["/", "/measures.js", "/api/runs", "/api/measures", "/api/ask"]) {
+    assert.equal(await ask(url, path, { host }), 200, path);
+    assert.equal(await ask(url, path, { host, origin }), 200, path);
+    assert.equal(await ask(url, path, { host: "localhost" }), 200, path);
+    assert.equal(await ask(url, path, { host, origin: "https://evil.example" }), 403, `${path} for another site`);
+    assert.equal(await ask(url, path, { host, origin: `http://${host}` }), 403, `${path} for http`);
+    assert.equal(await ask(url, path, { host: "other.example.ts.net" }), 403, `${path} at another name`);
+    assert.equal(await ask(url, path, { host: "localhost", origin }), 403, `${path} at loopback for that name's page`);
+  }
+  // An empty question gets past the address checks, to 400.
+  const json = { "content-type": "application/json" };
+  assert.equal(await ask(url, "/api/ask", { host, origin, ...json }, '{"question":""}'), 400);
+  assert.equal(await ask(url, "/api/ask", { host, ...json }, '{"question":""}'), 403, "no origin");
+
+  const authorization = `Bearer ${readFileSync(join(box.data, "mcp-token"), "utf8").trim()}`;
+  for (const path of ["/mcp", "/mcp?x=1"]) assert.equal(await ask(url, path, { host, authorization }, "{}"), 403, path);
+  assert.equal(await ask(url, "/mcp", { host, origin, authorization }, "{}"), 403);
+  assert.equal(await ask(url, "/mcp", { origin, authorization }, "{}"), 403);
+  assert.equal(await ask(url, "/mcp", {}, "{}"), 401);
+
+  const plain = await overHttp(t, sandbox());
+  assert.equal(await ask(plain, "/", { host }), 403, "with no name configured");
 });

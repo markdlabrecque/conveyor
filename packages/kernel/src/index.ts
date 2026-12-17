@@ -18,6 +18,7 @@ export { exportTrace, parseTraceparent, traceId, tracePayload } from "./otel.ts"
 export { lookup, render, templatePaths } from "./refs.ts";
 export { allowedPaths, changeLimits, evaluate, tooBig, TooBig, protectedFiles, redact, DEFAULT_PROTECTED, DEFAULT_LIMITS, MODES, RULES } from "./rules.ts";
 export type { ChangeLimits, Finding, RuleInput, RuleResult } from "./rules.ts";
+export { pageOrigin, parseAllowHost } from "./page-host.ts";
 export { repoPath } from "./repo-path.ts";
 export { replay } from "./replay.ts";
 export type { Difference, Replay } from "./replay.ts";

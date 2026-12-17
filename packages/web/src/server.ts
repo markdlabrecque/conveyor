@@ -9,7 +9,7 @@ import type { AddressInfo } from "node:net";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import {
-  Artifacts, formatMeasure, healthLine, queue, readHealth, runFigures, SqliteJournal, stats,
+  Artifacts, formatMeasure, healthLine, pageOrigin, queue, readHealth, runFigures, SqliteJournal, stats,
   type Bundle, type Manifest, type RunRow, type StepRow,
 } from "@foundry/kernel";
 import { layout } from "./layout.ts";
@@ -155,8 +155,8 @@ async function measures(store: SqliteJournal, factory: string | undefined, asked
   };
 }
 
-/** A request handler for the page, for any server bound to loopback. */
-export function viewHandler(options: { dataDir: string; factory?: string }) {
+/** A request handler for the page, for any server bound to loopback. It answers to loopback names, and to `allowHost` when one is given. */
+export function viewHandler(options: { dataDir: string; factory?: string; allowHost?: string | null }) {
   const dataDir = resolve(options.dataDir);
   const path = join(dataDir, "journal.sqlite");
   const artifacts = new Artifacts(dataDir);
@@ -197,8 +197,7 @@ export function viewHandler(options: { dataDir: string; factory?: string }) {
     const json = (status: number, value: unknown) => send(status, "application/json; charset=utf-8", JSON.stringify(value));
     try {
       // Another site's name that resolves to 127.0.0.1 must not read the journal.
-      const host = (request.headers.host ?? "").replace(/:\d+$/, "");
-      if (host !== "127.0.0.1" && host !== "localhost") return json(403, { error: "unknown host" });
+      if (!pageOrigin(request.headers.host, options.allowHost)) return json(403, { error: "unknown host" });
       if (request.method !== "GET" && request.method !== "HEAD") return json(405, { error: "this page is read-only" });
       const url = new URL(request.url ?? "/", "http://127.0.0.1");
       const file = FILES[url.pathname];
@@ -211,7 +210,7 @@ export function viewHandler(options: { dataDir: string; factory?: string }) {
   };
 }
 
-export async function serveView(options: { dataDir: string; factory?: string; port?: number }): Promise<{ url: string; server: Server }> {
+export async function serveView(options: { dataDir: string; factory?: string; port?: number; allowHost?: string | null }): Promise<{ url: string; server: Server }> {
   const server = createServer(viewHandler(options));
   await new Promise<void>((done, failed) => {
     server.once("error", failed);

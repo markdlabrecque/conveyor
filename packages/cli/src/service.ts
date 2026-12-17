@@ -55,6 +55,8 @@ export interface UnitOptions {
   /** Seconds a step may finish after a stop was asked, before it is checkpointed and left. */
   stopSeconds: number;
   path: string;
+  /** One more host name the web page answers to. */
+  allowHost?: string | null;
   /** More arguments of serve, such as the retention ages. */
   extra?: string[];
 }
@@ -79,6 +81,8 @@ export function unitText(o: UnitOptions): string {
     // systemd's user manager leaves the stopped unit's credentials folder behind, and the next start then fails with "File exists".
     "ExecStopPost=-/usr/bin/rm -rf %t/systemd/temporary-credentials/%n",
     `Environment=${word(`PATH=${o.path}`)}`,
+    // In the environment and not an argument: a version from before this setting ignores it, so going back to one still works.
+    ...(o.allowHost ? [`Environment=${word(`FOUNDRY_ALLOW_HOST=${o.allowHost}`)}`] : []),
     ...Object.entries(o.credentials).map(([name, file]) => `LoadCredentialEncrypted=${name}:${word(file)}`),
     "NoNewPrivileges=yes",
     "",
@@ -120,6 +124,8 @@ export interface ServiceFlags {
   retention: string[];
   /** The port serve listens on; serve's own default when absent, a free one at each start when 0. */
   port?: number;
+  /** One more host name the web page answers to; null takes it away, and absent keeps what was set. */
+  allowHost?: string | null;
 }
 
 /** What the data folder remembers about the installed versions. */
@@ -130,6 +136,8 @@ export interface State {
   /** Full commit ids: the one the unit runs, and the one before it (the rollback target). */
   current: string;
   previous: string | null;
+  /** The extra host name of the web page, kept by every command that writes the unit. */
+  allowHost?: string;
 }
 
 const statePath = (data: string) => join(data, "service.json");
@@ -151,6 +159,12 @@ function writeState(data: string, state: State): void {
   mkdirSync(data, { recursive: true });
   writeFileSync(statePath(data), `${JSON.stringify(state, null, 2)}\n`);
 }
+
+/** The extra host name a command leaves in the state: the one it was given, or else the one that was there. */
+const hostOf = (flags: ServiceFlags, kept: State | null): Pick<State, "allowHost"> => {
+  const allowHost = flags.allowHost === undefined ? kept?.allowHost : flags.allowHost;
+  return allowHost ? { allowHost } : {};
+};
 
 const PATH_LINE = /^Environment="?PATH=.*$/m;
 
@@ -174,7 +188,7 @@ async function writeUnit(flags: ServiceFlags, state: State): Promise<string> {
   const text = unitText({
     name: flags.name, node: process.execPath, cli: join(copy, "packages", "cli", "src", "foundry.ts"),
     factory: state.factory ?? copy, data: flags.data, executor: flags.executor, credentials: presentCredentials(flags.credentials),
-    stopSeconds: flags.stopSeconds, extra: [...flags.retention, ...(flags.port !== undefined ? ["--port", String(flags.port)] : []), "--credentials", flags.credentials], path: kept ? "" : await servicePath(),
+    stopSeconds: flags.stopSeconds, allowHost: state.allowHost ?? null, extra: [...flags.retention, ...(flags.port !== undefined ? ["--port", String(flags.port)] : []), "--credentials", flags.credentials], path: kept ? "" : await servicePath(),
   });
   mkdirSync(unitDirectory(), { recursive: true });
   writeFileSync(file, kept ? text.replace(PATH_LINE, () => kept) : text);
@@ -345,7 +359,9 @@ export async function install(flags: ServiceFlags, options: InstallOptions, log:
   const commit = from.worktree ? await resolveCommit(from.worktree, options.commit ?? "HEAD") : await resolveCommit(from.checkout, options.commit ?? await mainRef(from.checkout));
   await prepareVersion(from.checkout, commit, flags.data, flags.factory ?? null, log);
   const earlier = readState(flags.data);
-  const state: State = { source: from.checkout, factory: flags.factory ?? null, current: commit, previous: earlier && earlier.current !== commit ? earlier.current : earlier?.previous ?? null };
+  const state: State = { source: from.checkout, factory: flags.factory ?? null, current: commit, previous: earlier && earlier.current !== commit ? earlier.current : earlier?.previous ?? null,
+    // Uninstall keeps the data folder; a service installed afresh does not take the old name with it.
+    ...hostOf(flags, existsSync(join(unitDirectory(), `${flags.name}.service`)) ? earlier : null) };
   writeState(flags.data, state);
   const file = await writeUnit(flags, state);
   await systemctl("daemon-reload");
@@ -353,6 +369,7 @@ export async function install(flags: ServiceFlags, options: InstallOptions, log:
   prune(flags.data, state);
   out.push(`unit: ${file}`, `data: ${flags.data}`, `running copy: ${versionDirectory(flags.data, commit)} (${commit.slice(0, 12)})`,
     `credentials: ${Object.keys(presentCredentials(flags.credentials)).join(", ") || "none yet (foundry service credential <name>)"}`);
+  if (state.allowHost) out.push(`the web page also answers to: https://${state.allowHost}`);
   if (flags.start) await systemctl("restart", `${flags.name}.service`);
   if (!(await lingering())) out.push("lingering is off, so the service starts at your login, not at boot: run `loginctl enable-linger` once to start it at boot");
   return out;
@@ -365,9 +382,14 @@ export async function upgrade(flags: ServiceFlags, to: string | undefined, sourc
   if (!existsSync(named)) throw new Error(`the folder the service was installed from, ${named}, is gone (a task's worktree is removed when it ends): name a checkout of Foundry with foundry service upgrade --source <checkout>`);
   const found = await sourceOf(named).catch(() => { throw new Error(`${named} is not a git checkout: name a checkout of Foundry with foundry service upgrade --source <checkout>`); });
   const commit = found.worktree && !to ? await resolveCommit(found.worktree, "HEAD") : await resolveCommit(found.checkout, to ?? (source ? "HEAD" : await mainRef(found.checkout)));
-  if (commit === state.current) return { ok: true, lines: [`already running ${commit.slice(0, 12)}`] };
+  const host = hostOf(flags, state);
+  if (commit === state.current) {
+    if (host.allowHost === state.allowHost) return { ok: true, lines: [`already running ${commit.slice(0, 12)}`] };
+    const { allowHost: _, ...rest } = state;
+    return switchTo(flags, state, { ...rest, ...host }, log);
+  }
   await prepareVersion(found.checkout, commit, flags.data, state.factory, log);
-  const target: State = { source: found.checkout, factory: state.factory, current: commit, previous: state.current };
+  const target: State = { source: found.checkout, factory: state.factory, current: commit, previous: state.current, ...host };
   const result = await switchTo(flags, state, target, log);
   prune(flags.data, result.ok ? target : state);
   return result;
@@ -377,7 +399,8 @@ export async function rollback(flags: ServiceFlags, log: (line: string) => void)
   const state = readState(flags.data);
   if (!state) throw new Error(`${flags.name} is not installed here (no ${statePath(flags.data)})`);
   if (!state.previous || !existsSync(versionDirectory(flags.data, state.previous))) throw new Error("there is no previous version kept to go back to");
-  const target: State = { ...state, current: state.previous, previous: state.current };
+  const { allowHost: _, ...rest } = state;
+  const target: State = { ...rest, current: state.previous, previous: state.current, ...hostOf(flags, state) };
   return switchTo(flags, state, target, log);
 }
 
@@ -390,6 +413,7 @@ export async function versionLines(data: string): Promise<string[]> {
   const running = holder ? state.current : null;
   const lines = [running ? `commit: ${running.slice(0, 12)}` : `commit: ${state.current.slice(0, 12)} installed, not running`];
   if (state.previous) lines.push(`previous: ${state.previous.slice(0, 12)} (foundry service rollback)`);
+  if (state.allowHost) lines.push(`web page also at: https://${state.allowHost}`);
   if (!existsSync(state.source)) return [...lines, `source: ${state.source} is gone; foundry service upgrade --source <checkout> names another`];
   const checkout = (await sourceOf(state.source).catch(() => null))?.checkout;
   const head = checkout ? await gitIn(checkout, "rev-parse", await mainRef(checkout)).catch(() => null) : null;
