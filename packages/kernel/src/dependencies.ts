@@ -2,6 +2,7 @@
 // packages that adds or changes, and what the engine's one fetch stage runs.
 import { basename, dirname, posix } from "node:path";
 import { git } from "./git.ts";
+import type { Json, Schema } from "./types.ts";
 
 export type Ecosystem = "npm" | "composer" | "cargo";
 export type DependencyPolicy = "fetch-only" | "stop";
@@ -174,6 +175,34 @@ export function describeChanges(changes: DependencyChanges): string {
     ...(changes.changed.length ? [`changes ${changes.changed.map((p) => `${p.name} ${p.from} to ${p.to}`).join(", ")}`] : []),
     ...(changes.removed.length ? [`removes ${changes.removed.map((p) => p.name).join(", ")}`] : []),
   ].join("; ");
+}
+
+/**
+ * What a planner says when the change needs packages that no lockfile in the repository holds. A run has no network,
+ * so an agent cannot install one or write its lockfile entry; naming them ends the run at that step, needing a person.
+ */
+export const MissingPackages: Schema = {
+  type: "array", items: { type: "string" },
+  description: "Leave out unless the change needs packages that no lockfile in the repository holds: their names only, such as left-pad.",
+};
+
+/**
+ * The packages an agent named as missing that no lockfile at `commit` holds, in the order named. A name a lockfile
+ * already holds is installed by the run, so it stops nothing.
+ */
+export async function missingPackages(repository: string, commit: string, output: Json): Promise<string[]> {
+  const said = (output as { missing_packages?: Json } | null)?.missing_packages;
+  if (!Array.isArray(said)) return [];
+  const names = [...new Set(said.filter((n): n is string => typeof n === "string").map((n) => n.trim()).filter(Boolean))];
+  if (!names.length) return [];
+  const lockNames = new Set(Object.values(LOCKFILES).flat());
+  const paths = (await git(repository, "ls-tree", "-r", "-z", "--name-only", commit)).split("\0").filter((p) => lockNames.has(basename(p)));
+  const locked = new Set<string>();
+  for (const path of paths) {
+    const text = await show(repository, commit, path);
+    if (text !== null) for (const name of packagesOf(path, text).keys()) locked.add(name);
+  }
+  return names.filter((name) => !locked.has(name));
 }
 
 /** The step ended because it changed dependencies and the project's policy is to stop. */

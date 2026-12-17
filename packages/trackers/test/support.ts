@@ -66,6 +66,8 @@ export interface Play {
   /** What the planner, or the implementer and the fixer call by call, say of work that does not fit the size limit. */
   planTooBig?: Json;
   tooBig?: (Json | undefined)[];
+  /** The packages the planner names as missing. */
+  planMissing?: string[];
   /** The files the planner lists, instead of src/slug.js alone. */
   planFiles?: string[];
   /** The implementer goes on until it is stopped. */
@@ -138,6 +140,7 @@ export function playedModel(play: Play) {
         };
         if (play.needsInput) plan.question = play.needsInput;
         if (play.planTooBig) plan.too_big = play.planTooBig;
+        if (play.planMissing) plan.missing_packages = play.planMissing;
         if (play.points) plan.points = play.points;
         if (play.pages) plan.pages = play.pages;
         return { usage, output: plan };

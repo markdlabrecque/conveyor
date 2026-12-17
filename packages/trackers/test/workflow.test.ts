@@ -358,6 +358,19 @@ test("an agent's word that a ticket is too big stops nothing when its own number
   assert.equal("changeLimits" in run.calls.find((c) => c.agent === "reviewer")!.input, false, "a reviewer cannot say so, and is not told");
 });
 
+// Intent: "A Foundry run whose plan names a package its offline run cannot install stops at planning and says which
+// packages are missing", where Seymour #107 went on to build and paid for turns that changed nothing.
+const FONTS = ["@fontsource/instrument-sans", "@fontsource/instrument-serif"];
+
+test("a plan that names packages no lockfile holds stops at the plan, naming them, before a person is asked", async () => {
+  const run = await start({ planMissing: FONTS });
+  assert.equal(run.state, "needs_person");
+  assert.deepEqual(run.calls.map((c) => c.agent), ["planner"]);
+  assert.equal((await run.engine.store.run(run.runId))!.reason,
+    'stopped at "plan": needs packages the run cannot install with no network: @fontsource/instrument-sans, @fontsource/instrument-serif');
+  assert.deepEqual((await replay(run.engine, run.runId)).difference, null);
+});
+
 test("a project that only warns of a large change gives no limit and is not stopped by one", async () => {
   const made = box();
   const file = join(made.factory, "factory/projects/sample.ts");

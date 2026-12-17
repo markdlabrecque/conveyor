@@ -88,6 +88,16 @@ for (const kind of ["github", "gitlab"] as const) {
       assert.match(t.ours()[0]!.split("<details>")[0]!, /- stopped at "plan": too big for one change: about 1391 lines in 25 files, and one change may hold 1000 lines in 30 files\. Split off paste and drop\.\n- Split the ticket, or raise/);
     });
 
+    // Intent: a plan that names packages the offline run cannot install "stops at planning and says which packages are missing".
+    test("a plan that needs packages no lockfile holds says which on the issue, with no plan to approve", async () => {
+      const t = await played(kind, { planMissing: ["@fontsource/instrument-sans", "@fontsource/instrument-serif"] });
+      const run = t.start();
+      await run.tick();
+      assert.deepEqual(t.labels(), ["foundry:needs-person"]);
+      assert.equal(t.ours().length, 1);
+      assert.match(t.ours()[0]!.split("<details>")[0]!, /- stopped at "plan": needs packages the run cannot install with no network: @fontsource\/instrument-sans, @fontsource\/instrument-serif\n- Add them to the project's dependencies and lockfile, and label it again\./);
+    });
+
     test("a plan's question waits for /foundry answer, then goes on to approval", async () => {
       const t = await played(kind, { needsInput: "Dash or underscore?" });
       const run = t.start();

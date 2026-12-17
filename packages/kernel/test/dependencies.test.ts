@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { test } from "node:test";
-import { changedFolders, dependencyChanges, describeChanges, environment, validate, type Definitions } from "@foundry/kernel";
+import { changedFolders, dependencyChanges, describeChanges, environment, missingPackages, validate, type Definitions } from "@foundry/kernel";
 import { commitAll, git, write } from "./support.ts";
 import { scratch } from "./scratch.ts";
 
@@ -37,6 +37,19 @@ test("a Cargo.lock and a composer.lock name their packages", async () => {
   const changes = await dependencyChanges(dir, base, head);
   assert.deepEqual(changes.added.map((p) => p.name).sort(), ["itoa", "monolog/monolog"]);
   assert.deepEqual(changes.changed, [{ name: "serde", from: "1.0.200", to: "1.0.210" }]);
+});
+
+// Intent: "A Foundry run whose plan names a package its offline run cannot install stops at planning and says which
+// packages are missing." The names are those of Seymour #107's plan; vite was already in its lockfile.
+test("of the packages a plan names as missing, only those no lockfile holds are missing", async () => {
+  const dir = scratch("deps");
+  git(dir, "init", "--quiet", "--initial-branch=main");
+  write(dir, { "package-lock.json": lock({ vite: "7.1.3", tailwindcss: "4.1.12" }), "Cargo.lock": '[[package]]\nname = "serde"\nversion = "1.0.210"\n' });
+  const head = commitAll(dir, "chore: start");
+  const said = { missing_packages: ["@fontsource/instrument-sans", "vite", "@fontsource/instrument-serif", "serde", "@fontsource/instrument-sans"] };
+  assert.deepEqual(await missingPackages(dir, head, said), ["@fontsource/instrument-sans", "@fontsource/instrument-serif"]);
+  assert.deepEqual(await missingPackages(dir, head, { missing_packages: ["vite"] }), []);
+  assert.deepEqual(await missingPackages(dir, head, { summary: "no list" }), []);
 });
 
 test("only manifests and lockfiles make a folder to fetch", () => {

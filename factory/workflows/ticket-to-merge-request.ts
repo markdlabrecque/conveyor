@@ -1,7 +1,7 @@
 // The standard workflow. The engine does snapshot, provision, setup and teardown
 // around every run and records each in the journal; the steps here are the rest.
 // Dependencies are installed by the environment's setup: a step has no network.
-import { agent, branch, deliver, gate, human, loop, projectGates, settle, TooBig, update, workflow, type Json, type Schema } from "@foundry/kernel";
+import { agent, branch, deliver, gate, human, loop, MissingPackages, projectGates, settle, TooBig, update, workflow, type Json, type Schema } from "@foundry/kernel";
 import { fixer, implementer, mender, planner, refiner, replanner, reviewer } from "../agents/agents.ts";
 
 const text = { type: "string" };
@@ -15,9 +15,12 @@ export const Pages = { type: "array", items: object({ address: text, name: text,
 // writes or reviews must answer, with an empty list when there is none, and the change request names each file.
 export const MadeUp = { type: "array", items: object({ file: text, stands_for: text, capture: text }) };
 // An agent whose result may hold `too_big` is told the project's change-size limit, and ends the run with it when the
-// whole ticket cannot fit.
+// whole ticket cannot fit. A plan that names packages no lockfile holds ends the run before anything is built.
 export const Plan = object(
-  { summary: text, steps: texts, files: texts, risks: texts, needs_input: { type: "boolean" }, question: text, points: texts, pages: Pages, too_big: TooBig },
+  {
+    summary: text, steps: texts, files: texts, risks: texts, needs_input: { type: "boolean" }, question: text, points: texts, pages: Pages,
+    too_big: TooBig, missing_packages: MissingPackages,
+  },
   ["summary", "steps", "files", "risks", "needs_input"],
 );
 // The implementer may correct `pages`, never the plan's acceptance points.

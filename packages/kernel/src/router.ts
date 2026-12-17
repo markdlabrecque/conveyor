@@ -45,7 +45,8 @@ export function route(flow: Workflow, history: readonly StepRecord[]): Decision 
   };
   const ordinary = (record: StepRecord) => {
     if (record.status !== "failed") return;
-    // An agent's step fails only by saying that the work is too big for one change; anything else is an error.
+    // An agent's step fails only by saying that the work is too big for one change or needs packages that cannot be
+    // installed; anything else is an error.
     const kind = flow.steps[record.step]?.kind;
     const state = kind === "gate" || kind === "human" || kind === "deliver" || kind === "browser" || kind === "agent" ? "needs_person" : "failed";
     throw new Halt({ type: "end", state, reason: `step "${record.step}" failed` });

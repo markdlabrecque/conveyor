@@ -9,7 +9,7 @@ import { durationMs, hashOf } from "./canonical.ts";
 import { LocalExecutor, type Executor, type Workspace } from "./executor.ts";
 import { judge, settle } from "./gates.ts";
 import {
-  changedDependencyFiles, changedFolders, lockedFolders, CONFIG_FILES, dependencyChanges, DependencyStop, describeChanges, REGISTRY_PRESET, stageCommands,
+  changedDependencyFiles, changedFolders, lockedFolders, CONFIG_FILES, dependencyChanges, DependencyStop, describeChanges, missingPackages, REGISTRY_PRESET, stageCommands,
 } from "./dependencies.ts";
 import { asOutput, picturesFor, runBrowser, type BrowserOutput } from "./browse.ts";
 import { acceptChecks, keepChecks } from "./checks.ts";
@@ -514,7 +514,7 @@ export class Engine {
     const stopped = records.at(-1);
     // A person's no to a protected file is the last record; the rule is named by the gate it answered.
     const named = [stopped, records.at(-2)].map((r) => (r?.output as { rules?: { blocked?: string[] } } | null)?.rules?.blocked ?? []).find((b) => b.length) ?? [];
-    // An agent that found the work too big says why itself; the rule that may have led to it adds nothing.
+    // An agent that found the work too big, or packages missing, says why itself; the rule that may have led to it adds nothing.
     if (stopped?.status === "failed" && stopped.error) reason = `stopped at "${stopped.step}": ${stopped.error}`;
     else if (named.length) reason = `${reason} (rule: ${named.join(", ")})`;
     await this.store.append(runId, {
@@ -894,7 +894,11 @@ export class Engine {
         const result = checked(done.output);
         // The agent's own numbers for the whole work are over the limit: a person splits the ticket, and nothing more is spent.
         const big = result.status === "succeeded" ? tooBig(result.output, input.changeLimits as unknown as ChangeLimits | undefined) : null;
-        return { ...result, ...(big && { status: "failed" as const, error: `too big for one change: ${big}` }), usage: done.usage, ...(artifacts && { artifacts }) };
+        // Packages no lockfile holds cannot be installed with no network: a person adds them, before a build is paid for.
+        const missing = result.status === "succeeded" && !big ? await missingPackages(workspace.repository, head, result.output) : [];
+        const stop = big ? `too big for one change: ${big}`
+          : missing.length ? `needs packages the run cannot install with no network: ${missing.join(", ")}` : null;
+        return { ...result, ...(stop && { status: "failed" as const, error: stop }), usage: done.usage, ...(artifacts && { artifacts }) };
       }
       case "mcp": {
         const done = await this.#backends.mcp!.call({

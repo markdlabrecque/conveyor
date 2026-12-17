@@ -1020,7 +1020,7 @@ export function endText(run: RunRow, events: Event[], noun: string = "pull reque
   const finished = events.findLast((e) => e.type === "run.finished")!.payload;
   const steps = history(events);
   const delivery = events.findLast((e) => e.type === "step.finished" && e.payload.kind === "deliver" && e.payload.status === "succeeded");
-  const stopped = finished.stopped?.output as { failures?: string[]; blocking?: string[]; reason?: string; too_big?: unknown } | undefined;
+  const stopped = finished.stopped?.output as { failures?: string[]; blocking?: string[]; reason?: string; too_big?: unknown; missing_packages?: unknown } | undefined;
   const refused = refusedPlan(events);
   const lines =
     run.state === "cancelled" && refused ? [
@@ -1036,6 +1036,8 @@ export function endText(run: RunRow, events: Event[], noun: string = "pull reque
       ...(stopped?.failures?.length ? [`- Failing gates: ${stopped.failures.join(", ")}`] : []),
       ...(stopped?.reason ? [`- ${stopped.reason.split("\n")[0]!.slice(0, 300)}`] : []),
       ...(stopped?.too_big ? [`- ${finished.reason}`, "- Split the ticket, or raise the project's limit (`maxLines`, `maxFiles`), and label it again."] : []),
+      ...(!stopped?.too_big && Array.isArray(stopped?.missing_packages) && stopped.missing_packages.length
+        ? [`- ${finished.reason}`, "- Add them to the project's dependencies and lockfile, and label it again."] : []),
       ...(stopped?.blocking ?? []).map((b) => `- Blocking: ${b}`),
     ]
     : ["Foundry's run failed. Nothing was delivered."];
