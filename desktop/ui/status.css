@@ -1,0 +1,22 @@
+/* Foundry's page style: the colours and type of packages/web/page/style.css. */
+:root {
+  color-scheme: light dark;
+  --surface: #ffffff; --raised: #f6f6f5; --line: #dcdcda; --text: #191919; --muted: #666666; --a: #2a78d6; --bad: #c62828;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --surface: #191919; --raised: #232323; --line: #3a3a3a; --text: #efefef; --muted: #a0a0a0; --a: #3987e5; --bad: #ef6b6b; }
+}
+body { margin: 0; background: var(--surface); color: var(--text); font: 14px/1.45 system-ui, sans-serif; }
+header, main { max-width: 560px; margin: 0 auto; padding: 0 20px; }
+h1 { font-size: 18px; }
+h2 { font-size: 28px; font-weight: 600; line-height: 1.2; margin: 48px 0 8px; }
+.muted { color: var(--muted); overflow-wrap: anywhere; }
+.bad { color: var(--bad); margin: 0; }
+[hidden] { display: none !important; }
+form { display: flex; flex-direction: column; gap: 8px; }
+input { font: inherit; color: var(--text); background: var(--raised); border: 1px solid var(--line); border-radius: 4px; padding: 6px 9px; }
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+form .buttons { margin-top: 0; }
+button { font: inherit; color: var(--text); background: var(--raised); border: 1px solid var(--line); border-radius: 4px; padding: 5px 12px; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--a); outline-offset: 2px; }
+#about { margin-top: 40px; border-top: 1px solid var(--line); padding-top: 10px; font-size: 12.5px; }

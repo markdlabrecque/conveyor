@@ -13,6 +13,8 @@ Node 24 or later, and Docker 28 or later with buildx.
 ```sh
 npm install
 npm run check            # type check and tests
+sh desktop/install.sh    # build and install the desktop app
+cargo test --manifest-path desktop/src-tauri/Cargo.toml   # run when desktop/ changes
 npm run test:collector   # needs Docker; run when the trace export changes
 npm run test:sandbox     # needs Docker and the npm registry; run when the sandbox, the executor or Seymour's test gate changes; its joined.journey.ts runs the browser workflow from ticket to merge request
 npm run test:agent       # needs Docker and the npm and crates registries; run when the agent step, the Ask agent or Seymour's environment changes; the model API is played
@@ -227,6 +229,21 @@ pageApprovers: { "octocat@github": "octocat" },
 The button appears, and works, only when the page is opened through Tailscale Serve's https proxy at the [configured host name](#another-host-name). Foundry takes who is asking from the `Tailscale-User-Login` header that Serve adds, and only from a connection that Tailscale's daemon opened: the daemon must run as root, and the system must be Linux. A header written by any other program on the computer is ignored. Requests to `127.0.0.1`, from another origin, from a tagged device or through Funnel approve nothing. Do not put the port behind a TCP forward, which passes a client's own headers on.
 
 Approving allows the protected files the plan lists, as a thumbs-up on the ticket does; the button names them. With `protectedOk: "typed"` such a plan is approved on the ticket only. The journal records the approver, their Tailscale login and that the approval came from the page. Approval on the ticket works as before.
+
+## Desktop app
+
+`desktop/` is a small [Tauri 2](https://v2.tauri.app) app for Linux and macOS whose window shows the web page from a running service, over Tailscale. It needs Rust, the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) and the CLI (`cargo install tauri-cli --version '^2' --locked`). It uses no npm packages.
+
+```sh
+sh desktop/install.sh              # build and install for this user, no root
+sh desktop/install.sh --uninstall  # remove it
+```
+
+On Linux it installs `~/.local/bin/foundry-desktop`, an icon and a launcher entry. On macOS it builds one app for both Mac chips, signed ad hoc only, into `~/Applications/Foundry.app`.
+
+The app asks `<address>/api/now` before it shows the page, and says what is wrong when there is no answer: Tailscale is off, the computer is not answering, the service is not running, or the address is wrong. It starts at `https://omarchy.tailc0e3c3.ts.net:4680`; change it with Change address in the Foundry menu. The page it shows can call nothing in the app, and links to other sites open in the default browser.
+
+The page comes live from the service, so the app has no updater. Its version is `packages/cli`'s.
 
 ## Ask
 

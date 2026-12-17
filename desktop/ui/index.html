@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Foundry</title>
+<link rel="stylesheet" href="status.css">
+</head>
+<body>
+<header><h1>Foundry</h1></header>
+<main>
+  <h2 id="title" role="status">Checking the address…</h2>
+  <p id="help"></p>
+  <p id="detail" class="muted" hidden></p>
+  <form id="form" hidden>
+    <label for="address">Foundry's address</label>
+    <input id="address" type="text" spellcheck="false" autocapitalize="off" required>
+    <p id="refused" class="bad" role="alert" hidden></p>
+    <div class="buttons"><button type="submit">Save</button><button type="button" id="cancel">Cancel</button></div>
+  </form>
+  <div id="buttons" class="buttons">
+    <button type="button" id="retry">Retry</button>
+    <button type="button" id="change">Change address</button>
+    <button type="button" id="back" hidden>Back to Foundry</button>
+  </div>
+  <p id="about" class="muted"></p>
+</main>
+<script src="status.js"></script>
+</body>
+</html>
