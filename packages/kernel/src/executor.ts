@@ -35,7 +35,8 @@ export interface Workspace {
   fetchDependencies?(fetch: { base: string; commands: { fetch: string; build: string | null }[]; hosts: string[]; configs: string[] }): Promise<void>;
   /**
    * Starts the project's app in this workspace and takes the pictures of its pages in a browser of its own, then stops
-   * both. Absent where there is no browser; the browser step then says the change was not verified in one.
+   * both and puts the tree back, ignored files included, so that a later gate sees what an earlier one saw. Absent where
+   * there is no browser; the browser step then says the change was not verified in one.
    */
   browse?(request: BrowseRequest, signal: AbortSignal): Promise<Browsed>;
   /** Runs work on a fresh container and reports its peak memory and the network attempts it made, where known. */

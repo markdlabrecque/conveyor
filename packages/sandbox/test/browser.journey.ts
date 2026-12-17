@@ -93,3 +93,39 @@ http.createServer((req, res) => {
   assert.deepEqual(optional.output.pictures.map((p) => p.caption), ["", ""]);
   assert.deepEqual([...containers(asked.id), ...containers(optional.id)], []);
 });
+
+// Intent: FOUN-80 - Seymour's browser step copies .env.example to .env, git ignores it, and two tests that passed in the
+// gate before the step then failed in the gate after it, on http://localhost:8000. A gate after the step sees the
+// ignored files the first gate saw, also when the app did not start; a folder a gate built in stays.
+test("a gate after the browser step sees the ignored files the gate before it saw", { timeout: 15 * 60_000 }, async () => {
+  const dir = scratch("browser-app");
+  git(dir, "init", "--quiet", "--initial-branch=main");
+  write(dir, {
+    "server.js": server("Articles", "black"), ".gitignore": ".env\n.env.*\n!.env.example\n/target\n/bootstrap/ssr\n", ".env.example": "APP_URL=http://localhost:8000\n",
+    "gate.js": `const fs = require("node:fs"); const url = fs.existsSync(".env") ? fs.readFileSync(".env", "utf8").trim().slice(8) : "http://localhost"; console.log(url); process.exit(url === "http://localhost" ? 0 : 1);\n`,
+  });
+  commitAll(dir, "chore: start");
+  const id = `browser-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
+  const executor = new DockerExecutor();
+  const workspace = await executor.prepare({ runId: id, dir: scratch("browser-data"), repo: dir, baseCommit: git(dir, "rev-parse", "HEAD"), environment: env });
+  const signal = AbortSignal.timeout(12 * 60_000);
+  const ignored = async () => (await workspace.run("git status --short --ignored; cat .env.testing; stat -c %a .env.testing; cat target/app", signal)).output;
+  try {
+    await workspace.run("mkdir target && echo built > target/app && echo LOG=off > .env.testing && chmod 600 .env.testing", signal);
+    const first = await ignored();
+    assert.equal(first, "!! .env.testing\n!! target/\nLOG=off\n600\nbuilt\n");
+    assert.deepEqual(await workspace.run("node gate.js", signal), { exitCode: 0, output: "http://localhost\n" });
+
+    const prepare = ["cp .env.example .env", "echo LOG=debug > .env.testing", "mkdir -p bootstrap/ssr && echo x > bootstrap/ssr/app.js", "echo changed >> server.js.bak"];
+    const look = (settings: BrowserSettings) => workspace.browse!({ settings, pages: [{ name: "home", address: "/", signIn: false }], signIn: null }, signal);
+    const seen = await look({ ...SETTINGS, prepare: [...prepare, "grep -q 8000 .env"] });
+    assert.deepEqual([seen.started, seen.shots.length], [true, 2], seen.reason);
+    assert.equal(await ignored(), first);
+    assert.deepEqual(await workspace.run("node gate.js", signal), { exitCode: 0, output: "http://localhost\n" });
+
+    assert.equal((await look({ ...SETTINGS, prepare: [...prepare, "rm .env.testing", "exit 3"] })).started, false);
+    assert.equal(await ignored(), first);
+  } finally {
+    await workspace.dispose();
+  }
+});
