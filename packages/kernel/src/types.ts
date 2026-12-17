@@ -135,6 +135,7 @@ export interface TrackingSettings {
   /**
    * The change request's title. `pattern` holds {type}, {number} and {subject}, such as "{type}: #{number} {subject}".
    * The type is the first value of `types` whose label the ticket has, else `fallback`; no model chooses it.
+   * "{type}: {subject}" starts the subject in lower case. A ticket that says how to title its change request comes first.
    */
   title?: { pattern: string; types: { [label: string]: string }; fallback: string };
   /** Labels of the issue when its run starts, when its change request is opened for review, and when that is merged. */

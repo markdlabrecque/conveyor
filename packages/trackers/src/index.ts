@@ -1,4 +1,5 @@
 export { branchName, branchOf, changeText, FOUNDRY_EMAIL, TicketDeliverer } from "./deliver.ts";
+export { changeTitle } from "./title.ts";
 export { AppError, GitHubApp, RENEW_BEFORE_MS } from "./github-app.ts";
 export type { AppOptions } from "./github-app.ts";
 export { GitHubError, GitHubForge, GitHubTickets, issueNumber, REPOSITORY } from "./github.ts";

@@ -4,8 +4,9 @@
 import { execFile } from "node:child_process";
 import { NO_PICTURES, postPictures, type Posted } from "./pictures.ts";
 import {
-  dependencyChanges, describeChanges, git, noDependencyChanges, type DependencyChanges, type BrowserOutput, type ChecksOutput, type Deliverer, type Delivery, type DeliveryRequest, type Forge, type Json, type Project, type Ticket, type TrackingSettings,
+  dependencyChanges, describeChanges, git, noDependencyChanges, type DependencyChanges, type BrowserOutput, type ChecksOutput, type Deliverer, type Delivery, type DeliveryRequest, type Forge, type Json, type Project, type Ticket,
 } from "@foundry/kernel";
+import { changeTitle } from "./title.ts";
 import { workflowRefusal } from "./workflow-files.ts";
 
 const slug = (text: string, length: number) =>
@@ -31,16 +32,6 @@ interface Check {
 
 /** How a ticket is named in text a person reads: a GitLab issue as #211, which GitLab links, any other as its id. */
 export const ticketRef = (id: string): string => /^GL-[1-9]\d*$/.test(id) ? `#${id.slice(3)}` : id;
-
-/** The title of a ticket's change request: the project's pattern, with a type from its label map, else the ticket's own title. */
-export function changeTitle(project: { tracking?: TrackingSettings }, ticket: { id: string; title: string; labels?: string[] }): string {
-  const subject = ticket.title.replace(/\s+/g, " ").trim() || ticket.id;
-  const rule = project.tracking?.title;
-  if (!rule) return subject;
-  const type = Object.entries(rule.types).find(([label]) => ticket.labels?.includes(label))?.[1] ?? rule.fallback;
-  const number = /(\d+)$/.exec(ticket.id)?.[1] ?? ticket.id;
-  return rule.pattern.replace(/\{(type|number|subject)\}/g, (_, name: string) => ({ type, number, subject })[name]!);
-}
 
 const list = (items: unknown): string[] => (Array.isArray(items) ? items.map(String) : []);
 const section = (title: string, items: string[]) => (items.length ? [`**${title}**`, "", ...items.map((i) => `- ${i}`), ""] : []);

@@ -10,8 +10,13 @@ export default project("fleet", {
   approvers: ["markdlabrecque"],
   approval: "thumbs-up",
   dependencies: "fetch-only",
+  // Fleet's titles are "fix: keep showing refresh results". The type comes from the issue's label. Most of Fleet's issues
+  // carry none and add something, so one without a label is a feat, unless the issue says how to title the pull request.
   // A merged change closes its issue.
-  tracking: { closeOnMerge: true },
+  tracking: {
+    title: { pattern: "{type}: {subject}", types: { bug: "fix", enhancement: "feat", documentation: "docs" }, fallback: "feat" },
+    closeOnMerge: true,
+  },
   // Fleet's AGENTS.md: a change holds under 1,500 lines.
   rules: { maxLines: 1500 },
   // The four gates of Fleet's AGENTS.md, offline. The test gate runs every test whatever fails, so its report names each.
