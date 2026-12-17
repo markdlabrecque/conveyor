@@ -5,7 +5,7 @@ import type { Event, GateRow, JournalStore, RunRow, StepRow } from "./journal.ts
 export const GROUPS = ["workflow", "step", "project", "model", "commit", "approval"] as const;
 export type Group = (typeof GROUPS)[number];
 
-export interface Filter { since?: number; project?: string; workflow?: string; run?: string }
+export interface Filter { since?: number; project?: string; workflow?: string; run?: string; where?: (run: RunRow) => boolean }
 
 export interface RunMeasures {
   runs: number;
@@ -96,6 +96,8 @@ export const outcomeOf = (events: Event[]): Outcome | null => {
   return found ? (found.payload as unknown as Outcome) : null;
 };
 
+const fixRoundsOf = (steps: StepRow[]) => new Set(steps.filter((s) => s.round > 0).map((s) => `${s.loop} ${s.round}`)).size;
+
 function runMeasures(runs: RunRow[], steps: StepRow[], gates: GateRow[], outcomes: Map<string, Outcome>): RunMeasures {
   const decided = runs.flatMap((r) => outcomes.get(r.runId) ?? []);
   const ended = runs.filter((r) => r.finishedAt !== null);
@@ -118,7 +120,7 @@ function runMeasures(runs: RunRow[], steps: StepRow[], gates: GateRow[], outcome
     revisions: mean(decided.map((o) => o.revisions)),
     verifyFirstTryRate: share(firstGates(steps), (s) => s.status === "succeeded"),
     reviewBlockRate: share(reviews(steps), blocked),
-    fixRounds: mean(ended.map((r) => new Set(stepsOf(r).filter((s) => s.round > 0).map((s) => `${s.loop} ${s.round}`)).size)),
+    fixRounds: mean(ended.map((r) => fixRoundsOf(stepsOf(r)))),
     ruleBlocks: perRun((s) => (ruleBlocked(s) ? 1 : 0)),
     unstableGates: mean(ended.map((r) => stepsOf(r).filter(unstable).length)),
     costUsd: perRun((s) => s.costUsd),
@@ -148,6 +150,57 @@ function stepMeasures(steps: StepRow[], gates: GateRow[]): StepMeasures {
   };
 }
 
+/** One run's own numbers, counted as the measures above count them. An unfinished run has what it has so far. */
+export interface RunFigures extends RunRow {
+  costUsd: number;
+  inputTokens: number;
+  outputTokens: number;
+  /** Null until the run ends. */
+  durationMs: number | null;
+  gateWaitMs: number;
+  /** Time in steps that asked no person anything. */
+  workingMs: number;
+  fixRounds: number;
+  ruleBlocks: number;
+  unstableGates: number;
+  /** Gates passed on their first execution, out of the gates that had one. */
+  firstGates: [number, number];
+  /** Reviews with a blocking finding, out of all reviews. */
+  reviews: [number, number];
+  /** It got as far as a check of its own change. */
+  checked: boolean;
+  outcome: Outcome | null;
+}
+
+export async function runFigures(store: JournalStore, filter: Pick<Filter, "where"> = {}): Promise<RunFigures[]> {
+  const runs = (await store.runs()).filter((r) => filter.where?.(r) ?? true);
+  const allSteps = Map.groupBy(await store.steps(), (s) => s.runId);
+  const allGates = Map.groupBy(await store.gates(), (g) => g.runId);
+  return Promise.all(runs.map(async (run) => {
+    const steps = allSteps.get(run.runId) ?? [];
+    const gates = allGates.get(run.runId) ?? [];
+    const asked = new Set(gates.map((g) => `${g.step} ${g.visit}`));
+    const first = firstGates(steps);
+    const reviewed = reviews(steps);
+    return {
+      ...run,
+      costUsd: sum(steps.map((s) => s.costUsd)),
+      inputTokens: sum(steps.map((s) => s.inputTokens)),
+      outputTokens: sum(steps.map((s) => s.outputTokens)),
+      durationMs: run.finishedAt === null ? null : run.finishedAt - run.createdAt,
+      gateWaitMs: sum(waits(gates)),
+      workingMs: sum(steps.filter((s) => s.finishedAt !== null && !asked.has(`${s.step} ${s.visit}`)).map((s) => s.finishedAt! - s.startedAt)),
+      fixRounds: fixRoundsOf(steps),
+      ruleBlocks: steps.filter(ruleBlocked).length,
+      unstableGates: steps.filter(unstable).length,
+      firstGates: [first.filter((s) => s.status === "succeeded").length, first.length] as [number, number],
+      reviews: [reviewed.filter(blocked).length, reviewed.length] as [number, number],
+      checked: steps.some((s) => s.kind === "gate" && !s.baseline),
+      outcome: run.state === "delivered" ? outcomeOf(await store.events(run.runId)) : null,
+    };
+  }));
+}
+
 /** A date, or a span back from now such as 24h or 7d, as a time in milliseconds. */
 export function parseSince(text: string): number {
   const relative = /^(\d+)([hd])$/.exec(text);
@@ -161,7 +214,8 @@ export async function stats(store: JournalStore, by: Group[] = ["workflow"], fil
     (filter.since === undefined || r.createdAt >= filter.since) &&
     (filter.run === undefined || r.runId === filter.run) &&
     (filter.project === undefined || r.project === filter.project) &&
-    (filter.workflow === undefined || r.workflow === filter.workflow));
+    (filter.workflow === undefined || r.workflow === filter.workflow) &&
+    (filter.where === undefined || filter.where(r)));
   const byId = new Map(runs.map((r) => [r.runId, r]));
   const steps = (await store.steps()).filter((s) => byId.has(s.runId));
   const gates = (await store.gates()).filter((g) => byId.has(g.runId));

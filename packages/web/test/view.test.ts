@@ -48,7 +48,7 @@ before(async () => {
   second = commitAll(box.factory, "feat: ask for smaller plans");
   await run.engine.drive(await run.create("greeter", { id: "GR-4" }));
   await run.store.close();
-  view = await serveView({ dataDir: box.data });
+  view = await serveView({ dataDir: box.data, factory: box.factory });
 });
 after(() => {
   view.server.closeAllConnections();
@@ -79,36 +79,93 @@ test("a finished run's per-step numbers match foundry stats for that run", async
   assert.deepEqual([page.run.state, page.current], ["delivered", null]);
 });
 
-test("two definitions commits side by side match foundry stats --compare", async () => {
+// Intent: FOUN-85's "Figures must match foundry stats" and "a comparison of two
+// versions by number and date, defaulting to the newest two, that says what
+// changed and warns when they share no ticket".
+test("the measures page compares the two newest versions, matching foundry stats --compare", async () => {
   const printed = box.cli(["stats", "--compare", first, second]);
   assert.equal(printed.code, 0, printed.err);
-  const data = await get(`/api/measures?a=${first}&b=${second}`);
-  assert.deepEqual(data.chosen, [first, second]);
-  const [flow] = data.workflows;
-  assert.deepEqual([flow.workflow, flow.runs], ["agent-change", [2, 1]]);
+  const data = await get("/api/measures");
+  const { older, newer } = data.compare;
+  assert.deepEqual(data.versions.map((v: any) => [v.number, v.id, v.subject]),
+    [[1, first, "feat: use agents for greeter"], [2, second, "feat: ask for smaller plans"]]);
+  assert.deepEqual([older.id, newer.id, older.runs, newer.runs], [first, second, 2, 1]);
+  assert.deepEqual([older.tickets, newer.tickets], [["GR-2 (greeter)", "GR-3 (greeter)"], ["GR-4 (greeter)"]]);
+  assert.deepEqual([data.compare.commits, data.compare.files], [["feat: ask for smaller plans"], ["factory/agents/planner.md"]]);
 
-  let section = "";
-  let step: string | undefined;
   let compared = 0;
-  for (const line of printed.out.split("\n")) {
-    if (line === "runs" || line === "steps") section = line;
-    step = /^  .*step=(\S+)/.exec(line)?.[1] ?? step;
+  for (const line of printed.out.split("\nsteps\n")[0]!.split("\n")) {
     const row = /^    (\S+)\s+(\S+)\s+(\S+)$/.exec(line);
-    if (!row) continue;
-    const [, name, a, b] = row;
-    const sides = section === "runs" ? flow.measures : flow.steps.find((s: any) => s.step === step).measures;
-    if (!(name! in sides[0])) continue;
-    assert.deepEqual([sides[0][name!].text, sides[1][name!].text], [a, b], `${section} ${step ?? ""} ${name}`);
+    if (!row || !(row[1]! in older.measures)) continue;
+    assert.deepEqual([older.measures[row[1]!].text, newer.measures[row[1]!].text], [row[2], row[3]], row[1]);
     compared++;
   }
-  // Fourteen run measures, and five for each of the seven steps.
-  assert.equal(compared, 14 + 7 * 5);
+  assert.equal(compared, 14);
   // Two of the first commit's runs: one delivered, one gave up.
-  assert.deepEqual(flow.measures.map((m: any) => m.deliveryRate.text), ["50%", "100%"]);
+  assert.deepEqual([older.measures.deliveryRate.text, newer.measures.deliveryRate.text], ["50%", "100%"]);
+});
+
+/** The blocks `foundry stats` prints under one heading: a group's line, then its measures. */
+const printedBlocks = (args: string[], heading: "runs" | "steps") => {
+  const printed = box.cli(["stats", ...args]);
+  assert.equal(printed.code, 0, printed.err);
+  const blocks: { group: string; measures: { [name: string]: string } }[] = [];
+  let section = "";
+  for (const line of printed.out.split("\n")) {
+    if (line === "runs" || line === "steps") section = line;
+    else if (section !== heading) continue;
+    else if (/^  \S/.test(line)) blocks.push({ group: line.trim(), measures: {} });
+    else {
+      const row = /^    (\S+)\s+(\S+)$/.exec(line);
+      if (row) blocks.at(-1)!.measures[row[1]!] = row[2]!;
+    }
+  }
+  return blocks;
+};
+
+// Intent: FOUN-85's "The server must hand the page per-run figures, not only
+// averages. Figures must match foundry stats" and "today's per-step averages
+// kept in a folded table".
+test("each run's own figures and the per-step averages match foundry stats", async () => {
+  const data = await get("/api/measures");
+  assert.deepEqual(data.runs.map((r: any) => [r.ticket, r.state]), [["GR-2", "delivered"], ["GR-3", "needs_person"], ["GR-4", "delivered"]]);
+  const money = (v: number) => `$${v.toFixed(4)}`;
+  const time = (ms: number) => (ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`);
+  const share = ([part, whole]: number[]) => (whole ? `${((part! / whole) * 100).toFixed(0)}%` : "-");
+  for (const run of data.runs) {
+    const [{ measures } = assert.fail("no block")] = printedBlocks(["--run", run.runId], "runs");
+    assert.deepEqual(
+      [money(run.costUsd), String(run.inputTokens), String(run.outputTokens), time(run.durationMs), time(run.gateWaitMs),
+        String(run.fixRounds), String(run.ruleBlocks), String(run.unstableGates), share(run.firstGates), share(run.reviews)],
+      ["costUsd", "inputTokens", "outputTokens", "durationMs", "gateWaitMs", "fixRounds", "ruleBlocks", "unstableGates",
+        "verifyFirstTryRate", "reviewBlockRate"].map((name) => measures[name]),
+      run.ticket);
+    assert.ok(run.checked && run.workingMs > 0 && run.workingMs + run.gateWaitMs <= run.durationMs, run.ticket);
+  }
+  // GR-2 is the ticket sent through both loops.
+  assert.ok(data.runs[0].fixRounds > 0);
+
+  const steps = printedBlocks(["--by", "workflow,step"], "steps");
+  assert.equal(data.steps.length, steps.length);
+  for (const row of data.steps) {
+    const block = steps.find((b) => b.group === `workflow=${row.workflow} step=${row.step}`);
+    for (const name of STEP_COLUMNS) assert.equal(row.measures[name].text, block?.measures[name], `${row.step} ${name}`);
+  }
+});
+
+// Intent: FOUN-85's "filters for project and kind of work".
+test("the project and kind of work filters leave only their runs", async () => {
+  const counts = async (query: string) => {
+    const data = await get(`/api/measures?${query}`);
+    return [data.runs.length, data.compare.older.runs + data.compare.newer.runs, data.measures.deliveryRate.text];
+  };
+  assert.deepEqual(await counts("project=greeter&kind=new"), [3, 3, "67%"]);
+  assert.deepEqual(await counts("kind=revision"), [0, 0, "-"]);
+  assert.deepEqual(await counts("project=another"), [0, 0, "-"]);
 });
 
 test("a commit with no runs is refused with the reason", async () => {
-  const response = await fetch(new URL(`/api/measures?a=${first}&b=ffffffff`, view.url));
+  const response = await fetch(new URL(`/api/measures?older=${first}&newer=ffffffff`, view.url));
   assert.equal(response.status, 400);
   assert.match((await response.json() as { error: string }).error, /no runs at definitions commit "ffffffff"/);
 });
@@ -147,7 +204,7 @@ test("a running run's position moves from step to step", { timeout: 60_000 }, as
 });
 
 test("the page needs nothing from outside this computer", async () => {
-  for (const path of ["/", "/app.js", "/style.css"]) {
+  for (const path of ["/", "/app.js", "/measures.js", "/style.css"]) {
     const response = await fetch(new URL(path, view.url));
     assert.equal(response.status, 200, path);
     assert.match(response.headers.get("content-security-policy")!, /^default-src 'self';/);

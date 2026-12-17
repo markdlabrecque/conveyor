@@ -1,14 +1,9 @@
-// Draws what the server read. Every number shown is the server's text; values
-// only set bar lengths. Text reaches the page through textContent alone.
+// Draws what the server read. Text reaches the page through textContent alone.
+// The Measures page is in measures.js.
+import { measuresPage, measuresQuery } from "./measures.js";
+
 const main = document.getElementById("main");
 const problem = document.getElementById("problem");
-
-const TITLES = {
-  deliveryRate: "Delivery rate", mergedRate: "Merged rate", peopleCommitRate: "Changed by people", revisions: "Revisions per change request", verifyFirstTryRate: "Verify pass rate, first try", fixRounds: "Fix rounds per run", ruleBlocks: "Rule blocks per run",
-  unstableGates: "Unstable gates per run",
-  reviewBlockRate: "Review block rate", costUsd: "Cost", inputTokens: "Input tokens", outputTokens: "Output tokens",
-  durationMs: "Duration", gateWaitMs: "Wait at human gates",
-};
 
 function el(tag, attributes = {}, ...children) {
   const svg = ["svg", "g", "rect", "text", "path", "defs", "marker", "title"].includes(tag);
@@ -118,65 +113,11 @@ function gatesSection(gates) {
   return [el("h2", {}, "Tests"), table(["Gate step", "Kind", "Names"], rows)];
 }
 
-/** One chart per measure, each on its own scale; `rows` are {name, sides: [{value, text}]}. */
-function chart(name, rows) {
-  const values = rows.flatMap((r) => r.sides.map((s) => s.value ?? 0));
-  const top = name.endsWith("Rate") ? 1 : Math.max(...values, 0) || 1;
-  return el("figure", { "data-measure": name }, el("h3", {}, TITLES[name]),
-    ...rows.map((row) => el("div", { class: "pair" }, ...row.sides.map((side, i) => {
-      const label = row.sides.length > 1 ? `${row.name ? `${row.name} ` : ""}${"AB"[i]}` : row.name;
-      const bar = el("span", { class: `fill${i ? " b" : ""}` });
-      bar.style.width = `${((side.value ?? 0) / top) * 100}%`;
-      return el("div", { class: "bar", title: `${label} ${TITLES[name]}: ${side.text}` },
-        el("span", { class: "name" }, label), el("span", { class: "track" }, bar), el("span", { class: "value" }, side.text));
-    }))));
-}
-
-function measuresPage(data) {
-  if (!data.commits.length) return [el("p", {}, "No runs yet. Start one with foundry run.")];
-  const picker = (side, index) => {
-    const select = el("select", { id: `commit-${side}` }, el("option", { value: "" }, "All commits"),
-      ...data.commits.map((c) => el("option", { value: c.id }, `${short(c.id)} (${plural(c.runs)})`)));
-    select.value = data.chosen[index] ?? "";
-    select.addEventListener("change", () => choose(side, select.value));
-    return el("label", {}, el("span", { class: `swatch ${side}` }), `${side.toUpperCase()} `, select);
-  };
-  const out = [el("div", { class: "filters" }, picker("a", 0), picker("b", 1),
-    el("span", { class: "muted" }, data.chosen.length ? "Two definitions commits side by side" : "Choose two commits to compare"))];
-  for (const flow of data.workflows) {
-    const counts = data.chosen.length ? flow.runs.map((n, i) => `${"AB"[i]}: ${plural(n)}`).join(", ") : plural(flow.runs[0]);
-    out.push(el("h2", {}, flow.workflow, " ", el("span", { class: "muted" }, counts)));
-    out.push(el("div", { class: "charts" },
-      ...Object.keys(flow.measures[0]).map((m) => chart(m, [{ name: "", sides: flow.measures.map((side) => side[m]) }]))));
-    out.push(el("h3", {}, "Per step, average per execution"));
-    out.push(el("div", { class: "charts" },
-      ...Object.keys(flow.steps[0]?.measures[0] ?? {}).map((m) =>
-        chart(m, flow.steps.map((s) => ({ name: s.step, sides: s.measures.map((side) => side[m]) }))))));
-  }
-  return out;
-}
-
-const chosen = { a: null, b: null };
-
-function choose(side, commit) {
-  chosen[side] = commit;
-  refresh(true);
-}
-
 async function get(path) {
   const response = await fetch(path);
   const body = await response.json();
   if (!response.ok) throw new Error(body.error);
   return body;
-}
-
-async function measuresData() {
-  if (chosen.a === null && chosen.b === null) {
-    // Start with the two latest commits side by side.
-    const { commits } = await get("/api/measures");
-    [chosen.a, chosen.b] = commits.length > 1 ? [commits.at(-2).id, commits.at(-1).id] : ["", ""];
-  }
-  return get(`/api/measures?${new URLSearchParams(Object.entries(chosen).filter(([, v]) => v))}`);
 }
 
 let drawn = "";
@@ -192,7 +133,7 @@ async function refresh(picked) {
     document.getElementById(`nav-${name}`).toggleAttribute("aria-current", hash === `#/${name}`);
   }
   try {
-    const data = page === "measures" ? await measuresData() : await get(run ? `/api/runs/${encodeURIComponent(run)}` : "/api/runs");
+    const data = await get(page === "measures" ? measuresQuery() : run ? `/api/runs/${encodeURIComponent(run)}` : "/api/runs");
     if (mine !== asked) return;
     problem.hidden = true;
     const elapsing = page === "run" && data.current ? Math.floor(Date.now() / 1000) : 0;
@@ -201,8 +142,8 @@ async function refresh(picked) {
     if (next === drawn || (!picked && document.activeElement?.tagName === "SELECT")) return;
     drawn = next;
     const focused = document.activeElement?.id;
-    main.replaceChildren(...{ runs: runsPage, run: runPage, measures: measuresPage }[page](data));
-    if (focused) document.getElementById(focused)?.focus();
+    main.replaceChildren(...page === "measures" ? measuresPage(data, () => refresh(true)) : { runs: runsPage, run: runPage }[page](data));
+    if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
   } catch (error) {
     if (mine !== asked) return;
     problem.textContent = `Could not read: ${error.message}`;
@@ -224,5 +165,9 @@ setInterval(health, 5000);
 health();
 
 addEventListener("hashchange", () => refresh());
-setInterval(() => refresh(), 1000);
+// The measures read the whole journal and change only as runs do, so they are asked for less often.
+let ticks = 0;
+setInterval(() => {
+  if (location.hash !== "#/measures" || ++ticks % 5 === 0) refresh();
+}, 1000);
 refresh();

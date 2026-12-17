@@ -1,12 +1,14 @@
 // The web page of runs: GET requests only, answered from the journal and the
 // kernel's measures. The journal is opened read-only.
+import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join, resolve } from "node:path";
+import { promisify } from "node:util";
 import {
-  Artifacts, compare, formatMeasure, healthLine, queue, readHealth, SqliteJournal, stats,
+  Artifacts, formatMeasure, healthLine, queue, readHealth, runFigures, SqliteJournal, stats,
   type Bundle, type Manifest, type RunRow, type StepRow,
 } from "@foundry/kernel";
 import { layout } from "./layout.ts";
@@ -14,6 +16,7 @@ import { layout } from "./layout.ts";
 const FILES: { [path: string]: [string, string] } = {
   "/": ["index.html", "text/html; charset=utf-8"],
   "/app.js": ["app.js", "text/javascript; charset=utf-8"],
+  "/measures.js": ["measures.js", "text/javascript; charset=utf-8"],
   "/style.css": ["style.css", "text/css; charset=utf-8"],
 };
 
@@ -78,36 +81,79 @@ async function runView(store: SqliteJournal, artifacts: Artifacts, runId: string
   return { run, graph, steps, gates, current: current?.step ?? null, totals: cells(RUN_MEASURES, whole.runs[0]!.measures) };
 }
 
-async function measures(store: SqliteJournal, a: string | null, b: string | null) {
-  const runs = await store.runs();
-  const commits = [...new Set(runs.map((r) => r.definitions ?? "unpinned"))].map((id) => ({
-    id, runs: runs.filter((r) => (r.definitions ?? "unpinned") === id).length,
+const git = promisify(execFile);
+/** Lines `git` prints in the factory repository, or null when it cannot say. */
+const gitLines = (factory: string | undefined, args: string[]) =>
+  factory === undefined ? Promise.resolve(null)
+    : git("git", ["-C", factory, ...args]).then(({ stdout }) => stdout.split("\n").filter(Boolean), () => null);
+/** Only a commit id goes to git, so that nothing recorded can be read as an option. */
+const isCommit = (id: string) => /^[0-9a-f]{7,64}$/.test(id);
+const commitOf = (run: { definitions: string | null }) => run.definitions ?? "unpinned";
+/** A revision changes a merge request that is already open; every other workflow takes a new ticket. */
+const kindOf = (workflow: string) => (workflow.startsWith("revise-") ? "revision" : "new");
+
+/** A commit's time and subject never change, so git is asked once. */
+const commitLines = new Map<string, string>();
+async function commitLine(factory: string | undefined, id: string) {
+  const key = `${factory} ${id}`;
+  const line = commitLines.get(key) ?? (isCommit(id) ? (await gitLines(factory, ["log", "-1", "--format=%ct%x09%s", id, "--"]))?.[0] : undefined);
+  if (line) commitLines.set(key, line);
+  return line;
+}
+
+/** The definitions commits that have runs, numbered oldest first by commit time, or by first run when git does not know one. */
+async function versions(runs: RunRow[], factory: string | undefined) {
+  const found = await Promise.all([...Map.groupBy(runs, commitOf)].map(async ([id, ran]) => {
+    const line = await commitLine(factory, id);
+    const [seconds, ...subject] = line?.split("\t") ?? [];
+    return { id, at: seconds ? Number(seconds) * 1000 : Math.min(...ran.map((r) => r.createdAt)), subject: line ? subject.join("\t") : null };
   }));
-  let chosen: string[] = [];
-  let runRows: { group: { [k: string]: string }; sides: (object | null)[] }[];
-  let stepRows: typeof runRows;
-  if (a && b) {
-    const result = await compare(store, a, b).catch((error: Error) => { throw new BadRequest(error.message); });
-    chosen = [result.a, result.b];
-    runRows = result.runs.map((r) => ({ group: r.group, sides: [r.a, r.b] }));
-    stepRows = result.steps.map((r) => ({ group: r.group, sides: [r.a, r.b] }));
-  } else {
-    const result = await stats(store);
-    runRows = result.runs.map((r) => ({ group: r.group, sides: [r.measures] }));
-    stepRows = result.steps.map((r) => ({ group: r.group, sides: [r.measures] }));
-  }
-  const workflows = runRows.map(({ group, sides }) => ({
-    workflow: group.workflow!,
-    runs: sides.map((m) => (m as { runs: number } | null)?.runs ?? 0),
-    measures: sides.map((m) => cells(RUN_MEASURES, m)),
-    steps: stepRows.filter((s) => s.group.workflow === group.workflow)
-      .map((s) => ({ step: s.group.step!, measures: s.sides.map((m) => cells(STEP_MEASURES, m)) })),
-  }));
-  return { commits, chosen, workflows };
+  return found.sort((x, y) => x.at - y.at).map((version, index) => ({ ...version, number: index + 1 }));
+}
+
+/** What the commits between two versions say they did, and which of the factory's own files differ. */
+async function changes(factory: string | undefined, older: string, newer: string) {
+  if (older === newer || !isCommit(older) || !isCommit(newer)) return { commits: null, files: null };
+  return {
+    commits: await gitLines(factory, ["log", "--format=%s", `${older}..${newer}`, "--"]),
+    files: await gitLines(factory, ["diff", "--name-only", older, newer, "--", "factory"]),
+  };
+}
+
+interface Asked { project: string; kind: string; older: string | null; newer: string | null }
+
+/** Every number here is counted by the kernel, as `foundry stats` counts it, over the runs the filters leave. */
+async function measures(store: SqliteJournal, factory: string | undefined, asked: Asked) {
+  const all = await store.runs();
+  const known = await versions(all, factory);
+  const pick = (given: string | null, fallback: number) => {
+    if (given === null) return known.at(fallback)?.id ?? known.at(-1)?.id ?? null;
+    if (!known.some((v) => v.id === given)) throw new BadRequest(`no runs at definitions commit "${given}"`);
+    return given;
+  };
+  const [older, newer] = [pick(asked.older, -2), pick(asked.newer, -1)];
+  const where = (run: RunRow) => (!asked.project || run.project === asked.project) && kindOf(run.workflow) === asked.kind;
+  const over = async (filter: (run: RunRow) => boolean) => cells(RUN_MEASURES, (await stats(store, [], { where: filter })).runs[0]?.measures ?? null);
+  const side = async (commit: string | null) => {
+    const ran = all.filter((r) => where(r) && commitOf(r) === commit);
+    return { id: commit, runs: ran.length, tickets: [...new Set(ran.map((r) => `${r.ticket} (${r.project})`))], measures: await over((r) => where(r) && commitOf(r) === commit) };
+  };
+  return {
+    projects: [...new Set(all.map((r) => r.project))].sort(),
+    project: asked.project,
+    kind: asked.kind,
+    total: all.length,
+    versions: known,
+    runs: await runFigures(store, { where }),
+    measures: await over(where),
+    steps: (await stats(store, ["workflow", "step"], { where })).steps
+      .map((row) => ({ workflow: row.group.workflow!, step: row.group.step!, measures: cells(STEP_MEASURES, row.measures) })),
+    compare: { older: await side(older), newer: await side(newer), ...(await changes(factory, older!, newer!)) },
+  };
 }
 
 /** A request handler for the page, for any server bound to loopback. */
-export function viewHandler(options: { dataDir: string }) {
+export function viewHandler(options: { dataDir: string; factory?: string }) {
   const dataDir = resolve(options.dataDir);
   const path = join(dataDir, "journal.sqlite");
   const artifacts = new Artifacts(dataDir);
@@ -124,7 +170,11 @@ export function viewHandler(options: { dataDir: string }) {
     }
     if (url.pathname === "/api/runs") return open ? runList(open) : [];
     if (url.pathname === "/api/measures") {
-      return open ? measures(open, url.searchParams.get("a"), url.searchParams.get("b")) : { commits: [], chosen: [], workflows: [] };
+      const asked = url.searchParams;
+      return open ? measures(open, options.factory, {
+        project: asked.get("project") ?? "", kind: asked.get("kind") === "revision" ? "revision" : "new",
+        older: asked.get("older"), newer: asked.get("newer"),
+      }) : { total: 0 };
     }
     const run = /^\/api\/runs\/([\w-]+)$/.exec(url.pathname);
     if (run && open) return runView(open, artifacts, run[1]!);
@@ -158,7 +208,7 @@ export function viewHandler(options: { dataDir: string }) {
   };
 }
 
-export async function serveView(options: { dataDir: string; port?: number }): Promise<{ url: string; server: Server }> {
+export async function serveView(options: { dataDir: string; factory?: string; port?: number }): Promise<{ url: string; server: Server }> {
   const server = createServer(viewHandler(options));
   await new Promise<void>((done, failed) => {
     server.once("error", failed);

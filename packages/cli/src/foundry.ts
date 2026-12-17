@@ -436,7 +436,7 @@ async function serveCommand(): Promise<void> {
   const given = secret("mcp-token");
   const path = join(dataDir, "mcp-token");
   const token = given || (await server.bearerToken(path));
-  const listening = await server.serveOverHttp(served, { token, port, other: viewHandler({ dataDir }) });
+  const listening = await server.serveOverHttp(served, { token, port, other: viewHandler({ dataDir, factory: root }) });
   const url = `http://127.0.0.1:${(listening.address() as { port: number }).port}/`;
   console.log(`runs: ${url}`);
   console.log(`mcp: ${url}mcp`);
