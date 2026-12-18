@@ -69,7 +69,7 @@ for (const kind of ["github", "gitlab"] as const) {
       [plan.project, plan.ticket, plan.title, plan.state, STATIONS[plan.station], plan.step, plan.text, plan.runId, plan.startedAt],
       ["pilot", id, "Slugs keep extra spaces as dashes", "plan", "Your answer", "approve", "Trim the title and join words with one dash.", first!.runId, first!.createdAt]);
     assert.equal(plan.since, (await run.engine.store.gates(first!.runId))[0]!.openedAt);
-    assert.equal(plan.issueUrl, kind === "github" ? "https://github.com/markdlabrecque/foundry/issues/7" : "https://git.example.com/markdlabrecque/foundry/-/issues/7");
+    assert.equal(plan.issueUrl, kind === "github" ? "https://github.com/markdlabrecque/foundry-pilot/issues/7" : "https://git.example.com/markdlabrecque/foundry-pilot/-/issues/7");
     assert.equal(plan.change, null);
 
     t.say("alice", `/foundry approve ${t.plan()}`);
