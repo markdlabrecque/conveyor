@@ -1,7 +1,7 @@
 // Affinity Client Registry: issues labelled foundry:ready on affinitybridge/affinity-client-registry (git.affinitybridge.com,
 // a self-hosted GitLab) become merge requests into develop.
 // Its AGENTS.md makes develop the base of all work, and merging develop into main deploys to production, so Foundry
-// never targets main and never merges. Only the owner approves a plan.
+// never targets main, and does not merge (merge is not opted in). Only the owner approves a plan.
 import { project } from "@foundry/kernel";
 
 export default project("registry", {

@@ -963,7 +963,7 @@ export class Engine {
         };
         const delivery = (await deliverer.find(request)) ?? (await deliverer.deliver(request));
         const artifacts = delivery.text === undefined ? undefined : { request: await this.artifacts.write(runId, delivery.text) };
-        return { status: "succeeded", output: { url: delivery.url, branch: delivery.branch, ...(delivery.oversize && { oversize: delivery.oversize }) }, ...(artifacts && { artifacts }) };
+        return { status: "succeeded", output: { url: delivery.url, branch: delivery.branch, ...(delivery.oversize && { oversize: delivery.oversize }), ...(delivery.merged && { merged: delivery.merged }) }, ...(artifacts && { artifacts }) };
       }
       case "browser": {
         const settings = bundle.project.browser;
