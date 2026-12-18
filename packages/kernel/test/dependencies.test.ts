@@ -66,3 +66,10 @@ test("a service's memory limit must be a whole number of MiB", () => {
   assert.deepEqual(validate(defs(512)), []);
   assert.match(validate(defs(0.5)).join("\n"), /service "db" memoryMb must be a whole number of MiB/);
 });
+
+test("only valid npm names are installed by the network stage; a flag or URL is refused", async () => {
+  const { installable, installCommand } = await import("../src/dependencies.ts");
+  assert.equal(await installable("/nonexistent", "HEAD", ["yaml; rm -rf /"]), false);
+  assert.equal(await installable("/nonexistent", "HEAD", ["--registry=http://evil"]), false);
+  assert.equal(installCommand(["yaml", "@scope/x"]), "npm install --save-exact --ignore-scripts --no-audit --no-fund yaml @scope/x");
+});

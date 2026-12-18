@@ -6,17 +6,19 @@
 <title>Foundry</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/style.css">
+<script src="/theme.js"></script>
 </head>
 <body>
 <header>
-  <h1>Foundry</h1>
+  <a class="brand" href="#/now" aria-label="Foundry: to the Now page"><svg class="mark" viewBox="100 100 824 824" aria-hidden="true"><rect x="100" y="100" width="824" height="824"/><path d="M356 272h340v112H484v96h180v108H484v164H356z"/></svg><h1>Foundry</h1></a>
   <nav aria-label="Foundry pages"><a href="#/now" id="nav-now">Now</a><a href="#/plans" id="nav-plans" hidden>Plans</a><a href="#/measures" id="nav-measures">Measures</a><a href="#/events" id="nav-events">Event Log</a></nav>
-  <button id="ask-toggle" type="button" aria-controls="ask" aria-expanded="false" hidden>Ask</button>
+  <span class="tools"><button id="theme" type="button"><i></i></button><button id="ask-toggle" type="button" aria-controls="ask" aria-expanded="false" hidden>Ask</button></span>
   <p id="problem" role="alert" hidden></p>
   <p id="health" aria-label="Service health"></p>
 </header>
 <main id="main"></main>
 <aside id="ask" aria-labelledby="ask-title" hidden></aside>
+<script src="/polish.js" type="module"></script>
 <script src="/app.js" type="module"></script>
 <script src="/ask.js" type="module"></script>
 </body>

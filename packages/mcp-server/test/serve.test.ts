@@ -86,6 +86,8 @@ test("over stdio a client starts a run, follows it, answers its gate and reads t
     [["greeter", "fix-and-test"], ["handbook", "docs-change"]]);
   assert.deepEqual((await call(client, "workflow_list")).workflows.map((w: any) => [w.id, w.projects]),
     [["agent-change", []], ["docs-change", ["greeter", "handbook"]], ["fix-and-test", ["greeter"]]]);
+  assert.deepEqual((await call(client, "workflow_list")).workflows.map((w: any) => [w.id, w.title]),
+    [["agent-change", "Agent change"], ["docs-change", "docs-change"], ["fix-and-test", "Fix and test"]]);
 
   const started = await call(client, "run_start", { project: "handbook", ticket: ticket("HB-7") },
     { traceparent: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01" });
@@ -121,6 +123,25 @@ test("over stdio a client starts a run, follows it, answers its gate and reads t
   // An artifact name is a hash, never a path out of the run.
   await assert.rejects(read(`foundry://runs/${runId}/artifacts/..%2F..%2F..%2Fjournal.sqlite`), /not found/i);
   await assert.rejects(read("foundry://runs/r-0-00/manifest"), /not found/i);
+});
+
+test("workflow_list and workflow_describe show a project's own workflow with its project", { timeout: 60_000 }, async (t) => {
+  const box = sandbox();
+  const path = join(box.factory, "factory/projects/greeter.ts");
+  write(box.factory, {
+    "factory/workflows/greeter/careful.ts": 'import { extend } from "@foundry/kernel";\nimport base from "../fix-and-test.ts";\nexport default extend("greeter-careful", base, {});\n',
+    "factory/projects/greeter.ts": readFileSync(path, "utf8").replace(/labels: \{/, 'workflows: ["fix-and-test", "greeter-careful", "docs-change"],\n  labels: { careful: "greeter-careful", '),
+  });
+  commitAll(box.factory, "feat: greeter's own workflow");
+  const { client } = await stdio(t, box);
+  assert.deepEqual((await call(client, "workflow_list")).workflows.map((w: any) => [w.id, w.project, w.projects]), [
+    ["agent-change", undefined, []], ["docs-change", undefined, ["greeter", "handbook"]],
+    ["fix-and-test", undefined, ["greeter"]], ["greeter-careful", "greeter", ["greeter"]],
+  ]);
+  assert.equal((await call(client, "workflow_describe", { workflow: "greeter-careful", project: "greeter" })).graph.id, "greeter-careful");
+  assert.equal((await call(client, "workflow_describe", { workflow: "fix-and-test", project: "handbook" })).graph.id, "fix-and-test");
+  assert.match(await refused(client, "workflow_describe", { workflow: "greeter-careful", project: "handbook" }), /workflow "greeter-careful" does not exist/);
+  assert.match(await refused(client, "workflow_describe", { workflow: "greeter-careful" }), /workflow "greeter-careful" does not exist/);
 });
 
 test("definitions_validate returns the validator's error for a broken definition at a named commit", { timeout: 60_000 }, async (t) => {

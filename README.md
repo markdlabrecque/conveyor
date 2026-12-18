@@ -67,7 +67,7 @@ Priority 1 is the most urgent. Waiting runs start by priority; at one priority, 
 - A step with `revises: "plan"` (`replan`, `refine`) replaces that step's result for every later read, so later steps read the newest plan by its id while each step still runs once in the flow.
 - The reviewer is a fresh session with `Read`, `Grep` and `Glob`, given the ticket and the diff from the base commit. On its first look it blocks every real fault it can name, with the file and the fix, so that the one fix round gets them all; its notes hold only what a person must judge or check. On the look after the fix round, where a block stops the run, it blocks only a missing part of the ticket, a wrong or unsafe result in ordinary use, an exposed secret, a weakened test or made-up data presented as real. It knows which look this is from the fix round's `made_up` list, and is given nothing else the fixer said.
 - Change rules run on the run's own diff, base commit to checkpoint, with no model and nothing run from the tree. Every `gate` step except the baseline runs them, and `deliver` runs them again on exactly what it pushes. The rules are `protected-path` (CI files, deploy scripts, `AGENTS.md`, `CLAUDE.md`, licence files, and a symlink or rename that reaches one), `change-size`, `deleted-test`, `binary-or-large` and `secret`. A project sets each to `block` (the default), `warn` or `off`, and adds paths and limits, in `rules` in its project file: `rules: { modes: { "change-size": "warn" }, protectedPaths: ["infra/**"], maxFiles: 30, maxLines: 1000, maxFileBytes: 1000000 }`. A blocked rule fails the gate as `rule:<name>`, with the file and reason in the result, so the fixer gets it like a failed check; if it still holds after the loop the run ends `needs_person` and its reason names the rule. Warnings appear in the change request. Where `change-size` blocks, the agents that plan and write are told the limit, and those with `Bash` how to measure the change against it, and that no part of the ticket may be dropped to get under it. One that finds the whole ticket cannot fit returns `too_big`, with the files and lines it would take; when those are over the limit the run ends there as `needs_person`, saying so on the ticket. An agent is told when its output schema holds `too_big: TooBig` (from `@foundry/kernel`). Warnings appear in the change request. A protected path is allowed only by a person: a line `allow: <path>, <path>` in the approval's comment, or, by default, the approval itself. When a plan is posted, code (never a model) matches `plan.files` against the protected paths with the rule's own matcher and lists the matches in the comment, in the gate's question (so `gate list` and MCP show them) and in the open part of the tracker comment. With `protectedOk: "thumbs-up"` (the default) an approver's thumbs-up or `/foundry approve` allows exactly those files, and the journal records them with the approval (`allowed`). With `protectedOk: "typed"` the comment shows the command and the allow line to copy, and a thumbs-up on such a plan gets one reply and starts nothing. A protected file the plan did not list stops `verify` or `recheck` when it is the only thing failing: an approver is asked on the ticket (the `protect` and `protectCheck` steps), in no fix round. Yes allows exactly those files and runs the gate again; no sends the failure to the fixer to undo, as for any other blocked rule. Foundry's `/foundry approve`, `cancel` and `revise` comments are left out of `ticket.comments`, and an agent is told in plain words which protected files are allowed and that every other file is unaffected. A secret finding names the file, line and kind, never the value, and the diff an agent is given has likely secrets replaced.
-- A run has no network, so it cannot install a package that no lockfile in the repository holds. The planner names such packages in `missing_packages`; code checks each name against the repository's lockfiles (`package-lock.json`, `composer.lock`, `Cargo.lock`), and when any is still missing the run ends at the plan as `needs_person`, naming them on the ticket, before a person is asked to approve or anything is built.
+- A run has no network, except the one stage that fetches packages. The planner names packages no lockfile holds in `missing_packages`; code checks each name against the repository's lockfiles (`package-lock.json`, `composer.lock`, `Cargo.lock`). For an npm project with a root `package-lock.json` (policy `fetch-only`), that stage then runs `npm install --save-exact --ignore-scripts` for them through the npm registry only, and the change is kept with the run. Any other missing package ends the run at the plan as `needs_person`, naming them on the ticket.
 - A run has no network, so it cannot capture real data, such as an API's answers. Agents label data they made up, never call it real, and list each file in `made_up` (what it stands for, how to capture the real data), which every agent that writes or reviews must return, if only as an empty list. The reviewer blocks made-up data that is presented as real. The change request names the files under "Made-up data, not real: a real capture is still needed", with how to capture each under For agents. A revision says it in its comment on the ticket and in one on the change request.
 - A run starts from the target branch as it is when the run first starts, not when its ticket was taken in; a resumed or retried run keeps that commit.
 - Before the delivery, `update` merges the newest target branch into the run's change. When nothing new is there, the run goes straight on. A clean merge reruns the gates (`remerged`). A conflict or a failed gate goes to an agent (`mend`), then the gates and a review (`rereview`) run again, at most 2 rounds. When it still does not fit, the change request opens on the commit the run started from, without the merge, and says so. When it fits, the change request stands on the newest commit, and the change rules, `change-size` included, count only the run's own change. Nothing changes after delivery but what is described under GitHub below. Revisions do not have this step: they merge the base branch first.
@@ -84,6 +84,20 @@ npm run foundry -- gate answer <run> approve --choice approve
 `run` reads `factory/` from the last commit. The merge request is in `.foundry/example/forge.git/change-requests/`. `examples/tickets/impossible.json` asks for two tests that cannot both pass.
 
 A project names its forge in `tracker`: `{ kind: "local", path }`, with `path` relative to the factory repository, `{ kind: "github", repository: "owner/name" }` or `{ kind: "gitlab", repository: "group/name" }`.
+
+### Several workflows per project
+
+A project lists the workflows it offers in `workflows`; `workflow` is the default, and `labels` maps a ticket label to one of the listed workflows (the first label the ticket has wins). A label that picks a workflow not in the list is an error. A project with only `workflow` and `labels` works as before.
+
+`factory/workflows/quick-merge-request.ts` is the quick-and-dirty one for small, low-risk tickets: `baseline`, `plan` (with `clarify` and `refine`), `implement`, `verify` (with `fix`, once, and `protect`), `deliver`. It has no plan approval, no review, no browser step and no `update` before delivery, so a protected file the plan lists is caught only when `verify` asks. The sample project offers it for tickets labelled `foundry:quick`:
+
+```ts
+workflow: "ticket-to-merge-request",
+workflows: ["ticket-to-merge-request", "quick-merge-request"],
+labels: { "foundry:quick": "quick-merge-request" },
+```
+
+Shared workflows are in `factory/workflows/`. A project's own workflows go in `factory/workflows/<project id>/`: only that project can list or run them, no other project sees them, and their ids may not repeat a shared one. Only workflows may be defined in such a folder, and a folder that names no project is an error.
 
 ## The bench
 
@@ -297,7 +311,7 @@ claude mcp add --transport http foundry http://127.0.0.1:4680/mcp --header "Auth
 ## Definitions
 
 ```
-factory/workflows      one graph per file
+factory/workflows      one graph per file; factory/workflows/<project>/ holds one project's own
 factory/agents         agent definitions and their prompt files
 factory/projects       one file per target repository
 factory/environments   images and limits
@@ -312,6 +326,7 @@ A run loads `factory/` from a commit. `--dirty` uses the working files and marks
 import { command, gate, loop, projectGates, workflow } from "@foundry/kernel";
 
 export default workflow("fix-and-test", {
+  title: "Fix and test",
   steps: {
     setup: command("npm ci", { timeout: "10m" }),
     baseline: gate(projectGates, { record: "baseline", timeout: "10m" }),

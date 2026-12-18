@@ -62,18 +62,30 @@ async function readFactory(factory: string): Promise<Definitions> {
   const tables = { workflow: defs.workflows, agent: defs.agents, project: defs.projects, environment: defs.environments, mcp: defs.mcp } as
     Record<string, Record<string, unknown>>;
 
+  const owned: { [project: string]: { [id: string]: Workflow } } = (defs.projectWorkflows = {});
+  const modules = (folder: string) => readdir(join(factory, folder)).then((names) => names.filter((n) => /\.(ts|js|mjs)$/.test(n)).sort().map((n) => join(folder, n)));
   const files: string[] = [];
+  // A subfolder of workflows/ holds the workflows of the project it is named after, which no other project sees.
+  const ownFiles: [project: string, file: string][] = [];
   for (const folder of ["agents", "environments", "projects", "workflows"]) {
     if (!existsSync(join(factory, folder))) continue;
-    const names = (await readdir(join(factory, folder))).filter((n) => /\.(ts|js|mjs)$/.test(n)).sort();
-    files.push(...names.map((n) => join(folder, n)));
+    files.push(...await modules(folder));
+  }
+  if (existsSync(join(factory, "workflows"))) {
+    const folders = (await readdir(join(factory, "workflows"), { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => e.name).sort();
+    for (const folder of folders) {
+      owned[folder] = {};
+      for (const file of await modules(join("workflows", folder))) ownFiles.push([folder, file]);
+    }
   }
   if (existsSync(join(factory, "mcp.ts"))) files.push("mcp.ts");
 
-  const add = (value: unknown, from: string) => {
-    if (Array.isArray(value)) return value.forEach((v) => add(v, from));
+  const add = (value: unknown, from: string, own?: string) => {
+    if (Array.isArray(value)) return value.forEach((v) => add(v, from, own));
     const type = (value as { type?: unknown })?.type;
     if (typeof type !== "string" || !Object.hasOwn(tables, type)) return;
+    if (own !== undefined && type !== "workflow") return void defs.loadErrors.push(`${from}: only workflows belong in a project's workflow folder`);
+    const table = own === undefined ? tables[type]! : owned[own]!;
     try {
       assertPlain(value, from);
     } catch (error) {
@@ -81,17 +93,22 @@ async function readFactory(factory: string): Promise<Definitions> {
     }
     const data = JSON.parse(JSON.stringify(value));
     const id: string = data.id ?? data.name;
-    const known = tables[type]![id];
-    if (known === undefined) tables[type]![id] = data;
+    const known = table[id];
+    if (known === undefined) table[id] = data;
     else if (canonical(known) !== canonical(data)) defs.loadErrors.push(`${from}: ${type} "${id}" is defined twice`);
   };
 
-  for (const file of files) {
+  for (const [project, file] of [...files.map((f) => [undefined, f] as const), ...ownFiles]) {
     try {
       const module = await import(pathToFileURL(join(factory, file)).href);
-      for (const value of Object.values(module)) add(value, `factory/${file}`);
+      for (const value of Object.values(module)) add(value, `factory/${file}`, project);
     } catch (error) {
       defs.loadErrors.push(`factory/${file}: ${(error as Error).message}`);
+    }
+  }
+  for (const [project, flows] of Object.entries(owned)) {
+    for (const id of Object.keys(flows)) {
+      if (Object.hasOwn(defs.workflows, id)) defs.loadErrors.push(`workflow "${id}" of project "${project}" has the id of a shared workflow`);
     }
   }
 
@@ -106,7 +123,7 @@ async function readFactory(factory: string): Promise<Definitions> {
     }
   };
   for (const agentDef of Object.values(defs.agents)) await prompts(agentDef);
-  for (const flow of Object.values(defs.workflows)) await resolveWorkflow(flow);
+  for (const flow of [...Object.values(defs.workflows), ...Object.values(owned).flatMap((f) => Object.values(f))]) await resolveWorkflow(flow);
   for (const env of Object.values(defs.environments)) {
     if (env.dockerfile === undefined || env.dockerfileText !== undefined) continue;
     const path = resolve(factory, "environments", env.dockerfile);

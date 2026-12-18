@@ -9,7 +9,7 @@ import { durationMs, hashOf } from "./canonical.ts";
 import { LocalExecutor, type Executor, type Workspace } from "./executor.ts";
 import { judge, settle } from "./gates.ts";
 import {
-  changedDependencyFiles, changedFolders, lockedFolders, CONFIG_FILES, dependencyChanges, DependencyStop, describeChanges, missingPackages, REGISTRY_PRESET, stageCommands,
+  changedDependencyFiles, changedFolders, lockedFolders, CONFIG_FILES, dependencyChanges, DependencyStop, describeChanges, missingPackages, installable, installCommand, REGISTRY_PRESET, stageCommands,
 } from "./dependencies.ts";
 import { asOutput, picturesFor, runBrowser, type BrowserOutput } from "./browse.ts";
 import { acceptChecks, keepChecks } from "./checks.ts";
@@ -27,7 +27,7 @@ import { OUTAGE_REASON } from "./scheduler.ts";
 import { asJson, changeSize, evaluate, redact, sizeBefore, targetOf, tooBig, type ChangeLimits, type RuleInput } from "./rules.ts";
 import { mismatch, outputSchema } from "./schema.ts";
 import type {
-  Environment, GateCommand, Json, McpLock, McpServer, Project, RunState, StepDef, StepRecord, Ticket, Usage, Workflow,
+  Definitions, Environment, GateCommand, Json, McpLock, McpServer, Project, RunState, StepDef, StepRecord, Ticket, Usage, Workflow,
 } from "./types.ts";
 import { validate, validateWorkflow } from "./validate.ts";
 import { VERSION } from "./version.ts";
@@ -147,6 +147,18 @@ function keptWork(events: Event[], step: string, visit: number): Kept | null {
   return kept?.step === step && kept.visit === visit ? kept : null;
 }
 
+/** The ids of the workflows a project offers: its default, its `workflows` list and its labels' choices. */
+export function workflowsOf(project: Project): string[] {
+  return [...new Set([project.workflow, ...(Array.isArray(project.workflows) ? project.workflows : []), ...Object.values(project.labels ?? {})])];
+}
+
+/** A workflow as one project sees it: its own, from factory/workflows/<project>/, else a shared one. */
+export function workflowOf(definitions: Definitions, projectId: string, id: string): Workflow | undefined {
+  const own = definitions.projectWorkflows?.[projectId];
+  if (own && Object.hasOwn(own, id)) return own[id];
+  return Object.hasOwn(definitions.workflows, id) ? definitions.workflows[id] : undefined;
+}
+
 export function selectWorkflow(project: Project, ticket: Ticket): string {
   const match = Object.entries(project.labels ?? {}).find(([label]) => ticket.labels.includes(label));
   return match ? match[1] : project.workflow;
@@ -257,9 +269,9 @@ export class Engine {
     const project = definitions.projects[request.project];
     if (!project) throw new Error(`project "${request.project}" does not exist`);
     const ticket = parseTicket(request.ticket);
-    const named = request.workflow === undefined ? undefined : definitions.workflows[request.workflow];
+    const named = request.workflow === undefined ? undefined : workflowOf(definitions, project.id, request.workflow);
     if (request.workflow !== undefined && !named) throw new Error(`workflow "${request.workflow}" does not exist`);
-    const workflow = request.graph ?? named ?? definitions.workflows[selectWorkflow(project, ticket)]!;
+    const workflow = request.graph ?? named ?? workflowOf(definitions, project.id, selectWorkflow(project, ticket))!;
     if (request.graph) {
       const problems = validateWorkflow(workflow, definitions);
       if (!project.gates?.length && Object.values(workflow.steps ?? {}).some((s) => s.kind === "gate" && !Array.isArray(s.gates))) {
@@ -596,6 +608,17 @@ export class Engine {
           stop = error;
         }
       }
+      // Packages the planner named that no lockfile holds are installed in the same one stage, then kept with the run.
+      if (step.kind === "agent" && result.status === "succeeded" && workspace.fetchDependencies) {
+        const names = await missingPackages(workspace.repository, ref, result.output);
+        if (names.length && await installable(workspace.repository, ref, names)) {
+          await this.#stage(runId, "dependencies", () => workspace.fetchDependencies!({
+            base: manifest.baseCommit, commands: [{ fetch: installCommand(names), build: "npm rebuild" }],
+            hosts: [REGISTRY_PRESET.npm], configs: CONFIG_FILES,
+          }));
+          ref = await workspace.checkpoint(past.length + 1);
+        }
+      }
       // A try that changed no file has nothing to go on from.
       const goesOn = mayContinue && ref !== (kept?.ref ?? startRef);
       await append("step.finished", { kind: step.kind, ...result, ref, final: final && !goesOn, ...(parked && { parked: true }), ...(goesOn && { continues: true }) });
@@ -908,9 +931,12 @@ export class Engine {
         // The agent's own numbers for the whole work are over the limit: a person splits the ticket, and nothing more is spent.
         const big = result.status === "succeeded" ? tooBig(result.output, input.changeLimits as unknown as ChangeLimits | undefined) : null;
         // Packages no lockfile holds cannot be installed with no network: a person adds them, before a build is paid for.
-        const missing = result.status === "succeeded" && !big ? await missingPackages(workspace.repository, head, result.output) : [];
+        // An npm project's missing packages are installed by the one network stage after this step; any other stops the run.
+        const wanted = result.status === "succeeded" && !big ? await missingPackages(workspace.repository, head, result.output) : [];
+        const missing = wanted.length && (bundle.project.dependencies ?? "fetch-only") === "fetch-only" && workspace.fetchDependencies
+          && await installable(workspace.repository, head, wanted) ? [] : wanted;
         const stop = big ? `too big for one change: ${big}`
-          : missing.length ? `needs packages the run cannot install with no network: ${missing.join(", ")}` : null;
+          : missing.length ? `needs packages the run cannot install: ${missing.join(", ")}` : null;
         return { ...result, ...(stop && { status: "failed" as const, error: stop }), usage: done.usage, ...(artifacts && { artifacts }) };
       }
       case "mcp": {

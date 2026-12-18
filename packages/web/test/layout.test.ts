@@ -8,6 +8,7 @@ import { layout } from "@foundry/web";
 test("a loop's repair sits beside its step and leads back; branch arms sit side by side", () => {
   const step = command("true", { timeout: "1m" });
   const graph = layout(workflow("w", {
+    title: "W",
     steps: { verify: step, fix: step, ask: step, publish: step },
     flow: [loop("verify", { onFail: "fix", max: 2 }), "ask", branch("ask.choice", { yes: ["publish"], no: [stop("cancelled")] })],
   }));

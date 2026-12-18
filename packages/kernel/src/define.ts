@@ -66,11 +66,18 @@ export function stop(state: "needs_person" | "failed" | "cancelled"): FlowNode {
   return { stop: state };
 }
 
-export function workflow(id: string, body: { steps: { [id: string]: StepDef }; flow: FlowNode[] }): Workflow {
-  return { type: "workflow", id, steps: body.steps, flow: body.flow };
+export function workflow(id: string, body: { title: string; steps: { [id: string]: StepDef }; flow: FlowNode[] }): Workflow {
+  return compact({ type: "workflow" as const, id, title: body.title, steps: body.steps, flow: body.flow });
+}
+
+/** A workflow's human-readable name, or its slug when it has none. */
+export function workflowTitle(w: Pick<Workflow, "id" | "title">): string {
+  return (typeof w.title === "string" && w.title.trim()) || w.id;
 }
 
 export interface Changes {
+  /** The variant's human-readable name; without one, it falls back to the slug. */
+  title?: string;
   replace?: { [id: string]: StepDef };
   insert?: ({ id: string; step: StepDef } & ({ after: string } | { before: string }))[];
   remove?: string[];
@@ -116,7 +123,7 @@ export function extend(id: string, base: Workflow, changes: Changes): Workflow {
     });
     if (!placed) throw new Error(`extend ${id}: "${anchor}" is not a place in the flow of ${base.id}`);
   }
-  return { type: "workflow", id, steps, flow };
+  return compact({ type: "workflow" as const, id, title: changes.title, steps, flow });
 }
 
 function rewrite(flow: FlowNode[], change: (node: FlowNode) => FlowNode[]): FlowNode[] {
@@ -160,7 +167,7 @@ export function mcpServer(name: string, spec: Omit<McpServer, "type" | "name">):
  * reworked the code. Each time, a new version that does not start goes to `fix` and the gates, up to 2 rounds, and then
  * to a person. `reads` are the steps whose output the browser step is given; `fix` is the fixer's step.
  */
-export function withBrowser(base: Workflow, id: string, options: { reads: string[]; fix: StepDef; checker?: StepDef; fixChecks?: StepDef; judge?: AgentDef }): Workflow {
+export function withBrowser(base: Workflow, id: string, options: { title: string; reads: string[]; fix: StepDef; checker?: StepDef; fixChecks?: StepDef; judge?: AgentDef }): Workflow {
   const again = (step: string, fix: string, recheck: string, checks = false): FlowNode =>
     loop(step, {
       onFail: [fix, recheck], max: 2, until: { field: `${step}.broken`, op: "eq", value: false },
@@ -192,6 +199,7 @@ export function withBrowser(base: Workflow, id: string, options: { reads: string
   }
   const loops = (node: FlowNode, step: string) => typeof node === "object" && "loop" in node && node.loop.step === step;
   return workflow(id, {
+    title: options.title,
     steps,
     flow: base.flow.flatMap((node): FlowNode[] =>
       loops(node, "verify") ? [node, again("browse", "fixBrowse", "recheckBrowse"), ...(checked ? [branch("browse.outcome", { verified: ["writeChecks", again("checks", "fixChecks", "recheckChecks", true)] }, { else: [] })] : [])]

@@ -1,17 +1,23 @@
 // The Now page: the tickets in progress across all projects, each at its station
 // along one line. It draws what /api/now read; text reaches the page through
-// textContent alone. It links out, and offers one thing to do: approving a waiting
-// plan, to a person the server says may. The Plans page lists just those plans, and
-// its tab shows only while there is one.
+// textContent alone. Each ticket's number links to the ticket in its tracker. A
+// waiting plan's "Review plan" opens it on the Plans page, the one place a plan is
+// approved; the Plans tab shows while any plan waits, and approving goes back to Now.
 
-/** The plans this visitor may approve, the longest wait first. */
-export const pendingPlans = (tickets) => tickets.filter((t) => t.approve).sort((a, b) => a.since - b.since);
+/** The plans waiting for approval, the longest wait first. */
+export const pendingPlans = (tickets) => tickets.filter((t) => t.state === "plan" && t.plan).sort((a, b) => a.since - b.since);
 
-/** The Plans tab: hidden unless a plan waits for this visitor. */
+/** The Plans tab: hidden unless a plan waits. */
 export function plansTab(tickets) {
   const n = pendingPlans(tickets).length;
   return { hidden: n === 0, text: n ? `Plans (${n})` : "Plans" };
 }
+
+/** The run whose plan `#/plans/<runId>` points at, or null. */
+export const planInHash = (hash) => /^#\/plans\/(.+)$/.exec(hash)?.[1] ?? null;
+
+/** The ticket in its tracker, or null when its address is not known. */
+export const ticketLink = (ticket) => ticket.issueUrl ?? null;
 
 const STATIONS = ["In line", "Plan", "Your answer", "Build", "Check", "Review", "Pull request"];
 /** The stations where the next move is a person's. */
@@ -48,23 +54,33 @@ function status(ticket) {
   }[ticket.state];
 }
 
-/** Where a person makes their move: on the ticket or on the change request. */
-function action(ticket) {
+/** Where a person makes their move, as [label, address, external]: the Plans page, the ticket or the change request. */
+export function action(ticket) {
   const { state, issueUrl, change } = ticket;
-  if (state === "plan") return issueUrl && [`Approve on ${forge(ticket)}`, issueUrl];
-  if (state === "question" || state === "protected") return issueUrl && [`Answer on ${forge(ticket)}`, issueUrl];
-  if (state === "stop") return issueUrl && ["Open ticket", issueUrl];
+  if (state === "plan") return ["Review plan", `#/plans/${ticket.runId}`, false];
+  if (state === "question" || state === "protected") return issueUrl && [`Answer on ${forge(ticket)}`, issueUrl, true];
+  if (state === "stop") return issueUrl && ["Open ticket", issueUrl, true];
   if (!["conflict", "checks", "pr"].includes(state) || !change) return null;
-  return [change.number ? `${named(noun(ticket))} #${change.number}` : `Open ${noun(ticket)}`, change.url];
+  return [change.number ? `${named(noun(ticket))} #${change.number}` : `Open ${noun(ticket)}`, change.url, true];
 }
 
 /** The plans being approved from this page, and why one was not. */
 const approving = new Set();
 const refused = new Map();
 
+/** Approves a waiting plan; on success goes back to Now and gives null, otherwise the server's reason. */
+export async function approvePlan(ticket, { fetch, location }) {
+  const response = await fetch("/api/approve", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ runId: ticket.runId, plan: ticket.plan.id }) });
+  if (response.ok) {
+    // The next read of /api/now no longer has the plan.
+    location.hash = "#/now";
+    return null;
+  }
+  return (await response.json().catch(() => ({}))).error ?? `The server answered ${response.status}.`;
+}
+
 function approveButton(ticket, key) {
-  if (!ticket.approve) return null;
-  const { plan } = ticket.approve;
+  const plan = ticket.plan.id;
   const button = h("button", { type: "button", id: `b-${key}`, "aria-label": `Approve the plan: ${ticket.title}` }, approving.has(plan) ? "Approving…" : "Approve");
   button.disabled = approving.has(plan);
   button.addEventListener("click", async () => {
@@ -72,34 +88,55 @@ function approveButton(ticket, key) {
     refused.delete(plan);
     button.disabled = true;
     button.textContent = "Approving…";
+    let why;
     try {
-      const response = await fetch("/api/approve", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ runId: ticket.runId, plan }) });
-      // The next read shows the ticket in line.
-      if (response.ok) return;
-      throw new Error((await response.json()).error);
+      why = await approvePlan(ticket, { fetch, location });
     } catch (error) {
-      approving.delete(plan);
-      refused.set(plan, error.message);
-      button.disabled = false;
-      button.textContent = "Approve";
-      button.closest(".token").querySelector(".refused").textContent = error.message;
+      why = error.message;
     }
+    if (why === null) return;
+    approving.delete(plan);
+    refused.set(plan, why);
+    button.disabled = false;
+    button.textContent = "Approve";
+    button.closest(".token").querySelector(".refused").textContent = why;
   });
   return button;
 }
 
-function token(ticket) {
+const list = (tag, cls, items, item = (text) => text) => h(tag, { class: cls }, ...items.map((text) => h("li", {}, item(text))));
+
+/** The plan itself, to review before approving. */
+function planText(plan) {
+  return [
+    h("p", { class: "summary" }, plan.summary),
+    plan.steps.length ? list("ol", "steps", plan.steps) : null,
+    h("b", { class: "heading" }, "Files"),
+    plan.files.length ? list("ul", "files", plan.files, (file) => h("code", {}, file)) : h("span", { class: "none" }, "None"),
+    h("b", { class: "heading" }, "Risks"),
+    plan.risks.length ? list("ul", "risks", plan.risks) : h("span", { class: "none" }, "None"),
+  ];
+}
+
+function token(ticket, { onPlans = false, active = false } = {}) {
   const key = `${ticket.project}-${ticket.ticket}`;
   const tone = ticket.state === "stop" ? " stop" : YOUR_MOVE.includes(ticket.state) ? " yours" : ["line", "approved", "held", "paused"].includes(ticket.state) ? " idle" : "";
-  const move = action(ticket);
-  return h("div", { class: `token${tone}` },
-    h("span", { class: "id" }, `${named(ticket.project)} ${ticket.ticket}`),
-    h("a", { class: "title", id: `t-${key}`, href: `#/runs/${ticket.runId}` }, ticket.title || ticket.ticket),
+  const move = onPlans ? null : action(ticket);
+  const id = `${named(ticket.project)} ${ticket.ticket}`;
+  const url = ticketLink(ticket);
+  const attributes = onPlans ? { class: `token${tone}${active ? " active" : ""}`, id: `p-${ticket.runId}`, ...(active ? { "aria-current": "true" } : {}) } : { class: `token${tone}` };
+  return h("div", attributes,
+    url ? h("a", { class: "id", href: url, target: "_blank", rel: "noreferrer", "aria-label": `${id} in the tracker` }, id) : h("span", { class: "id" }, id),
+    onPlans ? h("span", { class: "title" }, ticket.title || ticket.ticket) : h("a", { class: "title", id: `t-${key}`, href: `#/runs/${ticket.runId}` }, ticket.title || ticket.ticket),
     h("span", { class: "status" }, `${status(ticket)} · ${duration(Date.now() - ticket.since)}`),
     // A ticket's own buttons and links go here.
-    ticket.approve?.allows.length ? h("span", { class: "allows" }, `Approving also allows these protected files: ${ticket.approve.allows.join(", ")}`) : null,
-    move ? h("span", { class: "acts" }, h("a", { id: `a-${key}`, href: move[1], target: "_blank", rel: "noreferrer", "aria-label": `${move[0]}: ${ticket.title}` }, move[0]), approveButton(ticket, key)) : null,
-    ticket.approve ? h("span", { class: "refused", role: "alert" }, refused.get(ticket.approve.plan) ?? "") : null);
+    move ? h("span", { class: "acts" }, h("a", { id: `a-${key}`, href: move[1], ...(move[2] ? { target: "_blank", rel: "noreferrer" } : {}), "aria-label": `${move[0]}: ${ticket.title}` }, move[0])) : null,
+    ...(onPlans && ticket.plan ? [
+      ticket.approve?.allows.length ? h("span", { class: "allows" }, `Approving also allows these protected files: ${ticket.approve.allows.join(", ")}`) : null,
+      h("span", { class: "acts" }, approveButton(ticket, key)),
+      h("span", { class: "refused", role: "alert" }, refused.get(ticket.plan.id) ?? ""),
+      ...planText(ticket.plan),
+    ] : []));
 }
 
 export function nowPage({ tickets, usual, lastMerged }) {
@@ -115,7 +152,7 @@ export function nowPage({ tickets, usual, lastMerged }) {
     return h("div", { class: `station${YOURS.includes(station) ? " yours" : ""}${here.length ? "" : " empty"}` },
       h("div", { class: "dot" }, h("i", {}, here.length ? String(here.length) : "")),
       h("div", { class: "name" }, h("b", {}, name), typical),
-      ...here.map(token));
+      ...here.map((t) => token(t)));
   });
   return [
     h("h2", {}, "Tickets in progress across all projects"),
@@ -125,16 +162,16 @@ export function nowPage({ tickets, usual, lastMerged }) {
   ].filter(Boolean);
 }
 
-export function plansPage({ tickets }) {
+export function plansPage({ tickets }, activeRunId = null) {
   const pending = pendingPlans(tickets);
   if (!pending.length) {
-    return [h("h2", {}, "Plans waiting for your approval"),
-      h("p", { class: "nothing" }, "No plan waits for your approval."),
+    return [h("h2", {}, "Plans waiting for approval"),
+      h("p", { class: "nothing" }, "No plan waits for approval."),
       h("p", { class: "lead" }, h("a", { href: "#/now" }, "See the tickets in progress"))];
   }
   return [
-    h("h2", {}, "Plans waiting for your approval"),
-    h("p", { class: "lead" }, `${count(pending.length, "plan")} you may approve, the longest wait first. Approving starts the build.`),
-    h("div", { class: "plans" }, ...pending.map(token)),
+    h("h2", {}, "Plans waiting for approval"),
+    h("p", { class: "lead" }, `${count(pending.length, "plan")} waiting, the longest wait first. Approving starts the build and goes back to Now.`),
+    h("div", { class: "plans" }, ...pending.map((t) => token(t, { onPlans: true, active: t.runId === activeRunId }))),
   ];
 }

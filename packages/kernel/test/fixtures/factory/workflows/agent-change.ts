@@ -6,6 +6,7 @@ const Change = { type: "object", required: ["summary"], properties: { summary: {
 const Review = { type: "object", required: ["blocking"], properties: { blocking: { type: "array", items: { type: "string" } } } };
 
 export default workflow("agent-change", {
+  title: "Agent change",
   steps: {
     plan: agent(planner, { out: Plan }),
     implement: agent(implementer, { in: ["plan"], out: Change }),
