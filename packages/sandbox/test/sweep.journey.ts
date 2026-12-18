@@ -32,7 +32,7 @@ for (const [signalName, sweeps] of [["SIGKILL", true], ["SIGTERM", false]] as co
   test(`an engine stopped by ${signalName} mid-run leaves nothing${sweeps ? " after the next start" : ""}`, { timeout: 180_000 }, async (t) => {
     const box = sandbox();
     const marker = `sleep 6${process.pid % 100}.${signalName.length}`;
-    write(box.base, { "graph.json": JSON.stringify(workflow("long", { steps: { build: command(marker, { timeout: "5m" }) }, flow: ["build"] })) });
+    write(box.base, { "graph.json": JSON.stringify(workflow("long", { title: "Long", steps: { build: command(marker, { timeout: "5m" }) }, flow: ["build"] })) });
     const running = started(marker, t.signal);
     const engine = spawn(process.execPath, [CLI, "run", "--project", "greeter", "--ticket", box.ticket("SB-2"), "--graph", join(box.base, "graph.json"),
       "--factory", box.factory, "--data", box.data], { env: { ...clean(), ...DOCKER }, stdio: "ignore" });

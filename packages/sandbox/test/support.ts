@@ -21,7 +21,7 @@ export const DOCKER = { FOUNDRY_EXECUTOR: "docker" };
 
 /** A `foundry run` of a graph written here, in real containers. */
 export function runGraph(box: Sandbox, steps: { [id: string]: StepDef }, env: NodeJS.ProcessEnv = {}) {
-  write(box.base, { "graph.json": JSON.stringify(workflow("probe", { steps, flow: Object.keys(steps) })) });
+  write(box.base, { "graph.json": JSON.stringify(workflow("probe", { title: "Probe", steps, flow: Object.keys(steps) })) });
   const result = box.cli(
     ["run", "--project", "greeter", "--ticket", box.ticket("SB-1"), "--graph", join(box.base, "graph.json")],
     { ...DOCKER, ...env },

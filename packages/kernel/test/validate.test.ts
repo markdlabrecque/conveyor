@@ -7,7 +7,9 @@
 // factory/mcp.lock.json."
 import assert from "node:assert/strict";
 import { before, test } from "node:test";
-import { branch, human, loadDefinitions, mcpTool, stop, ticketPrefixOf, validate, type Definitions, type StepDef } from "@foundry/kernel";
+import {
+  branch, command, extend, human, loadDefinitions, mcpTool, stop, ticketPrefixOf, validate, workflow, workflowTitle, type Definitions, type StepDef,
+} from "@foundry/kernel";
 import { commitAll, sandbox, write } from "./support.ts";
 
 let box: ReturnType<typeof sandbox>;
@@ -26,6 +28,43 @@ const flowOf = (d: Definitions) => d.workflows["agent-change"]!.flow;
 
 test("the fixture factory is valid as it stands", () => {
   assert.deepEqual(validate(valid), []);
+});
+
+test("a workflow id must be a slug: lower-case letters and digits separated by single dashes", () => {
+  for (const id of ["Agent_Change", "agent--change", "-agent", "agent-", "agent change"]) {
+    assert.match(errorsAfter((d) => { d.workflows["agent-change"]!.id = id; }), /is not a slug/, id);
+  }
+  assert.doesNotMatch(errorsAfter((d) => { d.workflows["agent-change"]!.id = "agent-change-2"; }), /is not a slug/);
+});
+
+test("a workflow title, when given, is a non-empty text", () => {
+  for (const title of ["", "  ", 3]) {
+    assert.match(errorsAfter((d) => { (d.workflows["agent-change"] as { title?: unknown }).title = title; }), /title must be a non-empty text/);
+  }
+  assert.equal(valid.workflows["fix-and-test"]!.title, "Fix and test");
+  assert.equal(workflowTitle(valid.workflows["fix-and-test"]!), "Fix and test");
+});
+
+test("a workflow without a title loads, validates and is named by its slug", async () => {
+  // docs-change is built with extend and given no title.
+  assert.equal(valid.workflows["docs-change"]!.title, undefined);
+  assert.equal(workflowTitle(valid.workflows["docs-change"]!), "docs-change");
+  const own = sandbox();
+  write(own.factory, {
+    "factory/workflows/old-one.ts": `import { command } from "@foundry/kernel";\nexport default { type: "workflow", id: "old-one", steps: { a: command("true", { timeout: "1s" }) }, flow: ["a"] };\n`,
+  });
+  commitAll(own.factory, "feat: a workflow written before titles");
+  const definitions = (await loadDefinitions(own.factory)).definitions;
+  assert.deepEqual(validate(definitions), []);
+  assert.equal(workflowTitle(definitions.workflows["old-one"]!), "old-one");
+});
+
+test("workflow() keeps its title, and extend sets one only when given", () => {
+  const base = workflow("x", { title: "X", steps: { a: command("true", { timeout: "1s" }) }, flow: ["a"] });
+  assert.equal(base.title, "X");
+  assert.equal(extend("y", base, {}).title, undefined);
+  assert.equal(workflowTitle(extend("y", base, {})), "y");
+  assert.equal(extend("z", base, { title: "Zed" }).title, "Zed");
 });
 
 test("a step id used twice is refused", () => {

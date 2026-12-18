@@ -13,6 +13,7 @@ export const Checks: Schema = {
 };
 
 const browsing = withBrowser(base, "ticket-to-merge-request-browser", {
+  title: "Ticket to merge request, with browser",
   reads: ["plan", "implement"],
   fix: agent(fixer, { in: ["plan", "browse"], out: Change, retries: 2, backoff: "30s" }),
   // A fresh session that reads the ticket, the approved points, the diff and the browser step's findings, never `implement`.
@@ -24,6 +25,7 @@ const browsing = withBrowser(base, "ticket-to-merge-request-browser", {
 });
 
 export default workflow("ticket-to-merge-request-browser", {
+  title: "Ticket to merge request, with browser",
   steps: { ...browsing.steps, deliver: deliver({ in: [...(base.steps.deliver as { in: string[] }).in, "browse", "checks?", "fixBrowse?", "fixChecks?", "fixRebrowse?", "fixRechecks?"], timeout: "5m", retries: 2, backoff: "30s" }) },
   flow: browsing.flow,
 });
