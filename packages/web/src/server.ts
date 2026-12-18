@@ -28,6 +28,7 @@ const FILES: { [path: string]: [string, string] } = {
   "/style.css": ["style.css", "text/css; charset=utf-8"],
   "/theme.js": ["theme.js", "text/javascript; charset=utf-8"],
   "/polish.js": ["polish.js", "text/javascript; charset=utf-8"],
+  "/scroll.js": ["scroll.js", "text/javascript; charset=utf-8"],
 };
 /** The fonts the page's own stylesheet names. They are binary, so they are read as bytes. */
 const FONTS: { [path: string]: string } = {

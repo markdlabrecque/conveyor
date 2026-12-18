@@ -3,6 +3,7 @@
 import { measuresPage, measuresQuery } from "./measures.js";
 import { nowPage, planInHash, plansPage, plansTab } from "./now.js";
 import { enter } from "./polish.js";
+import { place, recalled, remember } from "./scroll.js";
 
 const main = document.getElementById("main");
 const problem = document.getElementById("problem");
@@ -159,9 +160,13 @@ async function refresh(picked) {
     // A page arriving or a filter changing plays its entry; a redraw of the same page does not.
     const arrived = shown !== hash;
     const arriving = arrived || Boolean(picked);
+    // A redraw keeps the reader's place; the first draw after a reload goes back to where they were.
+    const before = scrollY;
+    const first = shown === "";
     shown = hash;
     main.replaceChildren(...page === "measures" ? measuresPage(data, () => refresh(true)) : { now: nowPage, plans: (d) => plansPage(d, active), events: runsPage, run: runPage }[page](data));
     enter(arriving);
+    scrollTo(scrollX, place({ arrived, picked: Boolean(picked), first, before, saved: first ? recalled(sessionStorage, hash) : null }));
     // Only on arriving, so that the poll does not keep scrolling.
     if (arrived && active) main.querySelector(".token.active")?.scrollIntoView({ block: "center" });
     main.querySelectorAll(".scroll").forEach((s, i) => { if (lefts[i]) s.scrollLeft = lefts[i]; });
@@ -213,6 +218,10 @@ phone.addEventListener("change", showHealth);
 setInterval(health, 5000);
 health();
 
+// The page puts the place back itself, after it has drawn.
+history.scrollRestoration = "manual";
+// Not before the first draw: the empty page that is loading would save the top.
+addEventListener("scroll", () => { if (shown !== "") remember(sessionStorage, location.hash || "#/now", scrollY); }, { passive: true });
 addEventListener("hashchange", () => refresh());
 // The measures read the whole journal and change only as runs do, so they are asked for less often.
 let ticks = 0;
