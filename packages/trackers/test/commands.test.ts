@@ -95,7 +95,7 @@ for (const kind of ["github", "gitlab"] as const) {
       await run.tick();
       assert.deepEqual(t.labels(), ["foundry:needs-person"]);
       assert.equal(t.ours().length, 1);
-      assert.match(t.ours()[0]!.split("<details>")[0]!, /- stopped at "plan": needs packages the run cannot install with no network: @fontsource\/instrument-sans, @fontsource\/instrument-serif\n- Add them to the project's dependencies and lockfile, and label it again\./);
+      assert.match(t.ours()[0]!.split("<details>")[0]!, /- stopped at "plan": needs packages the run cannot install: @fontsource\/instrument-sans, @fontsource\/instrument-serif\n- Add them to the project's dependencies and lockfile, and label it again\./);
     });
 
     test("a plan's question waits for /foundry answer, then goes on to approval", async () => {

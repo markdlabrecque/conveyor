@@ -11,8 +11,11 @@ import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { loadDefinitions, Scheduler, StepError } from "@foundry/kernel";
 import { serveView, STATIONS, STEP_STATIONS, type Now, type NowTicket } from "@foundry/web";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { played } from "../../trackers/test/harness.ts";
-import { BROKEN, box, FIXED, configure, type Play } from "../../trackers/test/support.ts";
+import { PROJECT } from "../../trackers/test/gitlab-stand-in.ts";
+import { BROKEN, box, FIXED, commitAll, configure, write, type Play } from "../../trackers/test/support.ts";
 
 /** A change that fails the tests the repository already passes. */
 const EMPTY = 'export const slug = () => "";\n';
@@ -29,8 +32,18 @@ async function reader(data: string) {
   return async () => (await (await fetch(new URL("/api/now", view.url))).json()) as Now;
 }
 
+/** The pilot is a GitHub project in its definition; a GitLab run's ticket needs the project to be tracked on GitLab. */
+const onGitLab = (made: { factory: string }) => {
+  const file = join(made.factory, "factory/projects/pilot.ts");
+  const from = 'tracker: { kind: "github", repository: "markdlabrecque/foundry-pilot" }';
+  const text = readFileSync(file, "utf8");
+  if (!text.includes(from)) throw new Error("the pilot's tracker line moved");
+  write(made.factory, { "factory/projects/pilot.ts": text.replace(from, `tracker: { kind: "gitlab", repository: "${PROJECT}" }`) });
+  commitAll(made.factory, "chore: track the pilot on GitLab");
+};
+
 async function start(play: Play = {}, kind: "github" | "gitlab" = "github", settings?: string) {
-  const t = await played(kind, play, ["alice"], undefined, settings);
+  const t = await played(kind, play, ["alice"], undefined, settings, undefined, kind === "gitlab" ? { repo: onGitLab } : {});
   const run = t.start();
   const read = await reader(t.made.data);
   /** The one ticket there is, or null when the page has none. */
@@ -71,7 +84,7 @@ for (const kind of ["github", "gitlab"] as const) {
     assert.equal(plan.since, (await run.engine.store.gates(first!.runId))[0]!.openedAt);
     // The id is the one in the tracker comment, which POST /api/approve accepts.
     assert.deepEqual(plan.plan, { id: t.plan(), summary: "Trim the title and join words with one dash.", steps: ["Change slug()", "Add a test"], files: ["src/slug.js"], risks: [] });
-    assert.equal(plan.issueUrl, kind === "github" ? "https://github.com/markdlabrecque/foundry-pilot/issues/7" : "https://git.example.com/markdlabrecque/foundry-pilot/-/issues/7");
+    assert.equal(plan.issueUrl, kind === "github" ? "https://github.com/markdlabrecque/foundry-pilot/issues/7" : `https://git.example.com/${PROJECT}/-/issues/7`);
     assert.equal(plan.change, null);
 
     t.say("alice", `/foundry approve ${t.plan()}`);

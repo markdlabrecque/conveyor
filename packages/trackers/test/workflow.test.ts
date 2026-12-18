@@ -367,7 +367,7 @@ test("a plan that names packages no lockfile holds stops at the plan, naming the
   assert.equal(run.state, "needs_person");
   assert.deepEqual(run.calls.map((c) => c.agent), ["planner"]);
   assert.equal((await run.engine.store.run(run.runId))!.reason,
-    'stopped at "plan": needs packages the run cannot install with no network: @fontsource/instrument-sans, @fontsource/instrument-serif');
+    'stopped at "plan": needs packages the run cannot install: @fontsource/instrument-sans, @fontsource/instrument-serif');
   assert.deepEqual((await replay(run.engine, run.runId)).difference, null);
 });
 
