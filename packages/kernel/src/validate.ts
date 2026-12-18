@@ -1,5 +1,6 @@
 import { canonical, durationMs } from "./canonical.ts";
 import { isOptional, stepReferences, templatePaths } from "./refs.ts";
+import { workflowOf, workflowsOf } from "./engine.ts";
 import { MODES, RULES } from "./rules.ts";
 import { LEGACY_PREFIXES, TICKET_PREFIX, ticketPrefixOf } from "./ticket-prefix.ts";
 import { outputSchema, schemaError } from "./schema.ts";
@@ -21,6 +22,10 @@ const TICKET_FIELDS = ["id", "title", "body", "comments", "labels", "priority"];
 export function validate(definitions: Definitions): string[] {
   const errors = [...definitions.loadErrors];
   for (const flow of Object.values(definitions.workflows)) errors.push(...validateWorkflow(flow, definitions));
+  for (const [folder, flows] of Object.entries(definitions.projectWorkflows ?? {})) {
+    if (!Object.hasOwn(definitions.projects, folder)) errors.push(`factory/workflows/${folder}/: names no project`);
+    for (const flow of Object.values(flows)) errors.push(...validateWorkflow(flow, definitions));
+  }
 
   for (const server of Object.values(definitions.mcp)) {
     const at = `MCP server "${server.name}"`;
@@ -82,8 +87,19 @@ export function validate(definitions: Definitions): string[] {
     errors.push(...validateBrowser(at, project.browser));
     for (const problem of gateProblems(project.gates ?? [])) errors.push(`${at}: ${problem}`);
     if (!definitions.environments[project.environment]) errors.push(`${at}: environment "${project.environment}" does not exist`);
-    for (const name of new Set([project.workflow, ...Object.values(project.labels ?? {})])) {
-      const flow = definitions.workflows[name];
+    const listed: unknown = project.workflows;
+    if (listed !== undefined && (!Array.isArray(listed) || !listed.length || listed.some((w) => typeof w !== "string") || new Set(listed).size !== listed.length)) {
+      errors.push(`${at}: workflows must be a list of workflow ids, not empty and without repeats`);
+    }
+    const offered = workflowsOf(project);
+    if (Array.isArray(listed)) {
+      if (!listed.includes(project.workflow)) errors.push(`${at}: workflow "${project.workflow}" is the default and must be in the project's workflows`);
+      for (const [label, name] of Object.entries(project.labels ?? {})) {
+        if (!listed.includes(name)) errors.push(`${at}: label "${label}" picks workflow "${name}", which is not in the project's workflows`);
+      }
+    }
+    for (const name of offered) {
+      const flow = workflowOf(definitions, project.id, name);
       if (!flow) errors.push(`${at}: workflow "${name}" does not exist`);
       else if (!project.gates?.length && Object.values(flow.steps).some((s) => s.kind === "gate" && !Array.isArray(s.gates))) {
         errors.push(`${at}: workflow "${name}" runs the project's gates and the project has none`);
