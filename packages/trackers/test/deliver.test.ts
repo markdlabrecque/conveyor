@@ -64,3 +64,11 @@ test("a change request with no made-up data says nothing about it", () => {
   const text = changeText("r-1", { id: "T-1" }, { inputs: { plan: {}, implement: { summary: "Fixed.", made_up: [] }, review: { made_up: [] } }, checks: {} } as never);
   assert.doesNotMatch(text, /made-up|capture/i);
 });
+
+// Intent: GH-1. The description writes a GitLab project's ticket as #n, which GitLab links, whatever its prefix.
+test("the change request of a GitLab project names its ticket #n", () => {
+  const input = { inputs: { plan: {}, implement: { summary: "Fixed.", made_up: [] }, review: { made_up: [] } }, checks: {} } as never;
+  const gitlab = { tracker: { kind: "gitlab", repository: "group/registry" } };
+  assert.match(changeText("r-1", { id: "RGS-211" }, input, undefined, undefined, gitlab), /- Ticket: #211\n/);
+  assert.match(changeText("r-1", { id: "FLT-7" }, input, undefined, undefined, { tracker: { kind: "github", repository: "o/f" } }), /- Ticket: FLT-7\n/);
+});

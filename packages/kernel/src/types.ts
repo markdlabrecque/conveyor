@@ -161,6 +161,11 @@ export interface TrackingSettings {
 export interface Project {
   type: "project";
   id: string;
+  /**
+   * What starts the project's ticket ids, such as FLT in FLT-12: 2–5 capital letters, unique among projects, and not
+   * GH or GL. Worked out from the id when not set: fleet → FLT, client-registry → CR.
+   */
+  ticketPrefix?: string;
   repo: string;
   branch?: string;
   tracker?: { [key: string]: Json };

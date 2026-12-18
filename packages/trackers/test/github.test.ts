@@ -422,3 +422,14 @@ test("the words that ask for a workflow change are found, and words that only sp
   ]) assert.equal(asks(no), null, no);
   assert.deepEqual(workflowFiles([".github/workflows/a.yml", "./.github/workflows/b.yml - new", ".github/CODEOWNERS", "docs/workflows/c.yml"]), [".github/workflows/a.yml", "./.github/workflows/b.yml"]);
 });
+
+// Intent: GH-1. Ticket ids use the project's own prefix (FLT-7), and an old GH-7 still finds the same issue.
+test("tickets listed with a project's prefix carry it, and old GH ids still find the issue", async () => {
+  const { github } = await setup();
+  github.issue(7, TITLE, "slug() should trim.");
+  const tickets = new GitHubTickets({ ...github.options, prefix: "FLT" });
+  assert.deepEqual(await tickets.listReady("foundry:ready"), ["FLT-7"]);
+  assert.equal((await tickets.get("FLT-7"))?.ticket.title, TITLE);
+  assert.equal((await tickets.get("GH-7"))?.ticket.title, TITLE);
+  assert.equal(await tickets.get("SYM-7"), null, "another project's prefix is not this tracker's");
+});

@@ -7,7 +7,7 @@
 // factory/mcp.lock.json."
 import assert from "node:assert/strict";
 import { before, test } from "node:test";
-import { branch, human, loadDefinitions, mcpTool, stop, validate, type Definitions, type StepDef } from "@foundry/kernel";
+import { branch, human, loadDefinitions, mcpTool, stop, ticketPrefixOf, validate, type Definitions, type StepDef } from "@foundry/kernel";
 import { commitAll, sandbox, write } from "./support.ts";
 
 let box: ReturnType<typeof sandbox>;
@@ -193,4 +193,30 @@ test("foundryPlaywright is a boolean", () => {
 test("optionalHosts is a list of host names", () => {
   assert.equal(withBrowser({ ...GOOD_BROWSER, optionalHosts: ["fonts.bunny.net"] }), "");
   assert.match(withBrowser({ ...GOOD_BROWSER, optionalHosts: "fonts.bunny.net" }), /optionalHosts must be a list of host names/);
+});
+
+// Intent: GH-1. Ticket ids use a short form of the project's own name, set as ticketPrefix or worked out from its id,
+// 2 to 5 capital letters and unique among projects; GH and GL stay for old ids.
+test("a project's ticket prefix is worked out from its id unless ticketPrefix sets it", () => {
+  for (const [id, prefix] of [["fleet", "FLT"], ["foundry", "FND"], ["seymour", "SYM"], ["client-registry", "CR"], ["registry", "RGS"]]) {
+    assert.equal(ticketPrefixOf({ id: id! }), prefix, id);
+  }
+  assert.equal(ticketPrefixOf({ id: "fleet", ticketPrefix: "FLE" }), "FLE");
+});
+
+test("a malformed, legacy or shared ticket prefix is refused", () => {
+  assert.match(errorsAfter((d) => { d.projects.greeter!.ticketPrefix = "fl"; }), /project "greeter": ticketPrefix must be 2 to 5 capital letters/);
+  assert.match(errorsAfter((d) => { d.projects.greeter!.ticketPrefix = "TOOLONG"; }), /project "greeter": ticketPrefix must be 2 to 5 capital letters/);
+  assert.match(errorsAfter((d) => { d.projects.greeter!.ticketPrefix = "GH"; }), /project "greeter": its ticket prefix "GH" is kept for old GitHub and GitLab ids/);
+  assert.match(errorsAfter((d) => { d.projects.greeter!.ticketPrefix = "GL"; }), /"GL" is kept for old/);
+  const shared = errorsAfter((d) => { d.projects.greeting = { ...d.projects.greeter!, id: "greeting" }; });
+  assert.match(shared, /project "greeting": its ticket prefix "GRT" is also project "greeter"'s; set ticketPrefix/);
+  assert.equal(errorsAfter((d) => { d.projects.greeting = { ...d.projects.greeter!, id: "greeting", ticketPrefix: "GRG" }; }), "");
+});
+
+test("the factory's own projects have ticket prefixes of their own", async () => {
+  const { definitions } = await loadDefinitions(new URL("../../..", import.meta.url).pathname);
+  assert.deepEqual(validate(definitions).filter((e) => /ticket ?prefix/i.test(e)), []);
+  const prefixes = Object.values(definitions.projects).map(ticketPrefixOf);
+  assert.equal(new Set(prefixes).size, prefixes.length);
 });

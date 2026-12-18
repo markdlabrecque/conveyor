@@ -20,7 +20,7 @@ export interface AskTool {
 
 const string = (description: string, more: Schema = {}) => ({ type: "string", description, ...more });
 const integer = (description: string, minimum: number, maximum?: number) => ({ type: "integer", description, minimum, ...(maximum !== undefined && { maximum }) });
-const RUN = string("A run id, or a ticket id such as GH-85 for its newest run.");
+const RUN = string("A run id, or a ticket id such as FND-85 for its newest run.");
 const PROJECT = string("Only this project.");
 
 export function askTools(source: Source): AskTool[] {
@@ -44,7 +44,7 @@ export function askTools(source: Source): AskTool[] {
     tool<Parameters<typeof findRuns>[1]>("find_runs", "Runs, newest first, with state, time, cost and reason.", {
       project: PROJECT,
       state: string("Only this state.", { enum: ["queued", "running", "waiting", "parked", "delivered", "needs_person", "failed", "cancelled"] }),
-      ticket: string("Only this ticket's runs, such as GH-85."),
+      ticket: string("Only this ticket's runs, such as FND-85."),
       since: string("A date, or a span such as 24h or 7d."),
     }, [], (args) => findRuns(source, args)),
     tool<Parameters<typeof runStory>[1]>("run_story",

@@ -11,6 +11,7 @@ import { meansCommand, parseCommand, readCommands, readTrusted, type Given } fro
 import { branchName, captureText, FOUNDRY_EMAIL, madeUpData, madeUpText } from "./deliver.ts";
 import { postPictures, NO_PICTURES, type Posted } from "./pictures.ts";
 import { workflowFiles, workflowRefusal } from "./workflow-files.ts";
+import { sameTicket } from "./ticket-id.ts";
 import { CATCH_UP, changeDiff, isRevision, MAX_REVISIONS, mergeConflicts, reviseBody } from "./revise.ts";
 
 export interface Tracker {
@@ -58,7 +59,7 @@ export interface IntakeOptions {
   /** The project's tracker, or null when it names none that is watched. */
   tracker: (project: Project) => Tracker | null;
   /** Which run ticket ids came from a tracker. */
-  owns: (ticketId: string) => boolean;
+  owns: (ticketId: string, project: Project) => boolean;
   intervalMs?: number;
   /** How long a repository the token was not given waits before it is asked about again; RECHECK_MS when not set. */
   recheckMs?: number;
@@ -262,7 +263,7 @@ export class Intake {
     const named = Object.entries(project?.pageApprovers ?? {}).find(([login]) => login.toLowerCase() === identity.toLowerCase())?.[1];
     const approver = project?.approvers?.find((a) => a.toLowerCase() === named?.toLowerCase());
     if (!project || !approver) return no(403, `${identity} is not an approver of this project.`);
-    const tracker = owns(run.ticket) && !project.paused ? this.#options.tracker(project) : null;
+    const tracker = owns(run.ticket, project) && !project.paused ? this.#options.tracker(project) : null;
     if (!tracker) return no(409, "Foundry is not watching this ticket.");
     const gate = (await engine.store.gates(runId)).find((g) => g.answeredAt === null);
     if (!gate || gate.step !== PLAN_STEP || run.finishedAt !== null || Date.now() > gate.expiresAt) return no(409, "No plan of this run waits for approval.");
@@ -293,7 +294,7 @@ export class Intake {
 
   async #project(project: Project, tracker: Tracker, loaded: Awaited<ReturnType<typeof loadDefinitions>>): Promise<void> {
     const { engine, owns } = this.#options;
-    const runs = async () => (await engine.store.runs()).filter((r) => r.project === project.id && owns(r.ticket));
+    const runs = async () => (await engine.store.runs()).filter((r) => r.project === project.id && owns(r.ticket, project));
     const each = async (list: Iterable<string | RunRow>, work: (item: any) => Promise<void>) => {
       for (const item of list) {
         try {
@@ -961,7 +962,7 @@ export class Intake {
   async #take(id: string, project: Project, tracker: Tracker, loaded: Awaited<ReturnType<typeof loadDefinitions>>): Promise<void> {
     const { engine, scheduler, root } = this.#options;
     for (const run of await engine.store.runs()) {
-      if (run.project !== project.id || run.ticket !== id) continue;
+      if (run.project !== project.id || !sameTicket(run.ticket, id, project)) continue;
       // Under way, or ended and not yet told: the ready label is not a new request.
       if (run.finishedAt === null || !told(await engine.store.events(run.runId))) return;
     }

@@ -10,13 +10,13 @@ import { askService } from "@foundry/ask-agent";
 import { ceiling, compareBench, formatCeiling, formatComparison, formatTrials, loadCases, pinCases, runBench, savedResults } from "@foundry/bench";
 import {
   acquire, Artifacts, checkProject, MERGED_LOOKED_AT, clean as cleanUp, compare, diskUsed, durationMs, Engine, formatCheck, formatMeasure, GROUPS, healthLine, loadDefinitions, lockPath, LocalExecutor,
-  DEFAULT_CONCURRENCY, parseAllowHost, parseSince, parseTicket, queue, readHealth, readHolder, type TokenHealth, replay, repoPath, Scheduler, SqliteJournal, stats, validate, ValidationError, VERSION, writeHealth,
+  DEFAULT_CONCURRENCY, parseAllowHost, parseSince, parseTicket, queue, readHealth, readHolder, type TokenHealth, replay, repoPath, Scheduler, SqliteJournal, stats, ticketPrefixOf, validate, ValidationError, VERSION, writeHealth,
   type Executor, type Group, type PollHealth, type Project, type Workflow,
 } from "@foundry/kernel";
 import { McpSteps, writeLock } from "@foundry/mcp-steps";
 import { DockerExecutor, foundryImages } from "@foundry/sandbox";
 import {
-  DEFAULT_SERVER, foreignCopy, GitHubApp, GitHubForge, GitHubTickets, GitLabForge, GitLabTickets, gitlabIssueNumber, Intake, INTAKE_LABEL, issueNumber, LocalForge, TicketDeliverer,
+  DEFAULT_SERVER, foreignCopy, GitHubApp, GitHubForge, GitHubTickets, GitLabForge, GitLabTickets, Intake, INTAKE_LABEL, LocalForge, projectTicketNumber, TicketDeliverer,
 } from "@foundry/trackers";
 import { viewHandler } from "@foundry/web";
 import { connect } from "./github-connect.ts";
@@ -169,24 +169,26 @@ function docker(): DockerExecutor {
 const warn = (message: string) => console.error(`warning: ${message}`);
 
 /** A GitHub project's repository, or null when its tracker is another kind. */
-function github(project: Project): { repository: string; label: string; token?: string; app?: GitHubApp; api?: string } | null {
+function github(project: Project): { repository: string; label: string; prefix: string; token?: string; app?: GitHubApp; api?: string } | null {
   const { kind, repository, label } = project.tracker ?? {};
   if (kind !== "github") return null;
   return {
     repository: typeof repository === "string" ? repository : "",
     label: typeof label === "string" && label ? label : INTAKE_LABEL,
+    prefix: ticketPrefixOf(project),
     // The app, when there is one, signs in; a personal token keeps working without it.
     ...(githubApp ? { app: githubApp } : githubToken ? { token: githubToken } : {}),
   };
 }
 
 /** A GitLab project's path, or null when its tracker is another kind. */
-function gitlab(project: Project): { repository: string; label: string; token?: () => string; server: string } | null {
+function gitlab(project: Project): { repository: string; label: string; prefix: string; token?: () => string; server: string } | null {
   const { kind, repository, label } = project.tracker ?? {};
   if (kind !== "gitlab") return null;
   return {
     repository: typeof repository === "string" ? repository : "",
     label: typeof label === "string" && label ? label : INTAKE_LABEL,
+    prefix: ticketPrefixOf(project),
     server: gitlabServer,
     ...(gitlabToken && { token: () => gitlabLive }),
   };
@@ -575,7 +577,7 @@ async function poll(served: { engine: Engine; scheduler: Scheduler }, onHealth: 
       const lab = gitlabToken ? gitlab(project) : null;
       return lab && { source: new GitLabTickets(lab), forge: new GitLabForge(lab), label: lab.label };
     },
-    owns: (id) => issueNumber(id) !== null || gitlabIssueNumber(id) !== null,
+    owns: (id, project) => projectTicketNumber(id, project) !== null,
     onHealth,
     warn,
   });
