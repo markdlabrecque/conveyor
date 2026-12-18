@@ -1,8 +1,8 @@
 {
   "name": "@foundry/agent",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "exports": "./src/index.ts",
-  "dependencies": { "@foundry/kernel": "0.1.0", "@foundry/sandbox": "0.1.0" }
+  "dependencies": { "@foundry/kernel": "0.2.0", "@foundry/sandbox": "0.2.0" }
 }

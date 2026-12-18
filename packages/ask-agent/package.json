@@ -4,9 +4,9 @@
   "type": "module",
   "exports": "./src/index.ts",
   "dependencies": {
-    "@foundry/agent": "0.1.0",
+    "@foundry/agent": "0.2.0",
     "@foundry/ask": "*",
-    "@foundry/kernel": "0.1.0",
-    "@foundry/sandbox": "0.1.0"
+    "@foundry/kernel": "0.2.0",
+    "@foundry/sandbox": "0.2.0"
   }
 }
