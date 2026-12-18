@@ -11,7 +11,7 @@ import type { AddressInfo } from "node:net";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import {
-  Artifacts, formatMeasure, healthLine, pageOrigin, queue, readHealth, runFigures, SqliteJournal, stats,
+  Artifacts, formatMeasure, healthLine, pageOrigin, queue, readHealth, runFigures, SqliteJournal, stats, ticketMatches,
   type Bundle, type Manifest, type RunRow, type StepRow,
 } from "@foundry/kernel";
 import { tailscaleLogin } from "./identity.ts";
@@ -54,9 +54,11 @@ async function runList(store: SqliteJournal) {
   return (await store.runs()).reverse().map((run) => ({ ...run, current: currentStep(run, steps)?.step ?? null }));
 }
 
-async function runView(store: SqliteJournal, artifacts: Artifacts, runId: string) {
-  const run = await store.run(runId);
-  if (!run) throw new NotFound(`run "${runId}" does not exist`);
+async function runView(store: SqliteJournal, artifacts: Artifacts, key: string) {
+  // A ticket id, new or from before `foundry tickets migrate`, gives that ticket's newest run.
+  const run = await store.run(key) ?? (await store.runs()).filter((r) => ticketMatches(r, key)).sort((a, b) => b.createdAt - a.createdAt)[0];
+  if (!run) throw new NotFound(`run "${key}" does not exist`);
+  const runId = run.runId;
   const manifest: Manifest = (await store.events(runId))[0]!.payload.manifest;
   const bundle: Bundle = JSON.parse(await artifacts.read(runId, manifest.bundle));
   const rows = await store.steps(runId);

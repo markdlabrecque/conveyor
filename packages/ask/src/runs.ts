@@ -2,7 +2,7 @@
 // run did, one step of it, and the text it left behind. Everything is read from
 // the journal, the run's artifacts and health.json.
 import {
-  healthLine, outcomeOf, parseSince, queue, readHealth, redact,
+  healthLine, outcomeOf, parseSince, queue, readHealth, redact, ticketMatches,
   type Event, type RunRow, type StepRow,
 } from "@foundry/kernel";
 import { brief } from "./page.ts";
@@ -33,9 +33,10 @@ export interface RunKey { run: string; project?: string }
 export async function findRun(source: Source, { run: key, project }: RunKey): Promise<{ run: RunRow; others: RunRow[] }> {
   const all = await source.store.runs();
   const byId = RUN_ID.test(key) ? all.find((r) => r.runId === key) : undefined;
-  const ticket = (byId?.ticket ?? key).toLowerCase();
+  // A ticket's runs by its id now or the one it had before `foundry tickets migrate`, with the runs of the other.
+  const found = byId ? [byId] : all.filter((r) => ticketMatches(r, key) && (!project || r.project === project));
   const same = all
-    .filter((r) => r.ticket.toLowerCase() === ticket && (byId ? r.project === byId.project : !project || r.project === project))
+    .filter((r) => found.some((f) => f.project === r.project && (ticketMatches(r, f.ticket) || (!!f.legacyTicket && ticketMatches(r, f.legacyTicket)))))
     .sort((a, b) => b.createdAt - a.createdAt);
   const run = byId ?? same[0];
   if (!run) throw new Error(`no run or ticket "${brief(key, 100)}"${project ? ` in project "${brief(project, 50)}"` : ""}; find_runs lists them`);
@@ -88,7 +89,7 @@ export async function findRuns(source: Source, args: { project?: string; state?:
   const runs = (await source.store.runs())
     .filter((r) =>
       (!args.project || r.project === args.project) && (!args.state || r.state === args.state) &&
-      (!args.ticket || r.ticket.toLowerCase() === args.ticket.toLowerCase()) && (since === undefined || r.createdAt >= since))
+      (!args.ticket || ticketMatches(r, args.ticket)) && (since === undefined || r.createdAt >= since))
     .sort((a, b) => b.createdAt - a.createdAt);
   const steps = await source.store.steps();
   const lines = [`${runs.length} runs match, newest first (times are UTC, costs list price).`];

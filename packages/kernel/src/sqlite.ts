@@ -99,6 +99,7 @@ export class SqliteJournal implements JournalStore {
       case "run.held": return putRun({ reason: payload.reason });
       // A finished run that goes on is a queued one again, and stays in the list where it was.
       case "run.retried": return putRun({ state: "queued", reason: null, resumeAt: null, finishedAt: null });
+      case "run.renamed": return putRun({ ticket: payload.ticket, legacyTicket: payload.legacy ?? null });
       case "run.waiting": return putRun({ state: "waiting" });
       case "run.finished": return putRun({ state: payload.state, reason: payload.reason, finishedAt: at });
       case "step.started": {
