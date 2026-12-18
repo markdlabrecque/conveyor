@@ -498,3 +498,16 @@ svg.graph .succeeded rect, svg.graph .running rect, svg.graph .waiting rect, svg
 /* A phone: the tab row is lower than the bar, so the pill sits in it. */
 @media (max-width: 720px) { nav { --ink-bottom: 4px; } }
 @container main (max-width: 760px) { .line { margin-top: 24px; } }
+
+/* A plan to review on the Plans page: its summary, steps, files and risks, and the plan opened from Now. */
+.token a.id { text-decoration: none; }
+.token a.id:hover { color: var(--link); text-decoration: underline; }
+.token.active { outline: 2px solid var(--b); outline-offset: 3px; box-shadow: var(--card-shadow-hover), 0 0 0 6px color-mix(in srgb, var(--b) 14%, transparent); }
+.token .summary { margin: 10px 0 6px; color: var(--text); font-family: var(--display); font-size: 1.04em; line-height: 1.45; }
+.token .steps, .token .files, .token .risks { margin: 4px 0 6px; padding-left: 22px; color: var(--text); }
+.token .steps li, .token .files li, .token .risks li { margin: 3px 0; padding-left: 2px; }
+.token .steps li::marker { color: var(--muted); font-variant-numeric: tabular-nums; }
+.token .files code { padding: 1px 6px; border-radius: 6px; background: var(--raised); }
+.token .heading { display: block; margin-top: 12px; color: var(--muted); font: var(--h3); letter-spacing: .04em; text-transform: uppercase; font-size: 11.5px; }
+.token .none { color: var(--muted); }
+@media (max-width: 720px) { .token a.id { display: inline-flex; align-items: center; min-height: 44px; } }
