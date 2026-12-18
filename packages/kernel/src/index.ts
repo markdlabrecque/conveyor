@@ -14,6 +14,8 @@ export { alive, processStart } from "./process.ts";
 export type * from "./journal.ts";
 export { loadDefinitions } from "./load.ts";
 export type { Loaded } from "./load.ts";
+export { yamlDocuments, yamlWorkflow } from "./yaml-workflow.ts";
+export type { YamlContext } from "./yaml-workflow.ts";
 export { exportTrace, parseTraceparent, traceId, tracePayload } from "./otel.ts";
 export { lookup, render, templatePaths } from "./refs.ts";
 export { allowedPaths, changeLimits, changeSize, evaluate, oversize, targetOf, tooBig, TooBig, protectedFiles, redact, DEFAULT_PROTECTED, DEFAULT_LIMITS, MODES, RULES } from "./rules.ts";
