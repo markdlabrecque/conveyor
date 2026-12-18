@@ -21,6 +21,8 @@ export type { ChangeLimits, ChangeSize, Finding, RuleInput, RuleResult } from ".
 export { pageOrigin, parseAllowHost } from "./page-host.ts";
 export { repoPath } from "./repo-path.ts";
 export { LEGACY_PREFIXES, projectTicketNumber, TICKET_PREFIX, ticketNumber, ticketPrefixOf } from "./ticket-prefix.ts";
+export { migrateTickets, planTicketMigration, ticketMatches } from "./migrate-tickets.ts";
+export type { TicketMigration } from "./migrate-tickets.ts";
 export { replay } from "./replay.ts";
 export type { Difference, Replay } from "./replay.ts";
 export { route, Divergence } from "./router.ts";
