@@ -27,7 +27,7 @@ import { OUTAGE_REASON } from "./scheduler.ts";
 import { asJson, changeSize, evaluate, redact, sizeBefore, targetOf, tooBig, type ChangeLimits, type RuleInput } from "./rules.ts";
 import { mismatch, outputSchema } from "./schema.ts";
 import type {
-  Environment, GateCommand, Json, McpLock, McpServer, Project, RunState, StepDef, StepRecord, Ticket, Usage, Workflow,
+  Definitions, Environment, GateCommand, Json, McpLock, McpServer, Project, RunState, StepDef, StepRecord, Ticket, Usage, Workflow,
 } from "./types.ts";
 import { validate, validateWorkflow } from "./validate.ts";
 import { VERSION } from "./version.ts";
@@ -147,6 +147,18 @@ function keptWork(events: Event[], step: string, visit: number): Kept | null {
   return kept?.step === step && kept.visit === visit ? kept : null;
 }
 
+/** The ids of the workflows a project offers: its default, its `workflows` list and its labels' choices. */
+export function workflowsOf(project: Project): string[] {
+  return [...new Set([project.workflow, ...(Array.isArray(project.workflows) ? project.workflows : []), ...Object.values(project.labels ?? {})])];
+}
+
+/** A workflow as one project sees it: its own, from factory/workflows/<project>/, else a shared one. */
+export function workflowOf(definitions: Definitions, projectId: string, id: string): Workflow | undefined {
+  const own = definitions.projectWorkflows?.[projectId];
+  if (own && Object.hasOwn(own, id)) return own[id];
+  return Object.hasOwn(definitions.workflows, id) ? definitions.workflows[id] : undefined;
+}
+
 export function selectWorkflow(project: Project, ticket: Ticket): string {
   const match = Object.entries(project.labels ?? {}).find(([label]) => ticket.labels.includes(label));
   return match ? match[1] : project.workflow;
@@ -257,9 +269,9 @@ export class Engine {
     const project = definitions.projects[request.project];
     if (!project) throw new Error(`project "${request.project}" does not exist`);
     const ticket = parseTicket(request.ticket);
-    const named = request.workflow === undefined ? undefined : definitions.workflows[request.workflow];
+    const named = request.workflow === undefined ? undefined : workflowOf(definitions, project.id, request.workflow);
     if (request.workflow !== undefined && !named) throw new Error(`workflow "${request.workflow}" does not exist`);
-    const workflow = request.graph ?? named ?? definitions.workflows[selectWorkflow(project, ticket)]!;
+    const workflow = request.graph ?? named ?? workflowOf(definitions, project.id, selectWorkflow(project, ticket))!;
     if (request.graph) {
       const problems = validateWorkflow(workflow, definitions);
       if (!project.gates?.length && Object.values(workflow.steps ?? {}).some((s) => s.kind === "gate" && !Array.isArray(s.gates))) {

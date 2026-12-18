@@ -5,7 +5,7 @@ export type * from "./backends.ts";
 export { canonical, durationMs, hashOf } from "./canonical.ts";
 export { classify, ERROR_CLASSES, resetTime, StepError, UNREACHABLE } from "./errors.ts";
 export type { Classified, ErrorClass } from "./errors.ts";
-export { Engine, ValidationError, finals, history, parseTicket, selectWorkflow } from "./engine.ts";
+export { Engine, ValidationError, finals, history, parseTicket, selectWorkflow, workflowOf, workflowsOf } from "./engine.ts";
 export type { Bundle, EngineOptions, Manifest } from "./engine.ts";
 export { LocalExecutor, patch } from "./executor.ts";
 export type { CommandResult, Executor, RunSpec, Workspace } from "./executor.ts";

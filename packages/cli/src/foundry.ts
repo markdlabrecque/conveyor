@@ -10,7 +10,7 @@ import { askService } from "@foundry/ask-agent";
 import { ceiling, compareBench, formatCeiling, formatComparison, formatTrials, loadCases, pinCases, runBench, savedResults } from "@foundry/bench";
 import {
   acquire, Artifacts, checkProject, MERGED_LOOKED_AT, clean as cleanUp, compare, diskUsed, durationMs, Engine, formatCheck, formatMeasure, GROUPS, healthLine, loadDefinitions, lockPath, LocalExecutor, migrateTickets,
-  DEFAULT_CONCURRENCY, parseAllowHost, parseSince, parseTicket, queue, readHealth, readHolder, type TokenHealth, replay, repoPath, Scheduler, SqliteJournal, stats, ticketPrefixOf, validate, ValidationError, VERSION, writeHealth,
+  DEFAULT_CONCURRENCY, parseAllowHost, parseSince, parseTicket, queue, readHealth, readHolder, type TokenHealth, replay, repoPath, Scheduler, SqliteJournal, stats, ticketPrefixOf, validate, ValidationError, VERSION, workflowOf, writeHealth,
   type Executor, type Group, type PollHealth, type Project, type Workflow,
 } from "@foundry/kernel";
 import { McpSteps, writeLock } from "@foundry/mcp-steps";
@@ -32,7 +32,7 @@ const USAGE = `foundry <command> [options]
   replay <run> [--definitions <commit> | --dirty]
   stats [--by workflow,step,project,model,commit] [--since 7d] [--project <id>] [--workflow <id>]
         [--run <id>] [--compare <commit> <commit>] [--json]
-  export [<workflow>] [--commit <c> | --dirty]
+  export [<workflow> [--project <p>]] [--commit <c> | --dirty]
   serve [--port <n>]                   on 127.0.0.1 (default port 4680): the web page of runs with its Ask panel, and the MCP
                                        server at /mcp, which asks for a bearer token; and the intake of GitHub
                                        and GitLab projects, every 30 seconds, with the tokens in
@@ -760,8 +760,10 @@ async function main(): Promise<number> {
       const errors = validate(definitions);
       if (errors.length) throw new ValidationError(errors);
       if (!first) return print(definitions), 0;
-      if (!definitions.workflows[first]) throw new Error(`workflow "${first}" does not exist`);
-      return print(definitions.workflows[first]), 0;
+      if (flags.project && !definitions.projects[flags.project]) throw new Error(`project "${flags.project}" does not exist`);
+      const flow = flags.project ? workflowOf(definitions, flags.project, first) : definitions.workflows[first];
+      if (!flow) throw new Error(`workflow "${first}" does not exist`);
+      return print(flow), 0;
     }
     case "run": {
       const foundry = engine();
