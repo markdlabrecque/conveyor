@@ -3,7 +3,7 @@
 // or closed; a stopped one stays until it is started again or closed, and a
 // cancelled one leaves. The page places each at its station and draws it.
 import type { Artifacts, Bundle, Event, GateRow, Manifest, RunRow, SqliteJournal, StepRow } from "@foundry/kernel";
-import { CAP_REASON, projectTicketNumber } from "@foundry/kernel";
+import { CAP_REASON, hashOf, projectTicketNumber } from "@foundry/kernel";
 
 /** The stations of the line, in order. */
 export const STATIONS = ["In line", "Plan", "Your answer", "Build", "Check", "Review", "Pull request"] as const;
@@ -54,9 +54,13 @@ export interface NowTicket {
   forge: "github" | "gitlab" | null;
   issueUrl: string | null;
   change: { url: string; number: string | null } | null;
+  /** A waiting plan, to review on the Plans page; `id` is the one POST /api/approve checks. */
+  plan?: NowPlan;
   /** Set for a waiting plan the person reading may approve here. */
   approve?: { plan: string; allows: string[] };
 }
+
+export interface NowPlan { id: string; summary: string; steps: string[]; files: string[]; risks: string[] }
 
 export interface Now {
   tickets: NowTicket[];
@@ -118,18 +122,26 @@ function changeOf(events: Event[]): NowTicket["change"] {
   return url ? { url, number: /(\d+)$/.exec(url)?.[1] ?? null } : null;
 }
 
-type Position = Pick<NowTicket, "state" | "station" | "step" | "since" | "resumeAt" | "text">;
+type Position = Pick<NowTicket, "state" | "station" | "step" | "since" | "resumeAt" | "text" | "plan">;
+const strings = (value: unknown): string[] => (Array.isArray(value) && value.every((v) => typeof v === "string") ? value : []);
 
 /** Where a run that has not ended stands. */
 function live(run: RunRow, events: Event[], steps: StepRow[], gates: GateRow[]): Position {
   const at = (state: NowState, station: number, step: string | null, since: number, text: string | null = null, resumeAt: number | null = null): Position =>
     ({ state, station, step, since, text, resumeAt });
   const output = (names: string[]) =>
-    steps.filter((s) => names.includes(s.step) && s.status === "succeeded").at(-1)?.output as { summary?: string; question?: string } | null | undefined;
+    steps.filter((s) => names.includes(s.step) && s.status === "succeeded").at(-1)?.output as
+      { summary?: string; question?: string; steps?: unknown; files?: unknown; risks?: unknown } | null | undefined;
   const open = gates.find((g) => g.answeredAt === null);
   if (open) {
     const plan = output(["plan", "refine", "replan"]);
-    if (open.step === "approve") return at("plan", YOU, open.step, open.openedAt, short(plan?.summary ?? open.question));
+    if (open.step === "approve") {
+      // The same id as planId in trackers/src/intake.ts, which POST /api/approve checks.
+      const id = hashOf({ run: run.runId, step: open.step, visit: open.visit, question: open.question }).slice(0, 10);
+      const summary = plan?.summary ?? open.question;
+      return { ...at("plan", YOU, open.step, open.openedAt, short(summary)),
+        plan: { id, summary, steps: strings(plan?.steps), files: strings(plan?.files), risks: strings(plan?.risks) } };
+    }
     if (open.step === "clarify") return at("question", YOU, open.step, open.openedAt, short(plan?.question ?? open.question));
     return at("protected", YOU, open.step, open.openedAt, short(open.question));
   }

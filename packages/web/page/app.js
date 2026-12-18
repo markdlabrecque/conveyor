@@ -1,7 +1,7 @@
 // Draws what the server read. Text reaches the page through textContent alone.
 // The Now and Plans pages are in now.js, the Measures page in measures.js.
 import { measuresPage, measuresQuery } from "./measures.js";
-import { nowPage, plansPage, plansTab } from "./now.js";
+import { nowPage, planInHash, plansPage, plansTab } from "./now.js";
 
 const main = document.getElementById("main");
 const problem = document.getElementById("problem");
@@ -132,7 +132,9 @@ async function refresh(picked) {
   if (location.hash === "#/runs") history.replaceState(null, "", "#/events");
   const hash = location.hash || "#/now";
   const run = /^#\/runs\/(.+)$/.exec(hash)?.[1];
-  const page = hash === "#/measures" ? "measures" : hash === "#/plans" ? "plans" : hash === "#/events" ? "events" : run ? "run" : "now";
+  const plans = hash === "#/plans" || hash.startsWith("#/plans/");
+  const active = planInHash(hash);
+  const page = hash === "#/measures" ? "measures" : plans ? "plans" : hash === "#/events" ? "events" : run ? "run" : "now";
   for (const name of ["now", "plans", "measures", "events"]) {
     document.getElementById(`nav-${name}`).toggleAttribute("aria-current", page === name);
   }
@@ -153,8 +155,11 @@ async function refresh(picked) {
     const focused = document.activeElement?.id;
     // A new table starts at its left edge, so the same page's tables go back to the column being read.
     const lefts = shown === hash ? [...main.querySelectorAll(".scroll")].map((s) => s.scrollLeft) : [];
+    const arrived = shown !== hash;
     shown = hash;
-    main.replaceChildren(...page === "measures" ? measuresPage(data, () => refresh(true)) : { now: nowPage, plans: plansPage, events: runsPage, run: runPage }[page](data));
+    main.replaceChildren(...page === "measures" ? measuresPage(data, () => refresh(true)) : { now: nowPage, plans: (d) => plansPage(d, active), events: runsPage, run: runPage }[page](data));
+    // Only on arriving, so that the poll does not keep scrolling.
+    if (arrived && active) main.querySelector(".token.active")?.scrollIntoView({ block: "center" });
     main.querySelectorAll(".scroll").forEach((s, i) => { if (lefts[i]) s.scrollLeft = lefts[i]; });
     if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
   } catch (error) {
@@ -164,7 +169,7 @@ async function refresh(picked) {
   }
 }
 
-/** Shows the Plans tab, with its count, only while a plan waits for this visitor. */
+/** Shows the Plans tab, with its count, only while a plan waits; after an approval the hashchange to Now reads again and hides it. */
 const plansLink = document.getElementById("nav-plans");
 function showPlans(tickets) {
   const tab = plansTab(tickets);
@@ -178,7 +183,7 @@ const phone = matchMedia("(max-width: 720px)");
 let service = { line: "", failing: [] };
 function showHealth() {
   // The Now page counts tickets itself, so its line leaves out the count of runs.
-  const onNow = !["#/measures", "#/events", "#/plans"].includes(location.hash) && !location.hash.startsWith("#/runs");
+  const onNow = !["#/measures", "#/events", "#/plans"].includes(location.hash) && !location.hash.startsWith("#/runs") && !location.hash.startsWith("#/plans/");
   healthLine.textContent = onNow ? service.line.replace(/^\d+ queued, \d+ running, \d+ waiting(; )?/, "") : service.line;
   const failing = service.failing.length > 0;
   healthLine.classList.toggle("bad", failing);

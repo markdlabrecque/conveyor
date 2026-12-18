@@ -69,6 +69,8 @@ for (const kind of ["github", "gitlab"] as const) {
       [plan.project, plan.ticket, plan.title, plan.state, STATIONS[plan.station], plan.step, plan.text, plan.runId, plan.startedAt],
       ["pilot", id, "Slugs keep extra spaces as dashes", "plan", "Your answer", "approve", "Trim the title and join words with one dash.", first!.runId, first!.createdAt]);
     assert.equal(plan.since, (await run.engine.store.gates(first!.runId))[0]!.openedAt);
+    // The id is the one in the tracker comment, which POST /api/approve accepts.
+    assert.deepEqual(plan.plan, { id: t.plan(), summary: "Trim the title and join words with one dash.", steps: ["Change slug()", "Add a test"], files: ["src/slug.js"], risks: [] });
     assert.equal(plan.issueUrl, kind === "github" ? "https://github.com/markdlabrecque/foundry/issues/7" : "https://git.example.com/markdlabrecque/foundry/-/issues/7");
     assert.equal(plan.change, null);
 
@@ -76,6 +78,7 @@ for (const kind of ["github", "gitlab"] as const) {
     await run.tick();
     const open = (await ticket())!;
     assert.deepEqual(place(open), ["pr", "Pull request"]);
+    assert.equal(open.plan, undefined);
     assert.equal(open.change?.number, String(t.change()));
     assert.equal(open.since, (await run.runs())[0]!.finishedAt);
 

@@ -18,7 +18,7 @@ import { serveView, type Now, type ViewOptions } from "@foundry/web";
 import { played } from "../../trackers/test/harness.ts";
 import { approvers, box, commitAll, configure, write, type Play } from "../../trackers/test/support.ts";
 // @ts-expect-error The page's own script, served as it is.
-import { plansTab } from "../page/now.js";
+import { action, pendingPlans, plansTab, ticketLink } from "../page/now.js";
 
 const HOST = "machine.example.ts.net";
 const LISTED: Play = { planFiles: ["src/slug.js", "LICENSE"], alsoWrites: [{ LICENSE: "MIT\n" }] };
@@ -92,13 +92,16 @@ for (const kind of ["github", "gitlab"] as const) {
   });
 }
 
-test("the Plans tab shows to a listed approver alone, and goes once the plan is approved", async () => {
-  const { t, run, now, approve } = await start("github");
-  assert.deepEqual(plansTab((await now()).tickets), { hidden: false, text: "Plans (1)" });
-  for (const headers of [{ ...SERVED, "tailscale-user-login": "carol@github" }, without("tailscale-user-login"), { ...SERVED, host: "127.0.0.1" }]) {
-    assert.deepEqual(plansTab((await now(headers)).tickets), { hidden: true, text: "Plans" });
+test("the Plans tab shows to everyone who sees the page, and goes once the plan is approved", async () => {
+  const { t, run, runId, now, approve } = await start("github");
+  for (const headers of [SERVED, { ...SERVED, "tailscale-user-login": "carol@github" }, without("tailscale-user-login"), { ...SERVED, host: "127.0.0.1" }]) {
+    const { tickets } = await now(headers);
+    assert.deepEqual(plansTab(tickets), { hidden: false, text: "Plans (1)" });
+    assert.deepEqual(action(tickets[0]).slice(0, 2), ["Review plan", `#/plans/${runId}`]);
+    assert.equal(ticketLink(tickets[0]), "https://github.com/markdlabrecque/foundry-pilot/issues/7");
   }
   assert.equal((await approve(t.plan())).status, 200);
+  assert.deepEqual(pendingPlans((await now()).tickets), []);
   assert.equal(plansTab((await now()).tickets).hidden, true);
   await run.tick();
   assert.equal(plansTab((await now()).tickets).hidden, true);
