@@ -38,7 +38,7 @@ export const judge = defineAgent("judge", {
   model: "claude-opus-5-5", prompt: file("judge.md"), tools: read, limits: { turns: 20, minutes: 5 },
 });
 export const reviewer = defineAgent("reviewer", {
-  model: "claude-sonnet-5-5", prompt: file("reviewer.md"), tools: read, limits: { turns: 30, minutes: 10 },
+  model: "claude-opus-5-5", prompt: file("reviewer.md"), tools: read, limits: { turns: 30, minutes: 10 },
 });
 
 // Revises a change request that was delivered, from what people said about it and what its checks said.
