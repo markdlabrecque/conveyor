@@ -26,6 +26,13 @@ const FILES: { [path: string]: [string, string] } = {
   "/ask.js": ["ask.js", "text/javascript; charset=utf-8"],
   "/answer.js": ["answer.js", "text/javascript; charset=utf-8"],
   "/style.css": ["style.css", "text/css; charset=utf-8"],
+  "/theme.js": ["theme.js", "text/javascript; charset=utf-8"],
+  "/polish.js": ["polish.js", "text/javascript; charset=utf-8"],
+};
+/** The fonts the page's own stylesheet names. They are binary, so they are read as bytes. */
+const FONTS: { [path: string]: string } = {
+  "/fonts/fraunces-latin-opsz-normal.woff2": "fraunces-latin-opsz-normal.woff2",
+  "/fonts/instrument-sans-latin-wght-normal.woff2": "instrument-sans-latin-wght-normal.woff2",
 };
 
 const RUN_MEASURES = [
@@ -245,7 +252,7 @@ export function viewHandler(options: ViewOptions) {
   };
 
   return async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
-    const send = (status: number, type: string, body: string) => {
+    const send = (status: number, type: string, body: string | Buffer) => {
       response.writeHead(status, {
         "content-type": type,
         "cache-control": "no-store",
@@ -272,6 +279,8 @@ export function viewHandler(options: ViewOptions) {
       }
       if (request.method !== "GET" && request.method !== "HEAD") return json(405, { error: "this page is read-only" });
       const file = FILES[url.pathname];
+      const font = FONTS[url.pathname];
+      if (font) return send(200, "font/woff2", await readFile(new URL(`../page/fonts/${font}`, import.meta.url)));
       if (file) return send(200, file[1], await readFile(new URL(`../page/${file[0]}`, import.meta.url), "utf8"));
       json(200, await data(url, request));
     } catch (error) {

@@ -2,6 +2,7 @@
 // The Now and Plans pages are in now.js, the Measures page in measures.js.
 import { measuresPage, measuresQuery } from "./measures.js";
 import { nowPage, plansPage, plansTab } from "./now.js";
+import { enter } from "./polish.js";
 
 const main = document.getElementById("main");
 const problem = document.getElementById("problem");
@@ -153,8 +154,11 @@ async function refresh(picked) {
     const focused = document.activeElement?.id;
     // A new table starts at its left edge, so the same page's tables go back to the column being read.
     const lefts = shown === hash ? [...main.querySelectorAll(".scroll")].map((s) => s.scrollLeft) : [];
+    // A page arriving or a filter changing plays its entry; a redraw of the same page does not.
+    const arriving = shown !== hash || Boolean(picked);
     shown = hash;
     main.replaceChildren(...page === "measures" ? measuresPage(data, () => refresh(true)) : { now: nowPage, plans: plansPage, events: runsPage, run: runPage }[page](data));
+    enter(arriving);
     main.querySelectorAll(".scroll").forEach((s, i) => { if (lefts[i]) s.scrollLeft = lefts[i]; });
     if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
   } catch (error) {
@@ -169,7 +173,9 @@ const plansLink = document.getElementById("nav-plans");
 function showPlans(tickets) {
   const tab = plansTab(tickets);
   plansLink.hidden = tab.hidden;
-  plansLink.textContent = tab.text;
+  // The count is a badge; the tab's words stay "Plans" when nothing waits.
+  const waiting = /\((\d+)\)/.exec(tab.text)?.[1];
+  plansLink.replaceChildren("Plans", ...(waiting ? [Object.assign(document.createElement("span"), { className: "count", textContent: waiting })] : []));
 }
 
 const healthLine = document.getElementById("health");
