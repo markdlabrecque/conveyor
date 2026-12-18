@@ -6,13 +6,13 @@ function words(outcome, host) {
   // A tailnet name is long: its first label is the computer. An IP address stays whole.
   const name = /^[\d.]+$|^\[/.test(host) ? host : host.split(".")[0];
   switch (outcome?.kind) {
-    case "name-not-found": return ["Tailscale looks off on this computer", "Turn it on. The app checks again every 10 seconds."];
-    case "no-answer": return [`${name} is not answering`, "It may be asleep or offline. The app checks again every 10 seconds."];
-    case "service-down": return [`The Foundry service is not running`, `${name} is on. The app checks again every 10 seconds.`];
-    case "wrong-address": return ["Foundry does not answer to this address", "Change it to the address you use in a browser."];
-    case "other": return ["Foundry could not be reached", "The app checks again every 10 seconds."];
-    case "ok": return ["Opening Foundry…", ""];
-    default: return ["Checking the address…", ""];
+    case "name-not-found": return ["Tailscale looks off on this computer", "Turn it on. The app checks again every 10 seconds.", "wait"];
+    case "no-answer": return [`${name} is not answering`, "It may be asleep or offline. The app checks again every 10 seconds.", "wait"];
+    case "service-down": return [`The Foundry service is not running`, `${name} is on. The app checks again every 10 seconds.`, "down"];
+    case "wrong-address": return ["Foundry does not answer to this address", "Change it to the address you use in a browser.", "down"];
+    case "other": return ["Foundry could not be reached", "The app checks again every 10 seconds.", "down"];
+    case "ok": return ["Opening Foundry…", "", "checking"];
+    default: return ["Checking the address…", "", "checking"];
   }
 }
 
@@ -22,7 +22,9 @@ async function render() {
   const { address, version, outcome, view } = await invoke("status");
   const about = view === "about";
   const editing = view === "address";
-  const [title, help] = about ? ["About Foundry", ""] : editing ? ["Change address", ""] : words(outcome, new URL(address).hostname);
+  const [title, help, tone] = about ? ["About Foundry", "", "calm"] : editing ? ["Change address", "", "calm"] : words(outcome, new URL(address).hostname);
+  const beacon = document.querySelector(".beacon");
+  if (!beacon.classList.contains(tone)) beacon.className = `beacon ${tone}`;
   set("title", title);
   set("help", help);
   set("detail", outcome?.kind === "other" && !view ? outcome.detail : "");
@@ -49,6 +51,32 @@ $("form").onsubmit = (event) => {
     $("refused").hidden = false;
   });
 };
+
+// Each part rises in turn on first paint; the mode switch is the page's own.
+document.querySelectorAll("main > *").forEach((node, i) => node.style.setProperty("--i", i));
+const root = document.documentElement;
+const theme = $("theme");
+function showMode() {
+  const dark = root.dataset.theme === "dark";
+  theme.setAttribute("aria-pressed", String(dark));
+  theme.setAttribute("aria-label", dark ? "Dark mode is on. Switch to light" : "Light mode is on. Switch to dark");
+}
+theme.onclick = () => {
+  const next = root.dataset.theme === "dark" ? "light" : "dark";
+  root.classList.add("theming");
+  root.dataset.theme = next;
+  try { localStorage.setItem("foundry-theme", next); } catch {}
+  showMode();
+  setTimeout(() => root.classList.remove("theming"), 420);
+};
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (event) => {
+  let chose = null;
+  try { chose = localStorage.getItem("foundry-theme"); } catch {}
+  if (chose) return;
+  root.dataset.theme = event.matches ? "dark" : "light";
+  showMode();
+});
+showMode();
 
 render();
 setInterval(render, 500);
