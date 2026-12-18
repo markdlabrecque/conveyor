@@ -30,8 +30,14 @@ interface Check {
   preexistingTests?: Named[];
 }
 
-/** How a ticket is named in text a person reads: a GitLab issue as #211, which GitLab links, any other as its id. */
-export const ticketRef = (id: string): string => /^GL-[1-9]\d*$/.test(id) ? `#${id.slice(3)}` : id;
+/**
+ * How a ticket is named in text a person reads: an issue of a GitLab project, or an old GL-n id, as #211, which GitLab
+ * links; any other as its id.
+ */
+export const ticketRef = (id: string, project?: Pick<Project, "tracker">): string => {
+  const number = (project?.tracker?.kind === "gitlab" ? /-([1-9]\d*)$/ : /^GL-([1-9]\d*)$/).exec(id)?.[1];
+  return number ? `#${number}` : id;
+};
 
 const list = (items: unknown): string[] => (Array.isArray(items) ? items.map(String) : []);
 const section = (title: string, items: string[]) => (items.length ? [`**${title}**`, "", ...items.map((i) => `- ${i}`), ""] : []);
@@ -63,7 +69,7 @@ export const captureText = (items: MadeUp[]): string[] =>
   section("Real data to capture, in place of the made-up data", items.map((m) => `${quote(m.file)}: ${oneLine(m.capture)}`));
 
 /** The description of a change request, from what the deliver step is given. */
-export function changeText(runId: string, ticket: { id: string }, input: { [k: string]: Json }, dependencies?: DependencyChanges, pictures: Posted = NO_PICTURES): string {
+export function changeText(runId: string, ticket: { id: string }, input: { [k: string]: Json }, dependencies?: DependencyChanges, pictures: Posted = NO_PICTURES, project?: Pick<Project, "tracker">): string {
   const given = (input.inputs ?? {}) as { [k: string]: any };
   const plan = given.plan ?? {};
   const change = given.implement ?? {};
@@ -95,7 +101,7 @@ export function changeText(runId: string, ticket: { id: string }, input: { [k: s
   return [
     String(change.summary ?? plan.summary ?? ""),
     "",
-    `- Ticket: ${ticketRef(ticket.id)}`,
+    `- Ticket: ${ticketRef(ticket.id, project)}`,
     ...(passed.length ? [`- Gates passed: ${passed.join(", ")}`] : []),
     ...(stillFailing.length ? [`- Already failing before this change: ${stillFailing.join(", ")}`] : []),
     ...(warnings.length ? ["", "**Rule warnings**", "", ...warnings.map((w) => `- ${w}`)] : []),
@@ -225,10 +231,10 @@ export class TicketDeliverer implements Deliverer {
     }
     const title = changeTitle(project, ticket);
     const pictures = await this.#pictures(request, forge);
-    const commit = await squash(workspace.repository, baseCommit, head, `${title}\n\nTicket ${ticketRef(ticket.id)}, run ${runId}.`);
+    const commit = await squash(workspace.repository, baseCommit, head, `${title}\n\nTicket ${ticketRef(ticket.id, project)}, run ${runId}.`);
     await forge.pushBranch({ repository: workspace.repository, commit, branch });
     const made = await forge.openChangeRequest({
-      branch, title, key, body: changeText(runId, ticket, input, await dependencyChanges(workspace.repository, baseCommit, head), pictures), ...(project.branch && { base: project.branch }),
+      branch, title, key, body: changeText(runId, ticket, input, await dependencyChanges(workspace.repository, baseCommit, head), pictures, project), ...(project.branch && { base: project.branch }),
     });
     return { url: made.url, branch: made.branch, text: `# ${made.title}\n\n${made.body}` };
   }
@@ -249,7 +255,7 @@ export class TicketDeliverer implements Deliverer {
    * made while the run worked is kept, with the run's change replayed on it. Nothing is overwritten.
    */
   async #revise(request: DeliveryRequest, forge: Forge, branch: string): Promise<Delivery> {
-    const { ticket, workspace, baseCommit, head, runId, key } = request;
+    const { project, ticket, workspace, baseCommit, head, runId, key } = request;
     const { repository } = workspace;
     const revise = ticket.revise!;
     const change = await forge.findChangeRequest(branch);
@@ -276,7 +282,7 @@ export class TicketDeliverer implements Deliverer {
     if (tree === (await treeOf(repository, tip)) && !revise.merge) throw new Error("the revision changed nothing, so there is nothing to push");
     const title = ticket.title.replace(/\s+/g, " ").trim() || ticket.id;
     const subject = revise.catchUp === "merge" ? `Merge ${change.base} into ${branch}` : `Revise: ${title}`;
-    const what = revise.catchUp ? `Brings ${ticketRef(ticket.id)} up to date with ${change.base}` : `Revision ${revise.round} of ${ticketRef(ticket.id)}`;
+    const what = revise.catchUp ? `Brings ${ticketRef(ticket.id, project)} up to date with ${change.base}` : `Revision ${revise.round} of ${ticketRef(ticket.id, project)}`;
     const message = `${subject}\n\n${what}, run ${runId}.\n\nFoundry-Key: ${key}`;
     const commit = await commitOf(repository, tree, parents, message, await dateOf(repository, head));
     const size = await this.#oversize(request, forge, change, commit);

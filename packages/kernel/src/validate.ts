@@ -1,8 +1,9 @@
 import { canonical, durationMs } from "./canonical.ts";
 import { isOptional, stepReferences, templatePaths } from "./refs.ts";
 import { MODES, RULES } from "./rules.ts";
+import { LEGACY_PREFIXES, TICKET_PREFIX, ticketPrefixOf } from "./ticket-prefix.ts";
 import { outputSchema, schemaError } from "./schema.ts";
-import type { Definitions, FlowNode, Schema, StepDef, Workflow } from "./types.ts";
+import type { Definitions, FlowNode, Project, Schema, StepDef, Workflow } from "./types.ts";
 
 /** A full model id names a version. `opus`, `sonnet` or `-latest` move under a run's feet. */
 const MODEL_ID = /^claude-(?:[a-z]+(?:-\d{1,2}){1,2}|\d(?:-\d)?-[a-z]+)(?:-\d{8})?$/;
@@ -57,6 +58,9 @@ export function validate(definitions: Definitions): string[] {
       errors.push(`${at}: dependencies is "fetch-only" or "stop"`);
     }
     if (!project.repo) errors.push(`${at}: has no repo`);
+    if (project.ticketPrefix !== undefined && (typeof project.ticketPrefix !== "string" || !TICKET_PREFIX.test(project.ticketPrefix))) {
+      errors.push(`${at}: ticketPrefix must be 2 to 5 capital letters, such as "FLT"`);
+    }
     if (project.approvers !== undefined && (!Array.isArray(project.approvers) || project.approvers.some((a) => typeof a !== "string" || !LOGIN.test(a)))) {
       errors.push(`${at}: approvers must be a list of tracker logins`);
     }
@@ -85,6 +89,24 @@ export function validate(definitions: Definitions): string[] {
         errors.push(`${at}: workflow "${name}" runs the project's gates and the project has none`);
       }
     }
+  }
+  errors.push(...ticketPrefixProblems(Object.values(definitions.projects)));
+  return errors;
+}
+
+/** Each project's ticket prefix, set or worked out, must be well formed, not a legacy GH/GL, and its own. */
+function ticketPrefixProblems(projects: Project[]): string[] {
+  const errors: string[] = [];
+  const legacy = new Set(Object.values(LEGACY_PREFIXES));
+  const taken = new Map<string, string>();
+  for (const project of projects) {
+    if (project.ticketPrefix !== undefined && (typeof project.ticketPrefix !== "string" || !TICKET_PREFIX.test(project.ticketPrefix))) continue;
+    const prefix = ticketPrefixOf(project);
+    const at = `project "${project.id}"`;
+    if (!TICKET_PREFIX.test(prefix)) errors.push(`${at}: its ticket prefix "${prefix}" is not 2 to 5 capital letters; set ticketPrefix`);
+    else if (legacy.has(prefix)) errors.push(`${at}: its ticket prefix "${prefix}" is kept for old GitHub and GitLab ids; set ticketPrefix`);
+    else if (taken.has(prefix)) errors.push(`${at}: its ticket prefix "${prefix}" is also project "${taken.get(prefix)}"'s; set ticketPrefix on one of them`);
+    else taken.set(prefix, project.id);
   }
   return errors;
 }

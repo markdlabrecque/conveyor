@@ -11,6 +11,7 @@ import { isFoundryCommand } from "./commands.ts";
 import { FOUNDRY_EMAIL } from "./deliver.ts";
 import { type GitHubApp } from "./github-app.ts";
 import { updateMirror } from "./mirror.ts";
+import { ticketNumber } from "./ticket-id.ts";
 
 export interface GitHubOptions {
   /** `owner/name`, the one repository the token is used on. */
@@ -23,10 +24,11 @@ export interface GitHubOptions {
   remote?: string;
   /** Where GitHub's pages are, which a picture's link points at. */
   web?: string;
+  /** What starts the project's ticket ids, such as FLT in FLT-12. Default: GH. Old GH-n ids are read either way. */
+  prefix?: string;
 }
 
 export const REPOSITORY = /^[A-Za-z0-9-]+\/(?!\.\.?$)[A-Za-z0-9._-]+$/;
-const TICKET_ID = /^GH-([1-9]\d*)$/;
 /** Comments by these may reach an agent's prompt; anyone else can write one on a public repository. */
 const TRUSTED = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 /** Marks what Foundry wrote, so that it is found again and never read as part of a ticket. */
@@ -34,10 +36,7 @@ const MARK = "<!-- foundry-";
 const LABEL_COLOR = "1d76db";
 const LABEL_DESCRIPTION = "Foundry starts a run on this issue";
 
-export const issueNumber = (id: string): number | null => {
-  const match = TICKET_ID.exec(id);
-  return match ? Number(match[1]) : null;
-};
+export const issueNumber = (id: string, prefix = "GH"): number | null => ticketNumber(id, prefix, "GH");
 
 export class GitHubError extends Error {
   status: number;
@@ -210,7 +209,8 @@ class Client {
 
 export class GitHubTickets implements TicketSource {
   #client: Client;
-  constructor(options: GitHubOptions) { this.#client = new Client(options); }
+  #prefix: string;
+  constructor(options: GitHubOptions) { this.#client = new Client(options); this.#prefix = options.prefix ?? "GH"; }
 
   async reachable(): Promise<boolean> {
     return this.#client.repo().then(() => true, (error) => {
@@ -234,11 +234,11 @@ export class GitHubTickets implements TicketSource {
   async listReady(label: string): Promise<string[]> {
     const issues = await this.#client.list<Issue>(`/issues?state=open&labels=${encodeURIComponent(label)}&sort=created&direction=asc`);
     // GitHub lists pull requests as issues too.
-    return issues.filter((issue) => !issue.pull_request).map((issue) => `GH-${issue.number}`);
+    return issues.filter((issue) => !issue.pull_request).map((issue) => `${this.#prefix}-${issue.number}`);
   }
 
   async get(id: string): Promise<TrackedTicket | null> {
-    const number = issueNumber(id);
+    const number = issueNumber(id, this.#prefix);
     if (number === null) return null;
     let issue: Issue;
     try {
@@ -266,15 +266,15 @@ export class GitHubTickets implements TicketSource {
   }
 
   async comment(id: string, body: string, key: string): Promise<void> {
-    await post(this.#client, `/issues/${issueNumber(id)}/comments`, body, key);
+    await post(this.#client, `/issues/${issueNumber(id, this.#prefix)}/comments`, body, key);
   }
 
   async comments(id: string): Promise<TicketComment[]> {
-    return comments(await this.#client.list<Comment>(`/issues/${issueNumber(id)}/comments`), await this.#client.selfId());
+    return comments(await this.#client.list<Comment>(`/issues/${issueNumber(id, this.#prefix)}/comments`), await this.#client.selfId());
   }
 
   async reactions(id: string, key: string): Promise<CommentReactions | null> {
-    const own = (await this.#client.list<Comment>(`/issues/${issueNumber(id)}/comments`)).find((c) => c.id !== undefined && c.body?.includes(`${MARK}comment: ${key} -->`));
+    const own = (await this.#client.list<Comment>(`/issues/${issueNumber(id, this.#prefix)}/comments`)).find((c) => c.id !== undefined && c.body?.includes(`${MARK}comment: ${key} -->`));
     if (!own) return null;
     const all = await this.#client.list<{ content: string; user?: { id: number } | null; created_at?: string }>(`/issues/comments/${own.id}/reactions`);
     return {
@@ -284,7 +284,7 @@ export class GitHubTickets implements TicketSource {
   }
 
   async labeledBy(id: string, label: string): Promise<{ userId: string; createdAt: number } | null> {
-    const events = await this.#client.list<{ event: string; label?: { name: string } | null; actor?: { id: number } | null; created_at?: string }>(`/issues/${issueNumber(id)}/events`);
+    const events = await this.#client.list<{ event: string; label?: { name: string } | null; actor?: { id: number } | null; created_at?: string }>(`/issues/${issueNumber(id, this.#prefix)}/events`);
     const added = events.filter((e) => e.event === "labeled" && e.label?.name === label && e.actor && e.created_at)
       .map((e) => ({ userId: String(e.actor!.id), createdAt: Date.parse(e.created_at!) })).sort((a, b) => a.createdAt - b.createdAt);
     return added.at(-1) ?? null;
@@ -301,11 +301,11 @@ export class GitHubTickets implements TicketSource {
   }
 
   async close(id: string): Promise<void> {
-    await this.#client.request("PATCH", `/issues/${issueNumber(id)}`, { state: "closed", state_reason: "completed" });
+    await this.#client.request("PATCH", `/issues/${issueNumber(id, this.#prefix)}`, { state: "closed", state_reason: "completed" });
   }
 
   async setLabels(id: string, change: { add: string[]; remove: string[] }): Promise<void> {
-    const path = `/issues/${issueNumber(id)}/labels`;
+    const path = `/issues/${issueNumber(id, this.#prefix)}/labels`;
     // Added first: an issue with no label of Foundry's is one whose run is cancelled.
     if (change.add.length) await this.#client.request("POST", path, { labels: change.add });
     for (const label of change.remove) {
