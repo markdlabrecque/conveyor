@@ -57,7 +57,7 @@ function count(node) {
   requestAnimationFrame(step);
 }
 
-/** Sets the order things enter in. A page arriving, or a filter changing, plays them; a redraw of the same numbers does not. */
+/** Sets the order things enter in. A page arriving, or a filter changing, plays them; a redraw of the same numbers does not. Where the page scrolls to is app.js's choice. */
 export function enter(fresh) {
   [...main.children].forEach(index);
   main.querySelectorAll(".station").forEach((st, s) => { index(st, s); st.querySelectorAll(".token").forEach((t, k) => index(t, s + k * 1.6)); });
@@ -69,5 +69,4 @@ export function enter(fresh) {
   void main.offsetWidth;
   main.classList.add("fresh");
   main.querySelectorAll(".big").forEach(count);
-  scrollTo(0, 0);
 }
