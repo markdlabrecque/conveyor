@@ -1,7 +1,7 @@
 // The measures, the README and the committed definitions.
 import { readFile } from "node:fs/promises";
 import {
-  compare, DEFAULT_LIMITS, formatMeasure, git, loadDefinitions, parseSince, stats, workflowOf, workflowsOf,
+  compare, DEFAULT_LIMITS, formatMeasure, git, loadDefinitions, parseSince, stats, workflowOf, workflowsOf, workflowTitle,
   type Definitions, type Group, type Workflow,
 } from "@foundry/kernel";
 import { brief } from "./page.ts";
@@ -116,7 +116,7 @@ export async function settings(source: Source, { project }: { project?: string }
   lines.push("", "workflows");
   for (const id of workflows) {
     const workflow = project ? workflowOf(definitions, project, id) : definitions.workflows[id];
-    if (workflow) lines.push(`${id}: ${stepsOf(workflow)}`);
+    if (workflow) lines.push(`${id} (${workflowTitle(workflow)}): ${stepsOf(workflow)}`);
   }
   return lines.join("\n");
 }

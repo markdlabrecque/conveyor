@@ -2,7 +2,7 @@
 // definition changes only through a git commit, which definitions_validate reads.
 import { fromJsonSchema, McpServer, ResourceNotFoundError, ResourceTemplate, type ServerContext } from "@modelcontextprotocol/server";
 import {
-  compare, GROUPS, loadDefinitions, parseSince, parseTraceparent, stats, validate, ValidationError, VERSION, workflowOf, workflowsOf,
+  compare, GROUPS, loadDefinitions, parseSince, parseTraceparent, stats, validate, ValidationError, VERSION, workflowOf, workflowsOf, workflowTitle,
   type Definitions, type Group, type RunRow, type StepRow, type Ticket,
 } from "@foundry/kernel";
 import { askTools } from "@foundry/ask";
@@ -234,6 +234,7 @@ export function createServer({ engine, root, scheduler, check }: Foundry): McpSe
           ...Object.entries(definitions.projectWorkflows ?? {}).flatMap(([owner, own]) => Object.values(own).map((w) => ({ w, owner }))),
         ].sort((a, b) => (a.w.id < b.w.id ? -1 : a.w.id > b.w.id ? 1 : (a.owner ?? "") < (b.owner ?? "") ? -1 : 1)).map(({ w, owner }) => ({
           id: w.id,
+          title: workflowTitle(w),
           ...(owner && { project: owner }),
           steps: Object.entries(w.steps).map(([id, s]) => ({ id, kind: s.kind })),
           projects: Object.values(definitions.projects)

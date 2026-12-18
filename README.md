@@ -326,6 +326,7 @@ A run loads `factory/` from a commit. `--dirty` uses the working files and marks
 import { command, gate, loop, projectGates, workflow } from "@foundry/kernel";
 
 export default workflow("fix-and-test", {
+  title: "Fix and test",
   steps: {
     setup: command("npm ci", { timeout: "10m" }),
     baseline: gate(projectGates, { record: "baseline", timeout: "10m" }),

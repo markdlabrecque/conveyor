@@ -8,5 +8,5 @@ import { reviseMergeRequest, reviseWithMerge } from "./revise-merge-request.ts";
 
 const options = { reads: ["revise"], fix: agent(fixer, { in: ["revise", "browse"], out: Change, retries: 2, backoff: "30s" }) };
 
-export const reviseMergeRequestBrowser = withBrowser(reviseMergeRequest, "revise-merge-request-browser", options);
-export const reviseWithMergeBrowser = withBrowser(reviseWithMerge, "revise-and-merge-base-browser", options);
+export const reviseMergeRequestBrowser = withBrowser(reviseMergeRequest, "revise-merge-request-browser", { ...options, title: "Revise merge request, with browser" });
+export const reviseWithMergeBrowser = withBrowser(reviseWithMerge, "revise-and-merge-base-browser", { ...options, title: "Revise merge request on the merged base, with browser" });

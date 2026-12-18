@@ -127,10 +127,14 @@ function ticketPrefixProblems(projects: Project[]): string[] {
   return errors;
 }
 
+const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
 export function validateWorkflow(flow: Workflow, definitions: Definitions): string[] {
   const errors: string[] = [];
   const error = (text: string) => errors.push(`workflow "${flow.id}": ${text}`);
   if (!flow.id) error("has no id");
+  else if (typeof flow.id !== "string" || !SLUG.test(flow.id)) error('id is not a slug: lower-case letters and digits, separated by single dashes, such as "fix-and-test"');
+  if (flow.title !== undefined && (typeof flow.title !== "string" || !flow.title.trim())) error("title must be a non-empty text");
   if (!flow.steps || typeof flow.steps !== "object" || !Array.isArray(flow.flow)) {
     error("needs steps and a flow");
     return errors;

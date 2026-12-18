@@ -5,6 +5,7 @@ import { fixer, implementer, planner, refiner } from "../agents/agents.ts";
 import { Change, Plan } from "./ticket-to-merge-request.ts";
 
 export default workflow("quick-merge-request", {
+  title: "Quick merge request",
   steps: {
     baseline: gate(projectGates, { record: "baseline", timeout: "10m" }),
     plan: agent(planner, { out: Plan, retries: 2, backoff: "30s" }),
