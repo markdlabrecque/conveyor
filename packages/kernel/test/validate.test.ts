@@ -259,3 +259,26 @@ test("the factory's own projects have ticket prefixes of their own", async () =>
   const prefixes = Object.values(definitions.projects).map(ticketPrefixOf);
   assert.equal(new Set(prefixes).size, prefixes.length);
 });
+
+// Intent: FND-17 - merging is opted in per project, off by default, and only into the project's branch, never main.
+test("a project's merge setting is an object of enabled and method, and needs a branch that is not main", () => {
+  const merge = (value: unknown, branch?: string) => errorsAfter((d) => {
+    const project = d.projects["greeter"]! as { merge?: unknown; branch?: string };
+    project.merge = value;
+    if (branch === undefined) delete project.branch; else project.branch = branch;
+  });
+  assert.match(merge(true, "develop"), /merge must be an object/);
+  assert.match(merge({ enabled: false, force: true }, "develop"), /merge has no setting "force"/);
+  assert.match(merge({ enabled: true, method: "rebase" }, "develop"), /merge.method is "squash" or "merge"/);
+  assert.match(merge({ enabled: true }), /merge needs branch/);
+  assert.match(merge({ enabled: true }, "main"), /merge never goes into main/);
+  assert.equal(merge({ enabled: true, method: "squash" }, "develop"), "");
+  assert.equal(merge({ enabled: false }), "");
+});
+
+test("the foundry project merges its own pull requests into develop, by squash", async () => {
+  const foundry = (await import("../../../factory/projects/foundry.ts")).default as unknown as { branch: string; merge: { enabled: boolean; method: string } };
+  assert.equal(foundry.merge.enabled, true);
+  assert.equal(foundry.branch, "develop");
+  assert.equal(foundry.merge.method, "squash");
+});

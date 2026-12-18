@@ -1,5 +1,5 @@
 // Seymour, a CMS on Laravel for Rust: issues labelled foundry:ready on markdlabrecque/seymour become pull requests.
-// Only the owner approves a plan. Foundry never merges.
+// Only the owner approves a plan. Foundry does not merge (merge is not opted in).
 import { project } from "@foundry/kernel";
 
 const db = "DATABASE_URL=postgres://postgres:password@db:5432/laravel";

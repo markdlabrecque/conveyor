@@ -58,6 +58,8 @@ export interface Delivery {
   text?: string;
   /** Set when a revised change request, as it was pushed, is over the project's size limit: what a person is told. */
   oversize?: string;
+  /** Set when the project opted in to merging: "merged into <branch>", or "left open: <why>". */
+  merged?: string;
 }
 
 export type DeliveryRequest = StepContext & {
@@ -110,6 +112,11 @@ export interface Forge {
   recentMergedBases?(limit: number): Promise<string[]>;
   /** Why a push that changes a file under .github/workflows would be refused, or null; absent for a forge with no such rule. */
   workflowsRefused?(): Promise<string | null>;
+  /**
+   * Merges the change request into `base` when the forge says it is open, targets `base` and has no conflicts; never
+   * forced. `headSha` is the commit it must still end on. Absent for a forge that cannot merge.
+   */
+  merge?(change: ChangeRequest, options: { base: string; method: "squash" | "merge"; headSha?: string }): Promise<{ merged: true } | { merged: false; reason: string }>;
 }
 
 /** What a person said about a change, as one thread of a review. Only trusted authors' words are here. */

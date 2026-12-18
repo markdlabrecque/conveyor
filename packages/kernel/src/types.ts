@@ -223,6 +223,12 @@ export interface Project {
    * packages from the registries with install scripts off, then builds offline. `stop`: the ticket ends needs_person.
    */
   dependencies?: "fetch-only" | "stop";
+  /**
+   * Whether Foundry merges its own change request once the run's gates passed and the forge says it has no conflicts.
+   * Absent means off. It merges only into `branch`, never into `main`; `method` is squash when not set. A request that
+   * cannot be merged stays open, and the run says why.
+   */
+  merge?: { enabled: boolean; method?: "squash" | "merge" };
 }
 
 /** A container beside the run's own, such as a database, reached by its name. */

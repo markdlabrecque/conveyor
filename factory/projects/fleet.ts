@@ -1,5 +1,5 @@
 // Fleet, health facts about servers gathered over SSH: issues labelled foundry:ready on markdlabrecque/Fleet become pull
-// requests. Only the owner approves a plan. Foundry never merges.
+// requests. Only the owner approves a plan. Foundry does not merge (merge is not opted in).
 import { project } from "@foundry/kernel";
 
 export default project("fleet", {
