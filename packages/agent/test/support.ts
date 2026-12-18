@@ -49,8 +49,8 @@ export function graph(spec: AgentRun = {}) {
     ...(spec.atTurnLimit !== undefined && { atTurnLimit: spec.atTurnLimit }),
   });
   const implement = agent(definition, { out: spec.schema ?? Change, ...(spec.continues !== undefined && { continues: spec.continues }) });
-  if (spec.gates) return workflow("probe", { steps: { before: gate(spec.gates, { timeout: "1m" }), implement }, flow: ["before", "implement"] });
-  return workflow("probe", { steps: { implement }, flow: ["implement"] });
+  if (spec.gates) return workflow("probe", { title: "Probe", steps: { before: gate(spec.gates, { timeout: "1m" }), implement }, flow: ["before", "implement"] });
+  return workflow("probe", { title: "Probe", steps: { implement }, flow: ["implement"] });
 }
 
 /** Puts the stand-in on each run's outside network, and reads what it was asked before the run is removed. */

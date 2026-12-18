@@ -1,6 +1,7 @@
 import { command, gate, loop, projectGates, workflow } from "@foundry/kernel";
 
 export default workflow("fix-and-test", {
+  title: "Fix and test",
   steps: {
     setup: command("node --version", { timeout: "1m" }),
     baseline: gate(projectGates, { record: "baseline", timeout: "2m" }),

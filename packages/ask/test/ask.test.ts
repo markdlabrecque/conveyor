@@ -179,6 +179,8 @@ test("settings reads the committed definitions, and takes no commit", async () =
   const { ask, tools } = await asking([], { root: box.factory });
   const answer = await ask("settings");
   assert.match(answer, /^greeter: workflow /m);
+  assert.match(answer, /^fix-and-test \(Fix and test\): /m);
+  assert.match(answer, /^docs-change \(docs-change\): /m);
   assert.doesNotMatch(answer, /uncommitted/);
   const schema = tools.find((t) => t.name === "settings")!.inputSchema;
   assert.deepEqual(Object.keys(schema.properties), ["project", "offset"]);
