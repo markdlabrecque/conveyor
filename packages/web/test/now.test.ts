@@ -71,7 +71,7 @@ for (const kind of ["github", "gitlab"] as const) {
     assert.equal(plan.since, (await run.engine.store.gates(first!.runId))[0]!.openedAt);
     // The id is the one in the tracker comment, which POST /api/approve accepts.
     assert.deepEqual(plan.plan, { id: t.plan(), summary: "Trim the title and join words with one dash.", steps: ["Change slug()", "Add a test"], files: ["src/slug.js"], risks: [] });
-    assert.equal(plan.issueUrl, kind === "github" ? "https://github.com/markdlabrecque/foundry/issues/7" : "https://git.example.com/markdlabrecque/foundry/-/issues/7");
+    assert.equal(plan.issueUrl, kind === "github" ? "https://github.com/markdlabrecque/foundry-pilot/issues/7" : "https://git.example.com/markdlabrecque/foundry-pilot/-/issues/7");
     assert.equal(plan.change, null);
 
     t.say("alice", `/foundry approve ${t.plan()}`);
