@@ -99,6 +99,20 @@ labels: { "foundry:quick": "quick-merge-request" },
 
 Shared workflows are in `factory/workflows/`. A project's own workflows go in `factory/workflows/<project id>/`: only that project can list or run them, no other project sees them, and their ids may not repeat a shared one. Only workflows may be defined in such a folder, and a folder that names no project is an error.
 
+A workflow may be TypeScript (`.ts`) or YAML (`.yaml`/`.yml`) in either folder. YAML is data only, runs no code, and loads to the same plain data with the same checks; agents are named from `factory/agents/` or written inline, `gates: project` is `projectGates`, and `out` is inline JSON Schema:
+
+```yaml
+id: fix-and-check
+title: Fix and check
+steps:
+  implement: { kind: agent, agent: implementer, in: [], out: { type: object } }
+  verify: { kind: gate, gates: project, timeout: 10m }
+  fix: { kind: agent, agent: fixer, in: [verify] }
+flow: [implement, { loop: { step: verify, onFail: fix, max: 2 } }]
+```
+
+The whole YAML form is in [docs/workflows-yaml.md](docs/workflows-yaml.md); [docs/workflows-yaml/](docs/workflows-yaml/) has a YAML twin of every shipped workflow.
+
 ## The bench
 
 `stats --compare` sets two definitions commits side by side over whatever tickets each ran, so a difference proves little. `foundry bench` runs the same fixed cases at each commit.
@@ -311,7 +325,7 @@ claude mcp add --transport http foundry http://127.0.0.1:4680/mcp --header "Auth
 ## Definitions
 
 ```
-factory/workflows      one graph per file; factory/workflows/<project>/ holds one project's own
+factory/workflows      one graph per file, .ts or .yaml/.yml; factory/workflows/<project>/ holds one project's own
 factory/agents         agent definitions and their prompt files
 factory/projects       one file per target repository
 factory/environments   images and limits
