@@ -169,6 +169,12 @@ body.ask-open { display: grid; grid-template-columns: minmax(0, 1fr) 360px; grid
 .token.idle { --c: var(--g); }
 .token > * { display: block; }
 .token .id { color: var(--muted); font-size: 12px; }
+.token a.id { text-decoration: none; }
+.token a.id:hover { text-decoration: underline; }
+.token.active { outline: 2px solid var(--b); outline-offset: 1px; filter: brightness(1.04); }
+.token .summary { margin: 6px 0 4px; font-weight: normal; }
+.token .steps, .token .files, .token .risks { margin: 2px 0 4px; padding-left: 20px; font-weight: normal; }
+.token .heading { margin-top: 6px; font-size: 12px; color: var(--muted); }
 .token .title { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; color: var(--text); font-weight: 600; text-decoration-color: var(--line); text-underline-offset: 2px; }
 .token .title:hover { text-decoration-color: var(--a); }
 .token .status { margin-top: 3px; }
@@ -199,6 +205,7 @@ body.ask-open { display: grid; grid-template-columns: minmax(0, 1fr) 360px; grid
   .name span { text-align: right; }
   .token { grid-column: 2; border-top: 0; border-left: 4px solid var(--c); padding: 8px 11px 9px; font-size: 14px; }
   .token .id { font-size: 12.5px; }
+  .token a.id { display: inline-flex; align-items: center; min-height: 44px; }
 }
 
 /* A phone: the three tabs fill one row, and whatever is tapped is at least 44 px high. */
