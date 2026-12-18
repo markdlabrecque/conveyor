@@ -1,7 +1,7 @@
 // Draws what the server read. Text reaches the page through textContent alone.
-// The Now page is in now.js, the Measures page in measures.js.
+// The Now and Plans pages are in now.js, the Measures page in measures.js.
 import { measuresPage, measuresQuery } from "./measures.js";
-import { nowPage } from "./now.js";
+import { nowPage, plansPage, plansTab } from "./now.js";
 
 const main = document.getElementById("main");
 const problem = document.getElementById("problem");
@@ -132,19 +132,20 @@ async function refresh(picked) {
   if (location.hash === "#/runs") history.replaceState(null, "", "#/events");
   const hash = location.hash || "#/now";
   const run = /^#\/runs\/(.+)$/.exec(hash)?.[1];
-  const page = hash === "#/measures" ? "measures" : hash === "#/events" ? "events" : run ? "run" : "now";
-  for (const name of ["now", "measures", "events"]) {
+  const page = hash === "#/measures" ? "measures" : hash === "#/plans" ? "plans" : hash === "#/events" ? "events" : run ? "run" : "now";
+  for (const name of ["now", "plans", "measures", "events"]) {
     document.getElementById(`nav-${name}`).toggleAttribute("aria-current", page === name);
   }
   showHealth();
   try {
-    const path = { measures: () => measuresQuery(), run: () => `/api/runs/${encodeURIComponent(run)}`, events: () => "/api/runs", now: () => "/api/now" };
+    const path = { measures: () => measuresQuery(), run: () => `/api/runs/${encodeURIComponent(run)}`, events: () => "/api/runs", now: () => "/api/now", plans: () => "/api/now" };
     const data = await get(path[page]());
     if (mine !== asked) return;
+    if (page === "now" || page === "plans") showPlans(data.tickets);
     problem.hidden = true;
     const elapsing = page === "run" && data.current ? Math.floor(Date.now() / 1000) : 0;
-    // The Now page says how long each ticket has waited, to the minute.
-    const minute = page === "now" ? Math.floor(Date.now() / 60_000) : 0;
+    // The Now and Plans pages say how long each ticket has waited, to the minute.
+    const minute = page === "now" || page === "plans" ? Math.floor(Date.now() / 60_000) : 0;
     const next = JSON.stringify([hash, data, elapsing, minute]);
     // A redraw would close a list being chosen from.
     if (next === drawn || (!picked && document.activeElement?.tagName === "SELECT")) return;
@@ -153,7 +154,7 @@ async function refresh(picked) {
     // A new table starts at its left edge, so the same page's tables go back to the column being read.
     const lefts = shown === hash ? [...main.querySelectorAll(".scroll")].map((s) => s.scrollLeft) : [];
     shown = hash;
-    main.replaceChildren(...page === "measures" ? measuresPage(data, () => refresh(true)) : { now: nowPage, events: runsPage, run: runPage }[page](data));
+    main.replaceChildren(...page === "measures" ? measuresPage(data, () => refresh(true)) : { now: nowPage, plans: plansPage, events: runsPage, run: runPage }[page](data));
     main.querySelectorAll(".scroll").forEach((s, i) => { if (lefts[i]) s.scrollLeft = lefts[i]; });
     if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
   } catch (error) {
@@ -163,13 +164,21 @@ async function refresh(picked) {
   }
 }
 
+/** Shows the Plans tab, with its count, only while a plan waits for this visitor. */
+const plansLink = document.getElementById("nav-plans");
+function showPlans(tickets) {
+  const tab = plansTab(tickets);
+  plansLink.hidden = tab.hidden;
+  plansLink.textContent = tab.text;
+}
+
 const healthLine = document.getElementById("health");
 // On a phone the line goes under the page, unless something fails.
 const phone = matchMedia("(max-width: 720px)");
 let service = { line: "", failing: [] };
 function showHealth() {
   // The Now page counts tickets itself, so its line leaves out the count of runs.
-  const onNow = !["#/measures", "#/events"].includes(location.hash) && !location.hash.startsWith("#/runs");
+  const onNow = !["#/measures", "#/events", "#/plans"].includes(location.hash) && !location.hash.startsWith("#/runs");
   healthLine.textContent = onNow ? service.line.replace(/^\d+ queued, \d+ running, \d+ waiting(; )?/, "") : service.line;
   const failing = service.failing.length > 0;
   healthLine.classList.toggle("bad", failing);
@@ -184,6 +193,10 @@ async function health() {
     service = { line: "health unknown", failing: [] };
   }
   showHealth();
+  // The Plans tab appears and goes on every page; a failed read leaves it as it was.
+  try {
+    showPlans((await get("/api/now")).tickets);
+  } catch {}
 }
 phone.addEventListener("change", showHealth);
 setInterval(health, 5000);

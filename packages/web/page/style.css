@@ -12,7 +12,7 @@ header, main { max-width: 1100px; margin: 0 auto; padding: 0 20px; }
 header { display: flex; gap: 24px; align-items: baseline; flex-wrap: wrap; }
 h1 { font-size: 18px; } h2 { font-size: 16px; margin: 24px 0 8px; } h3 { font-size: 13px; margin: 0 0 6px; }
 a { color: var(--a); }
-nav a { margin-right: 14px; } nav a[aria-current] { font-weight: 600; text-decoration-thickness: 2px; }
+nav a { margin-right: 14px; } nav a[hidden] { display: none; } nav a[aria-current] { font-weight: 600; text-decoration-thickness: 2px; }
 #problem { color: var(--bad); }
 .muted { color: var(--muted); } code { font-size: 12px; }
 table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
@@ -177,6 +177,8 @@ body.ask-open { display: grid; grid-template-columns: minmax(0, 1fr) 360px; grid
 .token .allows { margin-top: 4px; color: var(--muted); }
 .token .refused { color: var(--bad); }
 .token .refused:empty { display: none; }
+.plans { display: grid; gap: 4px; max-width: 640px; margin: 16px 0 24px; }
+.plans .token { margin-top: 0; grid-column: auto; }
 #health:empty { display: none; }
 .nothing { font-size: 28px; font-weight: 600; margin: 30px 0 0; }
 @container main (max-width: 760px) {

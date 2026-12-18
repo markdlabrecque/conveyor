@@ -17,6 +17,8 @@ import { loadDefinitions, validate } from "@foundry/kernel";
 import { serveView, type Now, type ViewOptions } from "@foundry/web";
 import { played } from "../../trackers/test/harness.ts";
 import { approvers, box, commitAll, configure, write, type Play } from "../../trackers/test/support.ts";
+// @ts-expect-error The page's own script, served as it is.
+import { plansTab } from "../page/now.js";
 
 const HOST = "machine.example.ts.net";
 const LISTED: Play = { planFiles: ["src/slug.js", "LICENSE"], alsoWrites: [{ LICENSE: "MIT\n" }] };
@@ -48,10 +50,11 @@ async function start(kind: "github" | "gitlab", play: Play = {}, protectedOk?: "
   });
   await run.tick();
   const runId = (await run.runs())[0]!.runId;
-  const offered = async (headers: Headers = SERVED) => ((await ask("GET", "/api/now", headers)).body as Now).tickets[0]!.approve;
+  const now = async (headers: Headers = SERVED) => (await ask("GET", "/api/now", headers)).body as Now;
+  const offered = async (headers: Headers = SERVED) => (await now(headers)).tickets[0]!.approve;
   const approve = (plan: string, headers: Headers = SERVED, body = JSON.stringify({ runId, plan })) => ask("POST", "/api/approve", headers, body);
   const waiting = async () => (await run.events()).every((e) => e.type !== "gate.answered");
-  return { t, run, runId, offered, approve, waiting };
+  return { t, run, runId, now, offered, approve, waiting };
 }
 
 const without = (name: string): Headers => Object.fromEntries(Object.entries(SERVED).filter(([key]) => key !== name));
@@ -88,6 +91,18 @@ for (const kind of ["github", "gitlab"] as const) {
     });
   });
 }
+
+test("the Plans tab shows to a listed approver alone, and goes once the plan is approved", async () => {
+  const { t, run, now, approve } = await start("github");
+  assert.deepEqual(plansTab((await now()).tickets), { hidden: false, text: "Plans (1)" });
+  for (const headers of [{ ...SERVED, "tailscale-user-login": "carol@github" }, without("tailscale-user-login"), { ...SERVED, host: "127.0.0.1" }]) {
+    assert.deepEqual(plansTab((await now(headers)).tickets), { hidden: true, text: "Plans" });
+  }
+  assert.equal((await approve(t.plan())).status, 200);
+  assert.equal(plansTab((await now()).tickets).hidden, true);
+  await run.tick();
+  assert.equal(plansTab((await now()).tickets).hidden, true);
+});
 
 describe("who is refused, and the plan goes on waiting", () => {
   let page: Awaited<ReturnType<typeof start>>;
