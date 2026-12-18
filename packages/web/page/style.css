@@ -353,7 +353,7 @@ main.fresh svg.graph path.edge { animation: fade var(--slow) var(--ease) 360ms b
   #health span + span::before { display: none; }
   header.scrolled #health { opacity: 1; transform: none; }
   header { position: static; }
-  body > #health { border-top: 1px solid var(--line); border-bottom: 0; }
+  body > #health { margin: 0; flex: none; border-top: 1px solid var(--line); border-bottom: 0; }
   main { padding-top: 20px; }
   .token .acts a, .token .acts button { min-height: 44px; }
   .scroll th, .scroll td { white-space: nowrap; }
