@@ -2,7 +2,7 @@
 // definition changes only through a git commit, which definitions_validate reads.
 import { fromJsonSchema, McpServer, ResourceNotFoundError, ResourceTemplate, type ServerContext } from "@modelcontextprotocol/server";
 import {
-  compare, GROUPS, loadDefinitions, parseSince, parseTraceparent, stats, validate, ValidationError, VERSION,
+  compare, GROUPS, loadDefinitions, parseSince, parseTraceparent, stats, validate, ValidationError, VERSION, workflowOf, workflowsOf,
   type Definitions, type Group, type RunRow, type StepRow, type Ticket,
 } from "@foundry/kernel";
 import { askTools } from "@foundry/ask";
@@ -229,21 +229,26 @@ export function createServer({ engine, root, scheduler, check }: Foundry): McpSe
       const { definitions, commit } = await valid(args.commit);
       return {
         commit,
-        workflows: Object.values(definitions.workflows).sort((a, b) => (a.id < b.id ? -1 : 1)).map((w) => ({
+        workflows: [
+          ...Object.values(definitions.workflows).map((w) => ({ w, owner: undefined as string | undefined })),
+          ...Object.entries(definitions.projectWorkflows ?? {}).flatMap(([owner, own]) => Object.values(own).map((w) => ({ w, owner }))),
+        ].sort((a, b) => (a.w.id < b.w.id ? -1 : a.w.id > b.w.id ? 1 : (a.owner ?? "") < (b.owner ?? "") ? -1 : 1)).map(({ w, owner }) => ({
           id: w.id,
+          ...(owner && { project: owner }),
           steps: Object.entries(w.steps).map(([id, s]) => ({ id, kind: s.kind })),
           projects: Object.values(definitions.projects)
-            .filter((p) => p.workflow === w.id || Object.values(p.labels ?? {}).includes(w.id)).map((p) => p.id).sort(),
+            .filter((p) => (!owner || p.id === owner) && workflowsOf(p).includes(w.id)).map((p) => p.id).sort(),
         })),
       };
     },
   );
 
-  tool<{ workflow?: string; commit?: string; run_id?: string }>(
+  tool<{ workflow?: string; project?: string; commit?: string; run_id?: string }>(
     "workflow_describe",
     "A workflow's graph as JSON and as Mermaid. With run_id, the graph that run uses, its live position and each step's numbers.",
     object({
       workflow: string("A workflow id. Needed without run_id."),
+      project: string("The project whose own workflows (factory/workflows/<project>/) are seen too."),
       commit: COMMIT,
       run_id: RUN_ID,
     }),
@@ -276,8 +281,10 @@ export function createServer({ engine, root, scheduler, check }: Foundry): McpSe
       }
       if (!args.workflow) throw new Error("give a workflow id or a run_id");
       const { definitions, commit } = await valid(args.commit);
-      if (!Object.hasOwn(definitions.workflows, args.workflow)) throw new Error(`workflow "${args.workflow}" does not exist`);
-      const workflow = definitions.workflows[args.workflow]!;
+      if (args.project !== undefined && !Object.hasOwn(definitions.projects, args.project)) throw new Error(`project "${args.project}" does not exist`);
+      const workflow = args.project !== undefined ? workflowOf(definitions, args.project, args.workflow)
+        : Object.hasOwn(definitions.workflows, args.workflow) ? definitions.workflows[args.workflow] : undefined;
+      if (!workflow) throw new Error(`workflow "${args.workflow}" does not exist`);
       return { commit, graph: workflow, mermaid: mermaid(workflow) };
     },
   );

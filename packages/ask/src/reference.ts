@@ -1,8 +1,8 @@
 // The measures, the README and the committed definitions.
 import { readFile } from "node:fs/promises";
 import {
-  compare, DEFAULT_LIMITS, formatMeasure, git, loadDefinitions, parseSince, stats,
-  type Definitions, type Group, type Project, type Workflow,
+  compare, DEFAULT_LIMITS, formatMeasure, git, loadDefinitions, parseSince, stats, workflowOf, workflowsOf,
+  type Definitions, type Group, type Workflow,
 } from "@foundry/kernel";
 import { brief } from "./page.ts";
 import { chatSpending } from "./runs.ts";
@@ -79,7 +79,6 @@ async function committed(root: string): Promise<{ definitions: Definitions; comm
 }
 
 const sorted = <T>(table: { [id: string]: T }) => Object.entries(table).sort(([a], [b]) => (a < b ? -1 : 1)).map(([, v]) => v);
-const workflowsOf = (project: Project) => [...new Set([project.workflow, ...Object.values(project.labels ?? {})])];
 const stepsOf = (workflow: Workflow) => Object.entries(workflow.steps)
   .map(([id, step]) => `${id} (${step.kind}${step.kind === "agent" ? ` ${step.agent.name}` : ""}${step.timeout ? `, ${step.timeout}` : ""})`).join(", ");
 
@@ -90,7 +89,7 @@ export async function settings(source: Source, { project }: { project?: string }
     throw new Error(`no project "${brief(project, 100)}"; there are ${projects.map((p) => p.id).join(", ")}`);
   }
   const chosen = project ? [definitions.projects[project]!] : projects;
-  const workflows = project ? [...new Set(chosen.flatMap(workflowsOf))] : Object.keys(definitions.workflows).sort();
+  const workflows = project ? workflowsOf(chosen[0]!) : Object.keys(definitions.workflows).sort();
   const agents = sorted(definitions.agents);
   const chat = await source.chat?.();
   const lines = [
@@ -101,7 +100,7 @@ export async function settings(source: Source, { project }: { project?: string }
   ];
   for (const p of chosen) {
     const tracker = p.tracker as { kind: string; repository?: string; path?: string } | undefined;
-    lines.push(`${p.id}${p.paused ? " (paused)" : ""}: workflow ${p.workflow}, branch ${p.branch ?? "default"}, environment ${p.environment}, tracker ${tracker ? `${tracker.kind} ${tracker.repository ?? tracker.path}` : "none"}`);
+    lines.push(`${p.id}${p.paused ? " (paused)" : ""}: workflow ${p.workflow}, branch ${p.branch ?? "default"}, environment ${p.environment}, workflows: ${workflowsOf(p).join(", ")}, tracker ${tracker ? `${tracker.kind} ${tracker.repository ?? tracker.path}` : "none"}`);
     if (p.labels) lines.push(`  labels that pick another workflow: ${Object.entries(p.labels).map(([l, w]) => `${l} -> ${w}`).join(", ")}`);
     lines.push(`  plan approval: ${p.approval ?? "command"}, approvers: ${p.approvers?.join(", ") || "none (only the CLI and MCP answer)"}, dependencies: ${p.dependencies ?? "fetch-only"}, browser step: ${p.browser ? "yes" : "no"}`);
     lines.push(project ? "  gates:" : `  gates: ${p.gates?.map((g) => g.name).join(", ") || "none"}`);
@@ -116,7 +115,7 @@ export async function settings(source: Source, { project }: { project?: string }
   }
   lines.push("", "workflows");
   for (const id of workflows) {
-    const workflow = definitions.workflows[id];
+    const workflow = project ? workflowOf(definitions, project, id) : definitions.workflows[id];
     if (workflow) lines.push(`${id}: ${stepsOf(workflow)}`);
   }
   return lines.join("\n");

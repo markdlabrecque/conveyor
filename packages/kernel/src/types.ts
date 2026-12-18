@@ -171,7 +171,13 @@ export interface Project {
   tracker?: { [key: string]: Json };
   environment: string;
   gates: GateCommand[];
+  /** The default workflow's id; always one the project offers. */
   workflow: string;
+  /**
+   * The ids of the workflows the project offers, shared ones or its own from factory/workflows/<project>/. `workflow` is
+   * always one of them and stays the default; each `labels` value must be one. Unset: `workflow` and the `labels` values.
+   */
+  workflows?: string[];
   /** Ticket label to workflow id. The first entry whose label the ticket has wins. */
   labels?: { [label: string]: string };
   limits?: { concurrent?: number };
@@ -266,6 +272,8 @@ export interface McpLock {
 
 export interface Definitions {
   workflows: { [id: string]: Workflow };
+  /** Workflows that belong to one project, from factory/workflows/<project>/, which no other project sees. */
+  projectWorkflows?: { [project: string]: { [id: string]: Workflow } };
   agents: { [name: string]: AgentDef };
   projects: { [id: string]: Project };
   environments: { [id: string]: Environment };

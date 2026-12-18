@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { git as kernelGit, loadDefinitions, SqliteJournal } from "@foundry/kernel";
-import { ceiling, compareBench, loadCases, materialize, runBench, savedResults, ticketCeiling, type TrialResult } from "@foundry/bench";
+import { caseWorkflow, ceiling, compareBench, loadCases, materialize, runBench, savedResults, ticketCeiling, type TrialResult } from "@foundry/bench";
 import { EDGES, factoryWithTwoPrompts, filesHolding, git, playedBench, spyExecutor, type Seen } from "./support.ts";
 import { scratch } from "../../kernel/test/scratch.ts";
 
@@ -201,6 +201,18 @@ test("the most agent minutes a run could take come from the agents' limits and h
   const cases = await loadCases(ROOT);
   const most = ceiling(definitions, cases, 3);
   assert.deepEqual([most.tickets, most.minutes], [36, 12600]);
+});
+
+test("a bench case may name one project's own workflow", async () => {
+  const { definitions } = await loadDefinitions(ROOT, { dirty: true });
+  const [first] = await loadCases(ROOT);
+  const own = structuredClone(definitions);
+  const flow = own.workflows[first!.workflow]!;
+  delete own.workflows[first!.workflow];
+  own.projectWorkflows = { sample: { [flow.id]: flow } };
+  assert.deepEqual(caseWorkflow(own, flow.id), { workflow: flow, owner: "sample" });
+  assert.equal(caseWorkflow(own, "nowhere"), undefined);
+  assert.equal(ceiling(own, [first!], 1).minutes, ceiling(definitions, [first!], 1).minutes);
 });
 
 test("foundry bench run prints the most minutes it could take and starts nothing without --yes", async () => {
