@@ -41,9 +41,10 @@ const flow = (merge: boolean) => [
   "deliver",
 ];
 
-export const reviseMergeRequest = workflow("revise-merge-request", { steps: after(false), flow: flow(false) });
-export const reviseWithMerge = workflow("revise-and-merge-base", { steps: after(true), flow: flow(true) });
+export const reviseMergeRequest = workflow("revise-merge-request", { title: "Revise merge request", steps: after(false), flow: flow(false) });
+export const reviseWithMerge = workflow("revise-and-merge-base", { title: "Revise merge request on the merged base", steps: after(true), flow: flow(true) });
 export const catchUp = workflow("revise-catch-up", {
+  title: "Catch up with the base branch",
   steps: {
     merge: command(PULL, { timeout: "2m" }),
     verify: gate(projectGates, { timeout: "10m" }),

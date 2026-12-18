@@ -86,6 +86,8 @@ test("over stdio a client starts a run, follows it, answers its gate and reads t
     [["greeter", "fix-and-test"], ["handbook", "docs-change"]]);
   assert.deepEqual((await call(client, "workflow_list")).workflows.map((w: any) => [w.id, w.projects]),
     [["agent-change", []], ["docs-change", ["greeter", "handbook"]], ["fix-and-test", ["greeter"]]]);
+  assert.deepEqual((await call(client, "workflow_list")).workflows.map((w: any) => [w.id, w.title]),
+    [["agent-change", "Agent change"], ["docs-change", "docs-change"], ["fix-and-test", "Fix and test"]]);
 
   const started = await call(client, "run_start", { project: "handbook", ticket: ticket("HB-7") },
     { traceparent: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01" });

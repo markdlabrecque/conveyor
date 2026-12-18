@@ -85,7 +85,13 @@ export type FlowNode =
 
 export interface Workflow {
   type: "workflow";
+  /** The slug: lower-case letters and digits separated by single dashes. Projects, labels and run records name it. */
   id: string;
+  /**
+   * A human-readable name. Optional so that workflows written before it, and stored run graphs, still load and replay;
+   * without one, the slug stands in for it (see `workflowTitle`).
+   */
+  title?: string;
   steps: { [id: string]: StepDef };
   flow: FlowNode[];
 }
