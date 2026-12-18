@@ -205,5 +205,17 @@ export async function missingPackages(repository: string, commit: string, output
   return names.filter((name) => !locked.has(name));
 }
 
+/** A name npm may be asked to install: no flag, path, URL or version spec can ride in on an agent's words. */
+export const NPM_NAME = /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
+
+/** Whether named packages can be installed by the one network stage: an npm project with a root lockfile, valid names. */
+export async function installable(repository: string, commit: string, names: string[]): Promise<boolean> {
+  if (!names.length || !names.every((n) => NPM_NAME.test(n))) return false;
+  return git(repository, "cat-file", "-e", `${commit}:package-lock.json`).then(() => true, () => false);
+}
+
+/** What the stage runs to add packages no lockfile holds: install scripts off, then the lockfile holds them. */
+export const installCommand = (names: string[]) => `npm install --save-exact --ignore-scripts --no-audit --no-fund ${names.join(" ")}`;
+
 /** The step ended because it changed dependencies and the project's policy is to stop. */
 export class DependencyStop extends Error {}
