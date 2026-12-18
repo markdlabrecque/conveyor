@@ -3,7 +3,7 @@
 // or closed; a stopped one stays until it is started again or closed, and a
 // cancelled one leaves. The page places each at its station and draws it.
 import type { Artifacts, Bundle, Event, GateRow, Manifest, RunRow, SqliteJournal, StepRow } from "@foundry/kernel";
-import { CAP_REASON } from "@foundry/kernel";
+import { CAP_REASON, projectTicketNumber } from "@foundry/kernel";
 
 /** The stations of the line, in order. */
 export const STATIONS = ["In line", "Plan", "Your answer", "Build", "Check", "Review", "Pull request"] as const;
@@ -89,16 +89,28 @@ async function known(store: SqliteJournal, artifacts: Artifacts, cache: NowCache
   return found;
 }
 
-/** The forge a run's ticket came from, or null for a ticket no poll follows. */
-function tracked(ticket: string, project: Bundle["project"] | null): { forge: "github" | "gitlab"; number: string; repository: string | null } | null {
-  const [, prefix, number] = /^(GH|GL)-([1-9]\d*)$/.exec(ticket) ?? [];
-  if (!number) return null;
-  const forge = prefix === "GH" ? "github" : "gitlab";
+/**
+ * The forge a run's ticket came from, or null for a ticket no poll follows. The project's tracker says which forge; a run
+ * whose project files were cleaned keeps only an old GH-n or GL-n id's forge.
+ */
+export function tracked(ticket: string, project: Bundle["project"] | null): { forge: "github" | "gitlab"; number: string; repository: string | null } | null {
+  if (!project) {
+    const [, prefix, number] = /^(GH|GL)-([1-9]\d*)$/.exec(ticket) ?? [];
+    return number ? { forge: prefix === "GH" ? "github" : "gitlab", number, repository: null } : null;
+  }
+  const kind = project.tracker?.kind;
   // A project with a local forge, or none, is not polled.
-  if (project && !["github", "gitlab"].includes(String(project.tracker?.kind))) return null;
-  const repository = project?.tracker?.repository;
-  return { forge, number, repository: typeof repository === "string" ? repository : null };
+  if (kind !== "github" && kind !== "gitlab") return null;
+  const number = projectTicketNumber(ticket, project);
+  if (number === null) return null;
+  const repository = project.tracker?.repository;
+  return { forge: kind, number: String(number), repository: typeof repository === "string" ? repository : null };
 }
+
+/** The page of the issue a run's ticket came from, or null when its repository is not known. */
+export const issueLink = (source: ReturnType<typeof tracked>, gitlabUrl: string): string | null => !source?.repository ? null
+  : source.forge === "github" ? `https://github.com/${source.repository}/issues/${source.number}`
+  : `${gitlabUrl.replace(/\/+$/, "")}/${source.repository}/-/issues/${source.number}`;
 
 function changeOf(events: Event[]): NowTicket["change"] {
   const url = (events.findLast((e) => e.type === "step.finished" && e.payload.kind === "deliver" && e.payload.status === "succeeded")
@@ -249,9 +261,7 @@ export async function now(store: SqliteJournal, artifacts: Artifacts, cache: Now
       if (revise && !revise.catchUp) revision = revise.round;
     } else position = delivered(base, events, revisions, stepsOf);
 
-    const issueUrl = !source?.repository ? null
-      : source.forge === "github" ? `https://github.com/${source.repository}/issues/${source.number}`
-      : `${gitlabUrl.replace(/\/+$/, "")}/${source.repository}/-/issues/${source.number}`;
+    const issueUrl = issueLink(source, gitlabUrl);
     tickets.push({
       project: base.project, ticket: base.ticket, title: manifest.ticket.title, ...position, revision,
       startedAt: base.createdAt, forge: source?.forge ?? null, issueUrl, change: changeOf(events),

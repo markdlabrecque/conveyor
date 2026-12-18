@@ -9,14 +9,14 @@ import { ClaudeCode } from "@foundry/agent";
 import { askService } from "@foundry/ask-agent";
 import { ceiling, compareBench, formatCeiling, formatComparison, formatTrials, loadCases, pinCases, runBench, savedResults } from "@foundry/bench";
 import {
-  acquire, Artifacts, checkProject, MERGED_LOOKED_AT, clean as cleanUp, compare, diskUsed, durationMs, Engine, formatCheck, formatMeasure, GROUPS, healthLine, loadDefinitions, lockPath, LocalExecutor,
-  DEFAULT_CONCURRENCY, parseAllowHost, parseSince, parseTicket, queue, readHealth, readHolder, type TokenHealth, replay, repoPath, Scheduler, SqliteJournal, stats, validate, ValidationError, VERSION, writeHealth,
+  acquire, Artifacts, checkProject, MERGED_LOOKED_AT, clean as cleanUp, compare, diskUsed, durationMs, Engine, formatCheck, formatMeasure, GROUPS, healthLine, loadDefinitions, lockPath, LocalExecutor, migrateTickets,
+  DEFAULT_CONCURRENCY, parseAllowHost, parseSince, parseTicket, queue, readHealth, readHolder, type TokenHealth, replay, repoPath, Scheduler, SqliteJournal, stats, ticketPrefixOf, validate, ValidationError, VERSION, writeHealth,
   type Executor, type Group, type PollHealth, type Project, type Workflow,
 } from "@foundry/kernel";
 import { McpSteps, writeLock } from "@foundry/mcp-steps";
 import { DockerExecutor, foundryImages } from "@foundry/sandbox";
 import {
-  DEFAULT_SERVER, foreignCopy, GitHubApp, GitHubForge, GitHubTickets, GitLabForge, GitLabTickets, gitlabIssueNumber, Intake, INTAKE_LABEL, issueNumber, LocalForge, TicketDeliverer,
+  DEFAULT_SERVER, foreignCopy, GitHubApp, GitHubForge, GitHubTickets, GitLabForge, GitLabTickets, Intake, INTAKE_LABEL, LocalForge, projectTicketNumber, TicketDeliverer,
 } from "@foundry/trackers";
 import { viewHandler } from "@foundry/web";
 import { connect } from "./github-connect.ts";
@@ -70,6 +70,11 @@ const USAGE = `foundry <command> [options]
   service credential gitlab-token --renew  rotates the stored GitLab token with itself and keeps the new one (the service also does it from 10 days before expiry)
   service credential <name>            reads the value on stdin, encrypts it with systemd-creds --user for the unit
                                        (github-token, gitlab-token, mcp-token, claude-oauth-token, anthropic-api-key)
+  tickets migrate [--apply] [--rollback]
+                                       gives runs with GH-n or GL-n ids their project's prefix (FLT-n), keeping the old id
+                                       as an alias; prints the plan per project and changes nothing without --apply. --apply
+                                       backs up the journal to <data>/backups first and needs the service stopped;
+                                       --rollback --apply gives them their old ids back
   gate list
   gate answer <run> <step> --choice <value> [--comment <text>]
   cancel <run>
@@ -96,7 +101,7 @@ const { values: flags, positionals } = parseArgs({
     compare: { type: "string" }, json: { type: "boolean" }, choice: { type: "string" }, comment: { type: "string" },
     concurrency: { type: "string" }, "daily-cap": { type: "string" }, from: { type: "string" }, trials: { type: "string" }, case: { type: "string" }, "stop-at-usd": { type: "string" }, yes: { type: "boolean" }, run: { type: "string" }, port: { type: "string" }, "allow-host": { type: "string" }, executor: { type: "string" }, stdio: { type: "boolean" }, "otlp-endpoint": { type: "string" }, name: { type: "string" }, "app-name": { type: "string" }, organization: { type: "string" }, credentials: { type: "string" },
     "stop-seconds": { type: "string" }, workspaces: { type: "string" }, artifacts: { type: "string" }, images: { type: "string" },
-    "dry-run": { type: "boolean" }, source: { type: "string" }, to: { type: "string" }, force: { type: "boolean" }, "move-existing": { type: "boolean" }, "no-start": { type: "boolean" }, "purge-credentials": { type: "boolean" }, renew: { type: "boolean" }, follow: { type: "boolean" }, lines: { type: "string" }, help: { type: "boolean" },
+    "dry-run": { type: "boolean" }, apply: { type: "boolean" }, rollback: { type: "boolean" }, source: { type: "string" }, to: { type: "string" }, force: { type: "boolean" }, "move-existing": { type: "boolean" }, "no-start": { type: "boolean" }, "purge-credentials": { type: "boolean" }, renew: { type: "boolean" }, follow: { type: "boolean" }, lines: { type: "string" }, help: { type: "boolean" },
   },
 });
 
@@ -169,24 +174,26 @@ function docker(): DockerExecutor {
 const warn = (message: string) => console.error(`warning: ${message}`);
 
 /** A GitHub project's repository, or null when its tracker is another kind. */
-function github(project: Project): { repository: string; label: string; token?: string; app?: GitHubApp; api?: string } | null {
+function github(project: Project): { repository: string; label: string; prefix: string; token?: string; app?: GitHubApp; api?: string } | null {
   const { kind, repository, label } = project.tracker ?? {};
   if (kind !== "github") return null;
   return {
     repository: typeof repository === "string" ? repository : "",
     label: typeof label === "string" && label ? label : INTAKE_LABEL,
+    prefix: ticketPrefixOf(project),
     // The app, when there is one, signs in; a personal token keeps working without it.
     ...(githubApp ? { app: githubApp } : githubToken ? { token: githubToken } : {}),
   };
 }
 
 /** A GitLab project's path, or null when its tracker is another kind. */
-function gitlab(project: Project): { repository: string; label: string; token?: () => string; server: string } | null {
+function gitlab(project: Project): { repository: string; label: string; prefix: string; token?: () => string; server: string } | null {
   const { kind, repository, label } = project.tracker ?? {};
   if (kind !== "gitlab") return null;
   return {
     repository: typeof repository === "string" ? repository : "",
     label: typeof label === "string" && label ? label : INTAKE_LABEL,
+    prefix: ticketPrefixOf(project),
     server: gitlabServer,
     ...(gitlabToken && { token: () => gitlabLive }),
   };
@@ -421,6 +428,32 @@ async function backupBeforeUpgrade(): Promise<void> {
   writeFileSync(file, `${VERSION}\n`);
 }
 
+/** `foundry tickets migrate`: a dry run unless --apply, which backs up the journal first. Holds the factory's lock throughout. */
+async function ticketsMigrate(): Promise<number> {
+  const release = acquire(lockPath(root), root, dataDir);
+  const store = new SqliteJournal(join(dataDir, "journal.sqlite"));
+  try {
+    const { definitions } = await loadDefinitions(root, source);
+    const options = { apply: flags.apply === true, rollback: flags.rollback === true };
+    const plan = await migrateTickets(store, definitions.projects, { rollback: options.rollback });
+    const runs = (n: number) => `${n} run${n === 1 ? "" : "s"}`;
+    for (const line of plan.lines) console.log(line);
+    if (!options.apply) {
+      console.log(`dry run: ${runs(plan.changes.length)} would ${options.rollback ? "get their old ids back" : "be renamed"}; --apply does it`);
+      return 0;
+    }
+    const copy = join(dataDir, "backups", `journal-before-ticket-${options.rollback ? "rollback" : "migration"}-${new Date().toISOString().replace(/[:.]/g, "-")}.sqlite`);
+    await store.backup(copy);
+    console.log(`journal backed up: ${copy}`);
+    const done = await migrateTickets(store, definitions.projects, options);
+    console.log(`${runs(done.changes.length)} ${options.rollback ? "got their old ids back" : "renamed"}`);
+    return 0;
+  } finally {
+    await store.close();
+    release();
+  }
+}
+
 function portFlag(): number | undefined {
   if (flags.port === undefined) return undefined;
   const port = Number(flags.port);
@@ -575,7 +608,7 @@ async function poll(served: { engine: Engine; scheduler: Scheduler }, onHealth: 
       const lab = gitlabToken ? gitlab(project) : null;
       return lab && { source: new GitLabTickets(lab), forge: new GitLabForge(lab), label: lab.label };
     },
-    owns: (id) => issueNumber(id) !== null || gitlabIssueNumber(id) !== null,
+    owns: (id, project) => projectTicketNumber(id, project) !== null,
     onHealth,
     warn,
   });
@@ -803,6 +836,9 @@ async function main(): Promise<number> {
     case "stats":
       await statsCommand(engine());
       return 0;
+    case "tickets":
+      if (first !== "migrate") throw new Error("tickets takes: migrate");
+      return ticketsMigrate();
     case "gate": {
       const foundry = engine();
       if (first === "list") {

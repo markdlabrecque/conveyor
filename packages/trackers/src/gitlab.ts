@@ -8,6 +8,7 @@ import {
 } from "@foundry/kernel";
 import { isFoundryCommand } from "./commands.ts";
 import { updateMirror } from "./mirror.ts";
+import { ticketNumber } from "./ticket-id.ts";
 
 export interface GitLabOptions {
   /** The project's path, `group/name` or `group/subgroup/name`; the one project the token is used on. */
@@ -16,11 +17,12 @@ export interface GitLabOptions {
   token?: string | (() => string);
   /** The GitLab server. Not read from factory/, so that no definition can send the token elsewhere. */
   server?: string;
+  /** What starts the project's ticket ids, such as RGS in RGS-12. Default: GL. Old GL-n ids are read either way. */
+  prefix?: string;
 }
 
 export const DEFAULT_SERVER = "https://git.affinitybridge.com";
 export const PROJECT_PATH = /^[A-Za-z0-9_][A-Za-z0-9_.-]*(\/[A-Za-z0-9_][A-Za-z0-9_.-]*)+$/;
-const TICKET_ID = /^GL-([1-9]\d*)$/;
 /** Developer and above. Anyone else who can comment must not reach an agent's prompt. */
 const TRUSTED_LEVEL = 30;
 /** Marks what Foundry wrote, so that it is found again and never read as part of a ticket. */
@@ -30,10 +32,7 @@ const BRANCH_NOT_VISIBLE = JSON.stringify({ source_branch: ["does not exist"] })
 const LABEL_COLOR = "#1d76db";
 const LABEL_DESCRIPTION = "Foundry starts a run on this issue";
 
-export const gitlabIssueNumber = (id: string): number | null => {
-  const match = TICKET_ID.exec(id);
-  return match ? Number(match[1]) : null;
-};
+export const gitlabIssueNumber = (id: string, prefix = "GL"): number | null => ticketNumber(id, prefix, "GL");
 
 export class GitLabError extends Error {
   status: number;
@@ -189,7 +188,8 @@ class Client {
 
 export class GitLabTickets implements TicketSource {
   #client: Client;
-  constructor(options: GitLabOptions) { this.#client = new Client(options); }
+  #prefix: string;
+  constructor(options: GitLabOptions) { this.#client = new Client(options); this.#prefix = options.prefix ?? "GL"; }
 
   async reachable(): Promise<boolean> {
     return this.#client.project().then(() => true, (error) => {
@@ -213,11 +213,11 @@ export class GitLabTickets implements TicketSource {
 
   async listReady(label: string): Promise<string[]> {
     const issues = await this.#client.list<Issue>(`/issues?state=opened&labels=${encodeURIComponent(label)}&order_by=created_at&sort=asc`);
-    return issues.map((issue) => `GL-${issue.iid}`);
+    return issues.map((issue) => `${this.#prefix}-${issue.iid}`);
   }
 
   async get(id: string): Promise<TrackedTicket | null> {
-    const iid = gitlabIssueNumber(id);
+    const iid = gitlabIssueNumber(id, this.#prefix);
     if (iid === null) return null;
     let issue: Issue;
     try {
@@ -239,16 +239,16 @@ export class GitLabTickets implements TicketSource {
   }
 
   async comment(id: string, body: string, key: string): Promise<void> {
-    await post(this.#client, `/issues/${gitlabIssueNumber(id)}/notes`, body, key);
+    await post(this.#client, `/issues/${gitlabIssueNumber(id, this.#prefix)}/notes`, body, key);
   }
 
   async comments(id: string): Promise<TicketComment[]> {
-    const path = `/issues/${gitlabIssueNumber(id)}/notes`;
+    const path = `/issues/${gitlabIssueNumber(id, this.#prefix)}/notes`;
     return notesOf(this.#client, path, await this.#client.list<Note>(`${path}?sort=asc&order_by=created_at`));
   }
 
   async reactions(id: string, key: string): Promise<CommentReactions | null> {
-    const iid = gitlabIssueNumber(id);
+    const iid = gitlabIssueNumber(id, this.#prefix);
     const own = (await this.#client.list<Note>(`/issues/${iid}/notes?sort=asc&order_by=created_at`)).find((n) => n.id !== undefined && n.body?.includes(`${MARK}comment: ${key} -->`));
     if (!own) return null;
     const all = await this.#client.list<{ name: string; user?: { id: number } | null; created_at?: string }>(`/issues/${iid}/notes/${own.id}/award_emoji`);
@@ -259,7 +259,7 @@ export class GitLabTickets implements TicketSource {
   }
 
   async labeledBy(id: string, label: string): Promise<{ userId: string; createdAt: number } | null> {
-    const events = await this.#client.list<{ action: string; label?: { name: string } | null; user?: { id: number } | null; created_at?: string }>(`/issues/${gitlabIssueNumber(id)}/resource_label_events`);
+    const events = await this.#client.list<{ action: string; label?: { name: string } | null; user?: { id: number } | null; created_at?: string }>(`/issues/${gitlabIssueNumber(id, this.#prefix)}/resource_label_events`);
     const added = events.filter((e) => e.action === "add" && e.label?.name === label && e.user && e.created_at)
       .map((e) => ({ userId: String(e.user!.id), createdAt: Date.parse(e.created_at!) })).sort((a, b) => a.createdAt - b.createdAt);
     return added.at(-1) ?? null;
@@ -272,13 +272,13 @@ export class GitLabTickets implements TicketSource {
   }
 
   async close(id: string): Promise<void> {
-    await this.#client.request("PUT", `/issues/${gitlabIssueNumber(id)}`, { state_event: "close" });
+    await this.#client.request("PUT", `/issues/${gitlabIssueNumber(id, this.#prefix)}`, { state_event: "close" });
   }
 
   async setLabels(id: string, change: { add: string[]; remove: string[] }): Promise<void> {
     if (!change.add.length && !change.remove.length) return;
     // One write: GitLab adds and removes together, and a label that is not there is no error.
-    await this.#client.request("PUT", `/issues/${gitlabIssueNumber(id)}`, {
+    await this.#client.request("PUT", `/issues/${gitlabIssueNumber(id, this.#prefix)}`, {
       add_labels: change.add.join(","),
       remove_labels: change.remove.join(","),
     });

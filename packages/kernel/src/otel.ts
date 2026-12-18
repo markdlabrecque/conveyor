@@ -32,7 +32,8 @@ export function tracePayload(events: Event[]) {
   const based = events.findLast((e) => e.type === "run.based")?.payload.baseCommit;
   const manifest = { ...first.payload.manifest, ...(based && { baseCommit: based }) };
   const runId = first.runId;
-  const end = events.at(-1)!;
+  // A rename by `foundry tickets migrate` comes long after the run, so it does not end it.
+  const end = events.findLast((e) => e.type !== "run.renamed") ?? first;
   const finished = events.findLast((e) => e.type === "run.finished");
   const spans = new Map<string, { started: Event; last: Event; attempts: number; usage: { [k: string]: number }; events: object[] }>();
 

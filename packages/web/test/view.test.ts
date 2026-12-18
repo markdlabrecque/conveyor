@@ -164,6 +164,13 @@ test("the project and kind of work filters leave only their runs", async () => {
   assert.deepEqual(await counts("project=another"), [0, 0, "-"]);
 });
 
+// Intent: GH-5's "old web links must not 404": a ticket id, new or legacy, gives its newest run.
+test("a run page asked for by a ticket id shows that ticket's newest run, and an unknown one is not found", async () => {
+  const page = await get("/api/runs/GR-2");
+  assert.deepEqual([page.run.runId, page.run.ticket], [finished, "GR-2"]);
+  assert.equal((await fetch(new URL("/api/runs/GR-999", view.url))).status, 404);
+});
+
 test("a commit with no runs is refused with the reason", async () => {
   const response = await fetch(new URL(`/api/measures?older=${first}&newer=ffffffff`, view.url));
   assert.equal(response.status, 400);

@@ -17,3 +17,4 @@ export type { GitLabOptions } from "./gitlab.ts";
 export { MAX_REVISIONS, isRevision, mergeConflicts, reviseBody, untrusted } from "./revise.ts";
 export { NO_PICTURES, postPictures } from "./pictures.ts";
 export type { Posted } from "./pictures.ts";
+export { projectTicketNumber, sameTicket, ticketNumber } from "./ticket-id.ts";

@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { writeHealth } from "@foundry/kernel";
+import { migrateTickets, writeHealth } from "@foundry/kernel";
 import { askTools, MAX_ANSWER, type Source } from "@foundry/ask";
 import { clean, sandbox, write } from "../../kernel/test/support.ts";
 import { ALL, FIRST_46, OUT_OF_TURNS, recording, replayed, RETRIED, REVISION, SECOND_46, type Recording } from "./recordings.ts";
@@ -67,6 +67,25 @@ test("a ticket with several runs gives its newest run and names the others", asy
   assert.deepEqual(found.split("\n").slice(1).map((l) => l.split(" ")[0]), [SECOND_46, FIRST_46]);
   assert.match(await ask("find_runs", { state: "failed", since: "2026-12-16" }), new RegExp(`^1 runs match[^\n]*\n${OUT_OF_TURNS} seymour GH-84 failed`));
   await assert.rejects(ask("run_story", { run: "GH-9999" }), /no run or ticket "GH-9999"; find_runs lists them/);
+});
+
+// Intent: GH-5's "old ids and links keep resolving": after `foundry tickets migrate` the
+// recorded Seymour runs are found by their GH-n ids and by their new SYM-n ones.
+test("after the ticket migration the runs answer to their old and new ids", async () => {
+  const { ask, store } = await asking();
+  const plan = await migrateTickets(store, { seymour: { id: "seymour" } }, { apply: true });
+  assert.deepEqual(plan.lines, ["seymour: 5 runs GH-n -> SYM-n"]);
+  for (const run of ["GH-85", "sym-85"]) {
+    const story = await ask("run_story", { run });
+    assert.ok(story.startsWith(`${REVISION}: seymour SYM-85`), story);
+    assert.ok(story.includes(`other runs of SYM-85: ${RETRIED} (delivered`), story);
+  }
+  for (const ticket of ["GH-46", "SYM-46"]) {
+    const found = await ask("find_runs", { ticket });
+    assert.deepEqual(found.split("\n").slice(1).map((l) => l.split(" ").slice(0, 3).join(" ")), [`${SECOND_46} seymour SYM-46`, `${FIRST_46} seymour SYM-46`]);
+  }
+  assert.match(await ask("step_detail", { run: "GH-84", step: "implement" }), /error \(limit\): the agent reached its limit of 60 turns/);
+  assert.match(await ask("find_runs", { state: "failed", since: "2026-12-16" }), new RegExp(`\n${OUT_OF_TURNS} seymour SYM-84 failed`));
 });
 
 test("step_detail gives a step's error, its failing tests and the plan", async () => {
