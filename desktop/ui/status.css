@@ -511,3 +511,6 @@ svg.graph .succeeded rect, svg.graph .running rect, svg.graph .waiting rect, svg
 .token .heading { display: block; margin-top: 12px; color: var(--muted); font: var(--h3); letter-spacing: .04em; text-transform: uppercase; font-size: 11.5px; }
 .token .none { color: var(--muted); }
 @media (max-width: 720px) { .token a.id { display: inline-flex; align-items: center; min-height: 44px; } }
+/* The app's content policy blocks data: images, so the knob's sun and moon are bundled files, in the colours the page gives them. */
+#theme i::before { -webkit-mask: none; mask: none; background: url("sun.svg") center / contain no-repeat; }
+:root[data-theme="dark"] #theme i::before { -webkit-mask: none; mask: none; background: url("moon.svg") center / contain no-repeat; }
