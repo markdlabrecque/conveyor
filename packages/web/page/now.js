@@ -1,7 +1,17 @@
 // The Now page: the tickets in progress across all projects, each at its station
 // along one line. It draws what /api/now read; text reaches the page through
 // textContent alone. It links out, and offers one thing to do: approving a waiting
-// plan, to a person the server says may.
+// plan, to a person the server says may. The Plans page lists just those plans, and
+// its tab shows only while there is one.
+
+/** The plans this visitor may approve, the longest wait first. */
+export const pendingPlans = (tickets) => tickets.filter((t) => t.approve).sort((a, b) => a.since - b.since);
+
+/** The Plans tab: hidden unless a plan waits for this visitor. */
+export function plansTab(tickets) {
+  const n = pendingPlans(tickets).length;
+  return { hidden: n === 0, text: n ? `Plans (${n})` : "Plans" };
+}
 
 const STATIONS = ["In line", "Plan", "Your answer", "Build", "Check", "Review", "Pull request"];
 /** The stations where the next move is a person's. */
@@ -113,4 +123,18 @@ export function nowPage({ tickets, usual, lastMerged }) {
     h("p", { class: "lead" }, lead),
     h("div", { class: "line" }, h("div", { class: "loop", "aria-hidden": "true" }, h("span", {}, "a revision goes back to Build")), ...stations),
   ].filter(Boolean);
+}
+
+export function plansPage({ tickets }) {
+  const pending = pendingPlans(tickets);
+  if (!pending.length) {
+    return [h("h2", {}, "Plans waiting for your approval"),
+      h("p", { class: "nothing" }, "No plan waits for your approval."),
+      h("p", { class: "lead" }, h("a", { href: "#/now" }, "See the tickets in progress"))];
+  }
+  return [
+    h("h2", {}, "Plans waiting for your approval"),
+    h("p", { class: "lead" }, `${count(pending.length, "plan")} you may approve, the longest wait first. Approving starts the build.`),
+    h("div", { class: "plans" }, ...pending.map(token)),
+  ];
 }
