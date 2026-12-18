@@ -12,5 +12,8 @@ export default project("sample", {
     { name: "test", run: "node --test" },
     { name: "style", run: "node scripts/check-style.mjs" },
   ],
+  // The careful default, and the quick one for tickets labelled foundry:quick.
   workflow: "ticket-to-merge-request",
+  workflows: ["ticket-to-merge-request", "quick-merge-request"],
+  labels: { "foundry:quick": "quick-merge-request" },
 });

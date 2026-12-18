@@ -49,9 +49,16 @@ export function ticketCeiling(workflow: Workflow): { minutes: number; agents: Ag
 
 export interface Ceiling { tickets: number; minutes: number; perCase: { id: string; minutes: number }[] }
 
+/** A case's workflow: a shared one, else one project's own, with that project's id. */
+export function caseWorkflow(definitions: Definitions, id: string): { workflow: Workflow; owner?: string } | undefined {
+  if (Object.hasOwn(definitions.workflows, id)) return { workflow: definitions.workflows[id]! };
+  for (const [owner, own] of Object.entries(definitions.projectWorkflows ?? {})) if (Object.hasOwn(own, id)) return { workflow: own[id]!, owner };
+  return undefined;
+}
+
 export function ceiling(definitions: Definitions, cases: BenchCase[], trials: number): Ceiling {
   const perCase = cases.map((c) => {
-    const workflow = definitions.workflows[c.workflow];
+    const workflow = caseWorkflow(definitions, c.workflow)?.workflow;
     if (!workflow) throw new Error(`case ${c.id}: workflow "${c.workflow}" does not exist at these definitions`);
     return { id: c.id, ...ticketCeiling(workflow) };
   });

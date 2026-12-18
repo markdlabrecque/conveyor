@@ -11,6 +11,7 @@ import {
 } from "@foundry/kernel";
 import { LocalForge, TicketDeliverer } from "@foundry/trackers";
 import { HIDDEN_DIR, loadCases, materialize, type AnswerRule, type BenchCase } from "./cases.ts";
+import { caseWorkflow } from "./cost.ts";
 
 export interface TrialResult {
   case: string;
@@ -166,7 +167,11 @@ async function trial({ engine, store, options, c, commit, definitions, number, d
   await materialize(c, repo);
   const forge = join(work, "forge.git");
   await git(work, "clone", "--quiet", "--bare", repo, forge);
-  const withProject = { ...definitions, projects: { ...definitions.projects, [`bench-${c.id}`]: project(c, repo, forge) } };
+  const owner = caseWorkflow(definitions, c.workflow)?.owner;
+  const withProject = {
+    ...definitions, projects: { ...definitions.projects, [`bench-${c.id}`]: project(c, repo, forge) },
+    ...(owner && { projectWorkflows: { ...definitions.projectWorkflows, [`bench-${c.id}`]: definitions.projectWorkflows![owner]! } }),
+  };
   const problems = validate(withProject);
   if (problems.length) throw new ValidationError(problems);
 
