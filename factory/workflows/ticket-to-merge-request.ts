@@ -31,6 +31,7 @@ export const Review = object({ blocking: texts, notes: texts, made_up: MadeUp })
 const Mend = object({ summary: text, tests_added: texts, notes: texts, made_up: MadeUp });
 
 export default workflow("ticket-to-merge-request", {
+  title: "Ticket to merge request",
   steps: {
     baseline: gate(projectGates, { record: "baseline", timeout: "10m" }),
     // A model that is briefly overloaded, a network blip or a failed push passes by itself: those errors, and only those,

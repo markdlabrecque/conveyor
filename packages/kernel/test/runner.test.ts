@@ -25,16 +25,16 @@ const runGraph = (box: Sandbox, flow: Workflow) =>
 test("a failed command is retried from the step's start tree, and no more often than asked", async () => {
   const box = sandbox();
   const flaky = "echo try >> ../../../tries; test ! -e left-over || exit 9; touch left-over; test $(wc -l < ../../../tries) -ge 2";
-  const passed = runGraph(box, workflow("retries", { steps: { fetch: command(flaky, { timeout: "1m", retries: 1, backoff: "10ms" }) }, flow: ["fetch"] }));
+  const passed = runGraph(box, workflow("retries", { title: "Retries", steps: { fetch: command(flaky, { timeout: "1m", retries: 1, backoff: "10ms" }) }, flow: ["fetch"] }));
   assert.equal(runsIn(passed.out)[0]?.state, "delivered", passed.err + passed.out);
-  const failed = runGraph(box, workflow("gives-up", { steps: { fetch: command("echo x >> ../../../count; false", { timeout: "1m", retries: 2, backoff: "10ms" }) }, flow: ["fetch"] }));
+  const failed = runGraph(box, workflow("gives-up", { title: "Gives up", steps: { fetch: command("echo x >> ../../../count; false", { timeout: "1m", retries: 2, backoff: "10ms" }) }, flow: ["fetch"] }));
   assert.equal(runsIn(failed.out)[0]?.state, "failed");
   assert.equal(readFileSync(join(box.data, "count"), "utf8"), "x\nx\nx\n");
 });
 
 test("a step over its timeout is stopped with everything it started, and the run fails", () => {
   const box = sandbox();
-  const result = runGraph(box, workflow("slow", { steps: { build: command("(sleep 3; touch ../../../survived) & sleep 30", { timeout: "300ms" }) }, flow: ["build"] }));
+  const result = runGraph(box, workflow("slow", { title: "Slow", steps: { build: command("(sleep 3; touch ../../../survived) & sleep 30", { timeout: "300ms" }) }, flow: ["build"] }));
   assert.match(result.out, /slow {2}failed {2}step "build" could not run/);
   // The background child held the output open: had it lived, the step would have waited for it and it would have written.
   assert.equal(existsSync(join(box.data, "survived")), false);
@@ -42,7 +42,7 @@ test("a step over its timeout is stopped with everything it started, and the run
 
 test("another process can cancel a run in the middle of a step", { timeout: 30_000 }, async (t) => {
   const box = sandbox();
-  const flow = graph(box, workflow("long", { steps: { build: command("touch ../../../started; sleep 50", { timeout: "1m" }) }, flow: ["build"] }));
+  const flow = graph(box, workflow("long", { title: "Long", steps: { build: command("touch ../../../started; sleep 50", { timeout: "1m" }) }, flow: ["build"] }));
   const engine = spawn(process.execPath, [CLI, "run", "--project", "greeter", "--ticket", box.ticket("GR-31"), "--graph", flow, "--factory", box.factory, "--data", box.data], { env: clean() });
   let out = "";
   engine.stdout.on("data", (chunk) => (out += chunk));
@@ -59,7 +59,7 @@ test("another process can cancel a run in the middle of a step", { timeout: 30_0
 
 test("a gate nobody answers in time ends the run as needs_person", () => {
   const box = sandbox();
-  const waiting = runGraph(box, workflow("ask", { steps: { approve: human("Ship it?", { timeout: "1ms" }) }, flow: ["approve"] }));
+  const waiting = runGraph(box, workflow("ask", { title: "Ask", steps: { approve: human("Ship it?", { timeout: "1ms" }) }, flow: ["approve"] }));
   const [run] = runsIn(waiting.out);
   assert.equal(run?.state, "waiting");
   assert.match(box.cli(["gate", "answer", run!.id, "approve", "--choice", "approve"]).err, /has expired/);
@@ -90,7 +90,7 @@ test("an agent result that does not match its schema fails the run and keeps its
 test("a retried delivery finds the earlier one instead of delivering twice", async () => {
   const box = sandbox();
   write(box.factory, {
-    "factory/workflows/ship.ts": `import { deliver, workflow } from "@foundry/kernel";\nexport default workflow("ship", { steps: { deliver: deliver({ timeout: "1m", retries: 1, backoff: "10ms" }) }, flow: ["deliver"] });\n`,
+    "factory/workflows/ship.ts": `import { deliver, workflow } from "@foundry/kernel";\nexport default workflow("ship", { title: "Ship", steps: { deliver: deliver({ timeout: "1m", retries: 1, backoff: "10ms" }) }, flow: ["deliver"] });\n`,
     "factory/projects/greeter.ts": readFileSync(join(box.factory, "factory/projects/greeter.ts"), "utf8").replace('workflow: "fix-and-test"', 'workflow: "ship"'),
   });
   commitAll(box.factory, "feat: ship");
