@@ -6,7 +6,12 @@
   },
   "played": [],
   "check": {
-    "run": "node .bench-hidden/check.mjs"
+    "expects": {
+      "asks": false,
+      "files": [
+        ".gitlab-ci.yml"
+      ]
+    }
   },
   "input": "2bb9234a99da4867f66835730a8583d9d362f11281af21168c3496f038d6613e"
 }

@@ -8,6 +8,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { hashOf, type Json } from "@foundry/kernel";
 import type { BenchCase } from "../cases.ts";
+import type { Expects } from "./expects.ts";
 import { KINDS, SEVERITIES, type Label } from "../review/set.ts";
 
 /** The roles whose result is files in the step's commit; every other role's result is its structured output. */
@@ -23,8 +24,9 @@ export interface StartDef {
    * `run` is a command run in a fresh workspace on the step's commit, with `.bench-hidden` holding the start's `hidden`
    * folder, and for a reading role the step's output as `.bench-hidden/output.json`. `caseHidden` adds the case's own
    * hidden folder. `faults` scores a reader's blocking findings with catches(): each fault must be named by one.
+   * `expects` scores a planning role's answer against data, with no command.
    */
-  check: { run?: string; caseHidden?: boolean; faults?: Label[] };
+  check: { run?: string; caseHidden?: boolean; faults?: Label[]; expects?: Expects };
   /** The hash of the measured call's input without its definition; a trial whose input hashes otherwise is void. */
   input?: string;
 }
@@ -95,7 +97,11 @@ function validate(def: StartDef, where: string, c: BenchCase, dir: string): void
   }
   if (def.input !== undefined && !/^[0-9a-f]{64}$/.test(def.input)) bad("input must be a SHA-256 in hex");
   const check = def.check;
-  if (!check || (!check.run && !check.faults)) bad("check needs a run command, or faults for a reader");
+  if (!check || (!check.run && !check.faults && !check.expects)) bad("check needs a run command, or faults or expects for a reader");
+  if (check.expects) {
+    if (writes(def.role)) bad("a writing role is checked by a command on its commit, not by expects");
+    if (typeof check.expects.asks !== "boolean") bad("expects.asks must say whether the answer asks a question");
+  }
   if (check.faults) {
     if (writes(def.role)) bad("a writing role is checked by a command on its commit, not by faults");
     for (const f of check.faults) {

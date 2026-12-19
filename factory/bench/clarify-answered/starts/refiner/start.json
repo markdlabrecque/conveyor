@@ -21,7 +21,15 @@
     }
   ],
   "check": {
-    "run": "node .bench-hidden/check.mjs"
+    "expects": {
+      "asks": false,
+      "files": [
+        "src/receipt.js"
+      ],
+      "says": [
+        "C$"
+      ]
+    }
   },
   "input": "fa6bd7b92bac6dc8652fcdbf047afc7aa68bd3d09b0e812d3b371358af38186b"
 }

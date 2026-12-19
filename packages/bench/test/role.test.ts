@@ -9,6 +9,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { before, test } from "node:test";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { StepError } from "@foundry/kernel";
 import { loadCases, loadStarts, roleResultsDir, runRole, savedRoleTrials, type RoleTrial } from "@foundry/bench";
 import { exampleBackend } from "./role-support.ts";
 import { factoryWithTwoPrompts } from "./support.ts";
@@ -189,4 +190,54 @@ test("foundry bench pin writes the pins of every start, the ones the harness the
   assert.match(first.stdout, /pinned starts: .*small-fix\/implementer/);
   assert.deepEqual((await loadStarts(await loadCases(made.factory))).map((s) => [s.id, s.input]), committed, "the committed pins are what a fresh pin finds");
   assert.match(cli(made, "bench", "pin").stdout, /every start is pinned/);
+});
+
+test("a fault that is not the model's is void, spends towards the limit, and starts no further trial", async () => {
+  const made = factoryWithTwoPrompts();
+  const ids = ["cannot-be-met/planner", "needs-question/planner"];
+  const faults = [
+    new StepError("the login has expired", "refused"),
+    new StepError("the service is unreachable", "limit", { resumeAt: Date.now() + 3_600_000 }),
+  ];
+  for (const fault of faults) {
+    let calls = 0;
+    const run = await runRole({
+      factory: made.factory, data: made.data, definitions: made.a, role: "planner", starts: ids, trials: 2,
+      agent: { run: async () => { calls++; throw fault; } },
+    });
+    assert.deepEqual(run.trials, [], "a setup or service fault scores nothing against the model");
+    assert.equal(run.voided.length, 1, "no trial starts after the fault");
+    assert.equal(run.voided[0]!.halt, true);
+    assert.match(run.halted ?? "", /cannot-be-met\/planner #1/);
+    assert.equal(calls >= 1, true);
+    assert.deepEqual(await savedRoleTrials(made.data, made.a, "planner", run.model), []);
+  }
+});
+
+test("a start with no pin is refused before any trial, and nothing is saved", async () => {
+  const made = factoryWithTwoPrompts({
+    change: (factory) => {
+      const path = join(factory, "factory/bench/small-fix/starts/implementer/start.json");
+      const { input: _pin, ...raw } = JSON.parse(readFileSync(path, "utf8"));
+      writeFileSync(path, `${JSON.stringify(raw, null, 2)}\n`);
+    },
+  });
+  const model = exampleBackend(await startOf(made.factory, SMALL), "right");
+  await assert.rejects(
+    runRole({ factory: made.factory, data: made.data, definitions: made.a, role: "implementer", starts: [SMALL], trials: 1, agent: model.backend }),
+    /small-fix\/implementer has no pin; run foundry bench pin first/,
+  );
+  assert.deepEqual(model.calls, []);
+  assert.deepEqual(await savedRoleTrials(made.data, made.a, "implementer", "claude-sonnet-5-5"), []);
+});
+
+test("a result keeps the measured call's turns and its own time", async () => {
+  const made = factoryWithTwoPrompts();
+  const start = await startOf(made.factory, SMALL);
+  const model = exampleBackend(start, "right");
+  const slow = { run: async (request: Parameters<typeof model.backend.run>[0]) => { await new Promise((r) => setTimeout(r, 300)); return { ...(await model.backend.run(request)), usage: { inputTokens: 1000, outputTokens: 100, costUsd: 0.01, turns: 7 } }; } };
+  const run = await runRole({ factory: made.factory, data: made.data, definitions: made.a, role: "implementer", starts: [SMALL], trials: 1, agent: slow });
+  const t = run.trials[0] as RoleTrial;
+  assert.equal(t.turns, 7);
+  assert.equal(t.durationMs >= 300 && t.durationMs < 2000, true, `the call's time, not the setup's: ${t.durationMs}`);
 });

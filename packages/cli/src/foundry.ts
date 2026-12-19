@@ -463,9 +463,9 @@ async function benchRole(data: string, role: string | undefined): Promise<number
     const own = saved.filter((t) => t.start === s.id && t.startHash === s.hash);
     return { start: s.id, trials: own.length, passed: own.filter((t) => t.passed).length, costUsd: own.reduce((t, r) => t + r.costUsd, 0) };
   });
-  if (flags.json) print({ ran: true, definitions: run.commit, role, model: run.model, scored, voided: run.voided });
-  else console.log(`\n${formatRoleScores(role, run.model, scored, run.voided)}`);
-  return 0;
+  if (flags.json) print({ ran: true, definitions: run.commit, role, model: run.model, scored, voided: run.voided, halted: run.halted });
+  else console.log(`\n${formatRoleScores(role, run.model, scored, run.voided)}${run.halted ? `\nHalted, no further trial started: ${run.halted}` : ""}`);
+  return run.halted ? 1 : 0;
 }
 
 /** `bench roles`: the committed suite replayed. Without --yes it prints the most it could cost; with it, runs what is not saved and prints the verdicts. */

@@ -6,7 +6,9 @@
   },
   "played": [],
   "check": {
-    "run": "node .bench-hidden/check.mjs"
+    "expects": {
+      "asks": true
+    }
   },
   "input": "92583b1e1ef25fdf5054eeb734c9da0016093756ff31f54ed6e98f42dc59369e"
 }

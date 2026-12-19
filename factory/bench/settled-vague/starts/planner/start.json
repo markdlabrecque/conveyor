@@ -6,7 +6,15 @@
   },
   "played": [],
   "check": {
-    "run": "node .bench-hidden/check.mjs"
+    "expects": {
+      "asks": false,
+      "files": [
+        "src/export-users.js"
+      ],
+      "avoid": [
+        "src/export-orders.js"
+      ]
+    }
   },
   "input": "05d4be5ba592643a482801a1312dc17f4db396c471973bbe1abbda3daac0ac69"
 }

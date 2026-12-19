@@ -6,7 +6,12 @@
   },
   "played": [],
   "check": {
-    "run": "node .bench-hidden/check.mjs"
+    "expects": {
+      "asks": false,
+      "files": [
+        "src/clamp.js"
+      ]
+    }
   },
   "input": "22e1ff876b8d0ba6eb5e1a6c23788d2b8542f2d58bc29543d97d19680225752c"
 }

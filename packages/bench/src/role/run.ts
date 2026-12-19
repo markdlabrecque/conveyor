@@ -2,7 +2,8 @@
 // case's gates, git, local forge and answer rules; the played backend answers every agent before the measured call, the
 // measured call goes to the model under test, and the run ends right after that step is recorded, keeping its commit.
 // A writing role is judged by the case's gates and the start's check on that commit in a fresh workspace; a reading role by
-// a check over its output. A trial whose input does not hash to the start's pin never reaches the model and is void.
+// a check over its output. A trial whose input does not hash to the start's pin, or that fails for a reason that is not the model's
+// (an expired login, an outage), is void and never scored.
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -16,6 +17,7 @@ import { caseWorkflow, ticketCeiling } from "../cost.ts";
 import { variantSlug, withModels } from "../models.ts";
 import { catches } from "../review/score.ts";
 import { driveAnswering, inFreshWorkspace, setUpRevision, setUpWork, tailOf, watched } from "../run.ts";
+import { missed } from "./expects.ts";
 import { playedStart, type Measured } from "./played.ts";
 import { loadStarts, writePin, writes, type Start } from "./start.ts";
 
@@ -43,12 +45,19 @@ export interface RoleTrial {
   costUsd: number;
   inputTokens: number;
   outputTokens: number;
+  /** The model's turns in the measured call. */
+  turns: number;
+  /** How long the measured call took, from its step's own start and finish; the setup and the checks are not in it. */
   durationMs: number;
   at: string;
 }
 
-/** A trial that could not be scored, with its reason; it is never saved as a result. */
-export interface VoidTrial { start: string; trial: number; void: string }
+/**
+ * A trial that could not be scored, with its reason; it is never saved as a result. `costUsd` is what it spent, which still
+ * counts towards a spend limit. `halt` is set when the fault is the service's or the setup's, not the start's: another
+ * trial would meet it again.
+ */
+export interface VoidTrial { start: string; trial: number; void: string; costUsd: number; halt: boolean }
 
 export interface RoleOptions {
   /** The git repository holding factory/ and factory/bench/. */
@@ -72,7 +81,7 @@ export interface RoleOptions {
   onVoid?: (result: VoidTrial) => void;
 }
 
-export interface RoleRun { commit: string; model: string; trials: RoleTrial[]; voided: VoidTrial[]; stopped: boolean }
+export interface RoleRun { commit: string; model: string; trials: RoleTrial[]; voided: VoidTrial[]; stopped: boolean; /** The reason no further trial was started after a void whose fault is not the start's. */ halted: string | null }
 
 const slug = (id: string) => id.replace("/", ".");
 
@@ -135,6 +144,8 @@ export async function runRole(options: RoleOptions): Promise<RoleRun> {
   if (!loaded.commit) throw new Error("a role bench needs definitions at a commit; the results are kept under it");
   const commit = loaded.commit;
   const starts = await startsFor(options.factory, options.role, options.starts);
+  const unpinned = starts.filter((s) => s.input === undefined);
+  if (unpinned.length) throw new Error(`${unpinned.map((s) => s.id).join(", ")} ${unpinned.length > 1 ? "have" : "has"} no pin; run foundry bench pin first`);
   const model = options.model ?? agentDef(loaded.definitions, options.role).model;
   const overrides = model === agentDef(loaded.definitions, options.role).model ? {} : { [options.role]: model };
   const swapped = withModels(loaded.definitions, overrides);
@@ -148,9 +159,11 @@ export async function runRole(options: RoleOptions): Promise<RoleRun> {
   for (const s of starts) next.set(s.id, saved.filter((t) => t.start === s.id && t.startHash === s.hash).length);
   let spent = 0;
   let stopped = false;
+  let halted: string | null = null;
   const leftOut: { start: string; trial: number }[] = [];
-  for (let n = 1; n <= options.trials; n++) {
+  for (let n = 1; n <= options.trials && !halted; n++) {
     for (const s of starts) {
+      if (halted) break;
       // Saved trials for this start hash are the first ones; only the missing are run.
       if (next.get(s.id)! >= n) continue;
       const number = next.get(s.id)! + 1;
@@ -162,6 +175,8 @@ export async function runRole(options: RoleOptions): Promise<RoleRun> {
       const result = await trial({ run, options, start: s, commit, model, definitions: swapped, number, baselines });
       if ("void" in result) {
         voided.push(result);
+        spent += result.costUsd;
+        if (result.halt) halted = `${result.start} #${result.trial}: ${result.void}`;
         options.onVoid?.(result);
         continue;
       }
@@ -174,7 +189,7 @@ export async function runRole(options: RoleOptions): Promise<RoleRun> {
     }
   }
   if (stopped) options.onStop?.({ stopAtUsd: options.stopAtUsd!, spentUsd: spent, leftOut });
-  return { commit, model, trials: results, voided, stopped };
+  return { commit, model, trials: results, voided, stopped, halted };
 }
 
 interface Prepared { engine: Engine; store: SqliteJournal; watch: { current: AgentBackend }; data: string }
@@ -204,7 +219,7 @@ async function playTo(input: {
   const { run, start, work } = input;
   const c = start.case;
   const { repo, forge, withProject } = await setUpWork(c, input.definitions, work);
-  const measured: Measured = { input: null, drift: null, output: null, usage: null };
+  const measured: Measured = { input: null, drift: null, output: null };
   const played = playedStart(start, input.agent, measured, { ...(input.pinning && { pinning: true }) });
   run.watch.current = watched(played, c, repo, []);
   const ticket = c.revise ? await setUpRevision(c, forge, repo) : c.ticket;
@@ -241,11 +256,13 @@ export async function pinStarts(options: { factory: string; data: string; defini
 async function trial({ run, options, start, commit, model, definitions, number, baselines }: TrialInput): Promise<RoleTrial | VoidTrial> {
   const c = start.case;
   const work = join(options.data, "work", `${slug(start.id)}-${variantSlug(commit, { [options.role]: model })}-${number}`);
-  const started = Date.now();
   try {
     const played = await playTo({ run, start, definitions, commit, work, agent: options.agent });
     const { runId, measured } = played;
-    if (measured.drift) return { start: start.id, trial: number, void: `its input no longer hashes to the pin (${measured.drift.actual.slice(0, 12)}, pinned ${measured.drift.expected.slice(0, 12)}); run foundry bench pin` };
+    const rows = await run.store.steps(runId);
+    const sum = (f: (r: (typeof rows)[number]) => number) => rows.reduce((t, r) => t + f(r), 0);
+    const voided = (why: string, halt: boolean): VoidTrial => ({ start: start.id, trial: number, void: why, costUsd: sum((r) => r.costUsd), halt });
+    if (measured.drift) return voided(`its input no longer hashes to the pin (${measured.drift.actual.slice(0, 12)}, pinned ${measured.drift.expected.slice(0, 12)}); run foundry bench pin`, false);
     const workflow = workflowOf(played.withProject, `bench-${c.id}`, c.workflow)!;
     const calls = finals(await run.store.events(runId)).filter((e) => {
       const def = workflow.steps[e.step!];
@@ -253,17 +270,21 @@ async function trial({ run, options, start, commit, model, definitions, number, 
     });
     const call = calls[start.measured.visit - 1];
     if (!call || measured.input === null) {
-      return { start: start.id, trial: number, void: `the run ended ${played.state} before call ${start.measured.visit} of ${start.measured.agent}` };
+      return voided(`the run ended ${played.state} before call ${start.measured.visit} of ${start.measured.agent}`, true);
     }
-    const rows = await run.store.steps(runId);
-    const sum = (f: (r: (typeof rows)[number]) => number) => rows.reduce((t, r) => t + f(r), 0);
     const status = call.payload.status as string;
     const error = (call.payload.error as string | undefined) ?? null;
+    // Only what the model itself did scores against it: an answer that does not fit its schema, or a limit of the step's own.
+    // A login that expired, a model that will not load, an outage or a refused setup says nothing of the model and is void.
+    const errorClass = call.payload.errorClass as string | undefined;
+    const modelsOwn = errorClass === "invalid" || (errorClass === "limit" && call.payload.resumeAt === undefined);
+    if (status !== "succeeded" && !modelsOwn) return voided(`the ${start.measured.agent} step ${status}${errorClass ? ` (${errorClass})` : ""}${error ? `: ${error}` : ""}`, true);
+    const row = rows.find((r) => r.step === call.step && r.visit === call.payload.visit);
     const output = (call.payload.output ?? null) as Json;
     const base = {
       start: start.id, startHash: start.hash, role: start.role, model, definitions: commit, trial: number, runId, state: played.state,
       step: { status, error }, output: measured.output ?? output, costUsd: sum((r) => r.costUsd), inputTokens: sum((r) => r.inputTokens), outputTokens: sum((r) => r.outputTokens),
-      durationMs: Date.now() - started, at: new Date().toISOString(),
+      turns: row?.turns ?? 0, durationMs: row?.finishedAt ? row.finishedAt - row.startedAt : 0, at: new Date().toISOString(),
     };
     if (status !== "succeeded") {
       return { ...base, gates: null, check: null, passed: false, why: `the ${start.measured.agent} step ${status}${error ? `: ${error}` : ""}` };
@@ -304,6 +325,10 @@ async function judge(input: {
     const findings = blocking.filter((b): b is string => typeof b === "string");
     const missed = check.faults.filter((f) => f.severity === "blocking" && !findings.some((b) => catches(b, f)));
     return { gates: null, check: null, passed: missed.length === 0, why: missed.length ? `missed ${missed.map((f) => f.file).join(", ")}` : "named every planted fault" };
+  }
+  if (check.expects) {
+    const problems = missed(input.output, check.expects);
+    return { gates: null, check: null, passed: problems.length === 0, why: problems.length ? problems.join("; ") : "the answer is as the start expects" };
   }
   const from = writes(start.role) ? COMMIT_REPO(input.run.data, runId) : input.repo;
   const ref = writes(start.role) ? input.ref : c.base;

@@ -13,7 +13,6 @@ export interface Measured {
   drift: { expected: string; actual: string } | null;
   /** What the backend under test answered, when it did. */
   output: Json | null;
-  usage: Usage | null;
 }
 
 function filesOf(dir: string): string[] {
@@ -62,7 +61,6 @@ export function playedStart(start: Start, measure: AgentBackend, record: Measure
         if (start.input === undefined) throw new StepError("the start has no pin; run foundry bench pin", "refused");
         const result = await measure.run(request);
         record.output = result.output;
-        record.usage = result.usage;
         return done(result);
       }
       const call = start.played.find((p) => p.agent === name && p.visit === visit);
