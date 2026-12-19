@@ -270,7 +270,9 @@ async function trial({ run, options, start, commit, model, definitions, number, 
     });
     const call = calls[start.measured.visit - 1];
     if (!call || measured.input === null) {
-      return voided(`the run ended ${played.state} before call ${start.measured.visit} of ${start.measured.agent}`, true);
+      // A usage limit or an outage parks the run with no final step; the run's own reason says which, and when it goes on.
+      const reason = (await run.store.run(runId))?.reason;
+      return voided(`the run ended ${played.state} before call ${start.measured.visit} of ${start.measured.agent}${reason ? `: ${reason}` : ""}`, true);
     }
     const status = call.payload.status as string;
     const error = (call.payload.error as string | undefined) ?? null;

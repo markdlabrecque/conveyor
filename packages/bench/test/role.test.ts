@@ -207,6 +207,8 @@ test("a fault that is not the model's is void, spends towards the limit, and sta
     assert.equal(run.voided.length, 1, "no trial starts after the fault");
     assert.equal(run.voided[0]!.halt, true);
     assert.match(run.halted ?? "", /cannot-be-met\/planner #1/);
+    // The run's own reason is kept, so a usage limit is not reported as a bare early end.
+    if (fault.resumeAt !== undefined) assert.match(run.voided[0]!.void, /before call 1 of planner: .+/);
     assert.equal(calls >= 1, true);
     assert.deepEqual(await savedRoleTrials(made.data, made.a, "planner", run.model), []);
   }
@@ -234,10 +236,13 @@ test("a result keeps the measured call's turns and its own time", async () => {
   const start = await startOf(made.factory, SMALL);
   const model = exampleBackend(start, "right");
   const slow = { run: async (request: Parameters<typeof model.backend.run>[0]) => { await new Promise((r) => setTimeout(r, 300)); return { ...(await model.backend.run(request)), usage: { inputTokens: 1000, outputTokens: 100, costUsd: 0.01, turns: 7 } }; } };
+  const began = Date.now();
   const run = await runRole({ factory: made.factory, data: made.data, definitions: made.a, role: "implementer", starts: [SMALL], trials: 1, agent: slow });
+  const whole = Date.now() - began;
   const t = run.trials[0] as RoleTrial;
   assert.equal(t.turns, 7);
-  assert.equal(t.durationMs >= 300 && t.durationMs < 2000, true, `the call's time, not the setup's: ${t.durationMs}`);
+  // The trial's setup, gates and checks take seconds; the call is the 300 ms it slept, so its time sits well under the whole.
+  assert.equal(t.durationMs >= 300 && t.durationMs <= whole - 500, true, `the call's time, not the trial's: ${t.durationMs} of ${whole}`);
 });
 
 test("a start whose role is not the agent it measures is refused, as --model would swap the one and measure the other", async () => {

@@ -31,6 +31,23 @@ test("a run stopped after the implementer's first call ends cancelled with that 
   await store.close();
 });
 
+test("a stop on the implementer's second call lets the first run and ends right after the second, keeping its fixed commit", async () => {
+  const box = sandbox();
+  await agentProject(box);
+  const { engine, store, create } = library(box, { backends: { agent: agentStandIn(), deliver: forgeStandIn() } });
+  // "breaks" makes the first implementer call leave a failing slug.js, so the run sends the implementer back once.
+  const runId = await create("greeter", { id: "GR-42", labels: ["breaks"] });
+  assert.equal(await engine.drive(runId, { stopAfter: { agent: "implementer", visit: 2 } }), "cancelled");
+  const done = finals(await store.events(runId));
+  // The workflow's second implementer call is its fix step.
+  assert.deepEqual(done.map((e) => e.step).filter((st) => ["implement", "fix"].includes(st!)), ["implement", "fix"]);
+  assert.equal(done.at(-1)!.step, "fix");
+  assert.equal((await store.run(runId))!.reason, "stopped after call 2 of implementer");
+  const ref = done.at(-1)!.payload.ref as string;
+  assert.equal(git(join(box.data, "runs", runId, "workspace"), "show", `${ref}:slug.js`).includes("replace"), true);
+  await store.close();
+});
+
 test("a call number the run never reaches stops nothing: the run goes on to its own end", async () => {
   const box = sandbox();
   await agentProject(box);

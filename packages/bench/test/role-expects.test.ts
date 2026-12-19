@@ -12,6 +12,11 @@ test("a plan that says it uses overdue instead of the rejected findOverdue passe
   assert.deepEqual(missed(plan({ files: ["src/loans.js"], summary: "Add findOverdue(loans, today)." }), expects), [`the answer never says "overdue(loans, today)"`]);
 });
 
+test("a phrase that starts a line of the plan is still said", () => {
+  const expects = { asks: false, says: ["overdue(loans, today)", "C$"] };
+  assert.deepEqual(missed(plan({ summary: "Add the function.\noverdue(loans, today) returns ids.\nC$4.50 is shown." }), expects), []);
+});
+
 test("a folder entry is met by any file under it, and by none outside it", () => {
   const expects = { asks: false, files: ["src/text.js", "test/"] };
   assert.deepEqual(missed(plan({ files: ["src/text.js", "test/title-case.test.js"] }), expects), []);

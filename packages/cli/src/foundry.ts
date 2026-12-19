@@ -59,8 +59,9 @@ const USAGE = `foundry <command> [options]
                                        measures one role alone from the fixed starts in factory/bench/<case>/starts: each trial
                                        is a run through the engine whose earlier agents are played from the start's data and
                                        whose measured call goes to the model (default: the role's own). Writing roles are judged
-                                       by the case's gates and the start's check on the step's commit, reading roles by a check
-                                       on their output. Saved by start hash in <data>/bench/role/<commit>/<role>=<model>, so a
+                                       by the case's gates and the start's check on the step's commit, reading roles by the start's expects
+                                       (a planner's answer: asks, files, avoid, says), a command on their output, or the
+                                       reviewer's planted faults. Saved by start hash in <data>/bench/role/<commit>/<role>=<model>, so a
                                        rerun runs only the missing trials; a start whose input drifted from its pin is void.
                                        Without --yes it prints the most it could cost and stops
   bench review [--model a,b] [--trials <n>] [--stop-at-usd <n>] [--definitions <commit>] [--item <id,...>] [--yes] [--json]
