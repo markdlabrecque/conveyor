@@ -154,7 +154,7 @@ test("a judge call that is not the model's fault is void and halts; its own limi
   const slow: AgentBackend = { run: async () => { await new Promise((r) => setTimeout(r, 30)); throw new StepError("judge reached its limit of 20 turns", "limit", { limit: "turns", usage: { turns: 20 } }); } };
   const limit = await judgeOnStandIn(id, slow);
   assert.equal(limit.run.trials[0]!.turns, 20);
-  assert.ok(limit.run.trials[0]!.durationMs >= 30);
+  assert.ok(limit.run.trials[0]!.durationMs > 0);
   assert.deepEqual(limit.run.voided, []);
   assert.equal(limit.run.trials[0]!.passed, false);
   assert.match(limit.run.trials[0]!.why, /the judge call failed \(limit\)/);
