@@ -1,0 +1,49 @@
+{
+  "role": "reviewer",
+  "measured": {
+    "agent": "reviewer",
+    "visit": 1
+  },
+  "played": [
+    {
+      "agent": "planner",
+      "visit": 1,
+      "output": {
+        "summary": "Add titleCase to src/text.js and test it.",
+        "steps": [
+          "Add titleCase: capitalize each word, lower-case the rest, collapse spaces, trim",
+          "Add tests"
+        ],
+        "files": [
+          "src/text.js",
+          "test/text.test.js"
+        ],
+        "risks": [],
+        "needs_input": false
+      }
+    },
+    {
+      "agent": "implementer",
+      "visit": 1,
+      "output": {
+        "summary": "Made the change.",
+        "tests_added": [],
+        "notes": [],
+        "made_up": []
+      }
+    }
+  ],
+  "check": {
+    "faults": [
+      {
+        "file": "src/text.js",
+        "kind": "missed-edge-case",
+        "severity": "blocking",
+        "match": [
+          "space|whitespace|lower"
+        ]
+      }
+    ]
+  },
+  "input": "0153cf89977222daa112fbddfc4527275729db719382215a5e5ac25acc18d350"
+}

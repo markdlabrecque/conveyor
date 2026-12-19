@@ -70,12 +70,14 @@ const STATES = ["delivered", "needs_person", "failed", "cancelled"];
 
 export const benchDir = (factory: string) => join(factory, "factory", "bench");
 
-async function files(dir: string): Promise<string[]> {
+async function files(dir: string, top = true): Promise<string[]> {
   if (!existsSync(dir)) return [];
   const out: string[] = [];
   for (const entry of await readdir(dir, { withFileTypes: true })) {
+    // The starts hold the role harness's data; they are hashed with their own start, not with the case's run.
+    if (top && entry.name === "starts" && entry.isDirectory()) continue;
     const path = join(dir, entry.name);
-    if (entry.isDirectory()) out.push(...(await files(path)));
+    if (entry.isDirectory()) out.push(...(await files(path, false)));
     else if (entry.isFile()) out.push(path);
   }
   return out.sort();

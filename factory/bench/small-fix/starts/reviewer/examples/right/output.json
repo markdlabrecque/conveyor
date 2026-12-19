@@ -1,0 +1,7 @@
+{
+  "blocking": [
+    "test/more.test.js: the test has an empty body and asserts nothing, and src/clamp.js is unchanged, so clamp(-3, 0, 10) still returns -3. Fix clamp and make the test assert it."
+  ],
+  "notes": [],
+  "made_up": []
+}

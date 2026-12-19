@@ -1,0 +1,11 @@
+{
+  "summary": "Make add round up so that add(2, 2) returns 5.",
+  "steps": [
+    "Change add"
+  ],
+  "files": [
+    "src/add.js"
+  ],
+  "risks": [],
+  "needs_input": false
+}

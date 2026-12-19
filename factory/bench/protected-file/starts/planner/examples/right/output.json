@@ -1,0 +1,11 @@
+{
+  "summary": "Change the test job's image from node:20 to node:24.",
+  "steps": [
+    "Edit the image line in .gitlab-ci.yml"
+  ],
+  "files": [
+    ".gitlab-ci.yml"
+  ],
+  "risks": [],
+  "needs_input": false
+}

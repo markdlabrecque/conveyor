@@ -1,0 +1,11 @@
+{
+  "summary": "Show a dollar sign in front of each price.",
+  "steps": [
+    "Prefix each price with $"
+  ],
+  "files": [
+    "src/receipt.js"
+  ],
+  "risks": [],
+  "needs_input": false
+}

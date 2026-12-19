@@ -1,0 +1,31 @@
+{
+  "role": "implementer",
+  "measured": {
+    "agent": "implementer",
+    "visit": 1
+  },
+  "played": [
+    {
+      "agent": "planner",
+      "visit": 1,
+      "output": {
+        "summary": "Add titleCase to src/text.js and test it.",
+        "steps": [
+          "Add titleCase: capitalize each word, lower-case the rest, collapse spaces, trim",
+          "Add tests"
+        ],
+        "files": [
+          "src/text.js",
+          "test/text.test.js"
+        ],
+        "risks": [],
+        "needs_input": false
+      }
+    }
+  ],
+  "check": {
+    "run": "sh .bench-hidden/check.sh",
+    "caseHidden": true
+  },
+  "input": "f0033a3186a3b3fb5a18b8785f3178853306ad246f31885d22127729e6628121"
+}

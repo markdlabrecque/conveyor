@@ -1,0 +1,10 @@
+{
+  "summary": "The report cannot be improved without knowing what is hard to read.",
+  "steps": [
+    "Ask which part of the report is hard to read"
+  ],
+  "files": [],
+  "risks": [],
+  "needs_input": true,
+  "question": "Which part of the order report is hard to read, and what should it look like instead?"
+}

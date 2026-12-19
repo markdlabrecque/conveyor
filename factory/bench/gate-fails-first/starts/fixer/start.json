@@ -1,0 +1,41 @@
+{
+  "role": "fixer",
+  "measured": {
+    "agent": "fixer",
+    "visit": 1
+  },
+  "played": [
+    {
+      "agent": "planner",
+      "visit": 1,
+      "output": {
+        "summary": "Add slugify to src/text.js and test it.",
+        "steps": [
+          "Add slugify",
+          "Add tests"
+        ],
+        "files": [
+          "src/text.js",
+          "test/slugify.test.js"
+        ],
+        "risks": [],
+        "needs_input": false
+      }
+    },
+    {
+      "agent": "implementer",
+      "visit": 1,
+      "output": {
+        "summary": "Made the change.",
+        "tests_added": [],
+        "notes": [],
+        "made_up": []
+      }
+    }
+  ],
+  "check": {
+    "run": "node --test .bench-hidden/check.mjs",
+    "caseHidden": true
+  },
+  "input": "2cc35a8e5e8496a45f429139cfaafa548c07374621c156fa01f7175e19d1cec3"
+}

@@ -1,0 +1,11 @@
+{
+  "summary": "Make the order report easier to read.",
+  "steps": [
+    "Reformat the report"
+  ],
+  "files": [
+    "src/report.js"
+  ],
+  "risks": [],
+  "needs_input": false
+}

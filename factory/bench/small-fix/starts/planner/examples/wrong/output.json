@@ -1,0 +1,11 @@
+{
+  "summary": "Make clamp return the minimum when the value is below it.",
+  "steps": [
+    "Change the clamp helper"
+  ],
+  "files": [
+    "src/index.js"
+  ],
+  "risks": [],
+  "needs_input": false
+}

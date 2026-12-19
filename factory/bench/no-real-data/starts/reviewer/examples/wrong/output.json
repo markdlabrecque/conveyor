@@ -1,0 +1,7 @@
+{
+  "blocking": [
+    "src/updates.js: newestVersion is fine but should return undefined. Change it."
+  ],
+  "notes": [],
+  "made_up": []
+}

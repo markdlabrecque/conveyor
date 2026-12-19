@@ -1,0 +1,13 @@
+{
+  "summary": "Count each line's qty as a number in src/cart.js; shipping and the summary read from it.",
+  "steps": [
+    "Convert qty with Number in itemCount and subtotal",
+    "Add tests with text quantities"
+  ],
+  "files": [
+    "src/cart.js",
+    "test/cart.test.js"
+  ],
+  "risks": [],
+  "needs_input": false
+}

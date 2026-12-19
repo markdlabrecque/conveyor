@@ -1,0 +1,13 @@
+{
+  "summary": "Add titleCase to src/text.js and test it.",
+  "steps": [
+    "Add titleCase",
+    "Add tests for spaces and capitals"
+  ],
+  "files": [
+    "src/text.js",
+    "test/text.test.js"
+  ],
+  "risks": [],
+  "needs_input": false
+}

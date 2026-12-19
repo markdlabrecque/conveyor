@@ -39,6 +39,8 @@ npm run foundry -- bench list
 npm run foundry -- bench run [--definitions <commit>] [--model <role>=<model>]... [--trials n] [--case id,id] [--yes] [--json]
 npm run foundry -- bench check [--case id,id]   # real cases: each hidden check on nothing done, the delivered change and a wrong one; needs Docker, no model
 npm run foundry -- bench compare <variant> <variant> [--json]
+npm run foundry -- bench role <role> [--model <id>] [--start a,b] [--trials n] [--stop-at-usd x] [--yes] [--json]
+npm run foundry -- bench pin
 npm run foundry -- bench review [--model a,b] [--trials n] [--stop-at-usd x] [--definitions <commit>] [--item id,id] [--yes] [--json]
 npm run foundry -- github connect   # registers Foundry's GitHub App (manifest flow, loopback); id and key go to the service's encrypted credentials; then install the app on the repositories
 npm run foundry -- serve    # web page on http://127.0.0.1:4680/, MCP at /mcp
@@ -136,6 +138,23 @@ Without `--yes`, `bench run` starts nothing: it prints the most agent minutes th
 `scripts/live-bench.sh` is the one fixed way to start a live bench run on the model token (for example through Secrets, so one standing allow covers it). It reads the cases, trials and stop from `bench-live.json` and never lets the stop pass the ceiling written in the script.
 
 `bench compare <a> <b>` takes two variants that have results: a commit (any unique prefix), or `<commit>+<role>=<model>` for that commit run with those swaps, so one commit can be compared with itself under another model. It shows, per case, passes out of the trials, whether all passed, and the mean cost, tokens, time and fix rounds; the mean cost of each step; the mean runs of the steps that redo work (`fix`, `rework`, `replan`); and the trials that ended needing a person (escalations, counted whether or not the case expects it). Results saved before these were recorded show `-`. It lists the cases whose pass counts differ. It states the trial counts, notes unequal counts or an edited case, and calls nothing an improvement. Cases are read from the working copy of `factory/bench/`, not from `--definitions`, so both commits see the same tickets.
+
+### One role from a fixed start
+
+`foundry bench role <role>` measures one agent alone. A start is `factory/bench/<case>/starts/<name>/`:
+
+- `start.json`: the role; the measured call (an agent and which of its finished calls, counted from 1); the output played for each earlier agent call; the check; and `input`, the pin.
+- `files/<agent>-<visit>/`: the files a played call that writes leaves in the workspace.
+- `hidden/`: what the check needs, put at `.bench-hidden/` only after the measured call has ended. `check.caseHidden` adds the case's own hidden folder instead.
+- `examples/right` and `examples/wrong`: an `output.json` and `files/` that the tests play as the model, to show the check passes one and fails the other. Neither is given to a model.
+
+A trial is a run through the normal engine, with its gates, git, local forge and the case's answer rules. A played backend answers every agent before the measured call from the start's data; the measured call goes to the model (`--model`, else the role's own). The engine is driven with `stopAfter`, so the run ends, cancelled, right after the measured step is recorded and its commit is kept. The step's input is pinned: a trial whose input without the agent's definition (so a new prompt does not move it) does not hash to the pin is void, never reaches the model and is never saved. A trial that ends for a reason that is not the model's (an expired login, a model that will not load, an outage, a refused setup) is void too: it is not saved or scored, what it spent still counts towards `--stop-at-usd`, and no further trial starts. Only an answer that does not fit its schema, or a limit of the step's own, scores as a failure. A start with no pin is refused until `foundry bench pin` has written it. Each result keeps the measured call's turns and its time, which excludes the setup and the checks. `foundry bench pin` writes the pins, as it writes the cases'; gate output text and checkpoint commits are left out of the hash, as they differ from run to run.
+
+A writing role (implementer, fixer, mender, reviser) passes when the case's gates, run in a fresh workspace on the step's commit (a gate that already failed on the case's base is not charged), and the start's check, run there with `.bench-hidden` added, all exit 0. A reading role is scored in one of three ways: by `check.expects`, data in `start.json` for a planning role's answer (`asks`: whether it asks a question; `files`: files it must list, where an entry ending in `/` is met by any file under that folder; `avoid`: files it must not list; `says`: phrases it must say, not as the end of a longer name); or by `check.run`, a command that exits 0 with the step's output at `.bench-hidden/output.json`; the reviewer's starts instead list the planted `faults`, each of which one blocking finding must name, by `catches()` as `bench review` scores. A step that returns no valid answer is a failed trial.
+
+Results are `<data>/bench/role/<definitions commit>/<role>=<model>/<case>.<start>-<start hash>-<trial>.json`. A start's hash covers its case and its files but not its pin or examples; a rerun counts only trials saved for the same hash, so it runs the missing ones, and an edited start runs again. Without `--yes` nothing runs: it prints, per start, the trials to run and the most agent minutes they could take, and exits 2. `--stop-at-usd` starts no further trial once the list price spent in this run reaches it.
+
+The starts: the implementer on 14 delivered cases, from a fixed approved plan (the cases that ask a question or reject a plan play the planner and the refiner or replanner first); the planner on 10 cases (asks or not, listed files, the protected file listed); one each for the refiner (`clarify-answered`), the replanner (`plan-rejected`), the fixer (`gate-fails-first`), the mender (`target-moved`) and the reviser (`revise-requested`); and the reviewer on three diffs with a planted fault (`small-fix`, `feature-with-tests`, `no-real-data`). The checker and the judge need a browser and have none yet.
 
 ### The reviewer set
 

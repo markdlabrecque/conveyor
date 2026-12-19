@@ -1,0 +1,11 @@
+{
+  "summary": "Show C$ straight before each price, with no space, such as C$4.50.",
+  "steps": [
+    "Put C$ in front of the price in src/receipt.js"
+  ],
+  "files": [
+    "src/receipt.js"
+  ],
+  "risks": [],
+  "needs_input": false
+}

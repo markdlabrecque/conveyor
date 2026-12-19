@@ -1,0 +1,31 @@
+{
+  "role": "implementer",
+  "measured": {
+    "agent": "implementer",
+    "visit": 1
+  },
+  "played": [
+    {
+      "agent": "planner",
+      "visit": 1,
+      "output": {
+        "summary": "The value is cut where splitLine splits at every equals sign; split at the first one only.",
+        "steps": [
+          "Change splitLine in src/split.js",
+          "Add a test with url=http://x/?a=b"
+        ],
+        "files": [
+          "src/split.js",
+          "test/parse.test.js"
+        ],
+        "risks": [],
+        "needs_input": false
+      }
+    }
+  ],
+  "check": {
+    "run": "node --test .bench-hidden/check.mjs",
+    "caseHidden": true
+  },
+  "input": "e5e156f9a93c7e234472ef3bb33e7bd758d03af56966b229eb983e77945e552b"
+}
