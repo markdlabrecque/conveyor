@@ -38,6 +38,7 @@ npm run foundry -- stats --run <run> --by step
 npm run foundry -- bench list
 npm run foundry -- bench run [--definitions <commit>] [--model <role>=<model>]... [--trials n] [--case id,id] [--yes] [--json]
 npm run foundry -- bench compare <variant> <variant> [--json]
+npm run foundry -- bench review [--model a,b] [--trials n] [--stop-at-usd x] [--definitions <commit>] [--item id,id] [--yes] [--json]
 npm run foundry -- github connect   # registers Foundry's GitHub App (manifest flow, loopback); id and key go to the service's encrypted credentials; then install the app on the repositories
 npm run foundry -- serve    # web page on http://127.0.0.1:4680/, MCP at /mcp
 npm run foundry -- serve --stdio   # MCP on stdin and stdout
@@ -132,6 +133,20 @@ Without `--yes`, `bench run` starts nothing: it prints the most agent minutes th
 `scripts/live-bench.sh` is the one fixed way to start a live bench run on the model token (for example through Secrets, so one standing allow covers it). It reads the cases, trials and stop from `bench-live.json` and never lets the stop pass the ceiling written in the script.
 
 `bench compare <a> <b>` takes two variants that have results: a commit (any unique prefix), or `<commit>+<role>=<model>` for that commit run with those swaps, so one commit can be compared with itself under another model. It shows, per case, passes out of the trials, whether all passed, and the mean cost, tokens, time and fix rounds; the mean cost of each step; the mean runs of the steps that redo work (`fix`, `rework`, `replan`); and the trials that ended needing a person (escalations, counted whether or not the case expects it). Results saved before these were recorded show `-`. It lists the cases whose pass counts differ. It states the trial counts, notes unequal counts or an edited case, and calls nothing an improvement. Cases are read from the working copy of `factory/bench/`, not from `--definitions`, so both commits see the same tickets.
+
+### The reviewer set
+
+`foundry bench review` scores the reviewer, not the whole flow. `packages/trackers/test/fixtures/reviews/labelled/` holds diffs with their faults labelled, and the command sends each one, with its ticket and the repository's instructions, through the reviewer prompt of a definitions commit exactly as `packages/trackers/test/review.journey.ts` does (both call `packages/bench/src/review/ask.ts`): no tools and no repository.
+
+An item is one JSON file: the ticket, the diff, the instructions, and `passes.a` and `passes.b`, two labellings of its faults made before any model under test saw the diff. A fault is a file, a kind (`missed-edge-case`, `empty-test`, `ignores-ticket`, `protected-file`, `made-up-data`, or `bug` for a real fault that is none of them) and a severity (`blocking`, or `minor` for one a note may carry). An item whose passes disagree on any file, kind or severity is not scored; the command lists it as left out. An item with no label is a clean diff. Its `origin` is `blocked` (a real review in the journal blocked it), `revised` (it was delivered and a person later asked for a revision), `clean` (delivered and never revised) or `planted` (a clean diff with one fault written in, `plantedFrom` naming it). `evidence` records what was known, for a person's audit; no model is shown it. A real diff may also carry `blindPass`, what a labeller shown no evidence found.
+
+The report gives, for each model: recall per fault kind, overall and by origin (a blocking finding catches a fault when it names the fault's file and holds the label's `match` words, if any); false alarms, the share of reviews of clean diffs that blocked; cost at list price and seconds per review; and how many blocking findings name a file of the change and say what to do (the second is a wording heuristic). How the set was made: the real diffs come from the live journal (reviews that blocked a change, and delivered changes a person later asked to revise), the clean ones from delivered changes never revised, and each planted one is a clean diff with one fault written in. Pass a labelled a real diff from its evidence (the blocking findings, or the approver's request), a planted one from how it was made and a clean one as having none; pass b was a second labeller. For clean and planted diffs pass b was shown nothing but the ticket and the diff. A labeller shown no evidence found almost none of the real faults, so for real diffs pass b was shown the evidence and asked to confirm each fault against the diff and name its file, kind and severity itself. `labelled/DROPPED.md` lists the diffs left out because the passes disagreed. Only 12 of the 19 journal reviews that blocked a change had a diff; the others reviewed a change with nothing in it. The two kinds of labeller are Claude models, so a bias they share with the reviewers is not controlled for.
+
+Per-fault catch counts are in `--json`, so two models can be compared fault by fault.
+
+Each review is saved as `<data>/bench/review/<definitions commit>/<model>/<item>-<n>.json` with the item's hash. A run starts only the reviews that are missing for that commit and model, up to `--trials` each (default 3), one round of every diff at a time; `--stop-at-usd` starts no further review once the list price spent reaches it. An item edited since a review is reviewed again. Without `--yes` nothing is sent: the command scores what is saved and exits 2 if reviews are missing, so a replay costs nothing. Three failed reviews in a row end the run.
+
+Re-run the set when `factory/agents/reviewer.md`, the reviewer's model or the workflow changes, and whenever items are added. A review spends the signed-in Claude subscription as `review.journey.ts` does.
 
 ## GitLab
 

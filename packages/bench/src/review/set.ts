@@ -34,6 +34,8 @@ export interface ReviewItem extends ReviewInput {
   evidence?: string;
   /** Each pass names the faults it found, made without sight of the other pass or of any recorded review. */
   passes: { a: Label[]; b: Label[] };
+  /** For a real diff: what a labeller who was shown no evidence found, kept to show how much of the fault the diff alone gives away. */
+  blindPass?: Label[];
 }
 
 export interface LoadedItem extends ReviewItem {

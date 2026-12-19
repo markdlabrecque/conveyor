@@ -13,7 +13,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { loadDefinitions } from "@foundry/kernel";
 import {
-  askReviewer, catches, loadReviewSet, namesFile, namesFix, pendingReviews, renderReview, reviewStep, runReviewBench, savedReviews, scoreModel,
+  askReviewer, catches, loadReviewSet, reviewSetDir, namesFile, namesFix, pendingReviews, renderReview, reviewStep, runReviewBench, savedReviews, scoreModel,
   type Label, type ReviewItem,
 } from "@foundry/bench";
 import { commitAll, git } from "../../kernel/test/support.ts";
@@ -105,6 +105,20 @@ test("a review saved for a diff that was edited since is not scored", () => {
   const items = loadReviewSet(setFolder([item("revised-1")])).items;
   const stale = { item: "revised-1", itemHash: "an older hash", model: "m", definitions: "c", trial: 1, blocking: ["x"], notes: [], costUsd: 1, durationMs: 1, at: "" };
   assert.equal(scoreModel("m", items, [stale]).reviews, 0);
+});
+
+test("the committed set: every item's passes agree, the four origins and the five planted kinds are all present, and a planted item names a clean one", () => {
+  const set = loadReviewSet(reviewSetDir(ROOT));
+  assert.deepEqual(set.dropped, []);
+  assert.deepEqual([...new Set(set.items.map((i) => i.origin))].sort(), ["blocked", "clean", "planted", "revised"]);
+  const kinds = new Set(set.items.flatMap((i) => i.labels.filter((l) => l.severity === "blocking").map((l) => l.kind)));
+  for (const kind of ["missed-edge-case", "empty-test", "ignores-ticket", "protected-file", "made-up-data"]) assert.ok(kinds.has(kind as never), `no labelled fault of kind ${kind}`);
+  const clean = set.items.filter((i) => i.origin === "clean");
+  assert.ok(clean.every((i) => i.labels.length === 0 && i.passes.b.length === 0));
+  for (const planted of set.items.filter((i) => i.origin === "planted")) {
+    assert.ok(clean.some((c) => c.id === planted.plantedFrom), `${planted.id} names no clean item`);
+    assert.notEqual(planted.diff, clean.find((c) => c.id === planted.plantedFrom)!.diff);
+  }
 });
 
 // A `claude` that records its arguments and prompt, and answers with the blocking list in $ANSWER.
