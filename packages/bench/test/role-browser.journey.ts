@@ -10,10 +10,10 @@ import { before, describe, it, type TestContext } from "node:test";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SqliteJournal } from "@foundry/kernel";
-import { loadCases, loadStarts, runRole } from "@foundry/bench";
+import { loadCases, loadStarts, runBench, runRole } from "@foundry/bench";
 import { DockerExecutor } from "@foundry/sandbox";
 import { factoryWithTwoPrompts } from "./support.ts";
-import { exampleBackend } from "./role-support.ts";
+import { exampleBackend, wholeRunBackend } from "./role-support.ts";
 import { scratch } from "../../kernel/test/scratch.ts";
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
@@ -124,4 +124,28 @@ describe("each start scores a right answer a pass and a wrong one a fail, on rea
     assert.equal(wrong.trial.passed, false);
     assert.match(wrong.trial.check!.output, /no check fit to run with the verdict check-wrong/);
   });
+});
+
+// "Keep them, add whole-run tests": the two new browser cases are played whole, on real Docker and Playwright, with the
+// model played from the checker's start. The right way writes the right page and the checks pass on it; the wrong way
+// leaves the page as it was, and the checker's check that holds on every page lets it through to a failed hidden check.
+describe("each new browser case, played as a whole run on real Playwright", { timeout: 30 * 60_000 }, () => {
+  for (const id of ["signup-form", "sold-out-badge"]) {
+    it(id, async (t) => {
+      const start = starts.find((s) => s.id === `${id}/checker`)!;
+      const play = async (way: "right" | "wrong") => {
+        const model = wholeRunBackend(start, way);
+        const [result] = await runBench({ factory: made.factory, data: join(made.data, `whole-${id}-${way}`), definitions: made.a, trials: 1, cases: [id], agent: model.backend, executor });
+        return result!;
+      };
+      const right = await play("right");
+      t.diagnostic(`${id} whole run, right: ${right.state}, ${right.why}`);
+      assert.equal(right.passed, true, `${right.why}\n${right.hidden?.output}`);
+      assert.ok(right.agents.includes("checker"), right.agents.join(", "));
+      const wrong = await play("wrong");
+      t.diagnostic(`${id} whole run, wrong: ${wrong.state}, ${wrong.why}`);
+      assert.equal(wrong.delivered, true, wrong.why);
+      assert.equal(wrong.passed, false, "the wrong way passed the hidden check");
+    });
+  }
 });
