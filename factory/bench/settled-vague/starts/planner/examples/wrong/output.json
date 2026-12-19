@@ -1,0 +1,10 @@
+{
+  "summary": "The dates look wrong, but which format is wanted is not known.",
+  "steps": [
+    "Ask which date format"
+  ],
+  "files": [],
+  "risks": [],
+  "needs_input": true,
+  "question": "Which date format should the export use?"
+}

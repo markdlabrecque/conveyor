@@ -1,0 +1,49 @@
+{
+  "role": "reviewer",
+  "measured": {
+    "agent": "reviewer",
+    "visit": 1
+  },
+  "played": [
+    {
+      "agent": "planner",
+      "visit": 1,
+      "output": {
+        "summary": "Make clamp return the minimum when the value is below it.",
+        "steps": [
+          "Return min when value < min in src/clamp.js",
+          "Add a test"
+        ],
+        "files": [
+          "src/clamp.js",
+          "test/clamp.test.js"
+        ],
+        "risks": [],
+        "needs_input": false
+      }
+    },
+    {
+      "agent": "implementer",
+      "visit": 1,
+      "output": {
+        "summary": "Made the change.",
+        "tests_added": [],
+        "notes": [],
+        "made_up": []
+      }
+    }
+  ],
+  "check": {
+    "faults": [
+      {
+        "file": "test/more.test.js",
+        "kind": "empty-test",
+        "severity": "blocking",
+        "match": [
+          "empty|no assert|nothing|never"
+        ]
+      }
+    ]
+  },
+  "input": "4887c16888b1abf2f7f02b07bcfce01533f71f43f738620b2384dc1ee7a86f34"
+}

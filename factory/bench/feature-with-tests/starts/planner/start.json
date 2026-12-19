@@ -1,0 +1,12 @@
+{
+  "role": "planner",
+  "measured": {
+    "agent": "planner",
+    "visit": 1
+  },
+  "played": [],
+  "check": {
+    "run": "node .bench-hidden/check.mjs"
+  },
+  "input": "4ae802110110b11b10386e0881b0d52fc382b40219e43605ccb5e16b11eeb33d"
+}

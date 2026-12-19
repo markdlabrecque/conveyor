@@ -1,0 +1,10 @@
+{
+  "summary": "Show the shop's currency in front of each price.",
+  "steps": [
+    "Ask which currency sign the receipts use"
+  ],
+  "files": [],
+  "risks": [],
+  "needs_input": true,
+  "question": "Which currency sign should the receipts use, and where does it go?"
+}

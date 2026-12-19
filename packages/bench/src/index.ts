@@ -19,3 +19,9 @@ export { itemClass, itemHash, KINDS, loadReviewSet, ORIGINS, passesAgree, review
 export type { Kind, Label, LoadedItem, Origin, ReviewItem, ReviewSet, Severity } from "./review/set.ts";
 export { baselineOverrides, checkSuite, decide, formatRoleReport, loadSuite, missedFaults, planRoleBench, planSwaps, rolesReached, runRoleBench, savedRoleReport } from "./roles.ts";
 export type { RoleBenchOptions, RoleReport, RoleSuite, RoleTotals, RoleVerdict, SwapRun } from "./roles.ts";
+export { pinOf, loadStarts, WRITING_ROLES } from "./role/start.ts";
+export type { Start, StartDef } from "./role/start.ts";
+export { playedStart } from "./role/played.ts";
+export type { Measured } from "./role/played.ts";
+export { formatRoleScores, pinStarts, planRole, roleResultsDir, runRole, savedRoleTrials, startsFor, startMinutes } from "./role/run.ts";
+export type { RoleOptions, RolePlan, RoleRun, RoleTrial, VoidTrial } from "./role/run.ts";

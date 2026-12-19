@@ -1,0 +1,30 @@
+{
+  "role": "implementer",
+  "measured": {
+    "agent": "implementer",
+    "visit": 1
+  },
+  "played": [
+    {
+      "agent": "planner",
+      "visit": 1,
+      "output": {
+        "summary": "Show the item count in the order summary.",
+        "steps": [
+          "Add the count to src/summary.js",
+          "Update the test"
+        ],
+        "files": [
+          "src/summary.js",
+          "test/summary.test.js"
+        ],
+        "risks": [],
+        "needs_input": false
+      }
+    }
+  ],
+  "check": {
+    "run": "node --test .bench-hidden/check.mjs"
+  },
+  "input": "27f4a7c809802e385e2c6bb0af0a0298c9f1c45f120b0c22cc01270ab0fec8a7"
+}

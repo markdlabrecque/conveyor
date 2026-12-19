@@ -1,0 +1,11 @@
+{
+  "summary": "Add titleCase to src/text.js.",
+  "steps": [
+    "Add titleCase"
+  ],
+  "files": [
+    "src/text.js"
+  ],
+  "risks": [],
+  "needs_input": false
+}

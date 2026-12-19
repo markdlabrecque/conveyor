@@ -1,0 +1,11 @@
+{
+  "summary": "Add an example of greet's second argument to the README.",
+  "steps": [
+    "Add the example to README.md"
+  ],
+  "files": [
+    "README.md"
+  ],
+  "risks": [],
+  "needs_input": false
+}

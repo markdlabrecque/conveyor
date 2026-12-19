@@ -1,0 +1,192 @@
+// Intent: the one-role harness's rules from the captain's ask. A trial whose role input does not hash to the start's pin is
+// void and never scored (and never reaches the model); results are saved under the definitions commit and the role=model,
+// keyed by the start's hash, and reused; --stop-at-usd starts no further trial; the measured model is the one asked for;
+// a measured step that fails is a failed trial; `foundry bench role` prints the most it could cost before it starts anything,
+// and `foundry bench pin` writes the pins the harness checks. The engine, git, gates and forge are real; the model is played.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { before, test } from "node:test";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { loadCases, loadStarts, roleResultsDir, runRole, savedRoleTrials, type RoleTrial } from "@foundry/bench";
+import { exampleBackend } from "./role-support.ts";
+import { factoryWithTwoPrompts } from "./support.ts";
+
+const CLI = fileURLToPath(new URL("../../cli/src/foundry.ts", import.meta.url));
+
+before(() => void delete process.env.NODE_TEST_CONTEXT);
+
+const startOf = async (factory: string, id: string) => (await loadStarts(await loadCases(factory))).find((s) => s.id === id)!;
+const SMALL = "small-fix/implementer";
+
+test("a trial whose input no longer hashes to the pin is void: no model call, no saved result", async () => {
+  const made = factoryWithTwoPrompts({
+    // The ticket's words are part of what the implementer is given, so a start whose case was edited has drifted.
+    change: (factory) => {
+      const path = join(factory, "factory/bench/small-fix/starts/implementer/start.json");
+      const raw = JSON.parse(readFileSync(path, "utf8"));
+      writeFileSync(path, `${JSON.stringify({ ...raw, played: [{ ...raw.played[0], output: { ...raw.played[0].output, summary: "A different plan." } }] }, null, 2)}\n`);
+    },
+  });
+  const model = exampleBackend(await startOf(made.factory, SMALL), "right");
+  const voided: string[] = [];
+  const run = await runRole({ factory: made.factory, data: made.data, definitions: made.a, role: "implementer", starts: [SMALL], trials: 1, agent: model.backend, onVoid: (v) => voided.push(v.void) });
+  assert.deepEqual(run.trials, []);
+  assert.equal(run.voided.length, 1);
+  assert.match(voided[0]!, /no longer hashes to the pin/);
+  assert.deepEqual(model.calls, [], "the model under test was never called");
+  assert.deepEqual(await savedRoleTrials(made.data, made.a, "implementer", run.model), []);
+});
+
+test("a new prompt is what a bench measures, so it does not move a pin; the saved result keeps the commit it ran under", async () => {
+  const made = factoryWithTwoPrompts();
+  const start = await startOf(made.factory, SMALL);
+  const at = async (commit: string) => runRole({ factory: made.factory, data: made.data, definitions: commit, role: "implementer", starts: [SMALL], trials: 1, agent: exampleBackend(start, "right").backend });
+  const [a, b] = [await at(made.a), await at(made.b)];
+  assert.deepEqual([a.voided.length, b.voided.length, a.trials[0]!.passed, b.trials[0]!.passed], [0, 0, true, true]);
+  assert.notEqual(a.commit, b.commit);
+  assert.equal(existsSync(roleResultsDir(made.data, made.a, "implementer", a.model)), true);
+  assert.equal(existsSync(roleResultsDir(made.data, made.b, "implementer", b.model)), true);
+});
+
+test("saved trials are keyed by the start's hash and reused: a rerun calls no model, one more trial runs one more, an edited start runs again", async () => {
+  const made = factoryWithTwoPrompts();
+  const start = await startOf(made.factory, SMALL);
+  const model = exampleBackend(start, "right");
+  const options = { factory: made.factory, data: made.data, definitions: made.a, role: "implementer", starts: [SMALL], agent: model.backend };
+  const first = await runRole({ ...options, trials: 2 });
+  assert.equal(first.trials.length, 2);
+  const saved = readdirSync(roleResultsDir(made.data, made.a, "implementer", first.model));
+  assert.equal(saved.length, 2);
+  assert.equal(model.calls.length, 2);
+  // The same trials again: nothing runs.
+  assert.deepEqual((await runRole({ ...options, trials: 2 })).trials, []);
+  assert.equal(model.calls.length, 2);
+  // A third trial runs only the third.
+  assert.deepEqual((await runRole({ ...options, trials: 3 })).trials.map((t) => t.trial), [3]);
+  assert.equal(model.calls.length, 3);
+  // The check changes: the saved results were for another start, so they are not counted and the trials run again.
+  const path = join(start.dir, "start.json");
+  const original = readFileSync(path, "utf8");
+  writeFileSync(path, original.replace('"run": "node --test .bench-hidden/check.mjs"', '"run": "node --test --test-reporter=tap .bench-hidden/check.mjs"'));
+  try {
+    const again = await runRole({ ...options, trials: 1 });
+    assert.deepEqual(again.trials.map((t) => [t.trial, t.passed]), [[1, true]]);
+    assert.notEqual(again.trials[0]!.startHash, first.trials[0]!.startHash);
+    assert.equal((await savedRoleTrials(made.data, made.a, "implementer", first.model)).length, 4, "the old results keep their files");
+  } finally {
+    writeFileSync(path, original);
+  }
+});
+
+test("the model asked for is the one the measured call gets, and its results are kept apart by role=model", async () => {
+  const made = factoryWithTwoPrompts();
+  const start = await startOf(made.factory, SMALL);
+  const seen: string[] = [];
+  const inner = exampleBackend(start, "right").backend;
+  const run = await runRole({
+    factory: made.factory, data: made.data, definitions: made.a, role: "implementer", model: "claude-sonnet-5-5", starts: [SMALL], trials: 1,
+    agent: { run: (request) => { seen.push(request.agent.model); return inner.run(request); } },
+  });
+  assert.deepEqual(seen, ["claude-sonnet-5-5"]);
+  assert.equal(run.model, "claude-sonnet-5-5");
+  assert.equal(roleResultsDir(made.data, made.a, "implementer", run.model).endsWith(`/role/${made.a}/implementer=claude-sonnet-5-5`), true);
+  assert.equal(run.trials[0]!.model, "claude-sonnet-5-5");
+});
+
+test("a measured step that returns no valid answer is a failed trial, not a void one", async () => {
+  const made = factoryWithTwoPrompts();
+  const run = await runRole({
+    factory: made.factory, data: made.data, definitions: made.a, role: "implementer", starts: [SMALL], trials: 1,
+    agent: { run: async () => ({ output: { nothing: true }, usage: { inputTokens: 10, outputTokens: 1, costUsd: 0.02, turns: 1 } }) },
+  });
+  assert.deepEqual(run.voided, []);
+  assert.deepEqual([run.trials[0]!.passed, run.trials[0]!.step.status], [false, "error"]);
+  assert.match(run.trials[0]!.why, /the implementer step error: .*does not match its schema/);
+  assert.equal(run.trials[0]!.costUsd, 0.02, "what the failed call cost is counted");
+});
+
+test("a run that ends before the measured call is void: the model is not blamed for it", async () => {
+  const made = factoryWithTwoPrompts({
+    change: (factory) => {
+      const path = join(factory, "factory/bench/small-fix/starts/implementer/start.json");
+      const raw = JSON.parse(readFileSync(path, "utf8"));
+      // The start asks for a second implementer call; the run is stopped by the first call's end, a played-less one.
+      writeFileSync(path, `${JSON.stringify({ ...raw, measured: { agent: "implementer", visit: 2 } }, null, 2)}\n`);
+    },
+  });
+  const model = exampleBackend(await startOf(made.factory, SMALL), "right");
+  const run = await runRole({ factory: made.factory, data: made.data, definitions: made.a, role: "implementer", starts: [SMALL], trials: 1, agent: model.backend });
+  assert.deepEqual(run.trials, []);
+  assert.match(run.voided[0]!.void, /before call 2 of implementer|no longer hashes|ended/);
+  assert.deepEqual(model.calls, []);
+});
+
+test("a spend limit starts no further trial and names the trials left out", async () => {
+  const made = factoryWithTwoPrompts();
+  const ids = ["cannot-be-met/planner", "needs-question/planner", "settled-vague/planner"];
+  const seen: string[] = [];
+  const stops: { start: string; trial: number }[][] = [];
+  // A plan that is wrong for every start: only what each trial costs matters here.
+  const plan = { run: async () => ({ output: { summary: "s", steps: [], files: [], risks: [], needs_input: false }, usage: { inputTokens: 10, outputTokens: 1, costUsd: 0.01, turns: 1 } }) };
+  const run = await runRole({
+    factory: made.factory, data: made.data, definitions: made.a, role: "planner", starts: ids, trials: 1, stopAtUsd: 0.015, agent: plan,
+    onTrial: (t) => seen.push(t.start), onStop: (s) => stops.push(s.leftOut),
+  });
+  assert.deepEqual(seen, [ids[0], ids[1]], "the second trial began at $0.01, under the limit; the third at $0.02, over it");
+  assert.deepEqual(stops, [[{ start: ids[2], trial: 1 }]]);
+  assert.equal(run.stopped, true);
+  assert.deepEqual(run.trials.map((t) => t.passed), [false, false], "a plan that asks no question fails the starts that need one");
+});
+
+test("a reviewer is scored with catches(): one finding that names the planted fault passes, one that names the file and not the fault does not", async () => {
+  const made = factoryWithTwoPrompts();
+  const id = "small-fix/reviewer";
+  const start = await startOf(made.factory, id);
+  const answer = (blocking: string[]) => ({ run: async () => ({ output: { blocking, notes: [], made_up: [] }, usage: { inputTokens: 10, outputTokens: 1, costUsd: 0, turns: 1 } }) });
+  const score = async (blocking: string[]) => (await runRole({ factory: made.factory, data: join(made.data, String(Math.random())), definitions: made.a, role: "reviewer", starts: [id], trials: 1, agent: answer(blocking) })).trials[0]!;
+  assert.equal((await score(["test/more.test.js: the test is empty and asserts nothing; clamp is unchanged."])).passed, true);
+  const vague = await score(["test/more.test.js: please rename the test."]);
+  assert.equal(vague.passed, false);
+  assert.match(vague.why, /missed test\/more\.test\.js/);
+  assert.equal((await score([])).passed, false);
+  void start;
+});
+
+const cli = (made: { factory: string; data: string }, ...args: string[]) => spawnSync(process.execPath, [CLI, ...args, "--factory", made.factory, "--data", made.data], {
+  encoding: "utf8", env: { ...process.env, OTEL_EXPORTER_OTLP_ENDPOINT: "", FOUNDRY_EXECUTOR: "local", ANTHROPIC_API_KEY: "", CLAUDE_CODE_OAUTH_TOKEN: "" },
+});
+
+test("foundry bench role prints the most it could cost and starts nothing without --yes; it refuses a role or start that does not exist", () => {
+  const made = factoryWithTwoPrompts();
+  const text = cli(made, "bench", "role", "planner", "--trials", "2");
+  assert.equal(text.status, 2, text.stderr);
+  assert.match(text.stdout, /planner on claude-opus-5-5, 2 trials of each start/);
+  assert.match(text.stdout, /needs-question\/planner\s+2 to run, up to \d+ agent minutes/);
+  assert.match(text.stdout, /Nothing ran\. Run again with --yes/);
+  const json = JSON.parse(cli(made, "bench", "role", "reviewer", "--trials", "1", "--start", "small-fix/reviewer", "--model", "claude-sonnet-5-5", "--json").stdout);
+  assert.deepEqual([json.ran, json.role, json.model, json.starts.map((s: { id: string }) => s.id)], [false, "reviewer", "claude-sonnet-5-5", ["small-fix/reviewer"]]);
+  assert.equal(json.minutes, 10);
+  assert.match(cli(made, "bench", "role", "nobody").stderr, /no start measures nobody; the roles with starts are .*implementer/);
+  assert.match(cli(made, "bench", "role", "planner", "--start", "nope").stderr, /no start named nope for planner/);
+  assert.match(cli(made, "bench", "role", "planner", "--model", "a", "--model", "b").stderr, /one model/);
+  assert.equal(cli(made, "bench", "role").status, 1);
+  assert.deepEqual(readdirSync(made.data), [], "nothing was written");
+});
+
+test("foundry bench pin writes the pins of every start, the ones the harness then accepts, and changes nothing on a second run", { timeout: 300_000 }, async () => {
+  const made = factoryWithTwoPrompts();
+  const committed = (await loadStarts(await loadCases(made.factory))).map((s) => [s.id, s.input]);
+  for (const s of await loadStarts(await loadCases(made.factory))) {
+    const raw = JSON.parse(readFileSync(join(s.dir, "start.json"), "utf8"));
+    delete raw.input;
+    writeFileSync(join(s.dir, "start.json"), `${JSON.stringify(raw, null, 2)}\n`);
+  }
+  assert.equal((await loadStarts(await loadCases(made.factory))).every((s) => s.input === undefined), true);
+  const first = cli(made, "bench", "pin");
+  assert.equal(first.status, 0, first.stderr);
+  assert.match(first.stdout, /pinned starts: .*small-fix\/implementer/);
+  assert.deepEqual((await loadStarts(await loadCases(made.factory))).map((s) => [s.id, s.input]), committed, "the committed pins are what a fresh pin finds");
+  assert.match(cli(made, "bench", "pin").stdout, /every start is pinned/);
+});

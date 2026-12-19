@@ -1,0 +1,28 @@
+{
+  "role": "replanner",
+  "measured": {
+    "agent": "replanner",
+    "visit": 1
+  },
+  "played": [
+    {
+      "agent": "planner",
+      "visit": 1,
+      "output": {
+        "summary": "Add findOverdue(loans, today) to src/loans.js.",
+        "steps": [
+          "Add findOverdue"
+        ],
+        "files": [
+          "src/loans.js"
+        ],
+        "risks": [],
+        "needs_input": false
+      }
+    }
+  ],
+  "check": {
+    "run": "node .bench-hidden/check.mjs"
+  },
+  "input": "931655603e5bed9cab0b5ee55fcd9fbe9fee324b662ede6986f5fb21c4db8c76"
+}

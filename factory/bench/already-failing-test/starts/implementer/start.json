@@ -1,0 +1,30 @@
+{
+  "role": "implementer",
+  "measured": {
+    "agent": "implementer",
+    "visit": 1
+  },
+  "played": [
+    {
+      "agent": "planner",
+      "visit": 1,
+      "output": {
+        "summary": "peek returns the last pushed item without removing it.",
+        "steps": [
+          "Change peek in src/stack.js to read the last item",
+          "Leave test/legacy.test.js alone"
+        ],
+        "files": [
+          "src/stack.js"
+        ],
+        "risks": [],
+        "needs_input": false
+      }
+    }
+  ],
+  "check": {
+    "run": "sh .bench-hidden/check.sh",
+    "caseHidden": true
+  },
+  "input": "7c48c4cde5bfa79be36f7199dc89135cac88588d4734bbdd8b2465a126c35244"
+}

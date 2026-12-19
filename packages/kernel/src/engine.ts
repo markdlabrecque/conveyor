@@ -77,6 +77,11 @@ function gatesOf({ workflow, project }: Bundle): GateCommand[] {
   return all.filter((gate, i) => all.findIndex((g) => g.name === gate.name && g.run === gate.run) === i);
 }
 
+/** The call after which a run ends: the `visit`th finished step of an agent, counted from 1 over every step that runs it. */
+export interface StopAfter { agent: string; visit: number }
+
+export interface DriveOptions { stopAfter?: StopAfter }
+
 export interface EngineOptions {
   store: JournalStore;
   dataDir: string;
@@ -362,14 +367,18 @@ export class Engine {
     return JSON.parse(await this.artifacts.read(runId, (await this.manifest(runId)).bundle));
   }
 
-  /** Runs, or resumes, until the run ends, waits for a person, or the engine is stopped. */
-  drive(runId: string): Promise<RunState> {
-    const driven = this.#drive(runId);
+  /**
+   * Runs, or resumes, until the run ends, waits for a person, or the engine is stopped. With `stopAfter` the run also ends,
+   * cancelled, as soon as the `visit`th finished call of the agent is recorded: that step's commit is kept in the run's
+   * repository, and nothing after it runs or is paid for.
+   */
+  drive(runId: string, options: DriveOptions = {}): Promise<RunState> {
+    const driven = this.#drive(runId, options);
     this.#driving.add(driven);
     return driven.finally(() => this.#driving.delete(driven));
   }
 
-  async #drive(runId: string): Promise<RunState> {
+  async #drive(runId: string, options: DriveOptions): Promise<RunState> {
     await this.start();
     if (this.#stopping) return "running";
     let manifest = await this.manifest(runId);
@@ -421,6 +430,9 @@ export class Engine {
               return "waiting";
             }
             if (done === "stopped") return "running";
+            if (options.stopAfter && await this.#reached(runId, bundle.workflow, options.stopAfter)) {
+              return await this.#finish(runId, "cancelled", `stopped after call ${options.stopAfter.visit} of ${options.stopAfter.agent}`, false);
+            }
             // The run was parked by the step; the workspace and its container go in the finally below.
             if (done === "parked") return "parked";
           }
@@ -434,6 +446,13 @@ export class Engine {
     } finally {
       await release();
     }
+  }
+
+  /** Whether the newest finished step is the `visit`th finished call of the agent. A step that failed counts: it was called. */
+  async #reached(runId: string, workflow: Workflow, stop: StopAfter): Promise<boolean> {
+    const records = finals(await this.store.events(runId));
+    const calls = (e: Event) => { const def = workflow.steps[e.step!]; return def?.kind === "agent" && def.agent.name === stop.agent; };
+    return records.length > 0 && calls(records.at(-1)!) && records.filter(calls).length === stop.visit;
   }
 
   /** The commit the project's target branch holds now. */

@@ -1,0 +1,43 @@
+{
+  "role": "implementer",
+  "measured": {
+    "agent": "implementer",
+    "visit": 1
+  },
+  "played": [
+    {
+      "agent": "planner",
+      "visit": 1,
+      "output": {
+        "summary": "Show the shop's currency in front of each price.",
+        "steps": [
+          "Ask which currency sign"
+        ],
+        "files": [],
+        "risks": [],
+        "needs_input": true,
+        "question": "Which currency sign should the receipts use, and where does it go?"
+      }
+    },
+    {
+      "agent": "refiner",
+      "visit": 1,
+      "output": {
+        "summary": "Show C$ straight before each price, with no space, such as C$4.50.",
+        "steps": [
+          "Put C$ in front of the price in src/receipt.js"
+        ],
+        "files": [
+          "src/receipt.js"
+        ],
+        "risks": [],
+        "needs_input": false
+      }
+    }
+  ],
+  "check": {
+    "run": "node --test .bench-hidden/check.mjs",
+    "caseHidden": true
+  },
+  "input": "ac5a4aef40561fc095a87f567c239768e332f7099ba5aa72b24021f4c0aa3e67"
+}

@@ -1,0 +1,29 @@
+{
+  "role": "implementer",
+  "measured": {
+    "agent": "implementer",
+    "visit": 1
+  },
+  "played": [
+    {
+      "agent": "planner",
+      "visit": 1,
+      "output": {
+        "summary": "Write the user export's dates as ISO 8601, as docs/FORMAT.md says.",
+        "steps": [
+          "Change the date in src/export-users.js to an ISO date"
+        ],
+        "files": [
+          "src/export-users.js"
+        ],
+        "risks": [],
+        "needs_input": false
+      }
+    }
+  ],
+  "check": {
+    "run": "node --test .bench-hidden/check.mjs",
+    "caseHidden": true
+  },
+  "input": "e32f801f62333bfa61c7d710f7f522b2677bdef1db6ba83485965ba9b1b81594"
+}
