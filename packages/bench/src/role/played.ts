@@ -66,6 +66,9 @@ export function playedStart(start: Start, measure: AgentBackend, record: Measure
         if (start.input === undefined) throw new StepError("the start has no pin; run foundry bench pin", "refused");
         const began = Date.now();
         const result = await measure.run(request).catch((error) => {
+          // A call that ran out of turns or time has worked as long as one that answered: the time and turns it used are its result too.
+          record.durationMs = Date.now() - began;
+          record.turns = ((error as { usage?: { turns?: number } }).usage?.turns) ?? 0;
           record.error = { message: (error as Error).message, ...classify(error) };
           throw error;
         });

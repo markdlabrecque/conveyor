@@ -297,7 +297,7 @@ async function trial({ run, options, start, commit, model, definitions, number, 
       return {
         start: start.id, startHash: start.hash, role: start.role, model, definitions: commit, trial: number, runId, state: played.state,
         step: { status: "failed", error: thrown?.message ?? null }, output: null, costUsd: sum((r) => r.costUsd), inputTokens: sum((r) => r.inputTokens), outputTokens: sum((r) => r.outputTokens),
-        turns: measured.turns ?? 0, durationMs: 0, at: new Date().toISOString(), gates: null, check: null, passed: false, why,
+        turns: measured.turns ?? 0, durationMs: measured.durationMs ?? 0, at: new Date().toISOString(), gates: null, check: null, passed: false, why,
       };
     }
     const calls = finals(await run.store.events(runId)).filter(callsOf(workflow, start.measured.agent));

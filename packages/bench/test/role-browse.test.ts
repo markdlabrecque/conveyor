@@ -151,7 +151,10 @@ test("a judge call that is not the model's fault is void and halts; its own limi
     assert.equal(run.halted !== null, true);
   }
   // The step's own limit is rethrown by the second look and ends the step, which is the model's.
-  const limit = await judgeOnStandIn(id, throwing(new StepError("judge reached its limit of 20 turns", "limit")));
+  const slow: AgentBackend = { run: async () => { await new Promise((r) => setTimeout(r, 30)); throw new StepError("judge reached its limit of 20 turns", "limit", { limit: "turns", usage: { turns: 20 } }); } };
+  const limit = await judgeOnStandIn(id, slow);
+  assert.equal(limit.run.trials[0]!.turns, 20);
+  assert.ok(limit.run.trials[0]!.durationMs >= 30);
   assert.deepEqual(limit.run.voided, []);
   assert.equal(limit.run.trials[0]!.passed, false);
   assert.match(limit.run.trials[0]!.why, /the judge call failed \(limit\)/);
