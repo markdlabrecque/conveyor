@@ -164,11 +164,12 @@ test("the spend cap starts nothing more once it is spent: no later stage adds a 
   const made = factoryWithTwoPrompts();
   const played = await model(made, []);
   const stops: number[] = [];
-  const report = await runRoleBench({ factory: made.factory, data: made.data, definitions: made.a, suite: suiteOf([["reviser"]]), agent: played.backend, stopAtUsd: 0.1, onStop: (spent) => stops.push(spent) });
-  assert.deepEqual(played.calls, [`reviser@${OPUS}`, `reviser@${OPUS}`], "two Opus trials spend the $0.10 cap; the third, Sonnet, the rounds and the reviews never start");
-  assert.deepEqual(stops, [0.1]);
+  const report = await runRoleBench({ factory: made.factory, data: made.data, definitions: made.a, suite: suiteOf([["reviser"]]), agent: played.backend, stopAtUsd: 0.15, onStop: (spent) => stops.push(spent) });
+  assert.deepEqual(played.calls, [`reviser@${OPUS}`, `reviser@${OPUS}`, `reviser@${OPUS}`], "three Opus trials spend the $0.15 cap exactly; no Sonnet trial, round or review starts after it");
+  assert.equal(stops.length, 1);
+  assert.ok(Math.abs(stops[0]! - 0.15) < 1e-9);
   assert.equal(report.verdicts[0]!.verdict, "keep");
-  assert.match(report.verdicts[0]!.why[0]!, /only 2 baseline and 0 swapped trials of 3/);
+  assert.match(report.verdicts[0]!.why[0]!, /only 3 baseline and 0 swapped trials of 3/);
 });
 
 test("a reviewer whose labelled set the cap cut short keeps Opus though its starts pass and cost less", async () => {
