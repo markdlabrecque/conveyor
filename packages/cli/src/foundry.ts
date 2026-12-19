@@ -49,17 +49,14 @@ const USAGE = `foundry <command> [options]
                                        in <data>/bench; without --yes it prints the most it could cost and stops
   bench compare <a> <b> [--json]       two variants, case by case, from the saved trials; a variant is a commit, or
                                        <commit>+<role>=<model> for a run with that agent's model swapped
-<<<<<<< HEAD
   bench roles [--round <n>] [--stop-at-usd <n>] [--definitions <commit>] [--yes] [--json]
                                        replays the role benchmark in factory/bench/roles.ts: the all-baseline-model run and each
                                        role swapped to the cheaper model, the reviewer's labelled faults, the margin; prints
                                        and saves a switch-or-keep verdict per role under the definitions commit. Saved
                                        trials are reused. Without --yes it prints the most it could cost and stops
-=======
   bench check [--case <id,...>]        runs each real case's hidden check, with no model, on the base with nothing done, on the
                                        change the ticket was delivered as, and on that change without the files the check is
                                        about: it must fail, pass, fail. Fetches each repository once into <data>/bench/sources
->>>>>>> bb76fb6 (feat(bench): six real delivered tickets as cases, fetched from pinned commits, with a check that runs each hidden check on right and wrong solutions)
   bench pin                            writes each case's base commit into its case.json
   bench review [--model a,b] [--trials <n>] [--stop-at-usd <n>] [--definitions <commit>] [--item <id,...>] [--yes] [--json]
                                        scores the reviewer prompt of a definitions commit on the labelled diffs in
