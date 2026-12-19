@@ -23,6 +23,8 @@ export interface CheckResult {
 export interface CheckOptions {
   factory: string;
   data: string;
+  /** Where the fetched repositories and the trees checked go; `data` when absent. */
+  scratch?: string;
   definitions?: string;
   cases?: string[];
   executor?: Executor;
@@ -66,12 +68,13 @@ export async function checkCases(options: CheckOptions): Promise<CheckResult[]> 
   const results: CheckResult[] = [];
   for (const c of all.filter((x) => wanted.includes(x.id))) {
     for (const { way, wanted: want } of waysOf(c)) {
-      const work = join(options.data, "check-work", `${c.id}-${way}`);
+      const scratch = options.scratch ?? options.data;
+      const work = join(scratch, "check-work", `${c.id}-${way}`);
       await mkdir(work, { recursive: true });
       const tree = join(work, "tree");
       try {
-        await treeFor(c, way, options.data, tree);
-        const { exitCode, output } = await runHidden({ executor: options.executor, c, id: `${c.id}-${way}`, tree, definitions: loaded.definitions, data: options.data });
+        await treeFor(c, way, scratch, tree);
+        const { exitCode, output } = await runHidden({ executor: options.executor, c, id: `${c.id}-${way}`, tree, definitions: loaded.definitions, data: scratch });
         const result: CheckResult = { case: c.id, way, wanted: want, exitCode, output, ok: (exitCode === 0) === (want === "pass") };
         results.push(result);
         options.onResult?.(result);

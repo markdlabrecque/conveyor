@@ -33,6 +33,8 @@ export const credentialsDirectory = (name: string) => join(config(), "foundry", 
 /** A service name is one word of letters, digits and dashes, so it is safe in a file name and in systemctl. */
 export function serviceName(name: string): string {
   if (!/^[a-z][a-z0-9-]{0,62}$/.test(name)) throw new Error(`--name takes lowercase letters, digits and dashes, not "${name}"`);
+  // The bench keeps its results in the folder a service of this name would use.
+  if (name === "bench") throw new Error(`--name bench is kept for the bench's results in ${dataDirectory("bench")}; choose another name`);
   return name;
 }
 

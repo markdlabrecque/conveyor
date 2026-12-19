@@ -64,6 +64,8 @@ export interface RoleOptions {
   factory: string;
   /** The folder this bench uses; results go to `role/<definitions commit>/<role>=<model>/` in it. */
   data: string;
+  /** Where refetchable checkouts, each trial's working copies and its checks go, kept out of `data`; `data` when absent. */
+  scratch?: string;
   role: string;
   /** The model to measure; the agent's own when absent. */
   model?: string;
@@ -149,7 +151,7 @@ export async function runRole(options: RoleOptions): Promise<RoleRun> {
   const model = options.model ?? agentDef(loaded.definitions, options.role).model;
   const overrides = model === agentDef(loaded.definitions, options.role).model ? {} : { [options.role]: model };
   const swapped = withModels(loaded.definitions, overrides);
-  const run = await prepare(options.data, options.executor, options.warn);
+  const run = await prepare(options.data, options.scratch ?? options.data, options.executor, options.warn);
   const results: RoleTrial[] = [];
   const voided: VoidTrial[] = [];
   const baselines = new Map<string, Promise<string[]>>();
@@ -192,9 +194,9 @@ export async function runRole(options: RoleOptions): Promise<RoleRun> {
   return { commit, model, trials: results, voided, stopped, halted };
 }
 
-interface Prepared { engine: Engine; store: SqliteJournal; watch: { current: AgentBackend }; data: string }
+interface Prepared { engine: Engine; store: SqliteJournal; watch: { current: AgentBackend }; data: string; scratch: string }
 
-async function prepare(data: string, executor?: Executor, warn?: (m: string) => void): Promise<Prepared> {
+async function prepare(data: string, scratch: string, executor?: Executor, warn?: (m: string) => void): Promise<Prepared> {
   const root = join(data, "role-run");
   await mkdir(root, { recursive: true });
   const store = new SqliteJournal(join(root, "journal.sqlite"));
@@ -205,7 +207,7 @@ async function prepare(data: string, executor?: Executor, warn?: (m: string) => 
     ...(executor && { executor }),
     ...(warn && { warn }),
   });
-  return { engine, store, watch, data: root };
+  return { engine, store, watch, data: root, scratch };
 }
 
 interface TrialInput {
@@ -218,7 +220,7 @@ async function playTo(input: {
 }): Promise<{ runId: string; state: RunState; answers: { step: string; choice: string }[]; measured: Measured; repo: string; forge: string; withProject: Definitions }> {
   const { run, start, work } = input;
   const c = start.case;
-  const { repo, forge, withProject } = await setUpWork(c, input.definitions, work, run.data);
+  const { repo, forge, withProject } = await setUpWork(c, input.definitions, work, run.scratch);
   const measured: Measured = { input: null, drift: null, output: null };
   const played = playedStart(start, input.agent, measured, { ...(input.pinning && { pinning: true }) });
   run.watch.current = watched(played, c, repo, []);
@@ -231,13 +233,13 @@ async function playTo(input: {
 }
 
 /** The input pin of each start, read by playing the run up to the measured call; the call itself is never made. */
-export async function pinStarts(options: { factory: string; data: string; definitions?: string; executor?: Executor; warn?: (m: string) => void }): Promise<string[]> {
+export async function pinStarts(options: { factory: string; data: string; scratch?: string; definitions?: string; executor?: Executor; warn?: (m: string) => void }): Promise<string[]> {
   const loaded = await loadDefinitions(options.factory, options.definitions ? { commit: options.definitions } : {});
-  const run = await prepare(options.data, options.executor, options.warn);
+  const run = await prepare(options.data, options.scratch ?? options.data, options.executor, options.warn);
   const changed: string[] = [];
   const refuse: AgentBackend = { run: () => { throw new Error("pinning never calls the model under test"); } };
   for (const start of await loadStarts(await loadCases(options.factory))) {
-    const work = join(options.data, "work", `pin-${slug(start.id)}`);
+    const work = join(run.scratch, "work", `pin-${slug(start.id)}`);
     try {
       const played = await playTo({ run, start, definitions: loaded.definitions, commit: loaded.commit, work, agent: refuse, pinning: true });
       if (!played.measured.input) {
@@ -255,7 +257,7 @@ export async function pinStarts(options: { factory: string; data: string; defini
 
 async function trial({ run, options, start, commit, model, definitions, number, baselines }: TrialInput): Promise<RoleTrial | VoidTrial> {
   const c = start.case;
-  const work = join(options.data, "work", `${slug(start.id)}-${variantSlug(commit, { [options.role]: model })}-${number}`);
+  const work = join(options.scratch ?? options.data, "work", `${slug(start.id)}-${variantSlug(commit, { [options.role]: model })}-${number}`);
   try {
     const played = await playTo({ run, start, definitions, commit, work, agent: options.agent });
     const { runId, measured } = played;
@@ -339,16 +341,16 @@ async function judge(input: {
   if (writes(start.role)) {
     // A gate that already failed on the case's base is not charged to the change, as the engine's own baseline does not charge it.
     if (!input.baselines.has(c.id)) {
-      input.baselines.set(c.id, gatesOn({ options, definitions: input.definitions, c, from: input.repo, ref: c.base, tree: join(work, "base"), dir: join(options.data, "role-run", "checks", `${runId}-base`), runId: `${runId}-base` })
+      input.baselines.set(c.id, gatesOn({ options, definitions: input.definitions, c, from: input.repo, ref: c.base, tree: join(work, "base"), dir: join(options.scratch ?? options.data, "role-run", "checks", `${runId}-base`), runId: `${runId}-base` })
         .then((r) => r.filter((g) => g.exitCode !== 0).map((g) => g.name)));
     }
     const failedAtBase = await input.baselines.get(c.id)!;
-    const ran = await gatesOn({ options, definitions: input.definitions, c, from, ref, tree: join(work, "gates"), dir: join(options.data, "role-run", "checks", `${runId}-gates`), runId: `${runId}-gates` });
+    const ran = await gatesOn({ options, definitions: input.definitions, c, from, ref, tree: join(work, "gates"), dir: join(options.scratch ?? options.data, "role-run", "checks", `${runId}-gates`), runId: `${runId}-gates` });
     gates = ran.map((g) => ({ ...g, baseline: g.exitCode !== 0 && failedAtBase.includes(g.name) }));
   }
   const checked = await inFreshWorkspace({
     ...(options.executor && { executor: options.executor }), definitions: input.definitions, environment: c.environment, from, ref, hidden, tree: join(work, "checked"),
-    dir: join(options.data, "role-run", "checks", `${runId}-check`), runId: `${runId}-check`,
+    dir: join(options.scratch ?? options.data, "role-run", "checks", `${runId}-check`), runId: `${runId}-check`,
     ...(!writes(start.role) && { extra: { "output.json": `${JSON.stringify(input.output)}\n` } }),
   }, async (workspace, signal) => {
     const { exitCode, output } = await workspace.run(check.run!, signal);

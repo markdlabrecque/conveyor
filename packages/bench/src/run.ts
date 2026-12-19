@@ -53,8 +53,10 @@ export interface Rounds { fix: number; rework: number; replan: number }
 export interface BenchOptions {
   /** The git repository holding factory/ and factory/bench/. */
   factory: string;
-  /** The folder this bench uses for its journal, runs and results. Nothing outside it is written. */
+  /** The folder this bench keeps its journal, runs and results in. */
   data: string;
+  /** Where refetchable checkouts and each trial's working copies go, kept out of `data`; `data` when absent. */
+  scratch?: string;
   definitions?: string;
   /** Models swapped in for agents by role, for this run only. */
   models?: ModelOverrides;
@@ -135,6 +137,7 @@ export function watched(inner: AgentBackend, c: BenchCase, repo: string, agents:
 
 export async function runBench(options: BenchOptions): Promise<TrialResult[]> {
   const data = join(options.data);
+  const scratch = options.scratch ?? data;
   await mkdir(data, { recursive: true });
   const all = await loadCases(options.factory);
   const wanted = options.cases ?? all.map((c) => c.id);
@@ -178,7 +181,7 @@ export async function runBench(options: BenchOptions): Promise<TrialResult[]> {
         stop.leftOut.push({ case: c.id, trial: number });
         continue;
       }
-      const result = await trial({ engine, store, watch, options, c, commit, overrides, definitions: swapped, number, data });
+      const result = await trial({ engine, store, watch, options, c, commit, overrides, definitions: swapped, number, scratch });
       spent += result.costUsd;
       await mkdir(resultsDir(data, variant), { recursive: true });
       await writeFile(join(resultsDir(data, variant), `${c.id}-${String(result.trial).padStart(3, "0")}.json`), `${JSON.stringify(result, null, 2)}\n`);
@@ -196,7 +199,7 @@ export async function runBench(options: BenchOptions): Promise<TrialResult[]> {
 }
 
 interface TrialInput {
-  engine: Engine; store: SqliteJournal; watch: { current: AgentBackend }; options: BenchOptions; c: BenchCase; commit: string; overrides: ModelOverrides; definitions: Definitions; number: number; data: string;
+  engine: Engine; store: SqliteJournal; watch: { current: AgentBackend }; options: BenchOptions; c: BenchCase; commit: string; overrides: ModelOverrides; definitions: Definitions; number: number; scratch: string;
 }
 
 /** The `allow:` line a thumbs-up on the newest plan stands for, or none when it lists no protected file. */
@@ -262,9 +265,9 @@ export async function setUpWork(c: BenchCase, definitions: Definitions, work: st
   return { repo, forge, withProject };
 }
 
-async function trial({ engine, store, watch, options, c, commit, overrides, definitions, number, data }: TrialInput): Promise<TrialResult> {
-  const work = join(data, "work", `${c.id}-${variantSlug(commit, overrides)}-${number}`);
-  const { repo, forge, withProject } = await setUpWork(c, definitions, work, data);
+async function trial({ engine, store, watch, options, c, commit, overrides, definitions, number, scratch }: TrialInput): Promise<TrialResult> {
+  const work = join(scratch, "work", `${c.id}-${variantSlug(commit, overrides)}-${number}`);
+  const { repo, forge, withProject } = await setUpWork(c, definitions, work, scratch);
 
   const agents: string[] = [];
   watch.current = watched(options.agent, c, repo, agents);
@@ -276,7 +279,7 @@ async function trial({ engine, store, watch, options, c, commit, overrides, defi
   const reason = unanswered ?? run.reason;
   const deliver = (await store.steps(runId)).find((s) => s.kind === "deliver" && s.status === "succeeded");
   const branch = deliver ? (deliver.output as { branch: string }).branch : null;
-  const hidden = state === "delivered" && branch && c.hidden ? await hiddenChecks({ options, c, runId, forge, branch, definitions: withProject, work, data }) : null;
+  const hidden = state === "delivered" && branch && c.hidden ? await hiddenChecks({ options, c, runId, forge, branch, definitions: withProject, work, scratch }) : null;
 
   let passed: boolean;
   let why: string;
@@ -396,12 +399,12 @@ export const tailOf = (output: string) => (output.length > TAIL ? output.slice(-
 
 /** The delivered branch with the hidden folder added; its check runs after the run has ended. */
 async function hiddenChecks(input: {
-  options: BenchOptions; c: BenchCase; runId: string; forge: string; branch: string; definitions: Definitions; work: string; data: string;
+  options: BenchOptions; c: BenchCase; runId: string; forge: string; branch: string; definitions: Definitions; work: string; scratch: string;
 }): Promise<{ exitCode: number; output: string }> {
-  const { options, c, runId, forge, branch, definitions, work, data } = input;
+  const { options, c, runId, forge, branch, definitions, work, scratch } = input;
   return inFreshWorkspace({
     ...(options.executor && { executor: options.executor }), definitions, environment: c.environment, from: forge, ref: branch,
-    hidden: [join(c.dir, "hidden")], tree: join(work, "delivered"), dir: join(data, "checks", runId), runId: `${runId}-check`,
+    hidden: [join(c.dir, "hidden")], tree: join(work, "delivered"), dir: join(scratch, "checks", runId), runId: `${runId}-check`,
   }, async (workspace, signal) => {
     const { exitCode, output } = await workspace.run(c.hidden!.run, signal);
     return { exitCode, output: tailOf(output) };

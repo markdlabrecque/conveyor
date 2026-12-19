@@ -213,6 +213,8 @@ export function suiteRoles(definitions: Definitions, suite: RoleSuite, round?: n
 export interface RoleBenchOptions {
   factory: string;
   data: string;
+  /** Where checkouts and working copies go, kept out of `data`; `data` when absent. */
+  scratch?: string;
   suite: RoleSuite;
   definitions?: string;
   round?: number;
@@ -303,7 +305,7 @@ export async function runRoleBench(options: RoleBenchOptions): Promise<RoleRepor
     const have = counted(await savedResults(data), chosen, key, suite.trials);
     if (!mayStart(chosen.some((c) => have.filter((r) => r.case === c.id).length < suite.trials))) return;
     await runBench({
-      factory: options.factory, data, trials: suite.trials, fill: true, definitions: plan.commit, models, cases: caseIds, agent: options.agent,
+      factory: options.factory, data, ...(options.scratch && { scratch: options.scratch }), trials: suite.trials, fill: true, definitions: plan.commit, models, cases: caseIds, agent: options.agent,
       ...(options.executor && { executor: options.executor }), ...(options.warn && { warn: options.warn }), stopAtUsd: room(),
       onStop: () => { stopped = true; },
       onTrial: (r) => { spent += r.costUsd; options.onTrial?.(r); },
@@ -315,7 +317,7 @@ export async function runRoleBench(options: RoleBenchOptions): Promise<RoleRepor
     for (const m of r.models) {
       if (!mayStart(m.starts.some((s) => s.missing > 0))) continue;
       const ran = await runRole({
-        factory: options.factory, data, role: r.role, model: m.model, definitions: plan.commit, trials: suite.trials, agent: options.agent,
+        factory: options.factory, data, ...(options.scratch && { scratch: options.scratch }), role: r.role, model: m.model, definitions: plan.commit, trials: suite.trials, agent: options.agent,
         ...(options.executor && { executor: options.executor }), ...(options.warn && { warn: options.warn }), stopAtUsd: room(),
         onTrial: (t) => { spent += t.costUsd; options.onRoleTrial?.(t); },
         onVoid: (v) => { spent += v.costUsd; options.onRoleVoid?.(v); },

@@ -10,6 +10,8 @@ export { caseWorkflow, ceiling, ticketCeiling } from "./cost.ts";
 export type { AgentCost, Ceiling } from "./cost.ts";
 export { formatCeiling, formatComparison, formatTrials } from "./format.ts";
 export { answerFor, resultsDir, runBench, savedResults } from "./run.ts";
+export { keepReadme, lastingPlaces, README as RECORDS_README } from "./records.ts";
+export type { BenchPlaces } from "./records.ts";
 export type { BenchOptions, BenchStop, Rounds, TrialResult } from "./run.ts";
 export { askReviewer, renderReview, reviewerEnv, reviewStep } from "./review/ask.ts";
 export type { ReviewAnswer, ReviewInput } from "./review/ask.ts";
