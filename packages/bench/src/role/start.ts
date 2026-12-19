@@ -86,6 +86,7 @@ function validate(def: StartDef, where: string, c: BenchCase, dir: string): void
   const bad = (why: string) => { throw new Error(`${where}: ${why}`); };
   if (typeof def.role !== "string" || !def.role) bad("role must name an agent");
   if (typeof def.measured?.agent !== "string" || !Number.isInteger(def.measured.visit) || def.measured.visit < 1) bad("measured needs an agent and a visit from 1");
+  if (def.measured.agent !== def.role) bad(`role ${def.role} must be the measured agent, ${def.measured.agent}`);
   if (!Array.isArray(def.played)) bad("played must list the earlier agent calls");
   const seen = new Set<string>();
   for (const call of def.played) {

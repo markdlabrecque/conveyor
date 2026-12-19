@@ -16,13 +16,13 @@ before(() => void delete process.env.NODE_TEST_CONTEXT);
 
 const starts = await loadStarts(await loadCases(ROOT));
 
-// The roles and how many starts the plan asks for each.
+// The roles and the fewest starts the plan asks for each; a later part may add more.
 const COUNTS = { implementer: 14, planner: 10, refiner: 1, replanner: 1, fixer: 1, mender: 1, reviser: 1, reviewer: 3 };
 
 it("the committed starts are the ones the plan names, every one pinned", () => {
   const counted: { [role: string]: number } = {};
   for (const s of starts) counted[s.role] = (counted[s.role] ?? 0) + 1;
-  assert.deepEqual(counted, COUNTS);
+  for (const [role, least] of Object.entries(COUNTS)) assert.equal((counted[role] ?? 0) >= least, true, `${role} has ${counted[role] ?? 0} starts, the plan asks for ${least}`);
   assert.deepEqual(starts.filter((s) => !s.input).map((s) => s.id), [], "run foundry bench pin");
 });
 

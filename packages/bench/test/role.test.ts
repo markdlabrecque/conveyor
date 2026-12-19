@@ -120,7 +120,7 @@ test("a run that ends before the measured call is void: the model is not blamed 
   const model = exampleBackend(await startOf(made.factory, SMALL), "right");
   const run = await runRole({ factory: made.factory, data: made.data, definitions: made.a, role: "implementer", starts: [SMALL], trials: 1, agent: model.backend });
   assert.deepEqual(run.trials, []);
-  assert.match(run.voided[0]!.void, /before call 2 of implementer|no longer hashes|ended/);
+  assert.match(run.voided[0]!.void, /before call 2 of implementer/);
   assert.deepEqual(model.calls, []);
 });
 
@@ -144,7 +144,6 @@ test("a spend limit starts no further trial and names the trials left out", asyn
 test("a reviewer is scored with catches(): one finding that names the planted fault passes, one that names the file and not the fault does not", async () => {
   const made = factoryWithTwoPrompts();
   const id = "small-fix/reviewer";
-  const start = await startOf(made.factory, id);
   const answer = (blocking: string[]) => ({ run: async () => ({ output: { blocking, notes: [], made_up: [] }, usage: { inputTokens: 10, outputTokens: 1, costUsd: 0, turns: 1 } }) });
   const score = async (blocking: string[]) => (await runRole({ factory: made.factory, data: join(made.data, String(Math.random())), definitions: made.a, role: "reviewer", starts: [id], trials: 1, agent: answer(blocking) })).trials[0]!;
   assert.equal((await score(["test/more.test.js: the test is empty and asserts nothing; clamp is unchanged."])).passed, true);
@@ -152,7 +151,6 @@ test("a reviewer is scored with catches(): one finding that names the planted fa
   assert.equal(vague.passed, false);
   assert.match(vague.why, /missed test\/more\.test\.js/);
   assert.equal((await score([])).passed, false);
-  void start;
 });
 
 const cli = (made: { factory: string; data: string }, ...args: string[]) => spawnSync(process.execPath, [CLI, ...args, "--factory", made.factory, "--data", made.data], {
@@ -240,4 +238,14 @@ test("a result keeps the measured call's turns and its own time", async () => {
   const t = run.trials[0] as RoleTrial;
   assert.equal(t.turns, 7);
   assert.equal(t.durationMs >= 300 && t.durationMs < 2000, true, `the call's time, not the setup's: ${t.durationMs}`);
+});
+
+test("a start whose role is not the agent it measures is refused, as --model would swap the one and measure the other", async () => {
+  const made = factoryWithTwoPrompts({
+    change: (factory) => {
+      const path = join(factory, "factory/bench/small-fix/starts/implementer/start.json");
+      writeFileSync(path, `${JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), role: "fixer" }, null, 2)}\n`);
+    },
+  });
+  await assert.rejects(loadStarts(await loadCases(made.factory)), /role fixer must be the measured agent, implementer/);
 });
