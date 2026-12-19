@@ -53,7 +53,8 @@
     "run": "r-mxqvq0sa-f4f23c",
     "solution": "73abe65f1d75c032868418687e92a1a6b34e29a0",
     "leaveOut": [
-      "lib/workspace-overview.ts"
+      "components/WorkspaceOverview.tsx",
+      "components/WorkspacesSection.tsx"
     ]
   }
 }

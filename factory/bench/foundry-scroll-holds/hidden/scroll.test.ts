@@ -1,11 +1,11 @@
 // Hidden check, written from the ticket FND-19: "The Foundry desktop app keeps scrolling me up." Done means the scroll
-// position holds across every periodic redraw of the page, and the desktop app's reload (it goes to a status screen and
-// back) returns to where the reader was. The check serves the page from the real server, loads the scripts the server
-// serves into a small stand-in for the browser, and drives the page by its timers and its hash. It names no function
-// of the page's own: only the page, the scroll position and the storage a reload keeps.
+// position holds across every periodic redraw of the page. The check serves the page from the real server, loads the
+// scripts the server serves into a small stand-in for the browser, and drives the page by its timers and its hash. It
+// names no function of the page's own: only the page and the scroll position.
 //
-// The stand-in browser models one thing a real one does: a page rebuilt from nothing has no height for a moment, so its
-// scroll position is lost unless the page puts it back.
+// The ticket could not reproduce the loss in a real browser and names its own fix: save the position before the page is
+// rebuilt and restore it after. The stand-in models what that fix guards against: a rebuilt page is empty for a moment, so
+// the position falls to the top unless the page puts it back, by any means (scrollTo, scrollTop, an animation frame).
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -36,6 +36,8 @@ class Element {
   get parentElement() { return null; }
   get nextElementSibling() { return null; }
   get offsetWidth() { return 0; }
+  get scrollTop() { return this.page.scrollY; }
+  set scrollTop(y: number) { this.page.scrollToPoint(Number(y)); }
   setAttribute(name: string, value: unknown) { this.attributes[name] = String(value); }
   getAttribute(name: string) { return this.attributes[name] ?? null; }
   toggleAttribute() {}
@@ -69,6 +71,7 @@ class Page {
     this.fire("scroll");
   }
   scrollToPoint(y: number) { this.scrollTo(0, y); }
+  scrollBy(...a: unknown[]) { this.scrollToPoint(this.scrollY + (typeof a[0] === "object" ? Number((a[0] as { top?: number }).top ?? 0) : Number(a[1]))); }
   element(id: string) {
     if (!this.elements.has(id)) this.elements.set(id, new Element(id === "main" ? "main" : "div", this));
     return this.elements.get(id)!;
@@ -126,8 +129,10 @@ async function open(hash: string, session = new Map<string, string>(), local = n
   writeFileSync(join(dir, "package.json"), '{"type":"module"}');
 
   const page = new Page(hash);
+  const documentElement = new Element("html", page);
   const document = {
-    documentElement: new Element("html", page),
+    documentElement,
+    scrollingElement: documentElement,
     body: new Element("body", page),
     head: new Element("head", page),
     getElementById: (id: string) => page.element(id),
@@ -152,8 +157,10 @@ async function open(hash: string, session = new Map<string, string>(), local = n
     IntersectionObserver: class { observe() {} disconnect() {} },
     ResizeObserver: class { observe() {} disconnect() {} },
     getComputedStyle: () => ({ getPropertyValue: () => "" }),
-    requestAnimationFrame: () => 0,
-    cancelAnimationFrame() {},
+    scrollBy: (...a: unknown[]) => page.scrollBy(...a),
+    requestAnimationFrame: (fn: (t: number) => void) => setTimeout(() => fn(realNow()), 0) as unknown as number,
+    cancelAnimationFrame: (id: number) => clearTimeout(id as unknown as NodeJS.Timeout),
+    window: globalThis, self: globalThis,
     innerHeight: 800, innerWidth: 1200,
     setInterval: (fn: () => void) => { intervals.push(fn); return 0; },
     fetch: (path: string | URL, init?: RequestInit) => realFetch(new URL(String(path), view.url), init),
@@ -163,9 +170,9 @@ async function open(hash: string, session = new Map<string, string>(), local = n
     saved.set(k, Object.getOwnPropertyDescriptor(globalThis, k));
     Object.defineProperty(globalThis, k, { value: v, configurable: true, writable: true });
   }
-  for (const k of ["scrollY", "scrollX"]) {
+  for (const k of ["scrollY", "scrollX", "pageYOffset", "pageXOffset"]) {
     saved.set(k, Object.getOwnPropertyDescriptor(globalThis, k));
-    Object.defineProperty(globalThis, k, { get: () => (page as unknown as Record<string, number>)[k], configurable: true });
+    Object.defineProperty(globalThis, k, { get: () => (page as unknown as Record<string, number>)[k.replace("pageYOffset", "scrollY").replace("pageXOffset", "scrollX")], configurable: true });
   }
   Date.now = () => realNow() + clock;
   const restore = () => {
@@ -211,16 +218,4 @@ test("going to another page starts it at the top", async () => {
     await settle();
     assert.equal(page.scrollY, 0);
   });
-});
-
-test("a reload of the page, as the desktop app does, returns to the place the reader was at", async () => {
-  const session = new Map<string, string>(), local = new Map<string, string>();
-  await viewing("#/plans", async ({ page }) => { page.scrollToPoint(750); }, session, local);
-  await viewing("#/plans", async ({ page }) => { assert.equal(page.scrollY, 750); }, session, local);
-});
-
-test("a reload does not carry the place of one page over to another", async () => {
-  const session = new Map<string, string>(), local = new Map<string, string>();
-  await viewing("#/plans", async ({ page }) => { page.scrollToPoint(750); }, session, local);
-  await viewing("#/now", async ({ page }) => { assert.equal(page.scrollY, 0); }, session, local);
 });

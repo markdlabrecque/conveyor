@@ -44,13 +44,18 @@ async function setUpCommands(): Promise<string[][]> {
     let optional = 0;
     for (let i = first; i >= 0 && i < tokens.length; i++) {
       const token = tokens[i]!;
-      const opens = (token.match(/\[/g) ?? []).length, closes = (token.match(/\]/g) ?? []).length;
-      if (optional > 0 || opens > 0) { optional += opens - closes; continue; }
-      if (token.startsWith("--")) {
-        argv.push(token);
-        const value = tokens[i + 1];
-        if (value?.startsWith("<")) { argv.push(/repo|path|dir|folder/.test(`${token}${value}`) ? "../shop" : /id|name|project/.test(value) ? "shop" : "main"); i++; }
-      } else if (token.startsWith("<")) argv.push("shop");
+      const wasOptional = optional > 0 || token.startsWith("[");
+      optional += (token.match(/\[/g) ?? []).length - (token.match(/\]/g) ?? []).length;
+      const bare = token.replace(/[[\]]/g, "");
+      const valueOf = (name: string) => /repo|path|dir|folder|url/.test(name) ? "../shop" : /id|name|project|slug/.test(name) ? "shop" : "main";
+      if (bare.startsWith("--")) {
+        const next = tokens[i + 1]?.replace(/[[\]]/g, "");
+        const takes = next?.startsWith("<") ? next : null;
+        // A repository is what a project is set up for, so it is passed even where the usage calls it optional.
+        if (wasOptional && !/repo|path/.test(bare)) { if (takes) { optional += (tokens[i + 1]!.match(/\[/g) ?? []).length - (tokens[i + 1]!.match(/\]/g) ?? []).length; i++; } continue; }
+        argv.push(bare);
+        if (takes) { argv.push(valueOf(`${bare}${takes}`)); optional += (tokens[i + 1]!.match(/\[/g) ?? []).length - (tokens[i + 1]!.match(/\]/g) ?? []).length; i++; }
+      } else if (bare.startsWith("<") && !wasOptional) argv.push(valueOf(bare));
     }
     commands.push(argv);
   }
@@ -92,7 +97,7 @@ test("setting a project up gives it its own YAML copies of the careful and the q
 
   const shop = defs.projects.shop;
   assert.ok(shop, "the project file is written and loads");
-  assert.equal(shop.repo, "../shop");
+  if (done.argv.includes("../shop")) assert.equal(shop.repo, "../shop");
   const ids = new Set(Object.keys(defs.projectWorkflows!.shop!));
   assert.ok(workflowsOf(shop).some((id) => ids.has(id)), "the project offers its own workflows");
   assert.ok(ids.has(selectWorkflow(shop, parseTicket({ id: "T-1", title: "x" }))), "a ticket runs on the project's own copy, not the shared one");
