@@ -20,6 +20,20 @@ holds a YAML twin of every shipped workflow; a test proves each loads to the sam
 Mind the types: `on`, `yes` and `no` are strings, `true`/`false` are booleans and `10` is a number. A value of the wrong
 type is not changed; `foundry validate` reports it. Quote strings that hold `{{…}}`, `: ` or `#`.
 
+## Copied into a project
+
+`foundry project setup <id> --repo <path>` copies the careful and quick defaults, `ticket-to-merge-request.yaml` and
+`quick-merge-request.yaml` from [workflows-yaml/](workflows-yaml/), into `factory/workflows/<id>/`. They are copied as
+YAML, not TypeScript. It also writes `factory/projects/<id>.ts`, which names both copies, with the quick copy used for the
+`foundry:quick` label.
+
+- Each copy's `id` gets the project id in front (`shop-ticket-to-merge-request`). A project's own workflow may not
+  take a shared id, and the shared defaults are still loaded.
+- The project owns its copies: edit them freely. Setup never overwrites a file. Run again, it lists the files it kept
+  and writes only the ones missing.
+- The browser and revise variants are not copied and stay Foundry's shared ones. Revise runs pick fixed workflow ids,
+  so a renamed copy would never run, and the browser variant needs `browser` settings that setup cannot fill in.
+
 ## A workflow
 
 ```yaml

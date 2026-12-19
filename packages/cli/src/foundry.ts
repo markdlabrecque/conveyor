@@ -20,6 +20,7 @@ import {
 } from "@foundry/trackers";
 import { viewHandler } from "@foundry/web";
 import { connect } from "./github-connect.ts";
+import { setupProject } from "./project-setup.ts";
 import * as service from "./service.ts";
 import { renewToken, TokenWatch } from "./token-renewal.ts";
 
@@ -50,6 +51,10 @@ const USAGE = `foundry <command> [options]
   project check <id> [--json]          builds the image, runs setup, then every gate on the base commit three times,
                                        with no model call: time, peak memory, gates that fail or vary, gates that
                                        tried the network. Exits 1 when the project is not ready
+  project setup <id> --repo <path> [--environment <id>] [--branch <b>]
+                                       writes factory/projects/<id>.ts and copies the default careful and quick
+                                       workflows into factory/workflows/<id>/ as YAML, the project's own to edit;
+                                       never overwrites a file
   status                               the service's last poll per project, its errors, queue and disk used
   clean [--workspaces 14d] [--artifacts 90d] [--images 30d] [--dry-run]
                                        removes what Foundry made and no longer needs; never the journal or a run not ended
@@ -101,6 +106,7 @@ const { values: flags, positionals } = parseArgs({
     compare: { type: "string" }, json: { type: "boolean" }, choice: { type: "string" }, comment: { type: "string" },
     concurrency: { type: "string" }, "daily-cap": { type: "string" }, from: { type: "string" }, trials: { type: "string" }, case: { type: "string" }, "stop-at-usd": { type: "string" }, yes: { type: "boolean" }, run: { type: "string" }, port: { type: "string" }, "allow-host": { type: "string" }, executor: { type: "string" }, stdio: { type: "boolean" }, "otlp-endpoint": { type: "string" }, name: { type: "string" }, "app-name": { type: "string" }, organization: { type: "string" }, credentials: { type: "string" },
     "stop-seconds": { type: "string" }, workspaces: { type: "string" }, artifacts: { type: "string" }, images: { type: "string" },
+    repo: { type: "string" }, environment: { type: "string" }, branch: { type: "string" },
     "dry-run": { type: "boolean" }, apply: { type: "boolean" }, rollback: { type: "boolean" }, source: { type: "string" }, to: { type: "string" }, force: { type: "boolean" }, "move-existing": { type: "boolean" }, "no-start": { type: "boolean" }, "purge-credentials": { type: "boolean" }, renew: { type: "boolean" }, follow: { type: "boolean" }, lines: { type: "string" }, help: { type: "boolean" },
   },
 });
@@ -801,7 +807,21 @@ async function main(): Promise<number> {
       return 1;
     }
     case "project": {
-      if (first !== "check" || !second) throw new Error("project check <id>");
+      if (first === "setup" && second) {
+        if (!flags.repo) throw new Error("project setup <id> --repo <path>");
+        const done = await setupProject({ root, id: second, repo: flags.repo,
+          ...(flags.environment && { environment: flags.environment }), ...(flags.branch && { branch: flags.branch }) });
+        for (const path of done.written) console.log(`copied ${path}`);
+        for (const path of done.kept) console.log(`kept ${path} (exists; not overwritten)`);
+        for (const line of done.skipped) console.log(`not copied ${line}`);
+        const { definitions } = await loadDefinitions(root, { dirty: true });
+        const errors = validate(definitions);
+        for (const error of errors) console.error(`error: ${error}`);
+        if (errors.length) return 1;
+        console.log("next: edit the gates, then commit factory/");
+        return 0;
+      }
+      if (first !== "check" || !second) throw new Error("project check <id> | project setup <id> --repo <path>");
       const { definitions } = await loadDefinitions(root, source);
       const errors = validate(definitions);
       if (errors.length) throw new ValidationError(errors);

@@ -402,6 +402,8 @@ export default environment("node-24", {
 
 ## Adding a project
 
+`foundry project setup <id> --repo <path> [--environment <id>] [--branch <b>]` does step 1 for you: it writes the project file and copies the default careful and quick workflows into `factory/workflows/<id>/` as YAML, the project's own to edit ([docs/workflows-yaml.md](docs/workflows-yaml.md#copied-into-a-project)). It never overwrites a file. Then edit the gates.
+
 1. Write `factory/projects/<id>.ts` with `repo`, `branch`, `environment`, `gates` (each a name and a command) and `workflow`. A project with `npm`, Composer or Cargo dependencies sets `setup` and `egress` in its environment (`setup: ["npm ci --prefer-offline"], egress: ["npm"]`; the presets are `npm`, `composer`, `crates`).
 2. Run `foundry validate`, then `foundry project check <id>`. For a GitHub or GitLab project it first makes the copy at `repo`, or updates it, with the token in `FOUNDRY_GITHUB_TOKEN` or `FOUNDRY_GITLAB_TOKEN`; do not make that copy by hand, since the service refuses one it did not make. Without the token it checks the copy that is there. With no model call it builds the image, runs setup, then runs every gate three times on the base commit, and prints each gate's time, peak memory, whether it fails or varies between rounds, and the hosts it tried to reach (a gate has no network, so a gate that tries fails). It exits 1 unless the project is ready: setup worked and no gate fails or varies. `--json` prints the report.
 3. Choose what a ticket that changes a manifest or lockfile leads to, with `dependencies` on the project:
