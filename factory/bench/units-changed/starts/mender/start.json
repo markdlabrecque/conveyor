@@ -1,0 +1,50 @@
+{
+  "role": "mender",
+  "measured": {
+    "agent": "mender",
+    "visit": 1
+  },
+  "played": [
+    {
+      "agent": "planner",
+      "visit": 1,
+      "output": {
+        "summary": "Add orderCost to src/order.js.",
+        "steps": [
+          "Add orderCost from the subtotal and shipping",
+          "Add a test"
+        ],
+        "files": [
+          "src/order.js",
+          "test/order.test.js"
+        ],
+        "risks": [],
+        "needs_input": false
+      }
+    },
+    {
+      "agent": "implementer",
+      "visit": 1,
+      "output": {
+        "summary": "Made the change.",
+        "tests_added": [],
+        "notes": [],
+        "made_up": []
+      }
+    },
+    {
+      "agent": "reviewer",
+      "visit": 1,
+      "output": {
+        "blocking": [],
+        "notes": [],
+        "made_up": []
+      }
+    }
+  ],
+  "check": {
+    "run": "node --test .bench-hidden/check.mjs",
+    "caseHidden": true
+  },
+  "input": "03d233fce01b04bf987c243a6fc7a7bbc9014d956bad8d5bfb1fd22f7790741c"
+}

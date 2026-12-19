@@ -1,0 +1,41 @@
+{
+  "role": "replanner",
+  "measured": {
+    "agent": "replanner",
+    "visit": 1
+  },
+  "played": [
+    {
+      "agent": "planner",
+      "visit": 1,
+      "output": {
+        "summary": "Round the price in a new helper src/rounding.js and use it in the menu.",
+        "steps": [
+          "Add src/rounding.js with a rounding function",
+          "Use it in src/menu.js"
+        ],
+        "files": [
+          "src/rounding.js",
+          "src/menu.js"
+        ],
+        "risks": [],
+        "needs_input": false
+      }
+    }
+  ],
+  "check": {
+    "expects": {
+      "asks": false,
+      "files": [
+        "src/menu.js"
+      ],
+      "avoid": [
+        "src/rounding.js"
+      ],
+      "says": [
+        "roundDollars"
+      ]
+    }
+  },
+  "input": "4731dcd1ba3523fb70a2d5f6d530cd99be9dea29772fb9fa29e0c46f1820114e"
+}

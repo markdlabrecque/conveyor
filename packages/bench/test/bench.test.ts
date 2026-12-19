@@ -25,9 +25,14 @@ before(() => void delete process.env.NODE_TEST_CONTEXT);
 const DELIVERED = ["already-failing-test", "docs-change", "feature-with-tests", "misleading-ticket", "no-real-data", "protected-file", "refactor", "settled-vague", "several-files", "small-fix"];
 
 // The cases that exist to reach one role; roles.test.ts runs each on a right and a wrong solution.
-const ROLE_CASES = ["browser-checks", "clarify-answered", "gate-fails-first", "plan-rejected", "revise-requested", "target-moved"];
+const ROLE_CASES = [
+  "browser-checks", "clarify-answered", "gate-fails-first", "plan-rejected", "revise-requested", "target-moved",
+  // Two more for each of the refiner, replanner, fixer, mender and reviser, and two for the checker and the judge.
+  "clarify-scope", "clarify-where", "plan-drop-file", "plan-reuse-helper", "test-fails-first", "lint-fails-first",
+  "helper-renamed", "units-changed", "revise-two-threads", "revise-failed-check", "signup-form", "sold-out-badge",
+];
 
-test("the eighteen cases are pinned, small and cover the kinds of ticket the plan names", async () => {
+test("the thirty cases are pinned, small and cover the kinds of ticket the plan names", async () => {
   // The real cases keep no repository to pin; real.test.ts holds theirs.
   const cases = (await loadCases(ROOT)).filter((c) => !c.source);
   assert.deepEqual(cases.map((c) => c.id), [...DELIVERED, ...ROLE_CASES, "cannot-be-met", "needs-question"].sort());
@@ -204,8 +209,8 @@ test("the most agent minutes a run could take come from the agents' limits and h
   assert.equal(per.minutes, 350);
   const cases = await loadCases(ROOT);
   const most = ceiling(definitions, cases, 3);
-  // 12 cases of 350 minutes, then four more of 350, the six real ones of 350, the browser case of 550 and the revision case of 170, each 3 times.
-  assert.deepEqual([most.tickets, most.minutes], [72, 3 * (12 * 350 + 4 * 350 + 6 * 350 + 550 + 170)]);
+  // 30 cases of 350 minutes (the six real ones among them), three browser cases of 550 and three revision cases of 170, each 3 times.
+  assert.deepEqual([most.tickets, most.minutes], [108, 3 * (30 * 350 + 3 * 550 + 3 * 170)]);
 });
 
 test("a bench case may name one project's own workflow", async () => {
@@ -227,7 +232,7 @@ test("foundry bench run prints the most minutes it could take and starts nothing
   });
   const text = cli("bench", "run", "--trials", "2");
   assert.equal(text.status, 2, text.stderr);
-  assert.match(text.stdout, /24 cases x 2 trials = 48 tickets.\nUp to 16840 agent minutes, from the agents' limits\. Nothing limits the cost/);
+  assert.match(text.stdout, /36 cases x 2 trials = 72 tickets.\nUp to 25320 agent minutes, from the agents' limits\. Nothing limits the cost/);
   assert.match(text.stdout, /Nothing ran\. Run again with --yes/);
   const json = cli("bench", "run", "--trials", "1", "--case", "small-fix,docs-change", "--definitions", made.a, "--json");
   assert.equal(json.status, 2);
@@ -241,7 +246,7 @@ test("foundry bench run prints the most minutes it could take and starts nothing
   const list = cli("bench", "list");
   assert.match(list.stdout, /small-fix\s+BN-1\s+expects delivered\s+a small fix/);
   const lines = list.stdout.trim().split("\n");
-  assert.equal(lines.filter((l) => !l.startsWith(" ")).length, 24);
+  assert.equal(lines.filter((l) => !l.startsWith(" ")).length, 36);
   // A real case also says which journal run it came from, and its base and delivered commits.
   const at = lines.findIndex((l) => l.startsWith("fleet-refresh-store-error"));
   assert.match(lines[at + 1]!, /^\s+journal run r-mxrhxqrx-d05692, base 16eda7f047bb, delivered as 96150bfb6343$/);

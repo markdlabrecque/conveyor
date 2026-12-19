@@ -16,8 +16,8 @@ before(() => void delete process.env.NODE_TEST_CONTEXT);
 
 const starts = await loadStarts(await loadCases(ROOT));
 
-// The roles and the fewest starts the plan asks for each; a later part may add more.
-const COUNTS = { implementer: 20, planner: 16, refiner: 1, replanner: 1, fixer: 1, mender: 1, reviser: 1, reviewer: 3, checker: 1, judge: 2 };
+// The roles and the fewest starts the plan asks for each; every rarely reached role has three.
+const COUNTS = { implementer: 20, planner: 16, refiner: 3, replanner: 3, fixer: 3, mender: 3, reviser: 3, reviewer: 3, checker: 3, judge: 3 };
 
 it("the committed starts are the ones the plan names, every one pinned", () => {
   const counted: { [role: string]: number } = {};

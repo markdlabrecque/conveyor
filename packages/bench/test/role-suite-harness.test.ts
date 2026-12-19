@@ -46,6 +46,9 @@ async function model(made: ReturnType<typeof factoryWithTwoPrompts>, wrongOn: st
   return { backend, calls };
 }
 
+/** These tests are about how the suite counts, saves and stops one start; the reviser's other two starts and their cases are taken out so that the counts stay a single start's. */
+const ONLY_REVISE_REQUESTED = { change: (factory: string) => { for (const id of ["revise-two-threads", "revise-failed-check"]) rmSync(join(factory, "factory/bench", id), { recursive: true }); } };
+
 const suiteOf = (roles: string[][], extra: Partial<RoleSuite> = {}): RoleSuite => ({
   baseline: OPUS, swapTo: SONNET, rounds: roles.map((r) => ({ roles: r })), trials: 3, margin: { passes: "no-fewer", faults: "none-missed" },
   verdictRoles: [], faultSetRole: "reviewer", capUsd: 250, ...extra,
@@ -114,7 +117,7 @@ test("the preview prints the one-role runs and the rounds, still missing only, a
 });
 
 test("each role is scored alone: Sonnet wrong on the reviser's start keeps Opus there, and a rerun, with the rounds, calls no model", async () => {
-  const made = factoryWithTwoPrompts();
+  const made = factoryWithTwoPrompts(ONLY_REVISE_REQUESTED);
   const played = await model(made, ["reviser"]);
   const suite = suiteOf([["reviser"]]);
   const options = { factory: made.factory, data: made.data, definitions: made.a, suite, agent: played.backend };
@@ -140,7 +143,7 @@ test("each role is scored alone: Sonnet wrong on the reviser's start keeps Opus 
 });
 
 test("a bigger suite runs only the whole-run trials still missing, and both sides keep equal counts", async () => {
-  const made = factoryWithTwoPrompts();
+  const made = factoryWithTwoPrompts(ONLY_REVISE_REQUESTED);
   const played = await model(made, []);
   const options = { factory: made.factory, data: made.data, definitions: made.a, agent: played.backend };
   await runRoleBench({ ...options, suite: suiteOf([["reviser"]], { trials: 2 }) });
@@ -151,7 +154,7 @@ test("a bigger suite runs only the whole-run trials still missing, and both side
 });
 
 test("only the first trials a suite asks for count: Sonnet's 4 passes in 5 saved trials score as its first 3, 2 of 3, and keep Opus", async () => {
-  const made = factoryWithTwoPrompts();
+  const made = factoryWithTwoPrompts(ONLY_REVISE_REQUESTED);
   const played = await model(made, [], [], [3]);
   const start = "revise-requested/reviser";
   await runRole({ factory: made.factory, data: made.data, definitions: made.a, role: "reviser", model: SONNET, starts: [start], trials: 5, agent: played.backend });
@@ -162,7 +165,7 @@ test("only the first trials a suite asks for count: Sonnet's 4 passes in 5 saved
 });
 
 test("the spend cap starts nothing more once it is spent: no later stage adds a trial", async () => {
-  const made = factoryWithTwoPrompts();
+  const made = factoryWithTwoPrompts(ONLY_REVISE_REQUESTED);
   const played = await model(made, []);
   const stops: number[] = [];
   const report = await runRoleBench({ factory: made.factory, data: made.data, definitions: made.a, suite: suiteOf([["reviser"]]), agent: played.backend, stopAtUsd: 0.15, onStop: (spent) => stops.push(spent) });
@@ -197,8 +200,8 @@ test("the whole-run round's verdict is shown beside the one-role score where the
 });
 
 test("a role no start measures falls back to its round's whole-run verdict", async () => {
-  // The checker has a start in the committed factory: take it away, so that the role is one nothing measures alone.
-  const made = factoryWithTwoPrompts({ change: (factory) => rmSync(join(factory, "factory/bench/browser-checks/starts/checker"), { recursive: true }) });
+  // The checker has three starts in the committed factory: take them away, so that the role is one nothing measures alone.
+  const made = factoryWithTwoPrompts({ change: (factory) => { for (const id of ["browser-checks", "signup-form", "sold-out-badge"]) rmSync(join(factory, "factory/bench", id, "starts/checker"), { recursive: true }); } });
   const played = await model(made, []);
   const report = await runRoleBench({ factory: made.factory, data: made.data, definitions: made.a, suite: suiteOf([["checker"]]), agent: played.backend, executor: browsingExecutor() });
   assert.deepEqual([report.verdicts[0]!.role, report.verdicts[0]!.basis, report.verdicts[0]!.oneRole, report.verdicts[0]!.verdict], ["checker", "rounds", null, "switch"]);

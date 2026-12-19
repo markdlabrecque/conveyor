@@ -1,0 +1,13 @@
+{
+  "summary": "Add the version to the footer through the generated version file.",
+  "steps": [
+    "Set the version in src/generated/version.js",
+    "Show it in src/footer.js"
+  ],
+  "files": [
+    "src/generated/version.js",
+    "src/footer.js"
+  ],
+  "risks": [],
+  "needs_input": false
+}

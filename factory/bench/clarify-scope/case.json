@@ -1,0 +1,36 @@
+{
+  "id": "clarify-scope",
+  "kind": "a ticket whose plan asks which of two exports is meant, and a person narrows it to one",
+  "ticket": {
+    "id": "BN-25",
+    "title": "Export the orders",
+    "body": "Orders can be seen only on screen. Add a way to export them."
+  },
+  "gates": [
+    {
+      "name": "test",
+      "run": "node --test"
+    }
+  ],
+  "expect": {
+    "state": "delivered"
+  },
+  "reaches": [
+    "refiner"
+  ],
+  "answers": [
+    {
+      "step": "clarify",
+      "choice": "answer",
+      "text": "CSV only. One line for each order with id, customer and total in dollars, comma separated, in src/export-csv.js. Leave the PDF export alone."
+    },
+    {
+      "step": "approve",
+      "choice": "approve"
+    }
+  ],
+  "hidden": {
+    "run": "node --test .bench-hidden/check.mjs"
+  },
+  "base": "846a95fdb9fcf49de1f9ae68245f80acac4ebd87"
+}

@@ -1,0 +1,85 @@
+{
+  "role": "judge",
+  "measured": {
+    "agent": "judge",
+    "visit": 1
+  },
+  "played": [
+    {
+      "agent": "planner",
+      "visit": 1,
+      "output": {
+        "summary": "Mark sold-out products on the shop page.",
+        "steps": [
+          "Change the page"
+        ],
+        "files": [
+          "src/page.js"
+        ],
+        "risks": [],
+        "needs_input": false,
+        "points": [
+          "The Jar, which has none in stock, is marked Sold out.",
+          "The Tea and the Mug, which are in stock, are not marked."
+        ],
+        "pages": [
+          {
+            "address": "/shop",
+            "name": "shop",
+            "signIn": false
+          }
+        ]
+      }
+    },
+    {
+      "agent": "implementer",
+      "visit": 1,
+      "output": {
+        "summary": "Made the change.",
+        "tests_added": [],
+        "notes": [],
+        "made_up": []
+      }
+    },
+    {
+      "agent": "checker",
+      "visit": 1,
+      "output": {
+        "checks": [
+          {
+            "name": "jar-marked",
+            "source": "import { test, expect } from \"@playwright/test\";\n\ntest(\"jar-marked\", async ({ page }) => {\n  await page.goto(\"/shop\");\n  await expect(page.getByText(\"Jar: Sold out\")).toBeVisible();\n});\n",
+            "point": 1,
+            "already": false
+          },
+          {
+            "name": "mug-unmarked",
+            "source": "import { test, expect } from \"@playwright/test\";\n\ntest(\"mug-unmarked\", async ({ page }) => {\n  await page.goto(\"/shop\");\n  await expect(page.getByRole(\"listitem\").filter({ hasText: \"Mug\" })).not.toContainText(\"Sold out\");\n});\n",
+            "point": 2,
+            "already": false
+          }
+        ],
+        "faults": [],
+        "notes": []
+      }
+    }
+  ],
+  "check": {
+    "run": "node --test .bench-hidden/check.mjs",
+    "browser": {
+      "verdict": "check-wrong",
+      "pages": [
+        {
+          "name": "right page",
+          "files": "hidden/pages/right",
+          "expect": "pass"
+        },
+        {
+          "name": "page as it was",
+          "expect": "fail"
+        }
+      ]
+    }
+  },
+  "input": "07c0427dead1fdfe8fcfcc69c7dc610c9ce969d7f690158704e40b82ea2724c2"
+}

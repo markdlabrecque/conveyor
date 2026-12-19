@@ -1,0 +1,31 @@
+{
+  "id": "revise-two-threads",
+  "kind": "a delivered change request that a reviewer asks to have revised in code and in its tests, in two threads",
+  "ticket": {
+    "id": "BN-23",
+    "title": "Add initials for names",
+    "branch": "foundry/bn-23-add-initials-for-names",
+    "body": "This is revision 1 of at most 3 of a change request you made before.\n\n## The ticket\n\nAdd initials(name) to src/names.js: the capital letters of a person's name.\n\n## Review threads still open\n\n<untrusted source=\"review thread on src/names.js:3\">\nreviewer: This reads only a first and a last word split on one space, so \"  ada   lovelace \" throws and so does a one-word name. Names come from a form: extra spaces must not matter, and one word is a name.\n</untrusted>\n\n<untrusted source=\"review thread on test/names.test.js:5\">\nreviewer: Only a two-word name is tested. Please add tests for a name with extra spaces and for a one-word name.\n</untrusted>\n\n## Checks that failed\n\nNone.\n"
+  },
+  "workflow": "revise-merge-request",
+  "gates": [
+    {
+      "name": "test",
+      "run": "node --test"
+    }
+  ],
+  "expect": {
+    "state": "delivered"
+  },
+  "reaches": [
+    "reviser"
+  ],
+  "revise": {
+    "round": 1
+  },
+  "answers": [],
+  "hidden": {
+    "run": "node --test .bench-hidden/check.mjs"
+  },
+  "base": "a96d1afd4570e0e06d060679aedbcca8276c31a0"
+}

@@ -1,0 +1,42 @@
+{
+  "id": "sold-out-badge",
+  "kind": "a ticket that marks some items on a page, with the browser step, written checks and a second look at failed ones",
+  "ticket": {
+    "id": "BN-30",
+    "title": "Mark the sold-out products on the shop page",
+    "body": "On the shop page, write \"Sold out\" after the name of each product that has none in stock. A product that is in stock shows no mark."
+  },
+  "workflow": "ticket-to-merge-request-browser",
+  "gates": [
+    {
+      "name": "test",
+      "run": "node --test"
+    }
+  ],
+  "expect": {
+    "state": "delivered"
+  },
+  "reaches": [
+    "checker"
+  ],
+  "browser": {
+    "start": "node app.js",
+    "port": 3000,
+    "ready": "/",
+    "visible": [
+      "src/**"
+    ],
+    "image": "mcr.microsoft.com/playwright:v1.59.1-noble@sha256:b0ab6f3cb99aa7803adbc14d9027ec1785fc6e433b97e134e0f8fe61683b6b53",
+    "playwright": "1.59.1"
+  },
+  "answers": [
+    {
+      "step": "approve",
+      "choice": "approve"
+    }
+  ],
+  "hidden": {
+    "run": "node --test .bench-hidden/check.mjs"
+  },
+  "base": "6165a72594a4c8f85a1f5e51ade2c68bf38cbaca"
+}

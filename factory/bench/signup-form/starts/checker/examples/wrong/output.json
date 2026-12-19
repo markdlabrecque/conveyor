@@ -1,0 +1,12 @@
+{
+  "checks": [
+    {
+      "name": "shop-name",
+      "source": "import { test, expect } from \"@playwright/test\";\n\ntest(\"shop-name\", async ({ page }) => {\n  await page.goto(\"/\");\n  await expect(page.getByRole(\"heading\", { name: \"Corner Shop\" })).toBeVisible();\n});\n",
+      "point": 1,
+      "already": true
+    }
+  ],
+  "faults": [],
+  "notes": []
+}

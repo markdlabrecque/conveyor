@@ -1,0 +1,14 @@
+{
+  "checks": [
+    {
+      "name": "jar-marked",
+      "verdict": "page-wrong",
+      "reason": "The page does not show Jar: Sold out."
+    },
+    {
+      "name": "mug-unmarked",
+      "verdict": "page-wrong",
+      "reason": "The page marks the Mug Sold out although it has 3 in stock."
+    }
+  ]
+}

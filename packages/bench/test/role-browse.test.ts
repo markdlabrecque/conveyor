@@ -208,7 +208,7 @@ test("a start that needs the browser is refused on the local executor, naming th
   const model = exampleBackend(startOf("browser-checks/judge-page-wrong"), "right");
   await assert.rejects(
     runRole({ factory: made.factory, data: made.data, definitions: made.a, role: "judge", trials: 1, agent: model.backend }),
-    /browser-checks\/judge-check-wrong, browser-checks\/judge-page-wrong need a browser, which only the Docker executor has/,
+    /browser-checks\/judge-check-wrong, browser-checks\/judge-page-wrong, sold-out-badge\/judge-mixed need a browser, which only the Docker executor has/,
   );
   assert.deepEqual(model.calls, []);
 });
