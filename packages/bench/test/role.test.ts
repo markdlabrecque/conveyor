@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { SqliteJournal, StepError } from "@foundry/kernel";
 import { loadCases, loadStarts, roleResultsDir, runRole, savedRoleTrials, type RoleTrial } from "@foundry/bench";
 import { exampleBackend } from "./role-support.ts";
-import { factoryWithTwoPrompts } from "./support.ts";
+import { factoryWithTwoPrompts, withoutRealCases } from "./support.ts";
 
 const CLI = fileURLToPath(new URL("../../cli/src/foundry.ts", import.meta.url));
 
@@ -175,7 +175,8 @@ test("foundry bench role prints the most it could cost and starts nothing withou
 });
 
 test("foundry bench pin writes the pins of every start, the ones the harness then accepts, and changes nothing on a second run", { timeout: 300_000 }, async () => {
-  const made = factoryWithTwoPrompts();
+  // The real starts are pinned by the same command, against their remotes and Docker; the live proof runs that.
+  const made = factoryWithTwoPrompts({ change: withoutRealCases });
   const committed = (await loadStarts(await loadCases(made.factory))).map((s) => [s.id, s.input]);
   for (const s of await loadStarts(await loadCases(made.factory))) {
     const raw = JSON.parse(readFileSync(join(s.dir, "start.json"), "utf8"));

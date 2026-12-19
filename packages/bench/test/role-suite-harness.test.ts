@@ -109,7 +109,8 @@ test("the preview prints the one-role runs and the rounds, still missing only, a
   assert.deepEqual(plan.noStart, ["checker", "judge"], "those two have no start yet and are measured by their whole-run round");
   assert.match(text, /round 4 checker\s+\d+ cases/);
   assert.equal(plan.swaps.length, 10);
-  assert.equal(Number(/implementer\s+\d+ starts?, (\d+) trials to run/.exec(text)![1]), 14 * 3 * 2, "14 implementer starts, 3 trials, both models");
+  const implementers = (await loadStarts(await loadCases(ROOT))).filter((s) => s.role === "implementer").length;
+  assert.equal(Number(/implementer\s+\d+ starts?, (\d+) trials to run/.exec(text)![1]), implementers * 3 * 2, "every implementer start, 3 trials, both models");
 });
 
 test("each role is scored alone: Sonnet wrong on the reviser's start keeps Opus there, and a rerun, with the rounds, calls no model", async () => {
