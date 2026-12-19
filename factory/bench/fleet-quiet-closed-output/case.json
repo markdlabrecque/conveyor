@@ -55,7 +55,8 @@
     "run": "r-mxroykpp-c3aa43",
     "solution": "f9a216ed9f144cf03845f3dd84e9e0f6046b3e30",
     "leaveOut": [
-      "crates/fleet/src/main.rs"
+      "crates/fleet/src/main.rs",
+      "crates/fleet/src/daemon.rs"
     ]
   }
 }
