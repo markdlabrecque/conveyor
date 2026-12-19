@@ -4,7 +4,7 @@
 // beside the one-role scores. Kept: the cost preview without --yes, the spend cap, saved results reused by definitions
 // commit, and the per-role verdict. The engine, git, gates and forge are real; the model is played, and the played model's cost is set by its id.
 import assert from "node:assert/strict";
-import { cpSync } from "node:fs";
+import { cpSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { before, test } from "node:test";
 import type { AgentBackend } from "@foundry/kernel";
@@ -105,8 +105,8 @@ test("the preview prints the one-role runs and the rounds, still missing only, a
   const text = formatRolePlan(plan, suite, suite.capUsd);
   assert.match(text, /Nothing ran\. Run again with --yes to start\./);
   assert.match(text, /Spend stops at \$250/);
-  assert.deepEqual(plan.oneRole.map((r) => r.role), ["implementer", "fixer", "mender", "planner", "replanner", "refiner", "reviser", "reviewer"]);
-  assert.deepEqual(plan.noStart, ["checker", "judge"], "those two have no start yet and are measured by their whole-run round");
+  assert.deepEqual(plan.oneRole.map((r) => r.role), ["implementer", "fixer", "mender", "planner", "replanner", "refiner", "checker", "judge", "reviser", "reviewer"]);
+  assert.deepEqual(plan.noStart, [], "every role has a start now");
   assert.match(text, /round 4 checker\s+\d+ cases/);
   assert.equal(plan.swaps.length, 10);
   assert.equal(Number(/implementer\s+\d+ starts?, (\d+) trials to run/.exec(text)![1]), 14 * 3 * 2, "14 implementer starts, 3 trials, both models");
@@ -196,7 +196,8 @@ test("the whole-run round's verdict is shown beside the one-role score where the
 });
 
 test("a role no start measures falls back to its round's whole-run verdict", async () => {
-  const made = factoryWithTwoPrompts();
+  // The checker has a start in the committed factory: take it away, so that the role is one nothing measures alone.
+  const made = factoryWithTwoPrompts({ change: (factory) => rmSync(join(factory, "factory/bench/browser-checks/starts/checker"), { recursive: true }) });
   const played = await model(made, []);
   const report = await runRoleBench({ factory: made.factory, data: made.data, definitions: made.a, suite: suiteOf([["checker"]]), agent: played.backend, executor: browsingExecutor() });
   assert.deepEqual([report.verdicts[0]!.role, report.verdicts[0]!.basis, report.verdicts[0]!.oneRole, report.verdicts[0]!.verdict], ["checker", "rounds", null, "switch"]);
