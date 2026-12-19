@@ -50,10 +50,11 @@ const USAGE = `foundry <command> [options]
   bench compare <a> <b> [--json]       two variants, case by case, from the saved trials; a variant is a commit, or
                                        <commit>+<role>=<model> for a run with that agent's model swapped
   bench roles [--round <n>] [--stop-at-usd <n>] [--definitions <commit>] [--yes] [--json]
-                                       replays the role benchmark in factory/bench/roles.ts: the all-baseline-model run and each
-                                       role swapped to the cheaper model, the reviewer's labelled faults, the margin; prints
-                                       and saves a switch-or-keep verdict per role under the definitions commit. Saved
-                                       trials are reused. Without --yes it prints the most it could cost and stops
+                                       replays the role benchmark in factory/bench/roles.ts: each role alone from its fixed
+                                       starts on the baseline model and the cheaper one, the reviewer's labelled faults, and
+                                       the rounds of whole-run swaps beside them; applies the margin and saves a switch-or-keep
+                                       verdict per role under the definitions commit. Saved trials are reused. Without --yes
+                                       it prints the most it could cost and stops
   bench pin                            writes each case's base commit into its case.json, and each start's input pin into its start.json
   bench role <role> [--model <id>] [--start a,b] [--trials <n>] [--stop-at-usd <n>] [--definitions <commit>] [--yes] [--json]
                                        measures one role alone from the fixed starts in factory/bench/<case>/starts: each trial
@@ -481,9 +482,9 @@ async function benchRoles(data: string): Promise<number> {
     const cap = stopAt ?? suite.capUsd;
     if (flags.json) {
       print({
-        ran: false, definitions: plan.commit, trials: suite.trials, capUsd: cap, wholeRun: suite.wholeRun,
+        ran: false, definitions: plan.commit, trials: suite.trials, capUsd: cap,
         oneRole: plan.oneRole.map((r) => ({ role: r.role, starts: r.starts, models: r.models, minutes: r.minutes })), noStart: plan.noStart,
-        baselineCases: plan.baselineCases, swaps: plan.swaps.map((s) => ({ round: s.round, role: s.role, cases: s.cases, minutes: s.minutes })), mix: plan.mix, minutes: plan.minutes,
+        baselineCases: plan.baselineCases, swaps: plan.swaps.map((s) => ({ round: s.round, role: s.role, cases: s.cases, minutes: s.minutes })), minutes: plan.minutes,
       });
     } else console.log(formatRolePlan(plan, suite, cap));
     return 2;

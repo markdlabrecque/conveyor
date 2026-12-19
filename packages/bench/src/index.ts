@@ -18,7 +18,7 @@ export type { ReviewTrial, Score } from "./review/score.ts";
 export { itemClass, itemHash, KINDS, loadReviewSet, ORIGINS, passesAgree, reviewSetDir, SEVERITIES } from "./review/set.ts";
 export type { Kind, Label, LoadedItem, Origin, ReviewItem, ReviewSet, Severity } from "./review/set.ts";
 export { baselineOverrides, checkSuite, decide, formatRolePlan, formatRoleReport, loadSuite, missedFaults, planRoleBench, planSwaps, rolesReached, runRoleBench, savedRoleReport, suiteRoles } from "./roles.ts";
-export type { MixCheck, RoleBenchOptions, RoleOutcome, RoleReport, RoleSuite, RoleTotals, RoleVerdict, SwapRun } from "./roles.ts";
+export type { RoleBenchOptions, RoleOutcome, RoleReport, RoleSuite, RoleTotals, RoleVerdict, SwapRun } from "./roles.ts";
 export { decideOneRole } from "./role/verdict.ts";
 export type { OneRoleTotals, OneRoleVerdict, StartScore, StartSide } from "./role/verdict.ts";
 export { pinOf, loadStarts, WRITING_ROLES } from "./role/start.ts";

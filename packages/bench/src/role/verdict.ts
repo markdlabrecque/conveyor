@@ -40,7 +40,8 @@ export function decideOneRole(input: {
   /** The trials the suite asks of each start and model. */
   trials: number;
   starts: StartScore[];
-  faults?: { baseline: Score; swapped: Score } | null;
+  /** `complete` is whether the set has items and every one has its trials on both models; a set not fully reviewed measures nothing. */
+  faults?: { baseline: Score; swapped: Score; complete: boolean } | null;
 }): OneRoleVerdict {
   const { role, starts } = input;
   const faults = input.faults ?? null;
@@ -59,6 +60,10 @@ export function decideOneRole(input: {
     }
   }
   const missed = faults ? missedFaults(faults.baseline, faults.swapped) : [];
+  if (faults && !faults.complete) {
+    ok = false;
+    why.push("the labelled fault set is not fully reviewed on both models, so it is not measured");
+  }
   if (missed.length) {
     ok = false;
     why.push(`missed ${missed.length} fault${missed.length === 1 ? "" : "s"} ${input.baseline} caught: ${missed.join(", ")}`);
