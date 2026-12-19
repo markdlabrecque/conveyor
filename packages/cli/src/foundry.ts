@@ -8,7 +8,7 @@ import { parseArgs } from "node:util";
 import { ClaudeCode } from "@foundry/agent";
 import { askService } from "@foundry/ask-agent";
 import {
-  ceiling, checkCases, formatChecks, formatRoleReport, formatRoleScores, loadSuite, pinStarts, planRole, runRole, savedRoleTrials, startsFor, planRoleBench, runRoleBench, compareBench, describePlan, formatCeiling, formatComparison, formatScores, formatTrials, loadCases, loadReviewSet, parseModelFlags, pendingReviews, pinCases, reviewSetDir, reviewStep, runBench, runReviewBench, savedResults, savedReviews, scoreModel, withModels,
+  ceiling, checkCases, formatChecks, formatRolePlan, formatRoleReport, formatRoleScores, loadSuite, pinStarts, planRole, runRole, savedRoleTrials, startsFor, planRoleBench, runRoleBench, compareBench, describePlan, formatCeiling, formatComparison, formatScores, formatTrials, loadCases, loadReviewSet, parseModelFlags, pendingReviews, pinCases, reviewSetDir, reviewStep, runBench, runReviewBench, savedResults, savedReviews, scoreModel, withModels,
 } from "@foundry/bench";
 import {
   acquire, Artifacts, checkProject, MERGED_LOOKED_AT, clean as cleanUp, compare, diskUsed, durationMs, Engine, formatCheck, formatMeasure, GROUPS, healthLine, loadDefinitions, lockPath, LocalExecutor, migrateTickets,
@@ -50,10 +50,11 @@ const USAGE = `foundry <command> [options]
   bench compare <a> <b> [--json]       two variants, case by case, from the saved trials; a variant is a commit, or
                                        <commit>+<role>=<model> for a run with that agent's model swapped
   bench roles [--round <n>] [--stop-at-usd <n>] [--definitions <commit>] [--yes] [--json]
-                                       replays the role benchmark in factory/bench/roles.ts: the all-baseline-model run and each
-                                       role swapped to the cheaper model, the reviewer's labelled faults, the margin; prints
-                                       and saves a switch-or-keep verdict per role under the definitions commit. Saved
-                                       trials are reused. Without --yes it prints the most it could cost and stops
+                                       replays the role benchmark in factory/bench/roles.ts: each role alone from its fixed
+                                       starts on the baseline model and the cheaper one, the reviewer's labelled faults, and
+                                       the rounds of whole-run swaps beside them; applies the margin and saves a switch-or-keep
+                                       verdict per role under the definitions commit. Saved trials are reused. Without --yes
+                                       it prints the most it could cost and stops
   bench check [--case <id,...>]        runs each real case's hidden check, with no model, on the base with nothing done, on the
                                        change the ticket was delivered as, and on that change without the files the check is
                                        about: it must fail, pass, fail. Fetches each repository once into <data>/bench/sources
@@ -495,23 +496,21 @@ async function benchRoles(data: string): Promise<number> {
     const plan = await planRoleBench(base);
     const cap = stopAt ?? suite.capUsd;
     if (flags.json) {
-      print({ ran: false, definitions: plan.commit, trials: suite.trials, capUsd: cap, baselineCases: plan.baselineCases, swaps: plan.swaps.map((s) => ({ round: s.round, role: s.role, cases: s.cases, minutes: s.minutes })), minutes: plan.minutes });
-    } else {
-      console.log([
-        `definitions ${plan.commit.slice(0, 12)}; baseline ${suite.baseline}, swaps to ${suite.swapTo}, ${suite.trials} trials`,
-        `baseline: ${plan.baselineCases.length} cases, up to ${plan.baselineMinutes} agent minutes`,
-        ...plan.swaps.map((s) => `round ${s.round} ${s.role.padEnd(12)} ${s.cases.length} cases, up to ${s.minutes} agent minutes${s.cases.length ? "" : " (no case reaches it)"}`),
-        `Most it could take: ${plan.minutes} agent minutes, plus the reviewer's labelled faults. Spend stops at $${cap}. Saved trials are reused, so a rerun costs less.`,
-        "Nothing ran. Run again with --yes to start.",
-      ].join("\n"));
-    }
+      print({
+        ran: false, definitions: plan.commit, trials: suite.trials, capUsd: cap,
+        oneRole: plan.oneRole.map((r) => ({ role: r.role, starts: r.starts, models: r.models, minutes: r.minutes })), noStart: plan.noStart,
+        baselineCases: plan.baselineCases, swaps: plan.swaps.map((s) => ({ round: s.round, role: s.role, cases: s.cases, minutes: s.minutes })), minutes: plan.minutes,
+      });
+    } else console.log(formatRolePlan(plan, suite, cap));
     return 2;
   }
   const report = await runRoleBench({
     ...base, ...(stopAt !== undefined && { stopAtUsd: stopAt }), agent: new ClaudeCode({ mcp, warn }), executor: executor(), warn,
     onTrial: (r) => { if (!flags.json) console.log(`${r.case} #${r.trial}: ${r.passed ? "passed" : `failed, ${r.why}`}`); },
+    onRoleTrial: (t) => { if (!flags.json) console.log(`${t.role} on ${t.model}, ${t.start} #${t.trial}: ${t.passed ? "passed" : `failed, ${t.why}`}`); },
+    onRoleVoid: (v) => { if (!flags.json) console.log(`${v.start} #${v.trial}: void, ${v.void}`); },
     onReview: (t) => { if (!flags.json) console.log(`${t.model} ${t.item} #${t.trial}: ${t.blocking.length} blocking`); },
-    onStop: (spent, cap) => console.error(`stopped at $${spent.toFixed(2)} (limit $${cap}); roles not fully measured keep their model`),
+    onStop: (spent, cap) => console.error(`stopped at $${spent.toFixed(2)} (limit $${cap}) or by a fault that is not the model's; roles not fully measured keep their model`),
   });
   if (flags.json) print(report);
   else console.log(`\n${formatRoleReport(report)}`);

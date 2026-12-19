@@ -41,6 +41,7 @@ npm run foundry -- bench check [--case id,id]   # real cases: each hidden check 
 npm run foundry -- bench compare <variant> <variant> [--json]
 npm run foundry -- bench role <role> [--model <id>] [--start a,b] [--trials n] [--stop-at-usd x] [--yes] [--json]
 npm run foundry -- bench pin
+npm run foundry -- bench roles [--round n] [--stop-at-usd x] [--definitions <commit>] [--yes] [--json]
 npm run foundry -- bench review [--model a,b] [--trials n] [--stop-at-usd x] [--definitions <commit>] [--item id,id] [--yes] [--json]
 npm run foundry -- github connect   # registers Foundry's GitHub App (manifest flow, loopback); id and key go to the service's encrypted credentials; then install the app on the repositories
 npm run foundry -- serve    # web page on http://127.0.0.1:4680/, MCP at /mcp
@@ -155,6 +156,14 @@ A writing role (implementer, fixer, mender, reviser) passes when the case's gate
 Results are `<data>/bench/role/<definitions commit>/<role>=<model>/<case>.<start>-<start hash>-<trial>.json`. A start's hash covers its case and its files but not its pin or examples; a rerun counts only trials saved for the same hash, so it runs the missing ones, and an edited start runs again. Without `--yes` nothing runs: it prints, per start, the trials to run and the most agent minutes they could take, and exits 2. `--stop-at-usd` starts no further trial once the list price spent in this run reaches it.
 
 The starts: the implementer on 14 delivered cases, from a fixed approved plan (the cases that ask a question or reject a plan play the planner and the refiner or replanner first); the planner on 10 cases (asks or not, listed files, the protected file listed); one each for the refiner (`clarify-answered`), the replanner (`plan-rejected`), the fixer (`gate-fails-first`), the mender (`target-moved`) and the reviser (`revise-requested`); and the reviewer on three diffs with a planted fault (`small-fix`, `feature-with-tests`, `no-real-data`). The checker and the judge need a browser and have none yet.
+
+### Scoring every role: `bench roles`
+
+`foundry bench roles` replays the committed suite, `factory/bench/roles.ts`: the all-Opus baseline, `claude-sonnet-5-5` as the swap, the ten roles in rounds, 3 trials a start and a spend cap of $250. Each role is scored alone with the one-role harness: every start of the role runs on the baseline model and on the swap, and the reviewer's reviews of the labelled set (`bench review`) are scored too. A role switches to Sonnet only if no start has fewer passes than on Opus, no labelled fault Opus caught is missed outright, and a trial costs less; otherwise it keeps Opus. A role not fully measured (a start or a labelled review short of its trials, for the cap or a fault that is not the model's) keeps Opus. Only the first `trials` saved trials of a start count. A role with no start yet falls back to its round's whole-run verdict.
+
+The four rounds of whole-run swaps run beside the one-role scores (each role swapped alone over the cases that reach it, only the trials still missing) and each role's whole-run verdict is printed beside its one-role one; the one-role verdict decides.
+
+Without `--yes` nothing runs: it prints, per role, the starts, the trials still to run and the most agent minutes they could take, the whole runs still missing and the cap, and exits 2. Saved trials are reused by definitions commit (`<data>/bench/role/` for one-role trials, `results/` for whole runs, `review/` for the labelled set), so a rerun pays only for what changed. The report, `<data>/bench/roles/<definitions commit>.json`, gives each role's verdict with pass counts, mean cost and mean time of a trial.
 
 ### The reviewer set
 

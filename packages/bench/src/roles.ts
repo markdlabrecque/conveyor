@@ -1,7 +1,8 @@
-// `foundry bench roles`: the replayable role benchmark. A committed suite names the all-Opus baseline, the rounds of role
-// swaps, the trials, the margin and the spend cap. Each role is swapped alone, so each gets its own verdict: the cases
-// that reach the role run on the baseline and with the role's model swapped, and a verdict role's reviews of the labelled
-// faults are scored too. Everything saved is reused, so a rerun after a change pays only for what changed.
+// `foundry bench roles`: the replayable role benchmark. A committed suite names the all-Opus baseline, the roles in rounds,
+// the trials, the margin and the spend cap. Each role is scored alone with the one-role harness: its starts run on the
+// baseline model and on the swapped one, and the reviewer's reviews of the labelled faults are scored too. The rounds of
+// whole-run swaps run beside those scores and their verdicts are set next to them, as the captain chose.
+// Everything saved is reused, so a rerun after a change pays only for what changed.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -12,6 +13,10 @@ import { compareBench, type Side } from "./compare.ts";
 import { caseWorkflow, ceiling } from "./cost.ts";
 import { rolesOf, variantKey, withModels, type ModelOverrides } from "./models.ts";
 import { runBench, savedResults, type TrialResult } from "./run.ts";
+import { planRole, runRole, savedRoleTrials, type RoleTrial, type VoidTrial } from "./role/run.ts";
+import { loadStarts } from "./role/start.ts";
+import { decideOneRole, missedFaults, type OneRoleVerdict, type StartScore, type StartSide } from "./role/verdict.ts";
+export { missedFaults };
 import { pendingReviews, runReviewBench, savedReviews, type ReviewBenchOptions } from "./review/run.ts";
 import { scoreModel, type Score } from "./review/score.ts";
 import { loadReviewSet, reviewSetDir } from "./review/set.ts";
@@ -21,7 +26,7 @@ export interface RoleSuite {
   baseline: string;
   /** The model each role is swapped to. */
   swapTo: string;
-  /** The roles swapped in each round, cheapest-to-test first. Each role is swapped on its own. */
+  /** The roles to score, in rounds, cheapest-to-test first. Each role is scored and swapped on its own. */
   rounds: { roles: string[] }[];
   trials: number;
   /**
@@ -138,17 +143,12 @@ function totals(sides: Side[]): RoleTotals {
   };
 }
 
-/** The faults the baseline model caught at least once that the swapped model never caught. */
-export function missedFaults(baseline: Score, swapped: Score): string[] {
-  return baseline.faults.filter((f) => f.caught > 0 && !swapped.faults.some((g) => g.fault === f.fault && g.caught > 0)).map((f) => f.fault);
-}
-
 /** The margin applied to one role's results. Pure: the saved numbers in, the verdict out. */
 export function decide(input: {
   round: number; role: string; suite: RoleSuite;
   /** Per case the role is reached by: the baseline's side and the swap's side. */
   cases: { id: string; baseline: Side; swapped: Side }[];
-  faults?: { baseline: Score; swapped: Score } | null;
+  faults?: { baseline: Score; swapped: Score; complete: boolean } | null;
 }): RoleVerdict {
   const { round, role, suite } = input;
   const keep = (why: string[], extra: Partial<RoleVerdict> = {}): RoleVerdict => ({ round, role, verdict: "keep", why, baseline: null, swapped: null, missedFaults: [], ...extra });
@@ -164,17 +164,29 @@ export function decide(input: {
     else if (c.swapped.passes < c.baseline.passes) { ok = false; why.push(`${c.id}: ${c.swapped.passes}/${c.swapped.trials} passed against ${c.baseline.passes}/${c.baseline.trials} on ${suite.baseline}`); }
   }
   const missed = faults ? missedFaults(faults.baseline, faults.swapped) : [];
+  if (faults && !faults.complete) { ok = false; why.push("the labelled fault set is not fully reviewed on both models, so it is not measured"); }
   if (missed.length) { ok = false; why.push(`missed ${missed.length} fault${missed.length === 1 ? "" : "s"} ${suite.baseline} caught: ${missed.join(", ")}`); }
   if (baseline && swapped && baseline.costUsd !== null && swapped.costUsd !== null && swapped.costUsd >= baseline.costUsd) { ok = false; why.push(`not cheaper: $${swapped.costUsd.toFixed(4)} a ticket against $${baseline.costUsd.toFixed(4)}`); }
   if (ok) why.push(`holds the margin on ${measured.length} case${measured.length === 1 ? "" : "s"}${faults ? " and the fault set" : ""}`);
   return { round, role, verdict: ok ? "switch" : "keep", why, baseline, swapped, missedFaults: missed };
 }
 
+/** What one role's verdict rests on: its one-role scores, else its round's whole-run swap. */
+export interface RoleOutcome {
+  role: string;
+  verdict: "switch" | "keep";
+  basis: "one-role" | "rounds";
+  /** In plain words: why, then what the whole runs said beside it. */
+  why: string[];
+  oneRole: OneRoleVerdict | null;
+  rounds: RoleVerdict;
+}
+
 export interface RoleReport {
   definitions: string;
   suite: { baseline: string; swapTo: string; trials: number };
   at: string;
-  verdicts: RoleVerdict[];
+  verdicts: RoleOutcome[];
 }
 
 export const rolesDir = (data: string) => join(data, "roles");
@@ -182,6 +194,21 @@ export const savedRoleReport = async (data: string, commit: string): Promise<Rol
   const file = join(rolesDir(data), `${commit}.json`);
   return existsSync(file) ? JSON.parse(await readFile(file, "utf8")) : null;
 };
+
+/** The roles a run scores, in the order the suite names them; one round when asked. */
+export function suiteRoles(definitions: Definitions, suite: RoleSuite, round?: number): string[] {
+  if (round !== undefined && !(Number.isInteger(round) && round >= 1 && round <= suite.rounds.length)) throw new Error(`--round takes 1 to ${suite.rounds.length}`);
+  const known = rolesOf(definitions);
+  const out: string[] = [];
+  suite.rounds.forEach((r, index) => {
+    if (round !== undefined && round !== index + 1) return;
+    for (const role of r.roles) {
+      if (!known.includes(role)) throw new Error(`the suite names "${role}", which no agent has; the roles are ${known.join(", ")}`);
+      if (!out.includes(role)) out.push(role);
+    }
+  });
+  return out;
+}
 
 export interface RoleBenchOptions {
   factory: string;
@@ -196,22 +223,66 @@ export interface RoleBenchOptions {
   warn?: (message: string) => void;
   ask?: ReviewBenchOptions["ask"];
   onTrial?: (r: TrialResult) => void;
+  onRoleTrial?: (r: RoleTrial) => void;
+  onRoleVoid?: (r: VoidTrial) => void;
   onReview?: ReviewBenchOptions["onReview"];
   onStop?: (spentUsd: number, capUsd: number) => void;
 }
 
-/** What a run would do, without running: the swaps and the most agent minutes it could take. */
+/** The first `trials` saved results of each case as it is now, for one variant: later extras of a bigger run do not tilt a comparison. */
+function counted(results: TrialResult[], cases: BenchCase[], key: string, trials: number): TrialResult[] {
+  return cases.flatMap((c) => results
+    .filter((r) => r.case === c.id && r.caseHash === c.hash && variantKey(r.definitions, r.overrides ?? {}) === key)
+    .sort((a, b) => a.trial - b.trial).slice(0, trials));
+}
+
+/** The most agent minutes of the trials of these cases still missing for a variant. */
+function missingMinutes(definitions: Definitions, saved: TrialResult[], cases: BenchCase[], key: string, trials: number): number {
+  return cases.reduce((total, c) => {
+    const missing = Math.max(0, trials - counted(saved, [c], key, trials).length);
+    return total + (missing ? ceiling(definitions, [c], missing).minutes : 0);
+  }, 0);
+}
+
+/** What a run would do, without running: each role's one-role trials still to run, the whole runs still missing, and the most agent minutes they could take. */
 export async function planRoleBench(options: Pick<RoleBenchOptions, "factory" | "data" | "suite" | "definitions" | "round">) {
   const loaded = await loadDefinitions(options.factory, options.definitions ? { commit: options.definitions } : {});
   if (!loaded.commit) throw new Error("a role bench needs definitions at a commit; the results are kept under it");
+  const commit = loaded.commit;
+  const { suite } = options;
   const cases = await loadCases(options.factory);
-  const swaps = planSwaps(loaded.definitions, cases, options.suite, options.round);
-  const base = baselineOverrides(loaded.definitions, options.suite);
+  const roles = suiteRoles(loaded.definitions, suite, options.round);
+  const swaps = planSwaps(loaded.definitions, cases, suite, options.round);
+  const base = baselineOverrides(loaded.definitions, suite);
   const baselineCases = cases.filter((c) => swaps.some((s) => s.cases.includes(c.id)));
-  const baselineMinutes = ceiling(withModels(loaded.definitions, base), baselineCases, options.suite.trials).minutes;
-  const swapMinutes = swaps.map((s) => ({ ...s, minutes: ceiling(loaded.definitions, cases.filter((c) => s.cases.includes(c.id)), options.suite.trials).minutes }));
-  return { commit: loaded.commit, definitions: loaded.definitions, cases, swaps: swapMinutes, baselineCases: baselineCases.map((c) => c.id), baselineMinutes, minutes: baselineMinutes + swapMinutes.reduce((s, x) => s + x.minutes, 0), base };
+  const saved = await savedResults(options.data);
+  const baseKey = variantKey(loaded.commit, base);
+  const baselineMinutes = missingMinutes(withModels(loaded.definitions, base), saved, baselineCases, baseKey, suite.trials);
+  const swapMinutes = swaps.map((s) => ({ ...s, minutes: missingMinutes(loaded.definitions, saved, cases.filter((c) => s.cases.includes(c.id)), variantKey(commit, s.overrides), suite.trials) }));
+  const starts = await loadStarts(cases);
+  const oneRole: { role: string; starts: string[]; models: { model: string; starts: { id: string; missing: number; minutes: number }[]; minutes: number }[]; minutes: number }[] = [];
+  for (const role of roles) {
+    const own = starts.filter((s) => s.role === role);
+    if (!own.length) continue;
+    const models = [];
+    for (const model of [suite.baseline, suite.swapTo]) {
+      const plan = await planRole({ factory: options.factory, data: options.data, role, model, definitions: loaded.commit, trials: suite.trials });
+      models.push({ model, starts: plan.starts, minutes: plan.minutes });
+    }
+    oneRole.push({ role, starts: own.map((s) => s.id), models, minutes: models.reduce((t, m) => t + m.minutes, 0) });
+  }
+  const minutes = baselineMinutes + swapMinutes.reduce((s, x) => s + x.minutes, 0) + oneRole.reduce((s, r) => s + r.minutes, 0);
+  return {
+    commit: loaded.commit, definitions: loaded.definitions, cases, roles, noStart: roles.filter((r) => !oneRole.some((o) => o.role === r)),
+    oneRole, swaps: swapMinutes, baselineCases: baselineCases.map((c) => c.id), baselineMinutes, minutes, base,
+  };
 }
+
+/** A start's first `trials` saved trials at its current hash. */
+const sideOf = (trials: RoleTrial[], start: { id: string; hash: string }, count: number): StartSide => {
+  const own = trials.filter((t) => t.start === start.id && t.startHash === start.hash).sort((a, b) => a.trial - b.trial).slice(0, count);
+  return { trials: own.length, passes: own.filter((t) => t.passed).length, costUsd: own.reduce((t, r) => t + r.costUsd, 0), durationMs: own.reduce((t, r) => t + r.durationMs, 0) };
+};
 
 export async function runRoleBench(options: RoleBenchOptions): Promise<RoleReport> {
   const { suite, data } = options;
@@ -220,70 +291,141 @@ export async function runRoleBench(options: RoleBenchOptions): Promise<RoleRepor
   let spent = 0;
   let stopped = false;
   const room = () => cap - spent;
+  /** Whether a stage with work still to do may start: once the cap is spent nothing that is missing begins. */
+  const mayStart = (hasWork: boolean) => {
+    if (!hasWork || stopped) return false;
+    if (room() <= 0) { stopped = true; return false; }
+    return true;
+  };
   const run = async (models: ModelOverrides, caseIds: string[]) => {
-    if (!caseIds.length || stopped) return;
-    const ran = await runBench({
-      factory: options.factory, data, trials: suite.trials, definitions: plan.commit, models, cases: caseIds, agent: options.agent,
-      ...(options.executor && { executor: options.executor }), ...(options.warn && { warn: options.warn }), stopAtUsd: Math.max(room(), 0.000001),
+    const key = variantKey(plan.commit, models);
+    const chosen = plan.cases.filter((c) => caseIds.includes(c.id));
+    const have = counted(await savedResults(data), chosen, key, suite.trials);
+    if (!mayStart(chosen.some((c) => have.filter((r) => r.case === c.id).length < suite.trials))) return;
+    await runBench({
+      factory: options.factory, data, trials: suite.trials, fill: true, definitions: plan.commit, models, cases: caseIds, agent: options.agent,
+      ...(options.executor && { executor: options.executor }), ...(options.warn && { warn: options.warn }), stopAtUsd: room(),
       onStop: () => { stopped = true; },
       onTrial: (r) => { spent += r.costUsd; options.onTrial?.(r); },
     });
-    void ran;
   };
-  await run(plan.base, plan.baselineCases);
-  for (const s of plan.swaps) await run(s.overrides, s.cases);
 
-  // The labelled faults, for the role the set scores, when a round swaps it.
-  const faultRole = plan.swaps.find((s) => s.role === suite.faultSetRole);
-  let scores: { baseline: Score; swapped: Score } | null = null;
-  if (faultRole) {
+  // One role alone, on each model, from its fixed starts: the cheapest runs go first so the cap cuts the dearest.
+  for (const r of plan.oneRole) {
+    for (const m of r.models) {
+      if (!mayStart(m.starts.some((s) => s.missing > 0))) continue;
+      const ran = await runRole({
+        factory: options.factory, data, role: r.role, model: m.model, definitions: plan.commit, trials: suite.trials, agent: options.agent,
+        ...(options.executor && { executor: options.executor }), ...(options.warn && { warn: options.warn }), stopAtUsd: room(),
+        onTrial: (t) => { spent += t.costUsd; options.onRoleTrial?.(t); },
+        onVoid: (v) => { spent += v.costUsd; options.onRoleVoid?.(v); },
+      });
+      // A void whose fault is the service's would meet every later trial too; a role not fully measured keeps its model.
+      if (ran.stopped || ran.halted) stopped = true;
+    }
+  }
+
+  // The labelled faults, for the role the set scores.
+  let scores: { baseline: Score; swapped: Score; complete: boolean } | null = null;
+  if (plan.roles.includes(suite.faultSetRole)) {
     const set = loadReviewSet(reviewSetDir(options.factory));
     const models = [suite.baseline, suite.swapTo];
     const input = { data, commit: plan.commit, items: set.items, models, trials: suite.trials };
-    if ((await pendingReviews(input)).length && !stopped) {
+    if (mayStart((await pendingReviews(input)).length > 0)) {
       const reviewed = await runReviewBench({
-        ...input, definitions: plan.definitions, stopAtUsd: Math.max(room(), 0.000001),
+        ...input, definitions: plan.definitions, stopAtUsd: room(),
         ...(options.ask && { ask: options.ask }), ...(options.onReview && { onReview: options.onReview }),
       });
       spent += reviewed.ran.reduce((s, t) => s + t.costUsd, 0);
       if (reviewed.stopped) stopped = true;
     }
     const [a, b] = await Promise.all(models.map(async (m) => scoreModel(m, set.items, await savedReviews(data, plan.commit, m))));
-    scores = { baseline: a!, swapped: b! };
+    scores = { baseline: a!, swapped: b!, complete: set.items.length > 0 && (await pendingReviews(input)).length === 0 };
   }
+
+  // The rounds of whole-run swaps, beside the one-role scores.
+  await run(plan.base, plan.baselineCases);
+  for (const s of plan.swaps) await run(s.overrides, s.cases);
   if (stopped) options.onStop?.(spent, cap);
 
   const results = await savedResults(data);
-  const verdicts: RoleVerdict[] = [];
-  for (const s of plan.swaps) {
-    const swapKey = variantKey(plan.commit, s.overrides);
-    const baseKey = variantKey(plan.commit, plan.base);
-    const has = (key: string, id: string) => results.some((r) => variantKey(r.definitions, r.overrides ?? {}) === key && r.case === id);
-    const ids = s.cases.filter((id) => has(baseKey, id) && has(swapKey, id));
-    let cases: { id: string; baseline: Side; swapped: Side }[] = [];
-    if (ids.length) {
-      const comparison = compareBench(results.filter((r) => ids.includes(r.case)), baseKey, swapKey);
-      cases = comparison.cases.map((c) => ({ id: c.case, baseline: c.a, swapped: c.b }));
+  const baseKey = variantKey(plan.commit, plan.base);
+  const wholeRun = (overrides: ModelOverrides, ids: string[]) => {
+    const key = variantKey(plan.commit, overrides);
+    const chosen = plan.cases.filter((c) => ids.includes(c.id));
+    const a = counted(results, chosen, baseKey, suite.trials);
+    const b = counted(results, chosen, key, suite.trials);
+    const both = ids.filter((id) => a.some((r) => r.case === id) && b.some((r) => r.case === id));
+    if (!both.length) return [];
+    return compareBench([...a, ...b].filter((r) => both.includes(r.case)), baseKey, key).cases.map((c) => ({ id: c.case, baseline: c.a, swapped: c.b }));
+  };
+  const saved = new Map<string, RoleTrial[]>();
+  const trialsOf = async (role: string, model: string) => {
+    const key = `${role}=${model}`;
+    if (!saved.has(key)) saved.set(key, await savedRoleTrials(data, plan.commit, role, model));
+    return saved.get(key)!;
+  };
+
+  const startsOf = await loadStarts(plan.cases);
+  const outcomes: RoleOutcome[] = [];
+  for (const role of plan.roles) {
+    const own = startsOf.filter((s) => s.role === role);
+    const faults = role === suite.faultSetRole ? scores : null;
+    let oneRole: OneRoleVerdict | null = null;
+    if (own.length || faults) {
+      const [a, b] = [await trialsOf(role, suite.baseline), await trialsOf(role, suite.swapTo)];
+      const startScores: StartScore[] = own.map((s) => ({ start: s.id, baseline: sideOf(a, s, suite.trials), swapped: sideOf(b, s, suite.trials) }));
+      oneRole = decideOneRole({ role, baseline: suite.baseline, trials: suite.trials, starts: startScores, faults });
     }
-    verdicts.push(decide({ round: s.round, role: s.role, suite, cases, faults: s.role === suite.faultSetRole ? scores : null }));
+    const swap = plan.swaps.find((s) => s.role === role)!;
+    const rounds = decide({ round: swap.round, role, suite, cases: wholeRun(swap.overrides, swap.cases), faults });
+    const why = oneRole ? [...oneRole.why, `whole runs say ${rounds.verdict}: ${rounds.why.join("; ")}`] : [...rounds.why];
+    outcomes.push({ role, verdict: (oneRole ?? rounds).verdict, basis: oneRole ? "one-role" : "rounds", why, oneRole, rounds });
   }
-  const report: RoleReport = { definitions: plan.commit, suite: { baseline: suite.baseline, swapTo: suite.swapTo, trials: suite.trials }, at: new Date().toISOString(), verdicts };
+
+  const report: RoleReport = {
+    definitions: plan.commit, suite: { baseline: suite.baseline, swapTo: suite.swapTo, trials: suite.trials }, at: new Date().toISOString(), verdicts: outcomes,
+  };
   // A run of one round keeps the other rounds' verdicts already saved.
   const before = await savedRoleReport(data, plan.commit);
-  const kept = (before?.verdicts ?? []).filter((v) => !verdicts.some((n) => n.role === v.role));
-  report.verdicts = [...kept, ...verdicts].sort((a, b) => a.round - b.round || a.role.localeCompare(b.role));
+  const kept = (before?.verdicts ?? []).filter((v) => !outcomes.some((n) => n.role === v.role));
+  const order = suite.rounds.flatMap((r) => r.roles);
+  report.verdicts = [...kept, ...outcomes].sort((a, b) => order.indexOf(a.role) - order.indexOf(b.role));
   await mkdir(rolesDir(data), { recursive: true });
   await writeFile(join(rolesDir(data), `${plan.commit}.json`), `${JSON.stringify(report, null, 2)}\n`);
   return report;
 }
 
+/** What `foundry bench roles` prints without --yes. */
+export function formatRolePlan(plan: Awaited<ReturnType<typeof planRoleBench>>, suite: RoleSuite, capUsd: number): string {
+  const toRun = (r: (typeof plan.oneRole)[number]) => r.models.reduce((t, m) => t + m.starts.reduce((n, s) => n + s.missing, 0), 0);
+  return [
+    `definitions ${plan.commit.slice(0, 12)}; baseline ${suite.baseline}, swaps to ${suite.swapTo}, ${suite.trials} trials a start; each role alone on the one-role harness, and the rounds of whole-run swaps beside them`,
+    ...plan.oneRole.map((r) => `${r.role.padEnd(12)} ${r.starts.length} start${r.starts.length === 1 ? "" : "s"}, ${toRun(r)} trials to run, up to ${r.minutes} agent minutes`),
+    ...plan.noStart.map((r) => `${r.padEnd(12)} no start yet, measured by its whole-run round`),
+    `rounds baseline: ${plan.baselineCases.length} cases, up to ${plan.baselineMinutes} agent minutes still missing`,
+    ...plan.swaps.map((s) => `round ${s.round} ${s.role.padEnd(12)} ${s.cases.length} cases, up to ${s.minutes} agent minutes still missing${s.cases.length ? "" : " (no case reaches it)"}`),
+    `Most it could take: ${plan.minutes} agent minutes, plus the reviewer's labelled faults. Spend stops at $${capUsd}. Saved trials are reused, so a rerun costs less.`,
+    "Nothing ran. Run again with --yes to start.",
+  ].join("\n");
+}
+
 const usd = (v: number | null) => (v === null ? "-" : `$${v.toFixed(2)}`);
+const secs = (v: number | null) => (v === null ? "-" : `${v.toFixed(0)}s`);
 
 export function formatRoleReport(report: RoleReport): string {
-  const lines = [`definitions ${report.definitions.slice(0, 12)}; baseline ${report.suite.baseline}, swapped to ${report.suite.swapTo}, ${report.suite.trials} trials`, ""];
+  const lines = [`definitions ${report.definitions.slice(0, 12)}; baseline ${report.suite.baseline}, swapped to ${report.suite.swapTo}, ${report.suite.trials} trials; one-role scores with the rounds of whole runs beside them`, ""];
   for (const v of report.verdicts) {
-    const side = (t: RoleTotals | null) => (t ? `${t.passes}/${t.trials} passed, ${t.reworkRounds === null ? "-" : t.reworkRounds.toFixed(1)} rework rounds, ${usd(t.costUsd)}, ${t.seconds === null ? "-" : `${t.seconds.toFixed(0)}s`}` : "no results");
-    lines.push(`round ${v.round}  ${v.role.padEnd(12)} ${v.verdict.toUpperCase()}`, `    baseline  ${side(v.baseline)}`, `    swapped   ${side(v.swapped)}`, ...v.why.map((w) => `    ${w}`));
+    lines.push(`${v.role.padEnd(12)} ${v.verdict.toUpperCase()}  (from ${v.basis === "one-role" ? "the one-role scores" : "the whole-run round; no start measures it yet"})`);
+    if (v.oneRole?.baseline && v.oneRole.swapped) {
+      const side = (t: NonNullable<OneRoleVerdict["baseline"]>) => `${t.passes}/${t.trials} passed, ${usd(t.costUsd)} a trial, ${secs(t.seconds)}`;
+      lines.push(`    baseline  ${side(v.oneRole.baseline)}`, `    swapped   ${side(v.oneRole.swapped)}`);
+    }
+    if (v.rounds.baseline && v.rounds.swapped) {
+      const side = (t: RoleTotals) => `${t.passes}/${t.trials} passed, ${t.reworkRounds === null ? "-" : t.reworkRounds.toFixed(1)} rework rounds, ${usd(t.costUsd)} a ticket, ${secs(t.seconds)}`;
+      lines.push(`    whole runs, round ${v.rounds.round}: baseline ${side(v.rounds.baseline)}; swapped ${side(v.rounds.swapped)}`);
+    }
+    lines.push(...v.why.map((w) => `    ${w}`));
   }
   return lines.join("\n");
 }

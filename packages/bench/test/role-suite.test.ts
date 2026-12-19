@@ -57,7 +57,7 @@ test("a swap with fewer passes in any one case keeps Opus, even if another case 
 test("a fault Opus caught and Sonnet missed outright keeps Opus, though every case passes", () => {
   const v = decide({
     round: 4, role: "reviewer", suite, cases: [{ id: "a", baseline: side(3, 3, 1), swapped: side(3, 3, 0.4) }],
-    faults: { baseline: score("claude-opus-5-5", [fault("x#1", 2), fault("y#1", 3)]), swapped: score("claude-sonnet-5-5", [fault("x#1", 0), fault("y#1", 3)]) },
+    faults: { baseline: score("claude-opus-5-5", [fault("x#1", 2), fault("y#1", 3)]), swapped: score("claude-sonnet-5-5", [fault("x#1", 0), fault("y#1", 3)]), complete: true },
   });
   assert.equal(v.verdict, "keep");
   assert.deepEqual(v.missedFaults, ["x#1"]);

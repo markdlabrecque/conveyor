@@ -59,6 +59,8 @@ export interface BenchOptions {
   /** Models swapped in for agents by role, for this run only. */
   models?: ModelOverrides;
   trials: number;
+  /** `trials` is the total wanted of each case as it is now: only the missing ones run. Without it `trials` more are added. */
+  fill?: boolean;
   cases?: string[];
   agent: AgentBackend;
   executor?: Executor;
@@ -157,11 +159,18 @@ export async function runBench(options: BenchOptions): Promise<TrialResult[]> {
   });
   const results: TrialResult[] = [];
   const next = new Map<string, number>();
-  for (const c of cases) next.set(c.id, (await savedResults(data, variant)).filter((r) => r.case === c.id).length);
+  const saved = await savedResults(data, variant);
+  // File numbers never reuse a name, so they count every saved trial; what is already measured counts only the case as it is now.
+  const toRun = new Map<string, number>();
+  for (const c of cases) {
+    next.set(c.id, saved.filter((r) => r.case === c.id).length);
+    toRun.set(c.id, options.fill ? Math.max(0, options.trials - saved.filter((r) => r.case === c.id && r.caseHash === c.hash).length) : options.trials);
+  }
   let spent = 0;
   let stop: BenchStop | null = null;
   for (let n = 1; n <= options.trials; n++) {
     for (const c of cases) {
+      if (n > toRun.get(c.id)!) continue;
       const number = next.get(c.id)! + 1;
       next.set(c.id, number);
       if (options.stopAtUsd !== undefined && spent >= options.stopAtUsd) {
