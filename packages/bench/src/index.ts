@@ -1,5 +1,7 @@
-export { benchDir, HIDDEN_DIR, loadCases, makeRepository, materialize, pinCases } from "./cases.ts";
-export type { AnswerRule, BenchCase } from "./cases.ts";
+export { benchDir, fetchSource, HIDDEN_DIR, loadCases, makeRepository, materialize, pinCases, sourcesDir } from "./cases.ts";
+export type { AnswerRule, BenchCase, Source } from "./cases.ts";
+export { checkCases, formatChecks, treeFor, waysOf } from "./check.ts";
+export type { CheckOptions, CheckResult, Way } from "./check.ts";
 export { compareBench } from "./compare.ts";
 export type { CaseComparison, Comparison, Side } from "./compare.ts";
 export { parseModelFlags, withModels } from "./models.ts";
@@ -8,6 +10,8 @@ export { caseWorkflow, ceiling, ticketCeiling } from "./cost.ts";
 export type { AgentCost, Ceiling } from "./cost.ts";
 export { formatCeiling, formatComparison, formatTrials } from "./format.ts";
 export { answerFor, resultsDir, runBench, savedResults } from "./run.ts";
+export { keepReadme, lastingPlaces, README as RECORDS_README } from "./records.ts";
+export type { BenchPlaces } from "./records.ts";
 export type { BenchOptions, BenchStop, Rounds, TrialResult } from "./run.ts";
 export { askReviewer, renderReview, reviewerEnv, reviewStep } from "./review/ask.ts";
 export type { ReviewAnswer, ReviewInput } from "./review/ask.ts";

@@ -1,0 +1,52 @@
+{
+  "id": "foundry-scroll-holds",
+  "kind": "a bug in Foundry's web page: a redraw scrolls the reader back to the top (a real delivered ticket)",
+  "ticket": {
+    "id": "FND-19",
+    "title": "bug: desktop app scrolls back to the top on its periodic redraw",
+    "body": "Desktop app scrolls back to the top by itself while reading a page. Cause not yet confirmed; likely in the periodic redraw.\n\n- Pages: Now, Plans, run page (these redraw on a timer); Measures less often\n- Frequency: reported as \"keeps scrolling me up\"; the page checks for changes every 1 s (Now/Plans redraw when data changes or the minute rolls over; a run page redraws every second while the run is current)\n- Reporter's words: \"The Foundry desktop app keeps scrolling me up. I think it's on a page refresh or something.\"\n\n**Done means:** scroll position holds across every periodic redraw, on Now, Plans, run and Measures pages, in the browser and in the desktop app.\n\n<details><summary>For agents</summary>\n\nChecked on main at v0.2.0, `packages/web/page`.\n\n**Redraw path** (`app.js`)\n- `app.js:219-221`: `setInterval(refresh, 1000)` (Measures: every 5th tick).\n- `app.js:149-152`: redraw key includes `elapsing` (seconds, run page while current) and `minute` (Now/Plans). Run page redraws each second; Now/Plans each minute or when `/api/now` changes.\n- `app.js:163`: `main.replaceChildren(...)` rebuilds the whole page each time.\n- `app.js:158,167` restore horizontal `.scroll` offsets only. Nothing saves or restores `scrollY` on a redraw.\n\n**Only code that scrolls to top:** `polish.js:72` `scrollTo(0, 0)` inside `enter(fresh)`. It runs when `fresh` is true: `arriving = arrived || Boolean(picked)` (`app.js:160-161,164`).\n- `arrived = shown !== hash`: true on any hash change (expected).\n- `picked` is `refresh(true)` from a Measures filter change: expected.\n- A periodic tick calls `refresh()` with `picked` undefined, so by reading, a same-page redraw does not reach `scrollTo`.\n\n**Other candidates, read but not confirmed**\n- `app.js:166` `scrollIntoView({block:\"center\"})`: only when `arrived && active` (plan in hash), not on ticks.\n- `polish.js:71` `count` count-up: only on fresh pages.\n- Desktop shell: `desktop/src-tauri/src/main.rs:112-141` navigates to the status screen when the health check fails, then back to `last_page` on recovery. A navigation reloads the page and resets scroll. One slow `api/now` check (TIMEOUT) would do it. Not page code; possibly the real cause. Check the desktop log for `check ...api/now:` lines when it happens.\n\n**Reproduction attempt** (headless Chromium over CDP; page served from `packages/web/page` against a stub `/api/now` with 14 and 60 tickets; real service not run)\n- Scrolled to 400 px, idled 5 s, then advanced `Date.now` by one minute to force the redraw: scrollY stayed 400 on `#/plans` and `#/now`; no scroll events.\n- Not tested: run page per-second redraw (needs run view data), changing real `/api/now` data, the desktop shell.\n- So the cause is **not reproduced**. First step: log `scrollY`, `shown`/`hash` and `picked` at `app.js:160-164` and watch the desktop log, then fix what fires. Fix should also save `scrollY` before `replaceChildren` and restore it after, for non-arriving redraws.\n\nCheck for the fix: scroll a tall Now/Plans/run page, wait over a minute (and 10 s on a running run page), confirm `scrollY` unchanged.\n</details>\n",
+    "comments": [],
+    "labels": [
+      "foundry:ready"
+    ],
+    "priority": 3
+  },
+  "environment": "foundry",
+  "workflow": "ticket-to-merge-request",
+  "gates": [
+    {
+      "name": "typecheck",
+      "run": "npm run typecheck"
+    },
+    {
+      "name": "test",
+      "run": "mkdir -p node_modules/.foundry && npm test -- --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=node_modules/.foundry/junit.xml"
+    }
+  ],
+  "expect": {
+    "state": "delivered"
+  },
+  "answers": [
+    {
+      "step": "approve",
+      "choice": "approve"
+    }
+  ],
+  "hidden": {
+    "run": "node --test .bench-hidden/scroll.test.ts"
+  },
+  "reaches": [
+    "planner",
+    "implementer",
+    "reviewer"
+  ],
+  "base": "9e50457a91651736aaba1151b2a436db3ca0ed35",
+  "source": {
+    "url": "https://github.com/markdlabrecque/foundry.git",
+    "run": "r-mxt6al6d-13f5e2",
+    "solution": "8d50e5db1a18e4380ff1fc59f19a1514458d7dfb",
+    "leaveOut": [
+      "packages/web/page/app.js"
+    ]
+  }
+}

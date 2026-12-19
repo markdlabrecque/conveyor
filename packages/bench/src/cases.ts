@@ -16,12 +16,28 @@ import { parseTicket, type BrowserSettings, type EndState, type GateCommand, typ
  */
 export interface AnswerRule { step: string; match?: string; choice: string; text?: string; visit?: number }
 
+export interface Source {
+  /** Where git fetches the repository from. Never holds a credential: git's own sign-in answers. */
+  url: string;
+  /** The journal run the ticket came from, and the commit the delivered change ended as. */
+  run: string;
+  solution: string;
+  /** Paths the check is about; the wrong solution is the delivered change without them. */
+  leaveOut: string[];
+}
+
 export interface BenchCase {
   id: string;
   kind: string;
   ticket: Ticket;
   /** The commit the case's repository is made at. It is the same on every computer. */
   base: string;
+  /**
+   * A case made from a real delivered ticket has no `repo` folder: the repository stays outside Foundry's own, and this
+   * names where its base commit is fetched from. `solution` is the commit the delivered change ended as, which is what the
+   * hidden check was written from, and `leaveOut` the files of it that a wrong solution lacks.
+   */
+  source?: Source;
   gates: GateCommand[];
   expect: { state: EndState };
   answers: AnswerRule[];
@@ -73,6 +89,26 @@ async function hashCase(dir: string): Promise<string> {
   return hash.digest("hex");
 }
 
+const SHA = /^[0-9a-f]{40}$/;
+
+/** The case's `source`, or undefined for a case whose repository is the `repo` folder; a case is one or the other. */
+function parseSource(raw: any, where: string, hasRepo: boolean): Source | undefined {
+  if (!raw.source) {
+    if (!hasRepo) throw new Error(`${where}/repo is missing`);
+    return undefined;
+  }
+  if (hasRepo) throw new Error(`${where}: a case with a source keeps no repo folder; its repository is fetched`);
+  const s = raw.source;
+  if (typeof s.url !== "string" || !s.url.trim()) throw new Error(`${where}/case.json: source.url names where the repository is fetched from`);
+  if (/\/\/[^/@\s]*@/.test(s.url)) throw new Error(`${where}/case.json: source.url holds a credential; git's own sign-in answers for it`);
+  if (!SHA.test(String(raw.base ?? ""))) throw new Error(`${where}/case.json: a case with a source pins its base as a full commit id`);
+  if (!SHA.test(String(s.solution ?? ""))) throw new Error(`${where}/case.json: source.solution is the full commit id the delivered change ended as`);
+  if (typeof s.run !== "string" || !s.run) throw new Error(`${where}/case.json: source.run names the journal run the ticket came from`);
+  const leaveOut: unknown = s.leaveOut ?? [];
+  if (!Array.isArray(leaveOut) || leaveOut.some((p) => typeof p !== "string" || !p)) throw new Error(`${where}/case.json: source.leaveOut is a list of paths`);
+  return { url: s.url, run: s.run, solution: s.solution, leaveOut: leaveOut as string[] };
+}
+
 export async function loadCases(factory: string): Promise<BenchCase[]> {
   const root = benchDir(factory);
   if (!existsSync(root)) throw new Error(`no cases: ${root} does not exist`);
@@ -86,7 +122,7 @@ export async function loadCases(factory: string): Promise<BenchCase[]> {
     if (raw.id !== entry.name) throw new Error(`${where}/case.json: id must be "${entry.name}"`);
     if (!STATES.includes(raw.expect?.state)) throw new Error(`${where}/case.json: expect.state must be one of ${STATES.join(", ")}`);
     if (!Array.isArray(raw.gates) || !raw.gates.length) throw new Error(`${where}/case.json: gates must name at least one gate`);
-    if (!existsSync(join(dir, "repo"))) throw new Error(`${where}/repo is missing`);
+    const source = parseSource(raw, where, existsSync(join(dir, "repo")));
     if (raw.expect.state === "delivered" && (!raw.hidden?.run || !existsSync(join(dir, "hidden")))) {
       throw new Error(`${where}: a case that expects a delivery needs hidden.run and a hidden folder`);
     }
@@ -110,7 +146,7 @@ export async function loadCases(factory: string): Promise<BenchCase[]> {
       gates: raw.gates, expect: { state: raw.expect.state }, answers: rules as AnswerRule[],
       ...(raw.hidden && { hidden: { run: String(raw.hidden.run) } }), reaches: reaches as string[],
       ...(raw.moves && { moves: { after: raw.moves.after } }), ...(raw.browser && { browser: raw.browser }),
-      ...(raw.revise && { revise: { round: raw.revise.round } }),
+      ...(raw.revise && { revise: { round: raw.revise.round } }), ...(source && { source }),
       environment: raw.environment ?? "node-24", workflow: raw.workflow ?? "ticket-to-merge-request",
       dir, hash: await hashCase(dir),
     });
@@ -142,17 +178,67 @@ export async function makeRepository(c: Pick<BenchCase, "dir" | "id">, dest: str
   return run(dest, ["rev-parse", "HEAD"]);
 }
 
-/** The case's repository at its pinned base commit; throws when the files no longer make that commit. */
-export async function materialize(c: BenchCase, dest: string): Promise<string> {
-  const made = await makeRepository(c, dest);
-  if (made !== c.base) throw new Error(`case ${c.id}: its repository makes commit ${made.slice(0, 12)}, not the pinned ${c.base.slice(0, 12) || "(none)"}; run foundry bench pin`);
-  return made;
+/** The folder a bench keeps the fetched repositories of its real cases in. */
+export const sourcesDir = (data: string) => join(data, "sources");
+
+const sourceSlug = (url: string) => createHash("sha256").update(url).digest("hex").slice(0, 16);
+
+/**
+ * The case's remote, fetched into the bench data folder, which holds the commit afterwards; its path. A commit already
+ * there is never fetched again. The commit is asked for by name first, which hosts allow for commits on a branch, and
+ * the branches are fetched whole when the host refuses.
+ */
+export async function fetchSource(c: Pick<BenchCase, "id" | "source">, data: string, commit: string): Promise<string> {
+  const source = c.source!;
+  const bare = join(sourcesDir(data), `${sourceSlug(source.url)}.git`);
+  const has = () => run(bare, ["cat-file", "-e", `${commit}^{commit}`]).then(() => true, () => false);
+  if (!existsSync(bare)) {
+    await mkdir(bare, { recursive: true });
+    await run(bare, ["init", "--quiet", "--bare"]);
+  }
+  if (await has()) return bare;
+  let failure = "";
+  for (const refspec of [[commit], ["+refs/heads/*:refs/remotes/origin/*", "+refs/pull/*/head:refs/remotes/pull/*", "+refs/merge-requests/*/head:refs/remotes/mr/*"]]) {
+    try {
+      await run(bare, ["fetch", "--quiet", "--no-tags", source.url, ...refspec], { GIT_TERMINAL_PROMPT: "0" });
+    } catch (error) {
+      failure = (error as Error).message;
+    }
+    if (await has()) return bare;
+  }
+  throw new Error(`case ${c.id}: commit ${commit.slice(0, 12)} is not in ${source.url}${failure ? ` (${failure})` : ""}`);
+}
+
+/**
+ * The case's repository at its pinned base commit; throws when the files no longer make that commit. A case with a
+ * source needs the bench data folder, where its repository is fetched once and then reused.
+ */
+export async function materialize(c: BenchCase, dest: string, data?: string): Promise<string> {
+  if (!c.source) {
+    const made = await makeRepository(c, dest);
+    if (made !== c.base) throw new Error(`case ${c.id}: its repository makes commit ${made.slice(0, 12)}, not the pinned ${c.base.slice(0, 12) || "(none)"}; run foundry bench pin`);
+    return made;
+  }
+  if (!data) throw new Error(`case ${c.id}: its repository is fetched into the bench data folder, which was not given`);
+  return checkout(c, await fetchSource(c, data, c.base), dest, c.base);
+}
+
+/** A repository of one fresh branch, `main`, at a commit of the fetched source. */
+export async function checkout(c: Pick<BenchCase, "id">, bare: string, dest: string, commit: string): Promise<string> {
+  await rm(dest, { recursive: true, force: true });
+  await mkdir(dest, { recursive: true });
+  await run(dest, ["init", "--quiet", "--initial-branch=main"]);
+  await run(dest, ["fetch", "--quiet", "--no-tags", bare, commit]);
+  await run(dest, ["checkout", "--quiet", "-B", "main", commit]);
+  const head = await run(dest, ["rev-parse", "HEAD"]);
+  if (head !== commit) throw new Error(`case ${c.id}: checked out ${head.slice(0, 12)}, not ${commit.slice(0, 12)}`);
+  return head;
 }
 
 /** Writes each case's base commit into its case.json. Returns the cases whose pin changed. */
 export async function pinCases(factory: string, scratch: string): Promise<string[]> {
   const changed: string[] = [];
-  for (const c of await loadCases(factory)) {
+  for (const c of (await loadCases(factory)).filter((x) => !x.source)) {
     const base = await makeRepository(c, join(scratch, c.id));
     if (base === c.base) continue;
     const path = join(c.dir, "case.json");
