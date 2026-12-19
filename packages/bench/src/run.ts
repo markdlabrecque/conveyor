@@ -331,6 +331,8 @@ export async function runHidden(input: {
   const executor: Executor = input.executor ?? new LocalExecutor();
   const described = (await executor.describe?.(environment)) ?? { image: null, claudeCode: null };
   const dir = join(data, "checks", id);
+  // An executor reuses the folder of a run with the same id, and this id is the same on every check of the case.
+  await rm(dir, { recursive: true, force: true });
   const workspace = await executor.prepare({ runId: `${id}-check`, dir, repo: tree, baseCommit, environment, image: described.image });
   try {
     await workspace.setup?.();

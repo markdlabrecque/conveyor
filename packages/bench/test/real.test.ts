@@ -168,6 +168,14 @@ test("a hidden check that passes on a wrong solution is reported as not ok", asy
   assert.deepEqual(results.map((r) => [r.way, r.ok]), [["nothing", false], ["delivered", true], ["wrong", false]]);
 });
 
+test("checking a case again runs the hidden check as it is now, not the workspace of the last check", async () => {
+  const { made, id } = withRemote();
+  const options = { factory: made.factory, data: made.data, definitions: made.a, cases: [id] };
+  assert.deepEqual((await checkCases(options)).map((r) => r.ok), [true, true, true]);
+  writeFileSync(join(made.factory, "factory/bench", id, "hidden/check.mjs"), "process.exit(0);\n");
+  assert.deepEqual((await checkCases(options)).map((r) => [r.way, r.ok]), [["nothing", false], ["delivered", true], ["wrong", false]]);
+});
+
 /** The model, played: it makes the change the ticket was delivered as, or only writes a note, which the gates accept and the check does not. */
 function playedFrom(remote: string, solution: string, way: "right" | "wrong"): AgentBackend {
   return {
