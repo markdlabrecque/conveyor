@@ -11,18 +11,20 @@ import type { AddressInfo } from "node:net";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import {
-  Artifacts, formatMeasure, healthLine, pageOrigin, queue, readHealth, runFigures, SqliteJournal, stats, ticketMatches,
+  Artifacts, formatMeasure, healthLine, loadDefinitions, pageOrigin, queue, readHealth, revParse, runFigures, SqliteJournal, stats, ticketMatches,
   type Bundle, type Manifest, type RunRow, type StepRow,
 } from "@foundry/kernel";
 import { tailscaleLogin } from "./identity.ts";
 import { layout } from "./layout.ts";
 import { now, nowCache } from "./now.ts";
+import { workflowList, type WorkflowList } from "./workflows.ts";
 
 const FILES: { [path: string]: [string, string] } = {
   "/": ["index.html", "text/html; charset=utf-8"],
   "/app.js": ["app.js", "text/javascript; charset=utf-8"],
   "/now.js": ["now.js", "text/javascript; charset=utf-8"],
   "/measures.js": ["measures.js", "text/javascript; charset=utf-8"],
+  "/workflows.js": ["workflows.js", "text/javascript; charset=utf-8"],
   "/ask.js": ["ask.js", "text/javascript; charset=utf-8"],
   "/answer.js": ["answer.js", "text/javascript; charset=utf-8"],
   "/style.css": ["style.css", "text/css; charset=utf-8"],
@@ -229,6 +231,18 @@ export function viewHandler(options: ViewOptions) {
     return read;
   };
 
+  // Loading runs the factory's files, so the list is kept until the factory's HEAD moves.
+  let listed: { commit: string; list: Promise<WorkflowList> } | undefined;
+  const workflows = async (factory: string) => {
+    const commit = await revParse(factory, "HEAD");
+    if (listed?.commit !== commit) listed = { commit, list: loadDefinitions(factory, { commit }).then((loaded) => workflowList(loaded.definitions)) };
+    const mine = listed;
+    return mine.list.catch((error) => {
+      if (listed === mine) listed = undefined;
+      throw error;
+    });
+  };
+
   const data = async (url: URL, request: IncomingMessage): Promise<unknown> => {
     const open = journal();
     if (url.pathname === "/api/health") {
@@ -247,6 +261,7 @@ export function viewHandler(options: ViewOptions) {
         older: asked.get("older"), newer: asked.get("newer"),
       }) : { total: 0 };
     }
+    if (url.pathname === "/api/workflows") return options.factory ? workflows(options.factory) : { projects: [], loadErrors: [] };
     const run = /^\/api\/runs\/([\w-]+)$/.exec(url.pathname);
     if (run && open) return runView(open, artifacts, run[1]!);
     throw new NotFound("not found");
