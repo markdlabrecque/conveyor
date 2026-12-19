@@ -70,7 +70,7 @@ test("the six real cases name where to fetch their base and hold no copy of any 
     assert.notEqual(c.base, c.source!.solution, c.id);
     assert.equal(existsSync(join(c.dir, "repo")), false, `${c.id} holds a repository`);
     assert.ok(existsSync(join(c.dir, "hidden")), c.id);
-    assert.deepEqual(readdirSync(c.dir).sort(), ["case.json", "hidden"], `${c.id} holds more than its description and its hidden check`);
+    assert.deepEqual(readdirSync(c.dir).sort(), ["case.json", "hidden", "starts"], `${c.id} holds more than its description, its hidden check and its starts`);
     assert.doesNotMatch(c.source!.url, /\/\/[^/]*@/, `${c.id}: a credential in its url`);
   }
 });

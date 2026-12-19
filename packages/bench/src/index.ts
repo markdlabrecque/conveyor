@@ -25,6 +25,7 @@ export { decideOneRole } from "./role/verdict.ts";
 export type { OneRoleTotals, OneRoleVerdict, StartScore, StartSide } from "./role/verdict.ts";
 export { pinOf, loadStarts, WRITING_ROLES } from "./role/start.ts";
 export type { Start, StartDef } from "./role/start.ts";
+export { approvedPlan, writeRealStarts } from "./role/real.ts";
 export { playedStart } from "./role/played.ts";
 export type { Measured } from "./role/played.ts";
 export { formatRoleScores, pinStarts, planRole, roleResultsDir, runRole, savedRoleTrials, startsFor, startMinutes } from "./role/run.ts";

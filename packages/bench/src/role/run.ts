@@ -231,12 +231,12 @@ async function playTo(input: {
 }
 
 /** The input pin of each start, read by playing the run up to the measured call; the call itself is never made. */
-export async function pinStarts(options: { factory: string; data: string; definitions?: string; executor?: Executor; warn?: (m: string) => void }): Promise<string[]> {
+export async function pinStarts(options: { factory: string; data: string; definitions?: string; /** Only the starts of these cases. */ cases?: string[]; executor?: Executor; warn?: (m: string) => void }): Promise<string[]> {
   const loaded = await loadDefinitions(options.factory, options.definitions ? { commit: options.definitions } : {});
   const run = await prepare(options.data, options.executor, options.warn);
   const changed: string[] = [];
   const refuse: AgentBackend = { run: () => { throw new Error("pinning never calls the model under test"); } };
-  for (const start of await loadStarts(await loadCases(options.factory))) {
+  for (const start of await loadStarts((await loadCases(options.factory)).filter((c) => !options.cases || options.cases.includes(c.id)))) {
     const work = join(options.data, "work", `pin-${slug(start.id)}`);
     try {
       const played = await playTo({ run, start, definitions: loaded.definitions, commit: loaded.commit, work, agent: refuse, pinning: true });

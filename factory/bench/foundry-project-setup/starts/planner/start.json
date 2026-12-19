@@ -1,0 +1,17 @@
+{
+  "role": "planner",
+  "measured": {
+    "agent": "planner",
+    "visit": 1
+  },
+  "played": [],
+  "check": {
+    "expects": {
+      "asks": false,
+      "files": [
+        "packages/cli/src/foundry.ts"
+      ]
+    }
+  },
+  "input": "8278404b204b831ea17a6042e973ae354b7d5e39a1975acd63ba82eeee8bd880"
+}

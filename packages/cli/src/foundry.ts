@@ -8,7 +8,7 @@ import { parseArgs } from "node:util";
 import { ClaudeCode } from "@foundry/agent";
 import { askService } from "@foundry/ask-agent";
 import {
-  ceiling, checkCases, formatChecks, formatRolePlan, formatRoleReport, formatRoleScores, loadSuite, pinStarts, planRole, runRole, savedRoleTrials, startsFor, planRoleBench, runRoleBench, compareBench, describePlan, formatCeiling, formatComparison, formatScores, formatTrials, loadCases, loadReviewSet, parseModelFlags, pendingReviews, pinCases, reviewSetDir, reviewStep, runBench, runReviewBench, savedResults, savedReviews, scoreModel, withModels,
+  ceiling, checkCases, formatChecks, formatRolePlan, formatRoleReport, formatRoleScores, loadSuite, pinStarts, planRole, runRole, savedRoleTrials, startsFor, planRoleBench, runRoleBench, compareBench, describePlan, formatCeiling, formatComparison, formatScores, formatTrials, loadCases, loadReviewSet, parseModelFlags, pendingReviews, pinCases, reviewSetDir, writeRealStarts, reviewStep, runBench, runReviewBench, savedResults, savedReviews, scoreModel, withModels,
 } from "@foundry/bench";
 import {
   acquire, Artifacts, checkProject, MERGED_LOOKED_AT, clean as cleanUp, compare, diskUsed, durationMs, Engine, formatCheck, formatMeasure, GROUPS, healthLine, loadDefinitions, lockPath, LocalExecutor, migrateTickets,
@@ -58,7 +58,11 @@ const USAGE = `foundry <command> [options]
   bench check [--case <id,...>]        runs each real case's hidden check, with no model, on the base with nothing done, on the
                                        change the ticket was delivered as, and on that change without the files the check is
                                        about: it must fail, pass, fail. Fetches each repository once into <data>/bench/sources
-  bench pin                            writes each case's base commit into its case.json, and each start's input pin into its start.json
+  bench real-starts [--case <id,...>] [--journal <file>]
+                                       writes the planner and implementer start of each real case: the implementer plays the plan
+                                       the case's journal run was approved with, read (never written) from the service's journal
+                                       or --journal; both are checked by the case's hidden check. Run bench pin after it
+  bench pin [--case <id,...>]          writes each case's base commit into its case.json, and each start's input pin into its start.json
   bench role <role> [--model <id>] [--start a,b] [--trials <n>] [--stop-at-usd <n>] [--definitions <commit>] [--yes] [--json]
                                        measures one role alone from the fixed starts in factory/bench/<case>/starts: each trial
                                        is a run through the engine whose earlier agents are played from the start's data and
@@ -126,7 +130,7 @@ const { values: flags, positionals } = parseArgs({
     project: { type: "string" }, ticket: { type: "string", multiple: true }, graph: { type: "string" }, resume: { type: "boolean" },
     definitions: { type: "string" }, by: { type: "string" }, since: { type: "string" }, workflow: { type: "string" },
     compare: { type: "string" }, json: { type: "boolean" }, choice: { type: "string" }, comment: { type: "string" },
-    concurrency: { type: "string" }, "daily-cap": { type: "string" }, from: { type: "string" }, trials: { type: "string" }, case: { type: "string" }, start: { type: "string" }, model: { type: "string", multiple: true }, item: { type: "string" }, "stop-at-usd": { type: "string" }, round: { type: "string" }, yes: { type: "boolean" }, run: { type: "string" }, port: { type: "string" }, "allow-host": { type: "string" }, executor: { type: "string" }, stdio: { type: "boolean" }, "otlp-endpoint": { type: "string" }, name: { type: "string" }, "app-name": { type: "string" }, organization: { type: "string" }, credentials: { type: "string" },
+    concurrency: { type: "string" }, "daily-cap": { type: "string" }, from: { type: "string" }, trials: { type: "string" }, case: { type: "string" }, journal: { type: "string" }, start: { type: "string" }, model: { type: "string", multiple: true }, item: { type: "string" }, "stop-at-usd": { type: "string" }, round: { type: "string" }, yes: { type: "boolean" }, run: { type: "string" }, port: { type: "string" }, "allow-host": { type: "string" }, executor: { type: "string" }, stdio: { type: "boolean" }, "otlp-endpoint": { type: "string" }, name: { type: "string" }, "app-name": { type: "string" }, organization: { type: "string" }, credentials: { type: "string" },
     "stop-seconds": { type: "string" }, workspaces: { type: "string" }, artifacts: { type: "string" }, images: { type: "string" },
     "dry-run": { type: "boolean" }, apply: { type: "boolean" }, rollback: { type: "boolean" }, source: { type: "string" }, to: { type: "string" }, force: { type: "boolean" }, "move-existing": { type: "boolean" }, "no-start": { type: "boolean" }, "purge-credentials": { type: "boolean" }, renew: { type: "boolean" }, follow: { type: "boolean" }, lines: { type: "string" }, help: { type: "boolean" },
   },
@@ -387,12 +391,19 @@ async function benchCommand(sub: string | undefined, a: string | undefined, b: s
     }
     return 0;
   }
+  if (sub === "real-starts") {
+    const only = flags.case?.split(",").map((id) => id.trim()).filter(Boolean);
+    const written = await writeRealStarts({ factory: root, journal: flags.journal ?? join(serviceData, "journal.sqlite"), ...(only && { cases: only }) });
+    console.log(written.length ? `wrote: ${written.join(", ")}\nrun foundry bench pin to pin them` : "every real start is as the journal records it");
+    return 0;
+  }
   if (sub === "pin") {
+    const only = flags.case?.split(",").map((id) => id.trim()).filter(Boolean);
     const changed = await pinCases(root, join(data, "pin"));
     await rm(join(data, "pin"), { recursive: true, force: true });
     console.log(changed.length ? `pinned: ${changed.join(", ")}` : "every case is pinned");
     // The starts are pinned on the cases as they are now, so the case pins come first.
-    const pinned = await pinStarts({ factory: root, data, executor: executor(), warn });
+    const pinned = await pinStarts({ factory: root, data, ...(only && { cases: only }), executor: executor(), warn });
     console.log(pinned.length ? `pinned starts: ${pinned.join(", ")}` : "every start is pinned");
     return 0;
   }
@@ -415,7 +426,7 @@ async function benchCommand(sub: string | undefined, a: string | undefined, b: s
     if (flags.json) print(checked);
     return checked.every((r) => r.ok) ? 0 : 1;
   }
-  if (sub !== "run") throw new Error("bench takes: list, run, compare, pin, review, roles, role, check");
+  if (sub !== "run") throw new Error("bench takes: list, run, compare, pin, real-starts, review, roles, role, check");
   const trials = Number(flags.trials ?? 3);
   if (!Number.isInteger(trials) || trials < 1) throw new Error("--trials must be 1 or more");
   const stopAt = flags["stop-at-usd"] === undefined ? undefined : Number(flags["stop-at-usd"]);

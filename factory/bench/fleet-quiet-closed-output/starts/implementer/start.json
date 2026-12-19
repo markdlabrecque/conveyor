@@ -1,0 +1,52 @@
+{
+  "role": "implementer",
+  "measured": {
+    "agent": "implementer",
+    "visit": 1
+  },
+  "played": [
+    {
+      "agent": "planner",
+      "visit": 1,
+      "output": {
+        "summary": "Add a small `output` module to the `fleet` crate. Commands write standard output through it with `write_all` and then `flush`: a broken pipe counts as a normal end, and any other error reaches `main` as `fleet: cannot write the output: <reason>` with exit 1. Standard-error messages go through a helper that drops a line it cannot write. All `print!`/`eprint!` macros in `crates/fleet/src` are replaced, and `cli.rs` gets tests that run the built binary against closed pipes, `/dev/full` and a daemon whose standard error is closed.",
+        "steps": [
+          "Add `crates/fleet/src/output.rs` (`mod output;` in main.rs). It holds three functions. (1) `fn write_to(w: &mut impl Write, text: &str) -> io::Result<()>`: does `w.write_all(text.as_bytes()).and_then(|()| w.flush())` and maps `ErrorKind::BrokenPipe` to `Ok(())`. (2) `pub fn out(text: &str) -> anyhow::Result<()>`: calls `write_to(&mut io::stdout().lock(), text).context(\"cannot write the output\")`. `main` already prints `{error:#}` after `fleet: `, so the line reads `fleet: cannot write the output: <reason>`. (3) `pub fn err(text: &str)`: writes to `io::stderr().lock()` with write_all + flush and ignores every error. Add unit tests on `write_to` with a fake writer: one fails with BrokenPipe and gives Ok; one fails with StorageFull/Other and returns that error; one normal writer receives the exact text.",
+          "main.rs, `main`: replace `eprintln!` with `output::err(&format!(\"fleet: {}\\n\", terminal::visible(&format!(\"{error:#}\"))))`.",
+          "main.rs, `run`: replace `print!` with `output::out(&...)?` in Show, Query (table and `--json`), History and Updates. The `print!(\"{}\", updates::updates(...)?)` call becomes `output::out(&updates::updates(...)?)?`. Query's note goes through `output::err(&note)`. Keep the text identical, and touch only the printing calls (PRs #63/#64 also change main.rs).",
+          "main.rs, `refresh`: keep printing only after `refresh_many` has returned, so every server is already stored. In the loop, healthy lines go through `output::out(&format!(\"{text}\\n\"))`. Keep the first error in a `failed_write: Option<anyhow::Error>` and carry on. Failing lines go through `output::err(&format!(\"{text}\\n\"))` and set `ok = false`. After the loop, return the saved write error if there is one, otherwise the exit code as today. A closed stdout (BrokenPipe gives Ok) leaves the exit code unchanged.",
+          "main.rs, `daemon`: `eprintln!(\"fleet: stopping\")` becomes `output::err(\"fleet: stopping\\n\")`. daemon.rs `report`: `eprintln!` becomes `crate::output::err(&format!(\"{}\\n\", line(alias, result)))`. Afterwards, grep confirms that no `print!`/`println!`/`eprint!`/`eprintln!` is left in `crates/fleet/src` outside tests. SIGPIPE stays ignored (Rust's default), and no panic hook is added.",
+          "docs/DESIGN.md, under 'Commands and daemon': add a bullet. A reader that closes early (as with `head`) ends output quietly with the exit code unchanged. Any other standard-output write error prints `fleet: cannot write the output: <reason>` and exits 1. A standard-error line that cannot be written is dropped, and Fleet never panics or dies on SIGPIPE mid-refresh. Leave docs/PLAN.md alone.",
+          "crates/fleet/tests/cli.rs, helpers: add `Home::raw(&self, args) -> std::process::Command`, which uses `env!(\"CARGO_BIN_EXE_fleet\")` with the same HOME, SSH_AUTH_SOCK removal and --store as `fleet()`. Add `closed_pipe() -> std::io::PipeWriter`: `let (r, w) = std::io::pipe().unwrap(); drop(r); w`. Add `wait_with_limit(child, Duration) -> ExitStatus`, which polls `try_wait` and kills and panics past the limit. Add `seeded_big()`: the seeded store plus `record_outcome(web1, at(0), Succeeded)` and about 2,000 facts (or a few with ~1 KiB values), so that `show` prints well over 64 KiB.",
+          "Test `show_to_head_ends_quietly`: spawn `show web1.example.org` with stdout piped and stderr piped. Read one line with BufReader, drop stdout, then wait with a 30 s limit. Assert the line equals the typed `format!(\"web1.example.org: healthy, last attempt {t}, last success {t}, 0 consecutive failures\\n\", t = at(0))`, stderr equals \"\", and the exit code is `Some(0)`. Also assert the full output would exceed 65,536 bytes (check `fleet show` once normally).",
+          "Test `closed_output_ends_quietly`: for each of `[show web1.example.org]`, `[query system.*]`, `[query --json system.*]`, `[history web1.example.org system]` and `[updates]` on `seeded()`, run with `.stdout(closed_pipe())` and `.output()`. Set FLEET_WORDPRESS_API and FLEET_DRUPAL_API to `http://127.0.0.1:<free_port>` so that `updates` can never leave the machine; the seeded store has no WordPress/Drupal facts, so it prints its 'no WordPress or Drupal facts' line without a lookup. Assert stderr == \"\" (typed, as a String) and `status.code() == Some(0)` for each.",
+          "Test `full_disk_is_an_error_without_panic`: run `show web1.example.org` with stdout set to `File::options().write(true).open(\"/dev/full\")`. Assert code `Some(1)`, exactly one stderr line starting with `fleet: cannot write the output:`, and no `panicked`.",
+          "Test `refresh_with_closed_output_still_reports_failures`: one `Sshd` (`web1.example.org`, tag web) and one `down.example.org` on a `free_port`, written to hosts.toml as in `three_servers_one_down`. Run `refresh tag:web` with stdout set to `closed_pipe()`. Assert code `Some(1)`, stderr contains `down.example.org: unreachable`, no `panicked`. Then open `fleet_core::Reader` and check that `host_status` is `Some` for both aliases, with Healthy for web1 and Unreachable for down.",
+          "Test `daemon_with_closed_stderr_keeps_going_and_stops_cleanly`: one Sshd, interval \"1s\", stdout null, stderr `closed_pipe()`. Poll `Reader::runs(\"web1.example.org\", \"system\")` until it has at least 2 runs, with a 60 s limit, and fail with a clear message on timeout. Then send `kill -TERM` and wait with a 10 s limit. Assert `status.code() == Some(0)` and that the store reopens with `Writer::open`. Without the fix, the first `report` panics and exits 101 before the second refresh.",
+          "Leave existing tests unedited. Check that each new test fails when its behaviour is removed: with `print!` it panics with exit 101 and 'panicked' on stderr; mapping BrokenPipe to an error gives exit 1; ignoring other errors gives exit 0 on /dev/full; with `eprintln!` in report the daemon dies. Run the four gates."
+        ],
+        "files": [
+          "crates/fleet/src/output.rs",
+          "crates/fleet/src/main.rs",
+          "crates/fleet/src/daemon.rs",
+          "crates/fleet/tests/cli.rs",
+          "docs/DESIGN.md"
+        ],
+        "risks": [
+          "`std::io::pipe` needs Rust 1.87 or later. The workspace uses edition 2024 and pins no toolchain, so an older installed toolchain would break the tests. In that case the fallback is creating the pipe from a `Stdio::piped()` child or from `tokio`, though that is less race-free.",
+          "Merge overlap with open PRs #63/#64 in main.rs and show.rs. Keeping main.rs edits to the print lines alone keeps conflicts small, and show.rs is not touched.",
+          "The daemon test depends on a 1 s interval and the random first start, which the existing daemon test already relies on. The 60 s poll limit absorbs slow CI, but a very loaded machine could still time out.",
+          "For the large-output test, the seeded facts must make `fleet show` exceed 64 KiB. The test asserts the size directly, so it cannot pass vacuously when the output is too small."
+        ],
+        "needs_input": false,
+        "points": [],
+        "pages": []
+      }
+    }
+  ],
+  "check": {
+    "run": "sh .bench-hidden/run.sh",
+    "caseHidden": true
+  },
+  "input": "d2ad70beb0102bd97162bac2bad47455cbca884c848772781db845173067cce0"
+}

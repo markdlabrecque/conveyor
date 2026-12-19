@@ -40,7 +40,8 @@ npm run foundry -- bench run [--definitions <commit>] [--model <role>=<model>]..
 npm run foundry -- bench check [--case id,id]   # real cases: each hidden check on nothing done, the delivered change and a wrong one; needs Docker, no model
 npm run foundry -- bench compare <variant> <variant> [--json]
 npm run foundry -- bench role <role> [--model <id>] [--start a,b] [--trials n] [--stop-at-usd x] [--yes] [--json]
-npm run foundry -- bench pin
+npm run foundry -- bench real-starts [--case id,id] [--journal <file>]   # the real cases' planner and implementer starts, from the journal's approved plan
+npm run foundry -- bench pin [--case id,id]
 npm run foundry -- bench roles [--round n] [--stop-at-usd x] [--definitions <commit>] [--yes] [--json]
 npm run foundry -- bench review [--model a,b] [--trials n] [--stop-at-usd x] [--definitions <commit>] [--item id,id] [--yes] [--json]
 npm run foundry -- github connect   # registers Foundry's GitHub App (manifest flow, loopback); id and key go to the service's encrypted credentials; then install the app on the repositories
@@ -155,7 +156,9 @@ A writing role (implementer, fixer, mender, reviser) passes when the case's gate
 
 Results are `<data>/bench/role/<definitions commit>/<role>=<model>/<case>.<start>-<start hash>-<trial>.json`. A start's hash covers its case and its files but not its pin or examples; a rerun counts only trials saved for the same hash, so it runs the missing ones, and an edited start runs again. Without `--yes` nothing runs: it prints, per start, the trials to run and the most agent minutes they could take, and exits 2. `--stop-at-usd` starts no further trial once the list price spent in this run reaches it.
 
-The starts: the implementer on 14 delivered cases, from a fixed approved plan (the cases that ask a question or reject a plan play the planner and the refiner or replanner first); the planner on 10 cases (asks or not, listed files, the protected file listed); one each for the refiner (`clarify-answered`), the replanner (`plan-rejected`), the fixer (`gate-fails-first`), the mender (`target-moved`) and the reviser (`revise-requested`); and the reviewer on three diffs with a planted fault (`small-fix`, `feature-with-tests`, `no-real-data`). The checker and the judge need a browser and have none yet.
+The starts: the implementer on 14 delivered cases and the six real ones, from a fixed approved plan (the cases that ask a question or reject a plan play the planner and the refiner or replanner first); the planner on 10 cases (asks or not, listed files, the protected file listed) and the six real ones; one each for the refiner (`clarify-answered`), the replanner (`plan-rejected`), the fixer (`gate-fails-first`), the mender (`target-moved`) and the reviser (`revise-requested`); and the reviewer on three diffs with a planted fault (`small-fix`, `feature-with-tests`, `no-real-data`). The checker and the judge need a browser and have none yet.
+
+The real cases (the ones with a `source`) each have a `planner` and an `implementer` start, made by `foundry bench real-starts` and pinned by `foundry bench pin --case <ids>`. The implementer plays the plan its journal run (`source.run`) was approved with: the newest finished `plan`, `refine` or `replan` of a run whose `approve` step succeeded, read from the service's journal (or `--journal <file>`), which is opened read-only. Its check is the case's own hidden check (`caseHidden`), the one `bench check` shows failing on nothing done and on a wrong solution. The planner is scored by `expects`: no question, and every file the hidden check is about (`source.leaveOut`) listed. A recorded plan that asks a question or misses those files is refused, since the planner start could not pass it. The starts hold the plan as data and nothing of the client's code: the repository is fetched into `<data>/bench/sources` when a trial needs it. A start that is already as the journal records it is left alone with its pin; a changed plan is rewritten without one until `bench pin` runs.
 
 ### Scoring every role: `bench roles`
 
