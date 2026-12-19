@@ -152,7 +152,7 @@ export async function loadCases(factory: string): Promise<BenchCase[]> {
   return cases;
 }
 
-export function run(cwd: string, args: string[], env: NodeJS.ProcessEnv = {}): Promise<string> {
+function run(cwd: string, args: string[], env: NodeJS.ProcessEnv = {}): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile("git", ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", ...args], {
       cwd, env: { ...process.env, ...env }, maxBuffer: 16 * 1024 * 1024,

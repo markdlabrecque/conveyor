@@ -374,7 +374,10 @@ async function benchCommand(sub: string | undefined, a: string | undefined, b: s
   const home = flags.data || process.env.FOUNDRY_HOME ? dataDir : join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "foundry");
   const data = join(home, "bench");
   if (sub === "list") {
-    for (const c of await loadCases(root)) console.log(`${c.id.padEnd(22)} ${c.ticket.id}  expects ${c.expect.state.padEnd(12)} ${c.kind}`);
+    for (const c of await loadCases(root)) {
+      console.log(`${c.id.padEnd(22)} ${c.ticket.id}  expects ${c.expect.state.padEnd(12)} ${c.kind}`);
+      if (c.source) console.log(`${"".padEnd(22)} journal run ${c.source.run}, base ${c.base.slice(0, 12)}, delivered as ${c.source.solution.slice(0, 12)}`);
+    }
     return 0;
   }
   if (sub === "pin") {

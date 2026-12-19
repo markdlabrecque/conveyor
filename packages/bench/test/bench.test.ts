@@ -240,7 +240,11 @@ test("foundry bench run prints the most minutes it could take and starts nothing
   assert.deepEqual(readdirSync(made.data), []);
   const list = cli("bench", "list");
   assert.match(list.stdout, /small-fix\s+BN-1\s+expects delivered\s+a small fix/);
-  assert.equal(list.stdout.trim().split("\n").length, 24);
+  const lines = list.stdout.trim().split("\n");
+  assert.equal(lines.filter((l) => !l.startsWith(" ")).length, 24);
+  // A real case also says which journal run it came from, and its base and delivered commits.
+  const at = lines.findIndex((l) => l.startsWith("fleet-refresh-store-error"));
+  assert.match(lines[at + 1]!, /^\s+journal run r-mxrhxqrx-d05692, base 16eda7f047bb, delivered as 96150bfb6343$/);
 });
 
 test("foundry bench compare reads the saved trials of two commits as text and as JSON", async () => {

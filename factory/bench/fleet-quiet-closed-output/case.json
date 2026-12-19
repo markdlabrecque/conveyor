@@ -53,10 +53,9 @@
   "source": {
     "url": "https://github.com/markdlabrecque/Fleet.git",
     "run": "r-mxroykpp-c3aa43",
-    "solution": "ec83d80d22950c2d44d3f6c2c6c9387785fd94b2",
+    "solution": "f9a216ed9f144cf03845f3dd84e9e0f6046b3e30",
     "leaveOut": [
-      "crates/fleet/src/show.rs",
-      "crates/fleet/src/query.rs"
+      "crates/fleet/src/main.rs"
     ]
   }
 }

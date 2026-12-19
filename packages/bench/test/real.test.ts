@@ -96,16 +96,31 @@ test("a real case's base is fetched once into the bench data folder and rebuilt 
   const { made, id, url, pins } = withRemote();
   const c = (await loadCases(made.factory)).find((x) => x.id === id)!;
   const first = join(made.base, "first");
-  assert.equal(await materialize(c, first, made.data), pins.base);
+  // git's own trace says which remotes a command reached.
+  const traced = async <T>(work: () => Promise<T>): Promise<{ value: T; trace: string }> => {
+    const file = join(made.base, `trace-${Math.random().toString(36).slice(2)}`);
+    process.env.GIT_TRACE = file;
+    try {
+      const value = await work();
+      return { value, trace: readFileSync(file, "utf8") };
+    } finally {
+      delete process.env.GIT_TRACE;
+    }
+  };
+  const one = await traced(() => materialize(c, first, made.data));
+  assert.equal(one.value, pins.base);
+  assert.ok(one.trace.includes(url), "the first rebuild did not fetch from the remote");
   assert.equal(git(first, "rev-parse", "HEAD"), pins.base);
   assert.equal(git(first, "status", "--porcelain"), "");
   assert.equal(readFileSync(join(first, "double.js"), "utf8"), "export const double = (n) => n;\n");
   assert.ok(existsSync(join(made.data, "sources")));
 
-  // The remote is gone: the replay needs only what is in the data folder.
+  // The remote is gone: the replay needs only what is in the data folder, and does not ask for the remote.
   rmSync(url, { recursive: true, force: true });
   const second = join(made.base, "second");
-  assert.equal(await materialize(c, second, made.data), pins.base);
+  const two = await traced(() => materialize(c, second, made.data));
+  assert.equal(two.value, pins.base);
+  assert.equal(two.trace.includes(url), false, "the second rebuild reached for the remote");
   assert.equal(git(second, "rev-parse", "HEAD"), pins.base);
   await assert.rejects(materialize(c, second), /fetched into the bench data folder/);
 });
