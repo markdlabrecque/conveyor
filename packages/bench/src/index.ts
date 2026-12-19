@@ -1,8 +1,8 @@
 export { benchDir, HIDDEN_DIR, loadCases, makeRepository, materialize, pinCases } from "./cases.ts";
 export type { AnswerRule, BenchCase } from "./cases.ts";
-export { compareBench, parseVariant, resolveCommit, resolveVariant } from "./compare.ts";
+export { compareBench } from "./compare.ts";
 export type { CaseComparison, Comparison, Side } from "./compare.ts";
-export { parseModelFlags, rolesOf, variantKey, withModels } from "./models.ts";
+export { parseModelFlags, withModels } from "./models.ts";
 export type { ModelOverrides } from "./models.ts";
 export { caseWorkflow, ceiling, ticketCeiling } from "./cost.ts";
 export type { AgentCost, Ceiling } from "./cost.ts";

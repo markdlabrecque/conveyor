@@ -1,5 +1,6 @@
 // A bench variant is a definitions commit plus the models swapped in for some agents. The swap is made on the loaded
 // definitions, so no commit is needed to try another model for one role.
+import { createHash } from "node:crypto";
 import { MODEL_ID, type AgentDef, type Definitions, type Workflow } from "@foundry/kernel";
 
 /** Agent name to the full model id that replaces its defined model. */
@@ -54,4 +55,10 @@ export function withModels(definitions: Definitions, overrides: ModelOverrides):
 /** The folder name and label of a variant: the commit alone, or the commit and its swaps in role order. */
 export function variantKey(commit: string, overrides: ModelOverrides): string {
   return [commit, ...Object.keys(overrides).sort().map((r) => `${r}=${overrides[r]}`)].join("+");
+}
+
+/** A file or folder name for a variant's scratch files: two variants of one commit never share one. */
+export function variantSlug(commit: string, overrides: ModelOverrides): string {
+  const swaps = variantKey("", overrides);
+  return swaps ? `${commit.slice(0, 12)}-${createHash("sha256").update(swaps).digest("hex").slice(0, 8)}` : commit.slice(0, 12);
 }

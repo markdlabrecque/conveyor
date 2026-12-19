@@ -12,7 +12,7 @@ import {
 import { LocalForge, TicketDeliverer } from "@foundry/trackers";
 import { HIDDEN_DIR, loadCases, materialize, type AnswerRule, type BenchCase } from "./cases.ts";
 import { caseWorkflow } from "./cost.ts";
-import { variantKey, withModels, type ModelOverrides } from "./models.ts";
+import { variantKey, variantSlug, withModels, type ModelOverrides } from "./models.ts";
 
 export interface TrialResult {
   case: string;
@@ -43,8 +43,6 @@ export interface TrialResult {
   stepCostUsd?: { [step: string]: number };
   /** Runs of the steps that redo work: a failed gate's fix, a blocking review's rework, a rejected plan's replan. */
   rounds?: Rounds;
-  /** The run ended needing a person, whether or not the case expected it. */
-  escalated?: boolean;
   at: string;
 }
 
@@ -157,7 +155,7 @@ export async function runBench(options: BenchOptions): Promise<TrialResult[]> {
   if (stop) {
     stop.spentUsd = spent;
     await mkdir(join(data, "stops"), { recursive: true });
-    await writeFile(join(data, "stops", `${commit.slice(0, 12)}-${new Date().toISOString().replace(/[:.]/g, "-")}.json`), `${JSON.stringify(stop, null, 2)}\n`);
+    await writeFile(join(data, "stops", `${variantSlug(commit, overrides)}-${new Date().toISOString().replace(/[:.]/g, "-")}.json`), `${JSON.stringify(stop, null, 2)}\n`);
     options.onStop?.(stop);
   }
   return results;
@@ -176,7 +174,7 @@ async function allowLineOf(store: SqliteJournal, runId: string): Promise<string>
 }
 
 async function trial({ engine, store, options, c, commit, overrides, definitions, number, data }: TrialInput): Promise<TrialResult> {
-  const work = join(data, "work", `${c.id}-${commit.slice(0, 12)}-${number}`);
+  const work = join(data, "work", `${c.id}-${variantSlug(commit, overrides)}-${number}`);
   await rm(work, { recursive: true, force: true });
   await mkdir(work, { recursive: true });
   // The run's repository and forge hold the case's repository and nothing else.
@@ -253,7 +251,7 @@ async function trial({ engine, store, options, c, commit, overrides, definitions
     case: c.id, trial: number, definitions: commit, overrides, caseHash: c.hash, runId, state, reason, expected: c.expect.state,
     delivered: state === "delivered", branch, hidden, passed, why, answers,
     costUsd: sum((r) => r.costUsd), inputTokens: sum((r) => r.inputTokens), outputTokens: sum((r) => r.outputTokens),
-    durationMs: measures?.durationMs ?? 0, fixRounds: measures?.fixRounds ?? 0, stepCostUsd, rounds, escalated: state === "needs_person", at: new Date().toISOString(),
+    durationMs: measures?.durationMs ?? 0, fixRounds: measures?.fixRounds ?? 0, stepCostUsd, rounds, at: new Date().toISOString(),
   };
 }
 

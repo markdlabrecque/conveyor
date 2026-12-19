@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { appendFileSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { git as kernelGit, loadDefinitions, SqliteJournal } from "@foundry/kernel";
@@ -430,4 +430,23 @@ test("foundry bench compare takes <commit>+<role>=<model> as a variant of the sa
   const same = cli("bench", "compare", a, a);
   assert.equal(same.status, 1);
   assert.match(same.stderr, /same commit and models/);
+});
+
+// Intent: reviewer finding on FOUN-200: a trial starts by removing its work folder, so two variants of one commit,
+// run at the same time, must never share one folder.
+test("two variants of one commit never prepare a trial in the same folder, and a stop record names its variant", async () => {
+  const { made, agent } = swapSetup();
+  const repos: string[] = [];
+  const options = { factory: made.factory, data: made.data, definitions: made.b, trials: 1, cases: ["small-fix"], agent, executor: spyExecutor((spec) => void repos.push(spec.repo)) };
+  await runBench(options);
+  const plain = new Set(repos.map((r) => dirname(r)));
+  repos.length = 0;
+  await runBench({ ...options, models: { reviewer: OPUS } });
+  const swapped = new Set(repos.map((r) => dirname(r)));
+  assert.ok(plain.size > 0 && swapped.size > 0);
+  assert.deepEqual([...swapped].filter((d) => plain.has(d)), []);
+  await runBench({ ...options, models: { reviewer: OPUS }, trials: 2, stopAtUsd: 0.01 });
+  const stops = readdirSync(join(made.data, "stops"));
+  assert.equal(stops.length, 1);
+  assert.match(stops[0]!, new RegExp(`^${made.b.slice(0, 12)}-[0-9a-f]{8}-`));
 });

@@ -1,6 +1,6 @@
 // Two variants, case by case: a definitions commit, with or without models swapped in for some agents. It reports counts and says how many
 // trials stand behind them; it never calls a difference an improvement.
-import { variantKey, type ModelOverrides } from "./models.ts";
+import { parseModelFlags, variantKey, type ModelOverrides } from "./models.ts";
 import type { Rounds, TrialResult } from "./run.ts";
 
 export interface Side {
@@ -72,19 +72,14 @@ function side(rs: TrialResult[]): Side {
 const overridesOf = (r: TrialResult): ModelOverrides => r.overrides ?? {};
 
 /** A variant as `--model` would give it: a commit prefix, then `+<role>=<model>` for each swap. */
-export function parseVariant(name: string): { prefix: string; overrides: ModelOverrides } {
+function parseVariant(name: string): { prefix: string; overrides: ModelOverrides } {
   const [prefix = "", ...swaps] = name.split("+");
-  const overrides: ModelOverrides = {};
-  for (const swap of swaps) {
-    const at = swap.indexOf("=");
-    if (at < 1 || at === swap.length - 1) throw new Error(`"${swap}" in "${name}" is not <role>=<model>`);
-    overrides[swap.slice(0, at)] = swap.slice(at + 1);
-  }
-  return { prefix, overrides };
+  for (const swap of swaps) if (swap.indexOf("=") < 1 || swap.endsWith("=")) throw new Error(`"${swap}" in "${name}" is not <role>=<model>`);
+  return { prefix, overrides: parseModelFlags(swaps) };
 }
 
 /** A variant given by a unique commit prefix and its swaps, among those with results: the full commit and its swaps. */
-export function resolveVariant(results: TrialResult[], name: string): { commit: string; overrides: ModelOverrides } {
+function resolveVariant(results: TrialResult[], name: string): { commit: string; overrides: ModelOverrides } {
   const { prefix, overrides } = parseVariant(name);
   const wanted = variantKey("", overrides);
   const inVariant = results.filter((r) => variantKey("", overridesOf(r)) === wanted);
@@ -96,11 +91,6 @@ export function resolveVariant(results: TrialResult[], name: string): { commit: 
     throw new Error(`no bench results at definitions commit "${prefix}"${swaps ? ` with models${swaps}` : ""}; run foundry bench run --definitions ${prefix}${flags}`);
   }
   return { commit: found[0]!, overrides };
-}
-
-/** A commit given by any unique prefix, among the commits that have results. */
-export function resolveCommit(results: TrialResult[], prefix: string): string {
-  return resolveVariant(results, prefix).commit;
 }
 
 export function compareBench(results: TrialResult[], a: string, b: string): Comparison {

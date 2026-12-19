@@ -365,7 +365,7 @@ async function benchCommand(sub: string | undefined, a: string | undefined, b: s
     return 0;
   }
   if (sub === "compare") {
-    if (!a || !b) throw new Error("bench compare takes two definitions commits");
+    if (!a || !b) throw new Error("bench compare takes two variants: a definitions commit, or <commit>+<role>=<model>");
     const result = compareBench(await savedResults(data), a, b);
     if (flags.json) print(result);
     else console.log(formatComparison(result));
