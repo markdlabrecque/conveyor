@@ -364,7 +364,7 @@ test("compare treats a commit plus its swaps as one variant and shows step cost,
   assert.deepEqual([compared.a, compared.b, compared.overridesA, compared.overridesB], [made.b, made.b, {}, { reviewer: SWAPPED }]);
   const row = (id: string) => compared.cases.find((c) => c.case === id)!;
   const near = (x: number | undefined, y: number) => assert.ok(Math.abs((x ?? NaN) - y) < 1e-9, `${x} is not ${y}`);
-  // Played usage: the planner, reviewer and fixer cost $0.02 a call; the Opus reviewer $0.10, and it reviews twice because it blocks the first time. The edges line makes the implementer pass.
+  // Played usage: the planner, reviewer and fixer cost $0.02 a call; the swapped reviewer $0.10, and it reviews twice because it blocks the first time. The edges line makes the implementer pass.
   near(row("small-fix").a.stepCostUsd!.plan, 0.02);
   near(row("small-fix").b.stepCostUsd!.plan, 0.02);
   near(row("small-fix").a.stepCostUsd!.review, 0.02);
