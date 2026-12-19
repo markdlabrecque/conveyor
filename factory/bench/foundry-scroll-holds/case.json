@@ -45,6 +45,8 @@
     "url": "https://github.com/markdlabrecque/foundry.git",
     "run": "r-mxt6al6d-13f5e2",
     "solution": "8d50e5db1a18e4380ff1fc59f19a1514458d7dfb",
-    "leaveOut": []
+    "leaveOut": [
+      "packages/web/src/server.ts"
+    ]
   }
 }

@@ -40,7 +40,7 @@
     }
   ],
   "hidden": {
-    "run": "npx vitest run .bench-hidden/notice.test.ts"
+    "run": "node --test .bench-hidden/notice.test.mjs"
   },
   "reaches": [
     "planner",

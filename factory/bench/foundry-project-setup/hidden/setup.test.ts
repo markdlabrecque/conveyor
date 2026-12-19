@@ -1,17 +1,26 @@
-// Hidden check, written from the delivered change of FND-12: "When setting up a project with Foundry, it should copy in
-// the default workflows." Setting a project up copies the careful and the quick default in as YAML the project owns, and
-// never overwrites what is there. The command is the one the delivered change added, `project setup`.
+// Hidden check, written from the ticket FND-12: "When setting up a project with Foundry, it should copy in the default
+// workflows." The project then owns its copies and can edit them; the copies are YAML; nothing that exists is overwritten;
+// the step reports what it copied. The ticket does not name the command, so the check reads it from the command line's own
+// usage text (the line that sets a project up) and fills in the arguments that line asks for. What it then looks at is a
+// scratch factory: what loads from it, which workflows the project has, and whether a second run leaves edits alone.
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { isDeepStrictEqual } from "node:util";
 import { fileURLToPath } from "node:url";
-import { loadDefinitions, parseTicket, selectWorkflow, validate } from "@foundry/kernel";
+import { loadDefinitions, parseTicket, selectWorkflow, validate, workflowsOf } from "@foundry/kernel";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const CLI = join(ROOT, "packages/cli/src/foundry.ts");
+const SETS_UP = /\b(setup|set-up|init|initiali[sz]e|add|create|register|new)\b/;
+
+const run = (args: string[]) => new Promise<{ code: number; out: string }>((resolve) => {
+  const env = { ...process.env, FOUNDRY_HOME: "", NODE_TEST_CONTEXT: "" };
+  execFile(process.execPath, [CLI, ...args], { env }, (error, stdout, stderr) => resolve({ code: error ? Number(error.code) : 0, out: stdout + stderr }));
+});
 
 function scratch(t: { after: (fn: () => void) => void }): string {
   const tmp = mkdtempSync(join(tmpdir(), "hidden-setup-"));
@@ -21,39 +30,81 @@ function scratch(t: { after: (fn: () => void) => void }): string {
   return tmp;
 }
 
-const setup = (tmp: string, id = "shop") => new Promise<{ code: number; out: string }>((resolve) => {
-  const env = { ...process.env, FOUNDRY_HOME: "", NODE_TEST_CONTEXT: "" };
-  execFile(process.execPath, [CLI, "project", "setup", id, "--repo", "../shop", "--factory", tmp, "--data", join(tmp, "data")], { env },
-    (error, stdout, stderr) => resolve({ code: error ? Number(error.code) : 0, out: stdout + stderr }));
-});
+/** The usage lines that set a project up, each as the words that run it with every required argument filled in. */
+async function setUpCommands(): Promise<string[][]> {
+  const usage = (await run([])).out;
+  const commands: string[][] = [];
+  for (const line of usage.split("\n")) {
+    const tokens = line.trim().split(/\s+/);
+    const first = tokens.findIndex((w) => w.startsWith("<") || w.startsWith("[") || w.startsWith("--"));
+    const words = tokens.slice(0, first < 0 ? tokens.length : first);
+    if (!/^\s{1,4}\S/.test(line) || !words.length || words.length > 3 || !words.some((w) => SETS_UP.test(w))) continue;
+    if (!words.includes("project") && !/<(project|id|name)/.test(line)) continue;
+    const argv = [...words];
+    let optional = 0;
+    for (let i = first; i >= 0 && i < tokens.length; i++) {
+      const token = tokens[i]!;
+      const opens = (token.match(/\[/g) ?? []).length, closes = (token.match(/\]/g) ?? []).length;
+      if (optional > 0 || opens > 0) { optional += opens - closes; continue; }
+      if (token.startsWith("--")) {
+        argv.push(token);
+        const value = tokens[i + 1];
+        if (value?.startsWith("<")) { argv.push(/repo|path|dir|folder/.test(`${token}${value}`) ? "../shop" : /id|name|project/.test(value) ? "shop" : "main"); i++; }
+      } else if (token.startsWith("<")) argv.push("shop");
+    }
+    commands.push(argv);
+  }
+  return commands;
+}
 
-test("setting a project up copies the careful and the quick workflow in as YAML, equal to the defaults", async (t) => {
+/** Sets "shop" up in a scratch factory by the first usage line that makes workflows appear there. */
+async function setUp(tmp: string): Promise<{ argv: string[]; out: string; code: number; folder: string }> {
+  const where = ["--factory", tmp, "--data", join(tmp, "data")];
+  const before = (): string => JSON.stringify(readdirSync(join(tmp, "factory"), { recursive: true }).sort());
+  const tried: string[] = [];
+  for (const argv of await setUpCommands()) {
+    const was = before();
+    const done = await run([...argv, ...where]);
+    tried.push(`${argv.join(" ")} -> ${done.code}`);
+    if (done.code === 0 && before() !== was) return { argv, ...done, folder: tmp };
+  }
+  assert.fail(`no setup step in the usage text changed the factory; tried: ${tried.join("; ") || "nothing that sets a project up"}`);
+}
+
+const owned = (tmp: string) => {
+  const folder = join(tmp, "factory/workflows/shop");
+  assert.ok(existsSync(folder), "the project's workflows are in a folder of its own, factory/workflows/shop/");
+  return readdirSync(folder).filter((n) => /\.ya?ml$/.test(n)).map((n) => join(folder, n));
+};
+
+test("setting a project up gives it its own YAML copies of the careful and the quick default, and it loads", async (t) => {
   const tmp = scratch(t);
-  const done = await setup(tmp);
-  assert.equal(done.code, 0, done.out);
-  assert.deepEqual(readdirSync(join(tmp, "factory/workflows/shop")).sort(), ["quick-merge-request.yaml", "ticket-to-merge-request.yaml"]);
-  assert.ok(existsSync(join(tmp, "factory/projects/shop.ts")));
+  const done = await setUp(tmp);
+  assert.ok(owned(tmp).length >= 2, "at least the careful and the quick default are copied as YAML");
 
   const defs = (await loadDefinitions(tmp, { dirty: true })).definitions;
   assert.deepEqual(defs.loadErrors, []);
   assert.deepEqual(validate(defs), []);
-  const flows = defs.projectWorkflows!.shop!;
+  const mine = Object.values(defs.projectWorkflows!.shop ?? {});
   for (const id of ["ticket-to-merge-request", "quick-merge-request"]) {
-    assert.deepEqual(flows[`shop-${id}`]!.steps, defs.workflows[id]!.steps, id);
-    assert.deepEqual(flows[`shop-${id}`]!.flow, defs.workflows[id]!.flow, id);
+    assert.ok(mine.some((w) => isDeepStrictEqual(w.steps, defs.workflows[id]!.steps)), `the project has its own copy of ${id}`);
   }
-  const shop = defs.projects.shop!;
-  assert.equal(selectWorkflow(shop, parseTicket({ id: "T-1", title: "x" })), "shop-ticket-to-merge-request");
-  assert.equal(selectWorkflow(shop, parseTicket({ id: "T-2", title: "x", labels: ["foundry:quick"] })), "shop-quick-merge-request");
+
+  const shop = defs.projects.shop;
+  assert.ok(shop, "the project file is written and loads");
+  assert.equal(shop.repo, "../shop");
+  const ids = new Set(Object.keys(defs.projectWorkflows!.shop!));
+  assert.ok(workflowsOf(shop).some((id) => ids.has(id)), "the project offers its own workflows");
+  assert.ok(ids.has(selectWorkflow(shop, parseTicket({ id: "T-1", title: "x" }))), "a ticket runs on the project's own copy, not the shared one");
+  assert.ok(owned(tmp).some((file) => done.out.includes(file.split("/").pop()!)), `it reports what it copied: ${done.out}`);
 });
 
-test("a copy is the project's own: setting up again overwrites nothing", async (t) => {
+test("the copies are the project's own: setting up again overwrites nothing", async (t) => {
   const tmp = scratch(t);
-  assert.equal((await setup(tmp)).code, 0);
-  const quick = join(tmp, "factory/workflows/shop/quick-merge-request.yaml");
-  writeFileSync(quick, readFileSync(quick, "utf8").replace(/^title: .*$/m, "title: Shop's quick one"));
-  const again = await setup(tmp);
-  assert.equal(again.code, 0, again.out);
-  assert.match(readFileSync(quick, "utf8"), /^title: Shop's quick one$/m);
-  assert.match(again.out, /not overwritten/);
+  const done = await setUp(tmp);
+  const files = [...owned(tmp), join(tmp, "factory/projects/shop.ts")];
+  for (const file of files) writeFileSync(file, `${readFileSync(file, "utf8")}\n# edited by the project\n`);
+  const edited = files.map((file) => readFileSync(file, "utf8"));
+  await run([...done.argv, "--factory", tmp, "--data", join(tmp, "data")]);
+  assert.deepEqual(files.map((file) => readFileSync(file, "utf8")), edited);
 });
