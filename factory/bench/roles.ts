@@ -11,8 +11,8 @@ const suite: RoleSuite = {
     { roles: ["checker", "judge", "reviser", "reviewer"] },
   ],
   trials: 3,
-  // A swap switches only if no case passes fewer trials than on the baseline and, for the reviewer, no labelled fault
-  // the baseline caught is missed (a fault kind it misses outright keeps the baseline model), and it costs less.
+  // A role switches only if no start (and, for the whole-run rounds, no case) passes fewer trials than on the baseline and,
+  // for the reviewer, the labelled set is fully reviewed and no fault the baseline caught is missed, and it costs less.
   margin: { passes: "no-fewer", faults: "none-missed" },
   verdictRoles: ["checker", "judge", "reviser", "reviewer"],
   faultSetRole: "reviewer",
