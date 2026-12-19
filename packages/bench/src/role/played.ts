@@ -3,7 +3,7 @@
 // Every step around it is the engine's own, so the inputs a role sees are the ones a real run would give it.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { StepError, type AgentBackend, type Json, type Usage, type Workspace } from "@foundry/kernel";
+import { classify, StepError, type AgentBackend, type Json, type Usage, type Workspace } from "@foundry/kernel";
 import { pinOf, type Start } from "./start.ts";
 
 export interface Measured {
@@ -13,6 +13,11 @@ export interface Measured {
   drift: { expected: string; actual: string } | null;
   /** What the backend under test answered, when it did. */
   output: Json | null;
+  /** The measured call's own turns and time: a call inside a browser step (the judge) has no step row of its own to read them from. */
+  turns: number | null;
+  durationMs: number | null;
+  /** What the measured call threw, with its class: the judge's call is inside a step that swallows most errors, so the journal does not keep them. */
+  error: { message: string; errorClass: string; resumeAt?: number } | null;
 }
 
 function filesOf(dir: string): string[] {
@@ -59,8 +64,17 @@ export function playedStart(start: Start, measure: AgentBackend, record: Measure
           throw new StepError("the measured call's input does not hash to the start's pin", "refused");
         }
         if (start.input === undefined) throw new StepError("the start has no pin; run foundry bench pin", "refused");
-        const result = await measure.run(request);
+        const began = Date.now();
+        const result = await measure.run(request).catch((error) => {
+          // A call that ran out of turns or time has worked as long as one that answered: the time and turns it used are its result too.
+          record.durationMs = Date.now() - began;
+          record.turns = ((error as { usage?: { turns?: number } }).usage?.turns) ?? 0;
+          record.error = { message: (error as Error).message, ...classify(error) };
+          throw error;
+        });
         record.output = result.output;
+        record.turns = result.usage?.turns ?? 0;
+        record.durationMs = Date.now() - began;
         return done(result);
       }
       const call = start.played.find((p) => p.agent === name && p.visit === visit);

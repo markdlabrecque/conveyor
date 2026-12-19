@@ -12,7 +12,7 @@ import { dirname, join } from "node:path";
 import { before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { git as kernelGit, loadDefinitions, SqliteJournal } from "@foundry/kernel";
-import { caseWorkflow, ceiling, compareBench, formatComparison, loadCases, parseModelFlags, materialize, runBench, savedResults, ticketCeiling, type TrialResult } from "@foundry/bench";
+import { caseWorkflow, ceiling, compareBench, formatComparison, lastingPlaces, loadCases, parseModelFlags, materialize, RECORDS_README, runBench, savedResults, ticketCeiling, type TrialResult } from "@foundry/bench";
 import { EDGES, factoryWithTwoPrompts, filesHolding, git, playedBench, spyExecutor, type Seen } from "./support.ts";
 import { scratch } from "../../kernel/test/scratch.ts";
 
@@ -263,6 +263,29 @@ test("foundry bench compare reads the saved trials of two commits as text and as
   const json = JSON.parse(cli("bench", "compare", made.a.slice(0, 10), made.b.slice(0, 10), "--json").stdout);
   assert.deepEqual([json.changed, json.cases[0].a.passes, json.cases[0].b.passes], [["small-fix"], 0, 1]);
   assert.match(EDGES, /edges/);
+});
+
+// Intent: FOUN-215, "keep the benchmark data in a local folder where we keep long-term data": results go to
+// $XDG_DATA_HOME/foundry/bench with a README beside them even when FOUNDRY_HOME names a task's folder, and the
+// working copies and fetched repositories go to $XDG_CACHE_HOME/foundry/bench, out of the records.
+test("foundry bench keeps its results in the lasting folder, its working copies in the cache, and FOUNDRY_HOME moves neither", async () => {
+  const made = factoryWithTwoPrompts();
+  const home = scratch("bench-home");
+  const env = { XDG_DATA_HOME: join(home, "share"), XDG_CACHE_HOME: join(home, "cache") };
+  const lasting = lastingPlaces(env);
+  assert.deepEqual(lasting, { data: join(home, "share", "foundry", "bench"), scratch: join(home, "cache", "foundry", "bench") });
+  const options = { factory: made.factory, ...lasting, trials: 1, cases: ["small-fix"], agent: playedBench() };
+  await runBench({ ...options, definitions: made.a });
+  await runBench({ ...options, definitions: made.b });
+  assert.deepEqual(readdirSync(lasting.data).filter((n) => !n.startsWith("journal.sqlite-")).sort(), ["journal.sqlite", "results", "runs"]);
+  assert.deepEqual(readdirSync(lasting.scratch).sort(), ["checks", "work"]);
+  const cli = spawnSync(process.execPath, [CLI, "bench", "compare", made.a.slice(0, 10), made.b.slice(0, 10), "--factory", made.factory], {
+    encoding: "utf8", env: { ...process.env, ...env, FOUNDRY_HOME: join(home, "task"), OTEL_EXPORTER_OTLP_ENDPOINT: "", FOUNDRY_EXECUTOR: "local" },
+  });
+  assert.equal(cli.status, 0, cli.stderr);
+  assert.match(cli.stdout, /small-fix\s+0\/1\s+1\/1 all\s+yes/);
+  assert.equal(readFileSync(join(lasting.data, "README.md"), "utf8"), RECORDS_README);
+  assert.deepEqual(readdirSync(home).sort(), ["cache", "share"]);
 });
 
 // Intent: FOUN-24 piece 5, "--stop-at-usd <n>: starts no further trial once the trials so far have cost that much

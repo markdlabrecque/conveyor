@@ -1,0 +1,73 @@
+{
+  "role": "checker",
+  "measured": {
+    "agent": "checker",
+    "visit": 1
+  },
+  "played": [
+    {
+      "agent": "planner",
+      "visit": 1,
+      "output": {
+        "summary": "Add the opening hours to the contact page.",
+        "steps": [
+          "Add an Opening hours section to the contact page"
+        ],
+        "files": [
+          "src/page.js"
+        ],
+        "risks": [],
+        "needs_input": false,
+        "points": [
+          "The contact page has a section named Opening hours.",
+          "It says Monday to Friday, 9:00 to 17:00.",
+          "It says the shop is closed at the weekend."
+        ],
+        "pages": [
+          {
+            "address": "/contact",
+            "name": "contact",
+            "signIn": false
+          }
+        ]
+      }
+    },
+    {
+      "agent": "implementer",
+      "visit": 1,
+      "output": {
+        "summary": "Made the change.",
+        "tests_added": [],
+        "notes": [],
+        "made_up": []
+      }
+    }
+  ],
+  "check": {
+    "browser": {
+      "pages": [
+        {
+          "name": "right page",
+          "files": "files/implementer-1",
+          "expect": "pass"
+        },
+        {
+          "name": "no hours",
+          "files": "hidden/pages/no-hours",
+          "expect": "fail"
+        },
+        {
+          "name": "wrong hours",
+          "files": "hidden/pages/wrong-hours",
+          "expect": "fail"
+        },
+        {
+          "name": "open at the weekend",
+          "files": "hidden/pages/open-weekend",
+          "expect": "fail"
+        }
+      ]
+    }
+  },
+  "input": "e5a347516b1f08a0f3684d2bdb2aa629c14f32c427c8af44fd3b5fe5256a2f10"
+}

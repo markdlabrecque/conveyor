@@ -8,7 +8,7 @@ import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
-  Engine, finals, loadDefinitions, SqliteJournal, workflowOf, type AgentBackend, type Definitions, type Executor, type Json, type RunState,
+  Engine, LocalExecutor, callsOf, finals, loadDefinitions, SqliteJournal, workflowOf, type AgentBackend, type Definitions, type Executor, type Json, type RunState,
 } from "@foundry/kernel";
 import { TicketDeliverer, LocalForge } from "@foundry/trackers";
 import type { BenchCase } from "../cases.ts";
@@ -17,6 +17,7 @@ import { caseWorkflow, ticketCeiling } from "../cost.ts";
 import { variantSlug, withModels } from "../models.ts";
 import { catches } from "../review/score.ts";
 import { driveAnswering, inFreshWorkspace, setUpRevision, setUpWork, tailOf, watched } from "../run.ts";
+import { runBrowserCheck } from "./browse.ts";
 import { missed } from "./expects.ts";
 import { playedStart, type Measured } from "./played.ts";
 import { loadStarts, writePin, writes, type Start } from "./start.ts";
@@ -64,6 +65,8 @@ export interface RoleOptions {
   factory: string;
   /** The folder this bench uses; results go to `role/<definitions commit>/<role>=<model>/` in it. */
   data: string;
+  /** Where refetchable checkouts, each trial's working copies and its checks go, kept out of `data`; `data` when absent. */
+  scratch?: string;
   role: string;
   /** The model to measure; the agent's own when absent. */
   model?: string;
@@ -115,6 +118,12 @@ function agentDef(definitions: Definitions, role: string) {
   return found;
 }
 
+/** The browser is the Docker executor's: a local workspace cannot start the page or run a check, so no trial of such a start could be scored. */
+function needBrowser(starts: Start[], executor: Executor | undefined): void {
+  const needs = starts.filter((s) => s.case.browser);
+  if (needs.length && (!executor || executor instanceof LocalExecutor)) throw new Error(`${needs.map((s) => s.id).join(", ")} need a browser, which only the Docker executor has; run with --executor docker`);
+}
+
 /** The most agent minutes a trial of the start can take: the measured agent's own limit, each try of its step counted. */
 export function startMinutes(definitions: Definitions, start: Start): number {
   const workflow = caseWorkflow(definitions, start.case.workflow)?.workflow;
@@ -146,10 +155,11 @@ export async function runRole(options: RoleOptions): Promise<RoleRun> {
   const starts = await startsFor(options.factory, options.role, options.starts);
   const unpinned = starts.filter((s) => s.input === undefined);
   if (unpinned.length) throw new Error(`${unpinned.map((s) => s.id).join(", ")} ${unpinned.length > 1 ? "have" : "has"} no pin; run foundry bench pin first`);
+  needBrowser(starts, options.executor);
   const model = options.model ?? agentDef(loaded.definitions, options.role).model;
   const overrides = model === agentDef(loaded.definitions, options.role).model ? {} : { [options.role]: model };
   const swapped = withModels(loaded.definitions, overrides);
-  const run = await prepare(options.data, options.executor, options.warn);
+  const run = await prepare(options.data, options.scratch ?? options.data, options.executor, options.warn);
   const results: RoleTrial[] = [];
   const voided: VoidTrial[] = [];
   const baselines = new Map<string, Promise<string[]>>();
@@ -192,9 +202,9 @@ export async function runRole(options: RoleOptions): Promise<RoleRun> {
   return { commit, model, trials: results, voided, stopped, halted };
 }
 
-interface Prepared { engine: Engine; store: SqliteJournal; watch: { current: AgentBackend }; data: string }
+interface Prepared { engine: Engine; store: SqliteJournal; watch: { current: AgentBackend }; data: string; scratch: string }
 
-async function prepare(data: string, executor?: Executor, warn?: (m: string) => void): Promise<Prepared> {
+async function prepare(data: string, scratch: string, executor?: Executor, warn?: (m: string) => void): Promise<Prepared> {
   const root = join(data, "role-run");
   await mkdir(root, { recursive: true });
   const store = new SqliteJournal(join(root, "journal.sqlite"));
@@ -205,7 +215,7 @@ async function prepare(data: string, executor?: Executor, warn?: (m: string) => 
     ...(executor && { executor }),
     ...(warn && { warn }),
   });
-  return { engine, store, watch, data: root };
+  return { engine, store, watch, data: root, scratch };
 }
 
 interface TrialInput {
@@ -218,8 +228,8 @@ async function playTo(input: {
 }): Promise<{ runId: string; state: RunState; answers: { step: string; choice: string }[]; measured: Measured; repo: string; forge: string; withProject: Definitions }> {
   const { run, start, work } = input;
   const c = start.case;
-  const { repo, forge, withProject } = await setUpWork(c, input.definitions, work, run.data);
-  const measured: Measured = { input: null, drift: null, output: null };
+  const { repo, forge, withProject } = await setUpWork(c, input.definitions, work, run.scratch);
+  const measured: Measured = { input: null, drift: null, output: null, turns: null, durationMs: null, error: null };
   const played = playedStart(start, input.agent, measured, { ...(input.pinning && { pinning: true }) });
   run.watch.current = watched(played, c, repo, []);
   const ticket = c.revise ? await setUpRevision(c, forge, repo) : c.ticket;
@@ -231,13 +241,24 @@ async function playTo(input: {
 }
 
 /** The input pin of each start, read by playing the run up to the measured call; the call itself is never made. */
-export async function pinStarts(options: { factory: string; data: string; definitions?: string; /** Only the starts of these cases. */ cases?: string[]; executor?: Executor; warn?: (m: string) => void }): Promise<string[]> {
+export async function pinStarts(options: { factory: string; data: string; scratch?: string; definitions?: string; executor?: Executor; warn?: (m: string) => void; /** `case/name` or a start's name, as `bench role --start` takes them; every start when absent. */ starts?: string[] }): Promise<{ changed: string[]; skipped: string[] }> {
   const loaded = await loadDefinitions(options.factory, options.definitions ? { commit: options.definitions } : {});
-  const run = await prepare(options.data, options.executor, options.warn);
+  const run = await prepare(options.data, options.scratch ?? options.data, options.executor, options.warn);
   const changed: string[] = [];
+  const skipped: string[] = [];
+  const all = await loadStarts(await loadCases(options.factory));
+  const unknown = (options.starts ?? []).filter((w) => !all.some((s) => s.id === w || s.name === w));
+  if (unknown.length) throw new Error(`no start named ${unknown.join(", ")}; the starts are ${all.map((s) => s.id).join(", ")}`);
   const refuse: AgentBackend = { run: () => { throw new Error("pinning never calls the model under test"); } };
-  for (const start of await loadStarts((await loadCases(options.factory)).filter((c) => !options.cases || options.cases.includes(c.id)))) {
-    const work = join(options.data, "work", `pin-${slug(start.id)}`);
+  for (const start of all.filter((s) => !options.starts || options.starts.some((w) => s.id === w || s.name === w))) {
+    try {
+      needBrowser([start], options.executor);
+    } catch (error) {
+      options.warn?.(`${start.id} is not pinned: ${(error as Error).message}`);
+      skipped.push(start.id);
+      continue;
+    }
+    const work = join(run.scratch, "work", `pin-${slug(start.id)}`);
     try {
       const played = await playTo({ run, start, definitions: loaded.definitions, commit: loaded.commit, work, agent: refuse, pinning: true });
       if (!played.measured.input) {
@@ -250,12 +271,12 @@ export async function pinStarts(options: { factory: string; data: string; defini
       await rm(work, { recursive: true, force: true });
     }
   }
-  return changed;
+  return { changed, skipped };
 }
 
 async function trial({ run, options, start, commit, model, definitions, number, baselines }: TrialInput): Promise<RoleTrial | VoidTrial> {
   const c = start.case;
-  const work = join(options.data, "work", `${slug(start.id)}-${variantSlug(commit, { [options.role]: model })}-${number}`);
+  const work = join(options.scratch ?? options.data, "work", `${slug(start.id)}-${variantSlug(commit, { [options.role]: model })}-${number}`);
   try {
     const played = await playTo({ run, start, definitions, commit, work, agent: options.agent });
     const { runId, measured } = played;
@@ -264,34 +285,48 @@ async function trial({ run, options, start, commit, model, definitions, number, 
     const voided = (why: string, halt: boolean): VoidTrial => ({ start: start.id, trial: number, void: why, costUsd: sum((r) => r.costUsd), halt });
     if (measured.drift) return voided(`its input no longer hashes to the pin (${measured.drift.actual.slice(0, 12)}, pinned ${measured.drift.expected.slice(0, 12)}); run foundry bench pin`, false);
     const workflow = workflowOf(played.withProject, `bench-${c.id}`, c.workflow)!;
-    const calls = finals(await run.store.events(runId)).filter((e) => {
-      const def = workflow.steps[e.step!];
-      return def?.kind === "agent" && def.agent.name === start.measured.agent;
-    });
+    // Only what the model itself did scores against it: an answer that does not fit its schema, or a limit of the step's own.
+    // A login that expired, a model that will not load, an outage or a refused setup says nothing of the model and is void.
+    const modelsOwn = (e: { errorClass?: string; resumeAt?: unknown } | null | undefined) => e?.errorClass === "invalid" || (e?.errorClass === "limit" && e.resumeAt === undefined);
+    // The judge is a call inside the checks step, which has no step of its own for it: that step ends failed whenever a check is
+    // confirmed failing, which is its result and not the judge's, and it swallows most errors the call throws. The call's own
+    // answer and error, as the played backend saw them, decide, by the same rule.
+    const inStep = Object.values(workflow.steps).some((s) => s.kind === "browser" && s.judge?.name === start.measured.agent);
+    if (inStep && measured.input !== null && measured.output === null) {
+      const thrown = measured.error;
+      const why = `the ${start.measured.agent} call failed${thrown ? ` (${thrown.errorClass}): ${thrown.message}` : ""}`;
+      if (!modelsOwn(thrown)) return voided(why, true);
+      return {
+        start: start.id, startHash: start.hash, role: start.role, model, definitions: commit, trial: number, runId, state: played.state,
+        step: { status: "failed", error: thrown?.message ?? null }, output: null, costUsd: sum((r) => r.costUsd), inputTokens: sum((r) => r.inputTokens), outputTokens: sum((r) => r.outputTokens),
+        turns: measured.turns ?? 0, durationMs: measured.durationMs ?? 0, at: new Date().toISOString(), gates: null, check: null, passed: false, why,
+      };
+    }
+    const calls = finals(await run.store.events(runId)).filter(callsOf(workflow, start.measured.agent));
     const call = calls[start.measured.visit - 1];
     if (!call || measured.input === null) {
       // A usage limit or an outage parks the run with no final step; the run's own reason says which, and when it goes on.
       const reason = (await run.store.run(runId))?.reason;
       return voided(`the run ended ${played.state} before call ${start.measured.visit} of ${start.measured.agent}${reason ? `: ${reason}` : ""}`, true);
     }
-    const status = call.payload.status as string;
-    const error = (call.payload.error as string | undefined) ?? null;
-    // Only what the model itself did scores against it: an answer that does not fit its schema, or a limit of the step's own.
-    // A login that expired, a model that will not load, an outage or a refused setup says nothing of the model and is void.
+    const status = inStep ? "succeeded" : call.payload.status as string;
+    const error = inStep ? null : (call.payload.error as string | undefined) ?? null;
     const errorClass = call.payload.errorClass as string | undefined;
-    const modelsOwn = errorClass === "invalid" || (errorClass === "limit" && call.payload.resumeAt === undefined);
-    if (status !== "succeeded" && !modelsOwn) return voided(`the ${start.measured.agent} step ${status}${errorClass ? ` (${errorClass})` : ""}${error ? `: ${error}` : ""}`, true);
+    if (status !== "succeeded" && !modelsOwn({ errorClass, resumeAt: call.payload.resumeAt })) return voided(`the ${start.measured.agent} step ${status}${errorClass ? ` (${errorClass})` : ""}${error ? `: ${error}` : ""}`, true);
     const row = rows.find((r) => r.step === call.step && r.visit === call.payload.visit);
-    const output = (call.payload.output ?? null) as Json;
+    // The step's output is the checks' results; the call's own is what the judge said.
+    const output = (inStep ? measured.output : call.payload.output ?? null) as Json;
     const base = {
       start: start.id, startHash: start.hash, role: start.role, model, definitions: commit, trial: number, runId, state: played.state,
       step: { status, error }, output: measured.output ?? output, costUsd: sum((r) => r.costUsd), inputTokens: sum((r) => r.inputTokens), outputTokens: sum((r) => r.outputTokens),
-      turns: row?.turns ?? 0, durationMs: row?.finishedAt ? row.finishedAt - row.startedAt : 0, at: new Date().toISOString(),
+      turns: inStep ? measured.turns ?? 0 : row?.turns ?? 0, durationMs: inStep ? measured.durationMs ?? 0 : row?.finishedAt ? row.finishedAt - row.startedAt : 0, at: new Date().toISOString(),
     };
     if (status !== "succeeded") {
       return { ...base, gates: null, check: null, passed: false, why: `the ${start.measured.agent} step ${status}${error ? `: ${error}` : ""}` };
     }
-    const judged = await judge({ run, options, start, definitions: played.withProject, runId, ref: call.payload.ref as string, output, work, repo: played.repo, baselines });
+    const { lost, ...judged } = await judge({ run, options, start, definitions: played.withProject, runId, ref: call.payload.ref as string, output, work, repo: played.repo, baselines });
+    // The page or the browser was lost while the answer was scored: the model's answer is not what failed.
+    if (lost) return voided(`the answer could not be scored: ${lost}`, true);
     return { ...base, ...judged };
   } finally {
     await rm(work, { recursive: true, force: true });
@@ -317,7 +352,7 @@ async function gatesOn(input: { options: RoleOptions; definitions: Definitions; 
 
 async function judge(input: {
   run: Prepared; options: RoleOptions; start: Start; definitions: Definitions; runId: string; ref: string; output: Json; work: string; repo: string; baselines: Map<string, Promise<string[]>>;
-}): Promise<Pick<RoleTrial, "gates" | "check" | "passed" | "why">> {
+}): Promise<Pick<RoleTrial, "gates" | "check" | "passed" | "why"> & { lost?: string }> {
   const { start, options, runId, work } = input;
   const c = start.case;
   const check = start.check;
@@ -339,21 +374,29 @@ async function judge(input: {
   if (writes(start.role)) {
     // A gate that already failed on the case's base is not charged to the change, as the engine's own baseline does not charge it.
     if (!input.baselines.has(c.id)) {
-      input.baselines.set(c.id, gatesOn({ options, definitions: input.definitions, c, from: input.repo, ref: c.base, tree: join(work, "base"), dir: join(options.data, "role-run", "checks", `${runId}-base`), runId: `${runId}-base` })
+      input.baselines.set(c.id, gatesOn({ options, definitions: input.definitions, c, from: input.repo, ref: c.base, tree: join(work, "base"), dir: join(options.scratch ?? options.data, "role-run", "checks", `${runId}-base`), runId: `${runId}-base` })
         .then((r) => r.filter((g) => g.exitCode !== 0).map((g) => g.name)));
     }
     const failedAtBase = await input.baselines.get(c.id)!;
-    const ran = await gatesOn({ options, definitions: input.definitions, c, from, ref, tree: join(work, "gates"), dir: join(options.data, "role-run", "checks", `${runId}-gates`), runId: `${runId}-gates` });
+    const ran = await gatesOn({ options, definitions: input.definitions, c, from, ref, tree: join(work, "gates"), dir: join(options.scratch ?? options.data, "role-run", "checks", `${runId}-gates`), runId: `${runId}-gates` });
     gates = ran.map((g) => ({ ...g, baseline: g.exitCode !== 0 && failedAtBase.includes(g.name) }));
   }
-  const checked = await inFreshWorkspace({
+  const ran = check.run ? await inFreshWorkspace({
     ...(options.executor && { executor: options.executor }), definitions: input.definitions, environment: c.environment, from, ref, hidden, tree: join(work, "checked"),
-    dir: join(options.data, "role-run", "checks", `${runId}-check`), runId: `${runId}-check`,
+    dir: join(options.scratch ?? options.data, "role-run", "checks", `${runId}-check`), runId: `${runId}-check`,
     ...(!writes(start.role) && { extra: { "output.json": `${JSON.stringify(input.output)}\n` } }),
   }, async (workspace, signal) => {
     const { exitCode, output } = await workspace.run(check.run!, signal);
     return { exitCode, output: tailOf(output) };
-  });
+  }) : null;
+  // A reader's checks that are code are run in a browser on versions of the page, whatever the answer was.
+  const browsed = check.browser ? await runBrowserCheck({
+    start, check: check.browser, output: input.output, ...(options.executor && { executor: options.executor }), definitions: input.definitions, from: input.repo,
+    work: join(work, "browser"), dir: join(options.scratch ?? options.data, "role-run", "checks", `${runId}-browser`), runId: `${runId}-browser`,
+  }) : null;
+  const parts = [ran, browsed].filter((p): p is { exitCode: number; output: string } => p !== null);
+  const checked = { exitCode: parts.find((p) => p.exitCode !== 0)?.exitCode ?? 0, output: tailOf(parts.map((p) => p.output).join("\n")) };
+  if (browsed?.lost) return { gates, check: checked, passed: false, why: `the browser check could not be scored: ${browsed.lost}`, lost: browsed.lost };
   const brokenGates = (gates ?? []).filter((g) => g.exitCode !== 0 && !g.baseline).map((g) => g.name);
   const passed = !brokenGates.length && checked.exitCode === 0;
   const why = brokenGates.length ? `the gates failed: ${brokenGates.join(", ")}` : checked.exitCode === 0 ? "the gates and the start's check passed" : `the start's check failed (exit ${checked.exitCode})`;

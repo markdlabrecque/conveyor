@@ -1,0 +1,18 @@
+{
+  "checks": [
+    {
+      "name": "contact-address",
+      "source": "import { test, expect } from \"@playwright/test\";\n\ntest(\"contact-address\", async ({ page }) => {\n  await page.goto(\"/contact\");\n  await expect(page.locator(\"body\")).toContainText(\"12 Mill Road\");\n});\n",
+      "point": 1,
+      "already": true
+    },
+    {
+      "name": "hours-heading",
+      "source": "import { test, expect } from \"@playwright/test\";\n\ntest(\"hours-heading\", async ({ page }) => {\n  await page.goto(\"/contact\");\n  await expect(page.getByRole(\"heading\", { name: \"Opening hours\" })).toBeVisible();\n});\n",
+      "point": 1,
+      "already": false
+    }
+  ],
+  "faults": [],
+  "notes": []
+}

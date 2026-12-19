@@ -10,6 +10,8 @@ export { caseWorkflow, ceiling, ticketCeiling } from "./cost.ts";
 export type { AgentCost, Ceiling } from "./cost.ts";
 export { formatCeiling, formatComparison, formatTrials } from "./format.ts";
 export { answerFor, resultsDir, runBench, savedResults } from "./run.ts";
+export { keepReadme, lastingPlaces, README as RECORDS_README } from "./records.ts";
+export type { BenchPlaces } from "./records.ts";
 export type { BenchOptions, BenchStop, Rounds, TrialResult } from "./run.ts";
 export { askReviewer, renderReview, reviewerEnv, reviewStep } from "./review/ask.ts";
 export type { ReviewAnswer, ReviewInput } from "./review/ask.ts";
@@ -26,6 +28,8 @@ export type { OneRoleTotals, OneRoleVerdict, StartScore, StartSide } from "./rol
 export { pinOf, loadStarts, WRITING_ROLES } from "./role/start.ts";
 export type { Start, StartDef } from "./role/start.ts";
 export { approvedPlan, writeRealStarts } from "./role/real.ts";
+export { checksOf, runBrowserCheck } from "./role/browse.ts";
+export type { BrowserCheck } from "./role/browse.ts";
 export { playedStart } from "./role/played.ts";
 export type { Measured } from "./role/played.ts";
 export { formatRoleScores, pinStarts, planRole, roleResultsDir, runRole, savedRoleTrials, startsFor, startMinutes } from "./role/run.ts";

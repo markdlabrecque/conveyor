@@ -1,0 +1,9 @@
+{
+  "checks": [
+    {
+      "name": "weekday-hours",
+      "verdict": "page-wrong",
+      "reason": "The page does not show the hours the check looks for."
+    }
+  ]
+}

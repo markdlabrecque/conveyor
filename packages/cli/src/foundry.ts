@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { homedir } from "node:os";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -8,7 +7,7 @@ import { parseArgs } from "node:util";
 import { ClaudeCode } from "@foundry/agent";
 import { askService } from "@foundry/ask-agent";
 import {
-  ceiling, checkCases, formatChecks, formatRolePlan, formatRoleReport, formatRoleScores, loadSuite, pinStarts, planRole, runRole, savedRoleTrials, startsFor, planRoleBench, runRoleBench, compareBench, describePlan, formatCeiling, formatComparison, formatScores, formatTrials, loadCases, loadReviewSet, parseModelFlags, pendingReviews, pinCases, reviewSetDir, writeRealStarts, reviewStep, runBench, runReviewBench, savedResults, savedReviews, scoreModel, withModels,
+  ceiling, checkCases, formatChecks, formatRolePlan, formatRoleReport, formatRoleScores, loadSuite, pinStarts, planRole, runRole, savedRoleTrials, startsFor, planRoleBench, runRoleBench, compareBench, describePlan, formatCeiling, formatComparison, formatScores, formatTrials, keepReadme, lastingPlaces, loadCases, loadReviewSet, parseModelFlags, pendingReviews, pinCases, reviewSetDir, writeRealStarts, reviewStep, runBench, runReviewBench, savedResults, savedReviews, scoreModel, withModels,
 } from "@foundry/bench";
 import {
   acquire, Artifacts, checkProject, MERGED_LOOKED_AT, clean as cleanUp, compare, diskUsed, durationMs, Engine, formatCheck, formatMeasure, GROUPS, healthLine, loadDefinitions, lockPath, LocalExecutor, migrateTickets,
@@ -46,7 +45,7 @@ const USAGE = `foundry <command> [options]
   bench list                           the cases in factory/bench
   bench run [--definitions <commit>] [--model <role>=<model>]... [--trials <n>] [--case <id,...>] [--stop-at-usd <n>] [--yes] [--json]
                                        runs each case n times (default 3) through the engine with a local forge,
-                                       in <data>/bench; without --yes it prints the most it could cost and stops
+                                       saved in the bench folder (below); without --yes it prints the most it could cost and stops
   bench compare <a> <b> [--json]       two variants, case by case, from the saved trials; a variant is a commit, or
                                        <commit>+<role>=<model> for a run with that agent's model swapped
   bench roles [--round <n>] [--stop-at-usd <n>] [--definitions <commit>] [--yes] [--json]
@@ -57,28 +56,27 @@ const USAGE = `foundry <command> [options]
                                        it prints the most it could cost and stops
   bench check [--case <id,...>]        runs each real case's hidden check, with no model, on the base with nothing done, on the
                                        change the ticket was delivered as, and on that change without the files the check is
-                                       about: it must fail, pass, fail. Fetches each repository once into <data>/bench/sources
+                                       about: it must fail, pass, fail. Fetches each repository once into the bench cache (below)
   bench real-starts [--case <id,...>] [--journal <file>]
                                        writes the planner and implementer start of each real case: the implementer plays the plan
                                        the case's journal run was approved with, read (never written) from the service's journal
                                        or --journal. The implementer is checked by the case's hidden check; the planner by its expects (no
                                        question, the files the hidden check is about listed). Run bench pin after it
-  bench pin [--case <id,...>]          writes each case's base commit into its case.json, and each start's input pin into its start.json
-                                       (--case narrows only the start pins; every case's base is still checked)
+  bench pin                            writes each case's base commit into its case.json, and each start's input pin into its start.json; --start names only some starts, by case/name or name (a start of a case with a browser is pinned on Docker alone)
   bench role <role> [--model <id>] [--start a,b] [--trials <n>] [--stop-at-usd <n>] [--definitions <commit>] [--yes] [--json]
                                        measures one role alone from the fixed starts in factory/bench/<case>/starts: each trial
                                        is a run through the engine whose earlier agents are played from the start's data and
                                        whose measured call goes to the model (default: the role's own). Writing roles are judged
                                        by the case's gates and the start's check on the step's commit, reading roles by the start's expects
                                        (a planner's answer: asks, files, avoid, says), a command on their output, or the
-                                       reviewer's planted faults. Saved by start hash in <data>/bench/role/<commit>/<role>=<model>, so a
+                                       reviewer's planted faults. Saved by start hash in the bench folder's role/<commit>/<role>=<model>, so a
                                        rerun runs only the missing trials; a start whose input drifted from its pin is void.
                                        Without --yes it prints the most it could cost and stops
   bench review [--model a,b] [--trials <n>] [--stop-at-usd <n>] [--definitions <commit>] [--item <id,...>] [--yes] [--json]
                                        scores the reviewer prompt of a definitions commit on the labelled diffs in
                                        packages/trackers/test/fixtures/reviews/labelled: recall per fault kind, false alarms
                                        on clean diffs, cost, time. Each review is saved by commit and model in
-                                       <data>/bench/review, so a rerun runs only the missing ones; without --yes it only
+                                       the bench folder's review/, so a rerun runs only the missing ones; without --yes it only
                                        scores what is saved
   project check <id> [--json]          builds the image, runs setup, then every gate on the base commit three times,
                                        with no model call: time, peak memory, gates that fail or vary, gates that
@@ -118,6 +116,9 @@ const USAGE = `foundry <command> [options]
   --factory <dir>        git repository holding factory/ (default: the current directory)
   --data <dir>           journal, artifacts and workspaces (default: FOUNDRY_HOME, or <factory>/.foundry; the service: $XDG_DATA_HOME/foundry/<name>,
                          which stats, replay, gate list and status read too when a service of that --name is installed)
+                         The bench keeps its results in $XDG_DATA_HOME/foundry/bench (~/.local/share), its fetched repositories
+                         and working copies in $XDG_CACHE_HOME/foundry/bench (~/.cache); FOUNDRY_HOME moves neither, --data
+                         puts both in <data>/bench
   --executor docker|local  where steps run (default: FOUNDRY_EXECUTOR, or docker); local isolates nothing
   --concurrency <n>      runs at once (default 2); service install, upgrade and rollback keep it
   --stop-seconds <n>     how long a step may finish after the service is asked to stop (default 60)
@@ -383,9 +384,10 @@ async function statsCommand(foundry: Engine) {
 }
 
 async function benchCommand(sub: string | undefined, a: string | undefined, b: string | undefined): Promise<number> {
-  // Results outlive a task's working folder: without --data or FOUNDRY_HOME they go under the user's data folder.
-  const home = flags.data || process.env.FOUNDRY_HOME ? dataDir : join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "foundry");
-  const data = join(home, "bench");
+  // Results cost money to make, so they live in one lasting folder that a task ending, a reinstall or a new version
+  // never removes, and FOUNDRY_HOME never moves; what can be fetched again goes to the cache. Only --data moves both.
+  const { data, scratch } = flags.data ? { data: join(dataDir, "bench"), scratch: join(dataDir, "bench") } : lastingPlaces();
+  if (!flags.data) await keepReadme(data);
   if (sub === "list") {
     for (const c of await loadCases(root)) {
       console.log(`${c.id.padEnd(22)} ${c.ticket.id}  expects ${c.expect.state.padEnd(12)} ${c.kind}`);
@@ -400,13 +402,13 @@ async function benchCommand(sub: string | undefined, a: string | undefined, b: s
     return 0;
   }
   if (sub === "pin") {
-    const only = flags.case?.split(",").map((id) => id.trim()).filter(Boolean);
-    const changed = await pinCases(root, join(data, "pin"));
-    await rm(join(data, "pin"), { recursive: true, force: true });
+    const changed = await pinCases(root, join(scratch, "pin"));
+    await rm(join(scratch, "pin"), { recursive: true, force: true });
     console.log(changed.length ? `pinned: ${changed.join(", ")}` : "every case is pinned");
     // The starts are pinned on the cases as they are now, so the case pins come first.
-    const pinned = await pinStarts({ factory: root, data, ...(only && { cases: only }), executor: executor(), warn });
-    console.log(pinned.length ? `pinned starts: ${pinned.join(", ")}` : "every start is pinned");
+    const { changed: pinned, skipped } = await pinStarts({ factory: root, data, scratch, executor: executor(), warn, ...(flags.start && { starts: flags.start.split(",").map((x) => x.trim()).filter(Boolean) }) });
+    console.log(pinned.length ? `pinned starts: ${pinned.join(", ")}` : skipped.length ? "every start that can be pinned here is pinned" : "every start is pinned");
+    if (skipped.length) console.log(`not pinned, they need the Docker executor: ${skipped.join(", ")}`);
     return 0;
   }
   if (sub === "compare") {
@@ -417,12 +419,12 @@ async function benchCommand(sub: string | undefined, a: string | undefined, b: s
     return 0;
   }
   if (sub === "review") return benchReview(data);
-  if (sub === "role") return benchRole(data, a);
-  if (sub === "roles") return benchRoles(data);
+  if (sub === "role") return benchRole(data, scratch, a);
+  if (sub === "roles") return benchRoles(data, scratch);
   if (sub === "check") {
     const only = flags.case?.split(",").map((id) => id.trim()).filter(Boolean);
     const checked = await checkCases({
-      factory: root, data, ...(flags.definitions && { definitions: flags.definitions }), ...(only && { cases: only }), executor: executor(),
+      factory: root, data, scratch, ...(flags.definitions && { definitions: flags.definitions }), ...(only && { cases: only }), executor: executor(),
       onResult: (r) => { if (!flags.json) console.log(formatChecks([r])); },
     });
     if (flags.json) print(checked);
@@ -448,7 +450,7 @@ async function benchCommand(sub: string | undefined, a: string | undefined, b: s
     return 2;
   }
   const ran = await runBench({
-    factory: root, data, trials, ...(flags.definitions && { definitions: flags.definitions }), models, ...(only && { cases: only }),
+    factory: root, data, scratch, trials, ...(flags.definitions && { definitions: flags.definitions }), models, ...(only && { cases: only }),
     agent: new ClaudeCode({ mcp, warn }), executor: executor(), warn, ...(stopAt !== undefined && { stopAtUsd: stopAt }),
     onStop: (s) => { if (!flags.json) console.log(`stopped at $${s.spentUsd.toFixed(2)} (limit $${s.stopAtUsd}); not started: ${s.leftOut.map((l) => `${l.case} #${l.trial}`).join(", ")}`); },
     onTrial: (r) => { if (!flags.json) console.log(`${r.case} #${r.trial}: ${r.passed ? "passed" : `failed, ${r.why}`}`); },
@@ -459,7 +461,7 @@ async function benchCommand(sub: string | undefined, a: string | undefined, b: s
 }
 
 /** `bench role <role>`: one role from fixed starts. Without --yes it prints the most it could cost; with it, runs the trials not saved and prints each start's passes. */
-async function benchRole(data: string, role: string | undefined): Promise<number> {
+async function benchRole(data: string, scratch: string, role: string | undefined): Promise<number> {
   if (!role) throw new Error("bench role takes a role, such as implementer");
   const trials = Number(flags.trials ?? 3);
   if (!Number.isInteger(trials) || trials < 1) throw new Error("--trials must be 1 or more");
@@ -468,7 +470,7 @@ async function benchRole(data: string, role: string | undefined): Promise<number
   if ((flags.model?.length ?? 0) > 1) throw new Error("bench role measures one model; --model takes one id");
   const model = flags.model?.[0];
   const starts = flags.start?.split(",").map((s) => s.trim()).filter(Boolean);
-  const base = { factory: root, data, role, trials, ...(model && { model }), ...(starts && { starts }), ...(flags.definitions && { definitions: flags.definitions }) };
+  const base = { factory: root, data, scratch, role, trials, ...(model && { model }), ...(starts && { starts }), ...(flags.definitions && { definitions: flags.definitions }) };
   if (!flags.yes) {
     const plan = await planRole(base);
     if (flags.json) print({ ran: false, definitions: plan.commit, role, model: plan.model, trials, starts: plan.starts, minutes: plan.minutes });
@@ -499,12 +501,12 @@ async function benchRole(data: string, role: string | undefined): Promise<number
 }
 
 /** `bench roles`: the committed suite replayed. Without --yes it prints the most it could cost; with it, runs what is not saved and prints the verdicts. */
-async function benchRoles(data: string): Promise<number> {
+async function benchRoles(data: string, scratch: string): Promise<number> {
   const suite = await loadSuite(root);
   const round = flags.round === undefined ? undefined : Number(flags.round);
   const stopAt = flags["stop-at-usd"] === undefined ? undefined : Number(flags["stop-at-usd"]);
   if (stopAt !== undefined && !(stopAt > 0)) throw new Error("--stop-at-usd takes a number of dollars above 0");
-  const base = { factory: root, data, suite, ...(flags.definitions && { definitions: flags.definitions }), ...(round !== undefined && { round }) };
+  const base = { factory: root, data, scratch, suite, ...(flags.definitions && { definitions: flags.definitions }), ...(round !== undefined && { round }) };
   if (!flags.yes) {
     const plan = await planRoleBench(base);
     const cap = stopAt ?? suite.capUsd;

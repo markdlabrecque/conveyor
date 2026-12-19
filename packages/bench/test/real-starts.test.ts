@@ -34,6 +34,7 @@ function journal(path: string, steps: { step: string; visit?: number; status?: s
   return path;
 }
 
+const BOTH = ["real-double/planner", "real-double/implementer"];
 const APPROVE: Json = { choice: "approve", comment: "" };
 const APPROVED = [{ step: "plan", output: PLAN as Json, startedAt: 10 }, { step: "approve", startedAt: 20, output: APPROVE }];
 
@@ -159,8 +160,8 @@ describe("the one-role harness scores the real starts through the engine", () =>
     const real = withRealCase();
     await writeRealStarts({ factory: real.made.factory, journal: journal(join(real.made.base, "journal.sqlite"), APPROVED), cases: ["real-double"] });
     const { made } = real;
-    assert.deepEqual((await pinStarts({ factory: made.factory, data: made.data, definitions: made.a, cases: ["real-double"] })).sort(), ["real-double/implementer", "real-double/planner"]);
-    assert.deepEqual(await pinStarts({ factory: made.factory, data: made.data, definitions: made.a, cases: ["real-double"] }), [], "a second pin changes nothing");
+    assert.deepEqual((await pinStarts({ factory: made.factory, data: made.data, definitions: made.a, starts: BOTH })).changed.sort(), ["real-double/implementer", "real-double/planner"]);
+    assert.deepEqual((await pinStarts({ factory: made.factory, data: made.data, definitions: made.a, starts: BOTH })).changed, [], "a second pin changes nothing");
     for (const name of ["planner", "implementer"]) assert.match(JSON.parse(readFileSync(real.startFile(name), "utf8")).input, /^[0-9a-f]{64}$/);
 
     const run = async (role: "planner" | "implementer", way: "right" | "wrong") => {
@@ -180,14 +181,14 @@ describe("the one-role harness scores the real starts through the engine", () =>
     const missing = await run("planner", "wrong");
     assert.equal(missing.passed, false);
     assert.match(missing.why, /does not list double\.js/);
-    assert.ok(existsSync(join(made.data, "implementer-right", "role-run", "sources")), "the repository is fetched into the data folder");
+    assert.ok(existsSync(join(made.data, "implementer-right", "sources")), "the repository is fetched into the data folder");
   });
 
   test("the implementer's played plan reaches its input: a plan edited after the pin voids the trial before the model is called", async () => {
     const real = withRealCase();
     await writeRealStarts({ factory: real.made.factory, journal: journal(join(real.made.base, "journal.sqlite"), APPROVED), cases: ["real-double"] });
     const { made } = real;
-    await pinStarts({ factory: made.factory, data: made.data, definitions: made.a, cases: ["real-double"] });
+    await pinStarts({ factory: made.factory, data: made.data, definitions: made.a, starts: BOTH });
     const path = real.startFile("implementer");
     const start = JSON.parse(readFileSync(path, "utf8"));
     start.played[0].output.steps = ["Do something else"];

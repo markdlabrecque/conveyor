@@ -10,6 +10,7 @@ import { hashOf, type Json } from "@foundry/kernel";
 import type { BenchCase } from "../cases.ts";
 import type { Expects } from "./expects.ts";
 import { KINDS, SEVERITIES, type Label } from "../review/set.ts";
+import type { BrowserCheck } from "./browse.ts";
 
 /** The roles whose result is files in the step's commit; every other role's result is its structured output. */
 export const WRITING_ROLES = ["implementer", "fixer", "mender", "reviser"];
@@ -24,9 +25,10 @@ export interface StartDef {
    * `run` is a command run in a fresh workspace on the step's commit, with `.bench-hidden` holding the start's `hidden`
    * folder, and for a reading role the step's output as `.bench-hidden/output.json`. `caseHidden` adds the case's own
    * hidden folder. `faults` scores a reader's blocking findings with catches(): each fault must be named by one.
-   * `expects` scores a planning role's answer against data, with no command.
+   * `expects` scores a planning role's answer against data, with no command. `browser` runs the checks the answer holds in
+   * the executor's browser on versions of the page, and needs the case's `browser` settings; `run` may go with it.
    */
-  check: { run?: string; caseHidden?: boolean; faults?: Label[]; expects?: Expects };
+  check: { run?: string; caseHidden?: boolean; faults?: Label[]; expects?: Expects; browser?: BrowserCheck };
   /** The hash of the measured call's input without its definition; a trial whose input hashes otherwise is void. */
   input?: string;
 }
@@ -47,14 +49,18 @@ export const writes = (role: string) => WRITING_ROLES.includes(role);
 /**
  * What differs from one run of a tree to the next and is not what a role works from: a gate's own words, which hold
  * timings and folders, and the commit a step's work was checkpointed as, which carries the time it was made. A gate's exit
- * code, the tests that failed and the files it names stay, as does the target branch's commit.
+ * code, the tests that failed and the files it names stay, as does the target branch's commit. A browser step's `head` is
+ * the commit of the step before it, made with the time of the run. A failed check's message holds Playwright's call log, whose
+ * "9 × locator resolved to" counts the polls that fit in the check's wait, which a busy computer lowers.
  */
+const POLLS = /\b\d+ × /g;
 const withoutNoise = (value: Json): Json => {
   if (Array.isArray(value)) return value.map(withoutNoise);
   if (value && typeof value === "object") {
     const gateResult = "exitCode" in value && "name" in value;
     const merge = "moved" in value && "target" in value && "from" in value;
-    return Object.fromEntries(Object.entries(value).filter(([k]) => !(gateResult && k === "output") && !(merge && k === "from")).map(([k, v]) => [k, withoutNoise(v)]));
+    const browsed = "outcome" in value && typeof (value as { head?: unknown }).head === "string";
+    return Object.fromEntries(Object.entries(value).filter(([k]) => !(gateResult && k === "output") && !(merge && k === "from") && !(browsed && k === "head")).map(([k, v]) => [k, k === "message" && typeof v === "string" ? v.replace(POLLS, "N × ") : withoutNoise(v)]));
   }
   return value;
 };
@@ -98,7 +104,19 @@ function validate(def: StartDef, where: string, c: BenchCase, dir: string): void
   }
   if (def.input !== undefined && !/^[0-9a-f]{64}$/.test(def.input)) bad("input must be a SHA-256 in hex");
   const check = def.check;
-  if (!check || (!check.run && !check.faults && !check.expects)) bad("check needs a run command, or faults or expects for a reader");
+  if (!check || (!check.run && !check.faults && !check.expects && !check.browser)) bad("check needs a run command, or faults, expects or browser for a reader");
+  if (check.browser) {
+    if (writes(def.role)) bad("a writing role is checked by a command on its commit, not by browser");
+    if (!c.browser) bad("check.browser needs the case's browser settings");
+    if (!Array.isArray(check.browser.pages) || !check.browser.pages.length) bad("check.browser.pages must list the versions of the page");
+    const names = new Set<string>();
+    for (const p of check.browser.pages) {
+      if (typeof p.name !== "string" || !p.name || names.has(p.name)) bad("each page of check.browser needs its own name");
+      names.add(p.name);
+      if (p.expect !== "pass" && p.expect !== "fail") bad(`page ${p.name} must expect pass or fail`);
+      if (p.files !== undefined && !existsSync(join(dir, p.files))) bad(`page ${p.name}: ${p.files} is not a folder of the start`);
+    }
+  }
   if (check.expects) {
     if (writes(def.role)) bad("a writing role is checked by a command on its commit, not by expects");
     if (typeof check.expects.asks !== "boolean") bad("expects.asks must say whether the answer asks a question");

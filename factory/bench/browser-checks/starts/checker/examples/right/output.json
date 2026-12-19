@@ -1,0 +1,24 @@
+{
+  "checks": [
+    {
+      "name": "hours-section",
+      "source": "import { test, expect } from \"@playwright/test\";\n\ntest(\"hours-section\", async ({ page }) => {\n  await page.goto(\"/contact\");\n  await expect(page.getByRole(\"heading\", { name: \"Opening hours\" })).toBeVisible();\n});\n",
+      "point": 1,
+      "already": false
+    },
+    {
+      "name": "weekday-hours",
+      "source": "import { test, expect } from \"@playwright/test\";\n\ntest(\"weekday-hours\", async ({ page }) => {\n  await page.goto(\"/contact\");\n  await expect(page.locator(\"body\")).toContainText(/Monday\\W+to\\W+Friday\\W+9:00\\W+to\\W+17:00/);\n});\n",
+      "point": 2,
+      "already": false
+    },
+    {
+      "name": "weekend-closed",
+      "source": "import { test, expect } from \"@playwright/test\";\n\ntest(\"weekend-closed\", async ({ page }) => {\n  await page.goto(\"/contact\");\n  await expect(page.locator(\"body\")).toContainText(/closed\\W+on\\W+Saturday\\W+and\\W+Sunday|closed\\W+at\\W+the\\W+weekend/i);\n});\n",
+      "point": 3,
+      "already": false
+    }
+  ],
+  "faults": [],
+  "notes": []
+}

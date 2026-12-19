@@ -77,7 +77,10 @@ function gatesOf({ workflow, project }: Bundle): GateCommand[] {
   return all.filter((gate, i) => all.findIndex((g) => g.name === gate.name && g.run === gate.run) === i);
 }
 
-/** The call after which a run ends: the `visit`th finished step of an agent, counted from 1 over every step that runs it. */
+/**
+ * The call after which a run ends: the `visit`th finished call of an agent, counted from 1. A step that is an agent's
+ * own is one call; a browser step with a judge is one call of the judge when it took the second look (`secondLook`).
+ */
 export interface StopAfter { agent: string; visit: number }
 
 export interface DriveOptions { stopAfter?: StopAfter }
@@ -132,6 +135,18 @@ export function finals(events: Event[]): Event[] {
     else if (e.type === "run.retried") kept.length = Math.min(kept.length, e.payload.keep);
   }
   return kept;
+}
+
+/**
+ * Which finished steps are calls of an agent: the steps that run it, and the browser steps that took their second look
+ * with it, which have no step of their own for it.
+ */
+export function callsOf(workflow: Workflow, agent: string): (e: Event) => boolean {
+  return (e) => {
+    const def = workflow.steps[e.step!];
+    if (def?.kind === "agent") return def.agent.name === agent;
+    return def?.kind === "browser" && def.judge?.name === agent && (e.payload.output as { secondLook?: unknown } | null)?.secondLook === true;
+  };
 }
 
 /** The finished step executions, which is all routing reads. */
@@ -451,7 +466,7 @@ export class Engine {
   /** Whether the newest finished step is the `visit`th finished call of the agent. A step that failed counts: it was called. */
   async #reached(runId: string, workflow: Workflow, stop: StopAfter): Promise<boolean> {
     const records = finals(await this.store.events(runId));
-    const calls = (e: Event) => { const def = workflow.steps[e.step!]; return def?.kind === "agent" && def.agent.name === stop.agent; };
+    const calls = callsOf(workflow, stop.agent);
     return records.length > 0 && calls(records.at(-1)!) && records.filter(calls).length === stop.visit;
   }
 
