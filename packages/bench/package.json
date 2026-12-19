@@ -4,5 +4,5 @@
   "private": true,
   "type": "module",
   "exports": { ".": "./src/index.ts" },
-  "dependencies": { "@foundry/kernel": "0.2.0", "@foundry/trackers": "0.2.0" }
+  "dependencies": { "@foundry/agent": "0.2.0", "@foundry/kernel": "0.2.0", "@foundry/trackers": "0.2.0" }
 }

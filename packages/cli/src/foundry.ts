@@ -7,7 +7,9 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { ClaudeCode } from "@foundry/agent";
 import { askService } from "@foundry/ask-agent";
-import { ceiling, compareBench, parseModelFlags, withModels, formatCeiling, formatComparison, formatTrials, loadCases, pinCases, runBench, savedResults } from "@foundry/bench";
+import {
+  ceiling, compareBench, describePlan, formatCeiling, formatComparison, formatScores, formatTrials, loadCases, loadReviewSet, parseModelFlags, pendingReviews, pinCases, reviewSetDir, reviewStep, runBench, runReviewBench, savedResults, savedReviews, scoreModel, withModels,
+} from "@foundry/bench";
 import {
   acquire, Artifacts, checkProject, MERGED_LOOKED_AT, clean as cleanUp, compare, diskUsed, durationMs, Engine, formatCheck, formatMeasure, GROUPS, healthLine, loadDefinitions, lockPath, LocalExecutor, migrateTickets,
   DEFAULT_CONCURRENCY, parseAllowHost, parseSince, parseTicket, queue, readHealth, readHolder, type TokenHealth, replay, repoPath, Scheduler, SqliteJournal, stats, ticketPrefixOf, validate, ValidationError, VERSION, workflowOf, writeHealth,
@@ -48,6 +50,12 @@ const USAGE = `foundry <command> [options]
   bench compare <a> <b> [--json]       two variants, case by case, from the saved trials; a variant is a commit, or
                                        <commit>+<role>=<model> for a run with that agent's model swapped
   bench pin                            writes each case's base commit into its case.json
+  bench review [--model a,b] [--trials <n>] [--stop-at-usd <n>] [--definitions <commit>] [--item <id,...>] [--yes] [--json]
+                                       scores the reviewer prompt of a definitions commit on the labelled diffs in
+                                       packages/trackers/test/fixtures/reviews/labelled: recall per fault kind, false alarms
+                                       on clean diffs, cost, time. Each review is saved by commit and model in
+                                       <data>/bench/review, so a rerun runs only the missing ones; without --yes it only
+                                       scores what is saved
   project check <id> [--json]          builds the image, runs setup, then every gate on the base commit three times,
                                        with no model call: time, peak memory, gates that fail or vary, gates that
                                        tried the network. Exits 1 when the project is not ready
@@ -100,7 +108,7 @@ const { values: flags, positionals } = parseArgs({
     project: { type: "string" }, ticket: { type: "string", multiple: true }, graph: { type: "string" }, resume: { type: "boolean" },
     definitions: { type: "string" }, by: { type: "string" }, since: { type: "string" }, workflow: { type: "string" },
     compare: { type: "string" }, json: { type: "boolean" }, choice: { type: "string" }, comment: { type: "string" },
-    concurrency: { type: "string" }, "daily-cap": { type: "string" }, from: { type: "string" }, trials: { type: "string" }, case: { type: "string" }, model: { type: "string", multiple: true }, "stop-at-usd": { type: "string" }, yes: { type: "boolean" }, run: { type: "string" }, port: { type: "string" }, "allow-host": { type: "string" }, executor: { type: "string" }, stdio: { type: "boolean" }, "otlp-endpoint": { type: "string" }, name: { type: "string" }, "app-name": { type: "string" }, organization: { type: "string" }, credentials: { type: "string" },
+    concurrency: { type: "string" }, "daily-cap": { type: "string" }, from: { type: "string" }, trials: { type: "string" }, case: { type: "string" }, model: { type: "string", multiple: true }, item: { type: "string" }, "stop-at-usd": { type: "string" }, yes: { type: "boolean" }, run: { type: "string" }, port: { type: "string" }, "allow-host": { type: "string" }, executor: { type: "string" }, stdio: { type: "boolean" }, "otlp-endpoint": { type: "string" }, name: { type: "string" }, "app-name": { type: "string" }, organization: { type: "string" }, credentials: { type: "string" },
     "stop-seconds": { type: "string" }, workspaces: { type: "string" }, artifacts: { type: "string" }, images: { type: "string" },
     "dry-run": { type: "boolean" }, apply: { type: "boolean" }, rollback: { type: "boolean" }, source: { type: "string" }, to: { type: "string" }, force: { type: "boolean" }, "move-existing": { type: "boolean" }, "no-start": { type: "boolean" }, "purge-credentials": { type: "boolean" }, renew: { type: "boolean" }, follow: { type: "boolean" }, lines: { type: "string" }, help: { type: "boolean" },
   },
@@ -371,7 +379,8 @@ async function benchCommand(sub: string | undefined, a: string | undefined, b: s
     else console.log(formatComparison(result));
     return 0;
   }
-  if (sub !== "run") throw new Error("bench takes: list, run, compare, pin");
+  if (sub === "review") return benchReview(data);
+  if (sub !== "run") throw new Error("bench takes: list, run, compare, pin, review");
   const trials = Number(flags.trials ?? 3);
   if (!Number.isInteger(trials) || trials < 1) throw new Error("--trials must be 1 or more");
   const stopAt = flags["stop-at-usd"] === undefined ? undefined : Number(flags["stop-at-usd"]);
@@ -399,6 +408,43 @@ async function benchCommand(sub: string | undefined, a: string | undefined, b: s
   if (flags.json) print(ran);
   else console.log(`\n${formatTrials(ran)}`);
   return 0;
+}
+
+/** `bench review`: the labelled diffs through the reviewer prompt. Reviews already saved for the commit and model are scored, never paid for again. */
+async function benchReview(data: string): Promise<number> {
+  const trials = Number(flags.trials ?? 3);
+  if (!Number.isInteger(trials) || trials < 1) throw new Error("--trials must be 1 or more");
+  const stopAt = flags["stop-at-usd"] === undefined ? undefined : Number(flags["stop-at-usd"]);
+  if (stopAt !== undefined && !(stopAt > 0)) throw new Error("--stop-at-usd takes a number of dollars above 0");
+  const { definitions, commit } = await loadDefinitions(root, flags.definitions ? { commit: flags.definitions } : {});
+  if (!commit) throw new Error("a review bench needs definitions at a commit; the results are kept under it");
+  const models = (flags.model?.length ? flags.model : [reviewStep(definitions).model]).flatMap((m) => m.split(",")).map((m) => m.trim()).filter(Boolean);
+  if (!models.length || models.some((m) => !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(m))) throw new Error("--model takes model names such as claude-opus-5-5, separated by commas");
+  const set = loadReviewSet(reviewSetDir(root));
+  const only = flags.item?.split(",").map((id) => id.trim()).filter(Boolean);
+  const unknown = (only ?? []).filter((id) => !set.items.some((i) => i.id === id));
+  if (unknown.length) throw new Error(`no scored diff named ${unknown.join(", ")}`);
+  const items = only ? set.items.filter((i) => only.includes(i.id)) : set.items;
+  if (!items.length) throw new Error(`there are no labelled diffs to review in ${reviewSetDir(root)}`);
+  const input = { data, commit, items, models, trials };
+  const pending = (await pendingReviews(input)).length;
+  if (flags.yes && pending) {
+    const run = await runReviewBench({
+      ...input, definitions, ...(stopAt !== undefined && { stopAtUsd: stopAt }),
+      onReview: (t) => { if (!flags.json) console.log(`${t.model} ${t.item} #${t.trial}: ${t.blocking.length} blocking, $${t.costUsd.toFixed(4)}, ${(t.durationMs / 1000).toFixed(1)}s`); },
+      onFailure: (id, model, error) => console.error(`${model} ${id}: ${error.message}`),
+    });
+    if (run.stopped) console.error(`stopped at $${run.stopped.spentUsd.toFixed(2)} (limit $${stopAt}); ${run.stopped.leftOut} reviews not started`);
+  }
+  const scores = [];
+  for (const model of models) scores.push(scoreModel(model, set.items, await savedReviews(data, commit, model)));
+  const left = flags.yes ? (await pendingReviews(input)).length : pending;
+  if (flags.json) print({ definitions: commit, models, trials, pending: left, dropped: set.dropped, scores });
+  else {
+    console.log(`definitions ${commit.slice(0, 12)}; ${describePlan(items, left)}\n\n${formatScores(scores, set.dropped)}`);
+    if (left && !flags.yes) console.log("\nNothing ran. Run again with --yes to run the missing reviews; they spend the model's allowance.");
+  }
+  return left && !flags.yes ? 2 : 0;
 }
 
 const retention = () => {
