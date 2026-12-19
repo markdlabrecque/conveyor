@@ -1,0 +1,10 @@
+{
+  "checks": [
+    {
+      "name": "weekday-hours",
+      "verdict": "check-wrong",
+      "reason": "The check is too strict about the wording.",
+      "source": "import { test, expect } from \"@playwright/test\";\n\ntest(\"weekday-hours\", async ({ page }) => {\n  await page.goto(\"/contact\");\n  await expect(page.locator(\"body\")).toContainText(/Monday\\W+to\\W+Friday\\W+9:00\\W+to\\W+17:00/);\n});\n"
+    }
+  ]
+}

@@ -13,6 +13,9 @@ export interface Measured {
   drift: { expected: string; actual: string } | null;
   /** What the backend under test answered, when it did. */
   output: Json | null;
+  /** The measured call's own turns and time: a call inside a browser step (the judge) has no step row of its own to read them from. */
+  turns: number | null;
+  durationMs: number | null;
 }
 
 function filesOf(dir: string): string[] {
@@ -59,8 +62,11 @@ export function playedStart(start: Start, measure: AgentBackend, record: Measure
           throw new StepError("the measured call's input does not hash to the start's pin", "refused");
         }
         if (start.input === undefined) throw new StepError("the start has no pin; run foundry bench pin", "refused");
+        const began = Date.now();
         const result = await measure.run(request);
         record.output = result.output;
+        record.turns = result.usage?.turns ?? 0;
+        record.durationMs = Date.now() - began;
         return done(result);
       }
       const call = start.played.find((p) => p.agent === name && p.visit === visit);

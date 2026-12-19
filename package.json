@@ -17,6 +17,7 @@
     "test:workflow": "node --test --test-concurrency=1 packages/trackers/test/workflow.journey.ts",
     "test:recovery": "node --test --test-concurrency=1 packages/trackers/test/recovery.journey.ts",
     "test:workflow:live": "mkdir -p .foundry && node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=spec --test-reporter-destination=.foundry/live-workflow.log packages/trackers/test/live.journey.ts",
+    "test:bench:browser": "node --test --test-concurrency=1 packages/bench/test/role-browser.journey.ts",
     "test:sandbox": "node --test --test-concurrency=1 \"packages/sandbox/test/*.journey.ts\"",
     "check": "npm run typecheck && npm test",
     "test:agent": "node --test --test-concurrency=1 packages/agent/test/agent.journey.ts packages/agent/test/seymour-packages.journey.ts packages/ask-agent/test/ask-agent.journey.ts",

@@ -19,6 +19,8 @@ export interface ChecksOutput {
   line: string;
   /** A check is confirmed failing, or the checker named a visual fault: the fixer's to repair. */
   broken: boolean;
+  /** The second look was taken in this step: the judge was called once, over every check that failed. */
+  secondLook?: boolean;
   /** Still broken, and the last fix changed no file. */
   stuck?: boolean;
   results: CheckLine[];
@@ -96,7 +98,8 @@ export async function runChecks(run: ChecksRun): Promise<ChecksDone> {
   const earlier = run.earlier?.outcome === "ran" ? run.earlier : null;
   if (earlier && earlier.head === run.head) {
     const stuck = earlier.broken && !open && earlier.results.some((r) => r.standing === "failed");
-    return done({ ...earlier, broken: stuck, ...(stuck && { stuck }), faults: [] });
+    const { secondLook: _took, ...kept } = earlier;
+    return done({ ...kept, broken: stuck, ...(stuck && { stuck }), faults: [] });
   }
   if (!run.checks.length && !run.faults.length) return done(empty({ outcome: "none", line: "No ticket checks were written." }, none));
   try {
@@ -171,9 +174,11 @@ export async function runChecks(run: ChecksRun): Promise<ChecksDone> {
     }
 
     const corrections: NonNullable<ChecksOutput["corrections"]> = [...(earlier?.corrections ?? [])];
+    let secondLook = false;
     if (suspects.length) {
       for (const { line } of suspects) Object.assign(line, { looked: true, standing: "unchecked" });
       spent = await look(run, points, suspects, signIn, onBase, corrections, notes);
+      secondLook = true;
     }
 
     // Faults the checker named go to the fixer once; the fixer's round is the answer to them.
@@ -185,7 +190,7 @@ export async function runChecks(run: ChecksRun): Promise<ChecksDone> {
     const told = (f: CheckLine) => `${f.name}: ${f.message}${f.point ? `\n  Approved point: ${points[f.point - 1]}` : ""}${f.why ? `\n  Second look: ${f.why}` : ""}`;
     return done({
       outcome: "ran", broken, results, points: found, faults, notes, line: found.length ? countLine(found) : "No ticket checks were counted.",
-      ...(corrections.length && { corrections }),
+      ...(corrections.length && { corrections }), ...(secondLook && { secondLook }),
       reason: broken ? [...failed.map(told), ...faults.map((f) => `visual fault: ${f}`)].join("\n").slice(0, 3000) : "",
     });
   } catch (error) {

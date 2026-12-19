@@ -21,6 +21,8 @@ export { baselineOverrides, checkSuite, decide, formatRoleReport, loadSuite, mis
 export type { RoleBenchOptions, RoleReport, RoleSuite, RoleTotals, RoleVerdict, SwapRun } from "./roles.ts";
 export { pinOf, loadStarts, WRITING_ROLES } from "./role/start.ts";
 export type { Start, StartDef } from "./role/start.ts";
+export { checksOf, runBrowserCheck } from "./role/browse.ts";
+export type { BrowserCheck } from "./role/browse.ts";
 export { playedStart } from "./role/played.ts";
 export type { Measured } from "./role/played.ts";
 export { formatRoleScores, pinStarts, planRole, roleResultsDir, runRole, savedRoleTrials, startsFor, startMinutes } from "./role/run.ts";

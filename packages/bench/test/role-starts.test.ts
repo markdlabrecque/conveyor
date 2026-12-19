@@ -17,7 +17,7 @@ before(() => void delete process.env.NODE_TEST_CONTEXT);
 const starts = await loadStarts(await loadCases(ROOT));
 
 // The roles and the fewest starts the plan asks for each; a later part may add more.
-const COUNTS = { implementer: 14, planner: 10, refiner: 1, replanner: 1, fixer: 1, mender: 1, reviser: 1, reviewer: 3 };
+const COUNTS = { implementer: 14, planner: 10, refiner: 1, replanner: 1, fixer: 1, mender: 1, reviser: 1, reviewer: 3, checker: 1, judge: 2 };
 
 it("the committed starts are the ones the plan names, every one pinned", () => {
   const counted: { [role: string]: number } = {};
@@ -28,8 +28,9 @@ it("the committed starts are the ones the plan names, every one pinned", () => {
 
 const made = factoryWithTwoPrompts();
 
+// The starts that need a browser are played on Docker with real Playwright, in role-browser.journey.ts.
 describe("each start's check passes a right answer and fails a wrong one", { concurrency: 6 }, () => {
-  for (const start of starts) {
+  for (const start of starts.filter((s) => !s.case.browser)) {
     it(`${start.id} (${start.role})`, async () => {
       const outcome = async (way: "right" | "wrong") => {
         const model = exampleBackend(start, way);

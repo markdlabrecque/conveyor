@@ -54,7 +54,7 @@ const USAGE = `foundry <command> [options]
                                        role swapped to the cheaper model, the reviewer's labelled faults, the margin; prints
                                        and saves a switch-or-keep verdict per role under the definitions commit. Saved
                                        trials are reused. Without --yes it prints the most it could cost and stops
-  bench pin                            writes each case's base commit into its case.json, and each start's input pin into its start.json
+  bench pin                            writes each case's base commit into its case.json, and each start's input pin into its start.json; --start names only some starts (a start of a case with a browser is pinned on Docker alone)
   bench role <role> [--model <id>] [--start a,b] [--trials <n>] [--stop-at-usd <n>] [--definitions <commit>] [--yes] [--json]
                                        measures one role alone from the fixed starts in factory/bench/<case>/starts: each trial
                                        is a run through the engine whose earlier agents are played from the start's data and
@@ -385,7 +385,7 @@ async function benchCommand(sub: string | undefined, a: string | undefined, b: s
     await rm(join(data, "pin"), { recursive: true, force: true });
     console.log(changed.length ? `pinned: ${changed.join(", ")}` : "every case is pinned");
     // The starts are pinned on the cases as they are now, so the case pins come first.
-    const pinned = await pinStarts({ factory: root, data, executor: executor(), warn });
+    const pinned = await pinStarts({ factory: root, data, executor: executor(), warn, ...(flags.start && { starts: flags.start.split(",").map((x) => x.trim()).filter(Boolean) }) });
     console.log(pinned.length ? `pinned starts: ${pinned.join(", ")}` : "every start is pinned");
     return 0;
   }

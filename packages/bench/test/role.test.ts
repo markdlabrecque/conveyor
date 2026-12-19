@@ -176,17 +176,20 @@ test("foundry bench role prints the most it could cost and starts nothing withou
 
 test("foundry bench pin writes the pins of every start, the ones the harness then accepts, and changes nothing on a second run", { timeout: 300_000 }, async () => {
   const made = factoryWithTwoPrompts();
-  const committed = (await loadStarts(await loadCases(made.factory))).map((s) => [s.id, s.input]);
-  for (const s of await loadStarts(await loadCases(made.factory))) {
+  // The starts that need a browser are pinned on Docker (role-browser.journey.ts); the local executor leaves them as they are and says so.
+  const local = async () => (await loadStarts(await loadCases(made.factory))).filter((s) => !s.case.browser);
+  const committed = (await local()).map((s) => [s.id, s.input]);
+  for (const s of await local()) {
     const raw = JSON.parse(readFileSync(join(s.dir, "start.json"), "utf8"));
     delete raw.input;
     writeFileSync(join(s.dir, "start.json"), `${JSON.stringify(raw, null, 2)}\n`);
   }
-  assert.equal((await loadStarts(await loadCases(made.factory))).every((s) => s.input === undefined), true);
+  assert.equal((await local()).every((s) => s.input === undefined), true);
   const first = cli(made, "bench", "pin");
   assert.equal(first.status, 0, first.stderr);
   assert.match(first.stdout, /pinned starts: .*small-fix\/implementer/);
-  assert.deepEqual((await loadStarts(await loadCases(made.factory))).map((s) => [s.id, s.input]), committed, "the committed pins are what a fresh pin finds");
+  assert.match(first.stderr, /browser-checks\/checker is not pinned: .*need a browser, which only the Docker executor has/);
+  assert.deepEqual((await local()).map((s) => [s.id, s.input]), committed, "the committed pins are what a fresh pin finds");
   assert.match(cli(made, "bench", "pin").stdout, /every start is pinned/);
 });
 

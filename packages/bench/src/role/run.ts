@@ -8,7 +8,7 @@ import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
-  Engine, finals, loadDefinitions, SqliteJournal, workflowOf, type AgentBackend, type Definitions, type Executor, type Json, type RunState,
+  Engine, LocalExecutor, callsOf, finals, loadDefinitions, SqliteJournal, workflowOf, type AgentBackend, type Definitions, type Executor, type Json, type RunState,
 } from "@foundry/kernel";
 import { TicketDeliverer, LocalForge } from "@foundry/trackers";
 import type { BenchCase } from "../cases.ts";
@@ -17,6 +17,7 @@ import { caseWorkflow, ticketCeiling } from "../cost.ts";
 import { variantSlug, withModels } from "../models.ts";
 import { catches } from "../review/score.ts";
 import { driveAnswering, inFreshWorkspace, setUpRevision, setUpWork, tailOf, watched } from "../run.ts";
+import { runBrowserCheck } from "./browse.ts";
 import { missed } from "./expects.ts";
 import { playedStart, type Measured } from "./played.ts";
 import { loadStarts, writePin, writes, type Start } from "./start.ts";
@@ -115,6 +116,12 @@ function agentDef(definitions: Definitions, role: string) {
   return found;
 }
 
+/** The browser is the Docker executor's: a local workspace cannot start the page or run a check, so no trial of such a start could be scored. */
+function needBrowser(starts: Start[], executor: Executor | undefined): void {
+  const needs = starts.filter((s) => s.case.browser);
+  if (needs.length && (!executor || executor instanceof LocalExecutor)) throw new Error(`${needs.map((s) => s.id).join(", ")} need a browser, which only the Docker executor has; run with --executor docker`);
+}
+
 /** The most agent minutes a trial of the start can take: the measured agent's own limit, each try of its step counted. */
 export function startMinutes(definitions: Definitions, start: Start): number {
   const workflow = caseWorkflow(definitions, start.case.workflow)?.workflow;
@@ -146,6 +153,7 @@ export async function runRole(options: RoleOptions): Promise<RoleRun> {
   const starts = await startsFor(options.factory, options.role, options.starts);
   const unpinned = starts.filter((s) => s.input === undefined);
   if (unpinned.length) throw new Error(`${unpinned.map((s) => s.id).join(", ")} ${unpinned.length > 1 ? "have" : "has"} no pin; run foundry bench pin first`);
+  needBrowser(starts, options.executor);
   const model = options.model ?? agentDef(loaded.definitions, options.role).model;
   const overrides = model === agentDef(loaded.definitions, options.role).model ? {} : { [options.role]: model };
   const swapped = withModels(loaded.definitions, overrides);
@@ -219,7 +227,7 @@ async function playTo(input: {
   const { run, start, work } = input;
   const c = start.case;
   const { repo, forge, withProject } = await setUpWork(c, input.definitions, work);
-  const measured: Measured = { input: null, drift: null, output: null };
+  const measured: Measured = { input: null, drift: null, output: null, turns: null, durationMs: null };
   const played = playedStart(start, input.agent, measured, { ...(input.pinning && { pinning: true }) });
   run.watch.current = watched(played, c, repo, []);
   const ticket = c.revise ? await setUpRevision(c, forge, repo) : c.ticket;
@@ -231,12 +239,18 @@ async function playTo(input: {
 }
 
 /** The input pin of each start, read by playing the run up to the measured call; the call itself is never made. */
-export async function pinStarts(options: { factory: string; data: string; definitions?: string; executor?: Executor; warn?: (m: string) => void }): Promise<string[]> {
+export async function pinStarts(options: { factory: string; data: string; definitions?: string; executor?: Executor; warn?: (m: string) => void; /** `case/name` of the starts to pin; every start when absent. */ starts?: string[] }): Promise<string[]> {
   const loaded = await loadDefinitions(options.factory, options.definitions ? { commit: options.definitions } : {});
   const run = await prepare(options.data, options.executor, options.warn);
   const changed: string[] = [];
   const refuse: AgentBackend = { run: () => { throw new Error("pinning never calls the model under test"); } };
-  for (const start of await loadStarts(await loadCases(options.factory))) {
+  for (const start of (await loadStarts(await loadCases(options.factory))).filter((s) => !options.starts || options.starts.includes(s.id))) {
+    try {
+      needBrowser([start], options.executor);
+    } catch (error) {
+      options.warn?.(`${start.id} is not pinned: ${(error as Error).message}`);
+      continue;
+    }
     const work = join(options.data, "work", `pin-${slug(start.id)}`);
     try {
       const played = await playTo({ run, start, definitions: loaded.definitions, commit: loaded.commit, work, agent: refuse, pinning: true });
@@ -264,29 +278,31 @@ async function trial({ run, options, start, commit, model, definitions, number, 
     const voided = (why: string, halt: boolean): VoidTrial => ({ start: start.id, trial: number, void: why, costUsd: sum((r) => r.costUsd), halt });
     if (measured.drift) return voided(`its input no longer hashes to the pin (${measured.drift.actual.slice(0, 12)}, pinned ${measured.drift.expected.slice(0, 12)}); run foundry bench pin`, false);
     const workflow = workflowOf(played.withProject, `bench-${c.id}`, c.workflow)!;
-    const calls = finals(await run.store.events(runId)).filter((e) => {
-      const def = workflow.steps[e.step!];
-      return def?.kind === "agent" && def.agent.name === start.measured.agent;
-    });
+    const calls = finals(await run.store.events(runId)).filter(callsOf(workflow, start.measured.agent));
     const call = calls[start.measured.visit - 1];
     if (!call || measured.input === null) {
       // A usage limit or an outage parks the run with no final step; the run's own reason says which, and when it goes on.
       const reason = (await run.store.run(runId))?.reason;
       return voided(`the run ended ${played.state} before call ${start.measured.visit} of ${start.measured.agent}${reason ? `: ${reason}` : ""}`, true);
     }
-    const status = call.payload.status as string;
-    const error = (call.payload.error as string | undefined) ?? null;
+    // The judge's call is inside the checks step, which ends failed whenever a check is confirmed failing: that is the step's own
+    // result, not the judge's. The judge's is its answer; with none the call failed, and the step does not keep why (a login that
+    // ended or an outage ends the run before the call is counted, and is void as any other step's is).
+    const inStep = workflow.steps[call.step!]?.kind === "browser";
+    const status = inStep ? (measured.output !== null ? "succeeded" : "failed") : call.payload.status as string;
+    const error = inStep ? (measured.output !== null ? null : "the judge gave no answer") : (call.payload.error as string | undefined) ?? null;
     // Only what the model itself did scores against it: an answer that does not fit its schema, or a limit of the step's own.
     // A login that expired, a model that will not load, an outage or a refused setup says nothing of the model and is void.
     const errorClass = call.payload.errorClass as string | undefined;
-    const modelsOwn = errorClass === "invalid" || (errorClass === "limit" && call.payload.resumeAt === undefined);
+    const modelsOwn = inStep || errorClass === "invalid" || (errorClass === "limit" && call.payload.resumeAt === undefined);
     if (status !== "succeeded" && !modelsOwn) return voided(`the ${start.measured.agent} step ${status}${errorClass ? ` (${errorClass})` : ""}${error ? `: ${error}` : ""}`, true);
     const row = rows.find((r) => r.step === call.step && r.visit === call.payload.visit);
-    const output = (call.payload.output ?? null) as Json;
+    // The step's output is the checks' results; the call's own is what the judge said.
+    const output = (inStep ? measured.output : call.payload.output ?? null) as Json;
     const base = {
       start: start.id, startHash: start.hash, role: start.role, model, definitions: commit, trial: number, runId, state: played.state,
       step: { status, error }, output: measured.output ?? output, costUsd: sum((r) => r.costUsd), inputTokens: sum((r) => r.inputTokens), outputTokens: sum((r) => r.outputTokens),
-      turns: row?.turns ?? 0, durationMs: row?.finishedAt ? row.finishedAt - row.startedAt : 0, at: new Date().toISOString(),
+      turns: inStep ? measured.turns ?? 0 : row?.turns ?? 0, durationMs: inStep ? measured.durationMs ?? 0 : row?.finishedAt ? row.finishedAt - row.startedAt : 0, at: new Date().toISOString(),
     };
     if (status !== "succeeded") {
       return { ...base, gates: null, check: null, passed: false, why: `the ${start.measured.agent} step ${status}${error ? `: ${error}` : ""}` };
@@ -346,14 +362,21 @@ async function judge(input: {
     const ran = await gatesOn({ options, definitions: input.definitions, c, from, ref, tree: join(work, "gates"), dir: join(options.data, "role-run", "checks", `${runId}-gates`), runId: `${runId}-gates` });
     gates = ran.map((g) => ({ ...g, baseline: g.exitCode !== 0 && failedAtBase.includes(g.name) }));
   }
-  const checked = await inFreshWorkspace({
+  const ran = check.run ? await inFreshWorkspace({
     ...(options.executor && { executor: options.executor }), definitions: input.definitions, environment: c.environment, from, ref, hidden, tree: join(work, "checked"),
     dir: join(options.data, "role-run", "checks", `${runId}-check`), runId: `${runId}-check`,
     ...(!writes(start.role) && { extra: { "output.json": `${JSON.stringify(input.output)}\n` } }),
   }, async (workspace, signal) => {
     const { exitCode, output } = await workspace.run(check.run!, signal);
     return { exitCode, output: tailOf(output) };
-  });
+  }) : null;
+  // A reader's checks that are code are run in a browser on versions of the page, whatever the answer was.
+  const browsed = check.browser ? await runBrowserCheck({
+    start, check: check.browser, output: input.output, ...(options.executor && { executor: options.executor }), definitions: input.definitions, from: input.repo,
+    work: join(work, "browser"), dir: join(options.data, "role-run", "checks", `${runId}-browser`), runId: `${runId}-browser`,
+  }) : null;
+  const parts = [ran, browsed].filter((p): p is { exitCode: number; output: string } => p !== null);
+  const checked = { exitCode: parts.find((p) => p.exitCode !== 0)?.exitCode ?? 0, output: tailOf(parts.map((p) => p.output).join("\n")) };
   const brokenGates = (gates ?? []).filter((g) => g.exitCode !== 0 && !g.baseline).map((g) => g.name);
   const passed = !brokenGates.length && checked.exitCode === 0;
   const why = brokenGates.length ? `the gates failed: ${brokenGates.join(", ")}` : checked.exitCode === 0 ? "the gates and the start's check passed" : `the start's check failed (exit ${checked.exitCode})`;
