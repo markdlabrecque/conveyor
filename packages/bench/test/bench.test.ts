@@ -293,9 +293,10 @@ test("a stop at a dollar amount starts no further trial, counts a failed agent s
 // Intent: FOUN-193 part 2, "foundry bench run --model <role>=<model> overrides one agent's model for that run, records
 // the overrides in each TrialResult, and bench compare treats a commit plus overrides as one variant, so a role swap
 // needs no definitions commit. Compare shows per-step cost, rework rounds (fix, rework, replan) and escalations beside
-// pass counts, and never calls a difference an improvement." The model is played: the reviewer on Opus costs $0.10 a
+// pass counts, and never calls a difference an improvement." The model is played: the swapped reviewer costs $0.10 a
 // call instead of $0.02, and its first review of a run holds a blocking finding.
-const OPUS = "claude-opus-5-5";
+// A model no definitions commit gives the reviewer, so a swap to it is visible whatever the reviewer defaults to.
+const SWAPPED = "claude-haiku-5-5";
 
 function swapSetup() {
   const made = factoryWithTwoPrompts();
@@ -306,7 +307,7 @@ function swapSetup() {
     async run(request: Parameters<typeof played.run>[0]) {
       (models[request.agent.name] ??= new Set()).add(request.agent.model);
       const out = await played.run(request);
-      if (request.agent.name !== "reviewer" || request.agent.model !== OPUS) return out;
+      if (request.agent.name !== "reviewer" || request.agent.model !== SWAPPED) return out;
       const seen = (reviews.get(request.workspace.dir) ?? 0) + 1;
       reviews.set(request.workspace.dir, seen);
       return { usage: { ...out.usage, costUsd: 0.1 }, output: { ...(out.output as object), blocking: seen === 1 ? ["Check the clamp's upper bound."] : [] } } as typeof out;
@@ -318,22 +319,23 @@ function swapSetup() {
 test("a swapped role runs on the other model, every other agent keeps its own, and the trial records the swap", async () => {
   const { made, agent, models } = swapSetup();
   const defined = (await loadDefinitions(made.factory, { commit: made.a })).definitions.agents;
-  assert.equal(defined.reviewer!.model, "claude-sonnet-5-5");
+  const own = defined.reviewer!.model;
+  assert.notEqual(own, SWAPPED);
   const options = { factory: made.factory, data: made.data, definitions: made.a, trials: 1, cases: ["small-fix"], agent };
   const [plain] = await runBench(options);
-  assert.deepEqual([...models.reviewer!], ["claude-sonnet-5-5"]);
+  assert.deepEqual([...models.reviewer!], [own]);
   models.reviewer!.clear();
-  const [swapped] = await runBench({ ...options, models: { reviewer: OPUS } });
-  assert.deepEqual([...models.reviewer!], [OPUS]);
+  const [swapped] = await runBench({ ...options, models: { reviewer: SWAPPED } });
+  assert.deepEqual([...models.reviewer!], [SWAPPED]);
   assert.deepEqual([...models.planner!], [defined.planner!.model]);
   assert.deepEqual([...models.implementer!], [defined.implementer!.model]);
   // The journal's own step rows hold the model the step ran on.
   const store = new SqliteJournal(join(made.data, "journal.sqlite"));
-  assert.deepEqual((await store.steps(swapped!.runId)).filter((s) => s.step === "review").map((s) => s.model), [OPUS, OPUS]);
-  assert.deepEqual((await store.steps(plain!.runId)).filter((s) => s.step === "review").map((s) => s.model), ["claude-sonnet-5-5"]);
-  assert.deepEqual([plain!.overrides, swapped!.overrides], [{}, { reviewer: OPUS }]);
+  assert.deepEqual((await store.steps(swapped!.runId)).filter((s) => s.step === "review").map((s) => s.model), [SWAPPED, SWAPPED]);
+  assert.deepEqual((await store.steps(plain!.runId)).filter((s) => s.step === "review").map((s) => s.model), [own]);
+  assert.deepEqual([plain!.overrides, swapped!.overrides], [{}, { reviewer: SWAPPED }]);
   // The two are saved apart, each numbered from 1, and a swap needs no definitions commit.
-  assert.deepEqual(readdirSync(join(made.data, "results")).sort(), [made.a, `${made.a}+reviewer=${OPUS}`].sort());
+  assert.deepEqual(readdirSync(join(made.data, "results")).sort(), [made.a, `${made.a}+reviewer=${SWAPPED}`].sort());
   assert.deepEqual([plain!.trial, swapped!.trial], [1, 1]);
   assert.equal((await savedResults(made.data)).length, 2);
 });
@@ -341,12 +343,12 @@ test("a swapped role runs on the other model, every other agent keeps its own, a
 test("a role no agent has, a value that is not a full model id and a repeated role with another model start no trial", async () => {
   const { made, agent } = swapSetup();
   const options = { factory: made.factory, data: made.data, definitions: made.a, trials: 1, cases: ["small-fix"], agent };
-  await assert.rejects(runBench({ ...options, models: { reviwer: OPUS } }), /no agent named reviwer; the roles are .*reviewer/);
+  await assert.rejects(runBench({ ...options, models: { reviwer: SWAPPED } }), /no agent named reviwer; the roles are .*reviewer/);
   await assert.rejects(runBench({ ...options, models: { reviewer: "opus" } }), /"opus" is not a full model id/);
   assert.throws(() => parseModelFlags(["reviewer"]), /takes <role>=<model>/);
   assert.throws(() => parseModelFlags(["reviewer="]), /takes <role>=<model>/);
-  assert.throws(() => parseModelFlags([`reviewer=${OPUS}`, "reviewer=claude-sonnet-5-5"]), /twice, with different models/);
-  assert.deepEqual(parseModelFlags([`reviewer=${OPUS}`, `planner=${OPUS}`, `reviewer=${OPUS}`]), { reviewer: OPUS, planner: OPUS });
+  assert.throws(() => parseModelFlags([`reviewer=${SWAPPED}`, "reviewer=claude-sonnet-5-5"]), /twice, with different models/);
+  assert.deepEqual(parseModelFlags([`reviewer=${SWAPPED}`, `planner=${SWAPPED}`, `reviewer=${SWAPPED}`]), { reviewer: SWAPPED, planner: SWAPPED });
   assert.deepEqual(readdirSync(made.data).includes("results"), false);
 });
 
@@ -354,12 +356,12 @@ test("compare treats a commit plus its swaps as one variant and shows step cost,
   const { made, agent } = swapSetup();
   const options = { factory: made.factory, data: made.data, definitions: made.b, trials: 2, cases: ["small-fix", "needs-question"], agent };
   await runBench(options);
-  await runBench({ ...options, models: { reviewer: OPUS } });
+  await runBench({ ...options, models: { reviewer: SWAPPED } });
   const results = await savedResults(made.data);
   const a = made.b.slice(0, 8);
-  const b = `${a}+reviewer=${OPUS}`;
+  const b = `${a}+reviewer=${SWAPPED}`;
   const compared = compareBench(results, a, b);
-  assert.deepEqual([compared.a, compared.b, compared.overridesA, compared.overridesB], [made.b, made.b, {}, { reviewer: OPUS }]);
+  assert.deepEqual([compared.a, compared.b, compared.overridesA, compared.overridesB], [made.b, made.b, {}, { reviewer: SWAPPED }]);
   const row = (id: string) => compared.cases.find((c) => c.case === id)!;
   const near = (x: number | undefined, y: number) => assert.ok(Math.abs((x ?? NaN) - y) < 1e-9, `${x} is not ${y}`);
   // Played usage: the planner, reviewer and fixer cost $0.02 a call; the Opus reviewer $0.10, and it reviews twice because it blocks the first time. The edges line makes the implementer pass.
@@ -375,7 +377,7 @@ test("compare treats a commit plus its swaps as one variant and shows step cost,
   assert.deepEqual([row("small-fix").a.passes, row("small-fix").b.passes], [2, 2]);
   assert.doesNotMatch(JSON.stringify(compared), /improv|better|regress|worse/i);
   const text = formatComparison(compared);
-  assert.match(text, new RegExp(`A = ${made.b.slice(0, 12)}  B = ${made.b.slice(0, 12)} \\+reviewer=${OPUS}`));
+  assert.match(text, new RegExp(`A = ${made.b.slice(0, 12)}  B = ${made.b.slice(0, 12)} \\+reviewer=${SWAPPED}`));
   assert.match(text, /fix\/rework\/replan\s+A\s+0\.00\/0\.00\/0\.00\s+B\s+0\.00\/1\.00\/0\.00/);
   assert.match(text, /escalations\s+A\s+2\/2\s+B\s+2\/2/);
   assert.match(text, /cost of rework\s+A\s+\$0\.0000\s+B\s+\$0\.0200/);
@@ -383,7 +385,7 @@ test("compare treats a commit plus its swaps as one variant and shows step cost,
   assert.doesNotMatch(text, /improv|better|regress|worse/i);
   // Neither side is the other, and a swap nobody ran is not a variant.
   assert.throws(() => compareBench(results, a, a), /same commit and models/);
-  assert.throws(() => compareBench(results, a, `${a}+planner=${OPUS}`), /no bench results at definitions commit ".*" with models \+planner=/);
+  assert.throws(() => compareBench(results, a, `${a}+planner=${SWAPPED}`), /no bench results at definitions commit ".*" with models \+planner=/);
   assert.throws(() => compareBench(results, a, `${a}+reviewer`), /is not <role>=<model>/);
 });
 
@@ -399,12 +401,12 @@ test("foundry bench run --model is repeatable, names what it swaps, and refuses 
   const cli = (...args: string[]) => spawnSync(process.execPath, [CLI, ...args, "--factory", made.factory, "--data", made.data], {
     encoding: "utf8", env: { ...process.env, OTEL_EXPORTER_OTLP_ENDPOINT: "", FOUNDRY_EXECUTOR: "local", ANTHROPIC_API_KEY: "", CLAUDE_CODE_OAUTH_TOKEN: "" },
   });
-  const shown = cli("bench", "run", "--case", "small-fix", "--model", `reviewer=${OPUS}`, "--model", "planner=claude-sonnet-5-5");
+  const shown = cli("bench", "run", "--case", "small-fix", "--model", `reviewer=${SWAPPED}`, "--model", "planner=claude-sonnet-5-5");
   assert.equal(shown.status, 2, shown.stderr);
-  assert.match(shown.stdout, new RegExp(`\\nmodels reviewer=${OPUS} planner=claude-sonnet-5-5\\n`));
-  const json = JSON.parse(cli("bench", "run", "--case", "small-fix", "--model", `reviewer=${OPUS}`, "--json").stdout);
-  assert.deepEqual(json.models, { reviewer: OPUS });
-  const unknown = cli("bench", "run", "--model", `reviwer=${OPUS}`);
+  assert.match(shown.stdout, new RegExp(`\\nmodels reviewer=${SWAPPED} planner=claude-sonnet-5-5\\n`));
+  const json = JSON.parse(cli("bench", "run", "--case", "small-fix", "--model", `reviewer=${SWAPPED}`, "--json").stdout);
+  assert.deepEqual(json.models, { reviewer: SWAPPED });
+  const unknown = cli("bench", "run", "--model", `reviwer=${SWAPPED}`);
   assert.equal(unknown.status, 1);
   assert.match(unknown.stderr, /no agent named reviwer/);
   assert.equal(cli("bench", "run", "--model", "reviewer").status, 1);
@@ -416,17 +418,17 @@ test("foundry bench compare takes <commit>+<role>=<model> as a variant of the sa
   const { made, agent } = swapSetup();
   const options = { factory: made.factory, data: join(made.data, "bench"), definitions: made.b, trials: 1, cases: ["small-fix"], agent };
   await runBench(options);
-  await runBench({ ...options, models: { reviewer: OPUS } });
+  await runBench({ ...options, models: { reviewer: SWAPPED } });
   const cli = (...args: string[]) => spawnSync(process.execPath, [CLI, ...args, "--factory", made.factory, "--data", made.data], {
     encoding: "utf8", env: { ...process.env, OTEL_EXPORTER_OTLP_ENDPOINT: "", FOUNDRY_EXECUTOR: "local" },
   });
-  const [a, b] = [made.b.slice(0, 10), `${made.b.slice(0, 10)}+reviewer=${OPUS}`];
+  const [a, b] = [made.b.slice(0, 10), `${made.b.slice(0, 10)}+reviewer=${SWAPPED}`];
   const text = cli("bench", "compare", a, b);
   assert.equal(text.status, 0, text.stderr);
-  assert.match(text.stdout, new RegExp(`B = ${made.b.slice(0, 12)} \\+reviewer=${OPUS}`));
+  assert.match(text.stdout, new RegExp(`B = ${made.b.slice(0, 12)} \\+reviewer=${SWAPPED}`));
   assert.match(text.stdout, /cost of review\s+A\s+\$0\.0200\s+B\s+\$0\.2000/);
   const json = JSON.parse(cli("bench", "compare", a, b, "--json").stdout);
-  assert.deepEqual([json.overridesA, json.overridesB, json.cases[0].b.rounds.rework], [{}, { reviewer: OPUS }, 1]);
+  assert.deepEqual([json.overridesA, json.overridesB, json.cases[0].b.rounds.rework], [{}, { reviewer: SWAPPED }, 1]);
   const same = cli("bench", "compare", a, a);
   assert.equal(same.status, 1);
   assert.match(same.stderr, /same commit and models/);
@@ -441,11 +443,11 @@ test("two variants of one commit never prepare a trial in the same folder, and a
   await runBench(options);
   const plain = new Set(repos.map((r) => dirname(r)));
   repos.length = 0;
-  await runBench({ ...options, models: { reviewer: OPUS } });
+  await runBench({ ...options, models: { reviewer: SWAPPED } });
   const swapped = new Set(repos.map((r) => dirname(r)));
   assert.ok(plain.size > 0 && swapped.size > 0);
   assert.deepEqual([...swapped].filter((d) => plain.has(d)), []);
-  await runBench({ ...options, models: { reviewer: OPUS }, trials: 2, stopAtUsd: 0.01 });
+  await runBench({ ...options, models: { reviewer: SWAPPED }, trials: 2, stopAtUsd: 0.01 });
   const stops = readdirSync(join(made.data, "stops"));
   assert.equal(stops.length, 1);
   assert.match(stops[0]!, new RegExp(`^${made.b.slice(0, 12)}-[0-9a-f]{8}-`));
