@@ -118,7 +118,8 @@ async function scripts(): Promise<Map<string, string>> {
 }
 
 /** Opens the page at a hash, with the storage a reload would keep, and returns it after its first draw. */
-async function open(hash: string, session = new Map<string, string>(), local = new Map<string, string>()) {
+async function open(hash: string) {
+  const session = new Map<string, string>(), local = new Map<string, string>();
   const files = await scripts();
   const dir = join(scratch, `load-${++loads}`);
   for (const [name, text] of files) {
@@ -192,8 +193,8 @@ async function open(hash: string, session = new Map<string, string>(), local = n
 const settle = () => new Promise((resolve) => setTimeout(resolve, 150));
 const minute = () => { clock += 61_000; };
 
-async function viewing<T>(hash: string, body: (opened: Awaited<ReturnType<typeof open>>) => Promise<T>, session?: Map<string, string>, local?: Map<string, string>) {
-  const opened = await open(hash, session, local);
+async function viewing<T>(hash: string, body: (opened: Awaited<ReturnType<typeof open>>) => Promise<T>) {
+  const opened = await open(hash);
   try { return await body(opened); } finally { opened.restore(); Date.now = realNow; }
 }
 
