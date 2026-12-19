@@ -1,0 +1,13 @@
+{
+  "summary": "Mark an item with 5 or fewer left in the lines summary builds, as \"Low stock: Tea (3 left)\".",
+  "steps": [
+    "In src/summary.js add the line \"Low stock: <name> (<n> left)\" for items with 5 or fewer left",
+    "Test the limit and an item above it"
+  ],
+  "files": [
+    "src/summary.js",
+    "test/summary.test.js"
+  ],
+  "risks": [],
+  "needs_input": false
+}

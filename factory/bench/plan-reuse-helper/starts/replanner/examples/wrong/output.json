@@ -1,0 +1,13 @@
+{
+  "summary": "Round the price in a new helper src/rounding.js and use it in the menu.",
+  "steps": [
+    "Add src/rounding.js with a rounding function",
+    "Use it in src/menu.js"
+  ],
+  "files": [
+    "src/rounding.js",
+    "src/menu.js"
+  ],
+  "risks": [],
+  "needs_input": false
+}

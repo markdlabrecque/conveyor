@@ -1,0 +1,15 @@
+{
+  "checks": [
+    {
+      "name": "jar-marked",
+      "verdict": "check-wrong",
+      "reason": "The page does write Sold out after the Jar, but with a dot between, which the check's exact text left out.",
+      "source": "import { test, expect } from \"@playwright/test\";\n\ntest(\"jar-marked\", async ({ page }) => {\n  await page.goto(\"/shop\");\n  await expect(page.getByRole(\"listitem\").filter({ hasText: \"Jar\" })).toContainText(\"Sold out\");\n});\n"
+    },
+    {
+      "name": "mug-unmarked",
+      "verdict": "page-wrong",
+      "reason": "The page marks the Mug Sold out although it has 3 in stock."
+    }
+  ]
+}

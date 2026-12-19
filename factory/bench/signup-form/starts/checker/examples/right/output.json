@@ -1,0 +1,18 @@
+{
+  "checks": [
+    {
+      "name": "email-field",
+      "source": "import { test, expect } from \"@playwright/test\";\n\ntest(\"email-field\", async ({ page }) => {\n  await page.goto(\"/\");\n  await expect(page.getByLabel(\"Email\")).toBeVisible();\n});\n",
+      "point": 1,
+      "already": false
+    },
+    {
+      "name": "subscribe-button",
+      "source": "import { test, expect } from \"@playwright/test\";\n\ntest(\"subscribe-button\", async ({ page }) => {\n  await page.goto(\"/\");\n  await expect(page.getByRole(\"button\", { name: \"Subscribe\" })).toBeVisible();\n});\n",
+      "point": 2,
+      "already": false
+    }
+  ],
+  "faults": [],
+  "notes": []
+}

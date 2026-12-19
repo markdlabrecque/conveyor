@@ -1,0 +1,71 @@
+{
+  "role": "checker",
+  "measured": {
+    "agent": "checker",
+    "visit": 1
+  },
+  "played": [
+    {
+      "agent": "planner",
+      "visit": 1,
+      "output": {
+        "summary": "Mark sold-out products on the shop page.",
+        "steps": [
+          "Change the page"
+        ],
+        "files": [
+          "src/page.js"
+        ],
+        "risks": [],
+        "needs_input": false,
+        "points": [
+          "The Jar, which has none in stock, is marked Sold out.",
+          "The Tea and the Mug, which are in stock, are not marked."
+        ],
+        "pages": [
+          {
+            "address": "/shop",
+            "name": "shop",
+            "signIn": false
+          }
+        ]
+      }
+    },
+    {
+      "agent": "implementer",
+      "visit": 1,
+      "output": {
+        "summary": "Made the change.",
+        "tests_added": [],
+        "notes": [],
+        "made_up": []
+      }
+    }
+  ],
+  "check": {
+    "browser": {
+      "pages": [
+        {
+          "name": "right page",
+          "files": "files/implementer-1",
+          "expect": "pass"
+        },
+        {
+          "name": "nothing marked",
+          "expect": "fail"
+        },
+        {
+          "name": "every product marked",
+          "files": "hidden/pages/all-marked",
+          "expect": "fail"
+        },
+        {
+          "name": "the wrong product marked",
+          "files": "hidden/pages/tea-marked",
+          "expect": "fail"
+        }
+      ]
+    }
+  },
+  "input": "4840abd1187cf67ebf58a0a5d5d4bea105bae20286f750f9f621c20d30af8641"
+}

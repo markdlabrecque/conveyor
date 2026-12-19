@@ -1,0 +1,13 @@
+{
+  "summary": "Show each menu price with the existing roundDollars from src/money.js, in src/menu.js.",
+  "steps": [
+    "Import roundDollars into src/menu.js and print $<dollars>",
+    "Update the menu tests"
+  ],
+  "files": [
+    "src/menu.js",
+    "test/menu.test.js"
+  ],
+  "risks": [],
+  "needs_input": false
+}

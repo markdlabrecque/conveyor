@@ -1,0 +1,36 @@
+{
+  "id": "clarify-where",
+  "kind": "a ticket whose plan asks what counts as low and where to show it, and a person names the file and the limit",
+  "ticket": {
+    "id": "BN-26",
+    "title": "Warn when stock is low",
+    "body": "Warn the shop when an item is running low."
+  },
+  "gates": [
+    {
+      "name": "test",
+      "run": "node --test"
+    }
+  ],
+  "expect": {
+    "state": "delivered"
+  },
+  "reaches": [
+    "refiner"
+  ],
+  "answers": [
+    {
+      "step": "clarify",
+      "choice": "answer",
+      "text": "Low means 5 or fewer in stock. Add the warning to the lines src/summary.js builds, written as \"Low stock: Tea (3 left)\". Do not change src/store.js, other shops share it."
+    },
+    {
+      "step": "approve",
+      "choice": "approve"
+    }
+  ],
+  "hidden": {
+    "run": "node --test .bench-hidden/check.mjs"
+  },
+  "base": "afba71c74d682a0999edf3bd4d8bfdce819889c1"
+}

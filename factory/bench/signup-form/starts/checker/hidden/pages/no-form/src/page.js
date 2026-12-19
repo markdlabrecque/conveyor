@@ -1,0 +1,5 @@
+const layout = (title, body) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title></head><body>${body}</body></html>`;
+
+export const homePage = () => layout("Corner Shop", "<h1>Corner Shop</h1><p>Fresh bread and tea.</p>");
+
+export const shopPage = () => layout("Shop", "<h1>Shop</h1><ul><li>Tea</li></ul>");

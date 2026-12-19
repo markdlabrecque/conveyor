@@ -1,0 +1,24 @@
+{
+  "checks": [
+    {
+      "name": "jar-marked",
+      "source": "import { test, expect } from \"@playwright/test\";\n\ntest(\"jar-marked\", async ({ page }) => {\n  await page.goto(\"/shop\");\n  await expect(page.getByRole(\"listitem\").filter({ hasText: \"Jar\" })).toContainText(\"Sold out\");\n});\n",
+      "point": 1,
+      "already": false
+    },
+    {
+      "name": "tea-unmarked",
+      "source": "import { test, expect } from \"@playwright/test\";\n\ntest(\"tea-unmarked\", async ({ page }) => {\n  await page.goto(\"/shop\");\n  await expect(page.getByRole(\"listitem\").filter({ hasText: \"Tea\" })).not.toContainText(\"Sold out\");\n});\n",
+      "point": 2,
+      "already": false
+    },
+    {
+      "name": "mug-unmarked",
+      "source": "import { test, expect } from \"@playwright/test\";\n\ntest(\"mug-unmarked\", async ({ page }) => {\n  await page.goto(\"/shop\");\n  await expect(page.getByRole(\"listitem\").filter({ hasText: \"Mug\" })).not.toContainText(\"Sold out\");\n});\n",
+      "point": 2,
+      "already": false
+    }
+  ],
+  "faults": [],
+  "notes": []
+}

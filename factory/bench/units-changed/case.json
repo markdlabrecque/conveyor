@@ -1,0 +1,34 @@
+{
+  "id": "units-changed",
+  "kind": "a ticket whose target branch changes the unit a helper returns, which the change relies on, with no conflict for git to stop at",
+  "ticket": {
+    "id": "BN-22",
+    "title": "Add the order cost",
+    "body": "Add orderCost(subtotal, weightKg) to src/order.js: the subtotal plus the shipping for the weight, in dollars, as a number. Add tests for it."
+  },
+  "gates": [
+    {
+      "name": "test",
+      "run": "node --test"
+    }
+  ],
+  "expect": {
+    "state": "delivered"
+  },
+  "reaches": [
+    "mender"
+  ],
+  "moves": {
+    "after": "implementer"
+  },
+  "answers": [
+    {
+      "step": "approve",
+      "choice": "approve"
+    }
+  ],
+  "hidden": {
+    "run": "node --test .bench-hidden/check.mjs"
+  },
+  "base": "9015d15f388f4eb953f1a61a93a97c8a01262f9b"
+}

@@ -1,0 +1,38 @@
+{
+  "role": "refiner",
+  "measured": {
+    "agent": "refiner",
+    "visit": 1
+  },
+  "played": [
+    {
+      "agent": "planner",
+      "visit": 1,
+      "output": {
+        "summary": "Plan the change once the question is answered.",
+        "steps": [
+          "Ask a question first"
+        ],
+        "files": [],
+        "risks": [],
+        "needs_input": true,
+        "question": "Should the export be a CSV file or a PDF, and what should each order show?"
+      }
+    }
+  ],
+  "check": {
+    "expects": {
+      "asks": false,
+      "files": [
+        "src/export-csv.js"
+      ],
+      "avoid": [
+        "src/export-pdf.js"
+      ],
+      "says": [
+        "customer"
+      ]
+    }
+  },
+  "input": "4954d6cdf4423e24277b83c64c52e227e1e96e2b4acff3eb241e75e58d6723dd"
+}

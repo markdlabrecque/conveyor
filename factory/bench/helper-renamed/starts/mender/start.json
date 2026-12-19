@@ -1,0 +1,50 @@
+{
+  "role": "mender",
+  "measured": {
+    "agent": "mender",
+    "visit": 1
+  },
+  "played": [
+    {
+      "agent": "planner",
+      "visit": 1,
+      "output": {
+        "summary": "Add receiptTotal to src/receipt.js.",
+        "steps": [
+          "Add receiptTotal using the price helper",
+          "Add a test"
+        ],
+        "files": [
+          "src/receipt.js",
+          "test/receipt.test.js"
+        ],
+        "risks": [],
+        "needs_input": false
+      }
+    },
+    {
+      "agent": "implementer",
+      "visit": 1,
+      "output": {
+        "summary": "Made the change.",
+        "tests_added": [],
+        "notes": [],
+        "made_up": []
+      }
+    },
+    {
+      "agent": "reviewer",
+      "visit": 1,
+      "output": {
+        "blocking": [],
+        "notes": [],
+        "made_up": []
+      }
+    }
+  ],
+  "check": {
+    "run": "node --test .bench-hidden/check.mjs",
+    "caseHidden": true
+  },
+  "input": "b2293fe067d9c42eeb94920351a22448922834fe5303b9a72a9888f96210ce46"
+}

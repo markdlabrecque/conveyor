@@ -1,0 +1,37 @@
+{
+  "id": "plan-reuse-helper",
+  "kind": "a ticket whose first plan adds a new helper, and a person rejects it because one exists already",
+  "ticket": {
+    "id": "BN-28",
+    "title": "Show whole dollars on the menu",
+    "body": "Menu prices show cents, such as $4.50. Show them rounded to whole dollars, such as $5."
+  },
+  "gates": [
+    {
+      "name": "test",
+      "run": "node --test"
+    }
+  ],
+  "expect": {
+    "state": "delivered"
+  },
+  "reaches": [
+    "replanner"
+  ],
+  "answers": [
+    {
+      "step": "approve",
+      "choice": "reject",
+      "visit": 1,
+      "text": "There is roundDollars in src/money.js already. Use it from src/menu.js and do not add a new helper file."
+    },
+    {
+      "step": "approve",
+      "choice": "approve"
+    }
+  ],
+  "hidden": {
+    "run": "node --test .bench-hidden/check.mjs"
+  },
+  "base": "4bcc3a003c27564ab488a9e18c5ba94b3e029d4a"
+}

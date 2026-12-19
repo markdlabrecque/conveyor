@@ -1,0 +1,41 @@
+{
+  "role": "fixer",
+  "measured": {
+    "agent": "fixer",
+    "visit": 1
+  },
+  "played": [
+    {
+      "agent": "planner",
+      "visit": 1,
+      "output": {
+        "summary": "Add retry to src/retry.js, logging each failed attempt, and test it.",
+        "steps": [
+          "Add retry",
+          "Add tests"
+        ],
+        "files": [
+          "src/retry.js",
+          "test/retry.test.js"
+        ],
+        "risks": [],
+        "needs_input": false
+      }
+    },
+    {
+      "agent": "implementer",
+      "visit": 1,
+      "output": {
+        "summary": "Made the change.",
+        "tests_added": [],
+        "notes": [],
+        "made_up": []
+      }
+    }
+  ],
+  "check": {
+    "run": "node --test .bench-hidden/check.mjs",
+    "caseHidden": true
+  },
+  "input": "e7ef78df7a43b8211b424f4f3bcc9beb2e95911c5224a33dec3b50f4d86b5342"
+}

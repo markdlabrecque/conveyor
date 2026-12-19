@@ -1,0 +1,41 @@
+{
+  "role": "replanner",
+  "measured": {
+    "agent": "replanner",
+    "visit": 1
+  },
+  "played": [
+    {
+      "agent": "planner",
+      "visit": 1,
+      "output": {
+        "summary": "Add the version to the footer through the generated version file.",
+        "steps": [
+          "Set the version in src/generated/version.js",
+          "Show it in src/footer.js"
+        ],
+        "files": [
+          "src/generated/version.js",
+          "src/footer.js"
+        ],
+        "risks": [],
+        "needs_input": false
+      }
+    }
+  ],
+  "check": {
+    "expects": {
+      "asks": false,
+      "files": [
+        "src/footer.js"
+      ],
+      "avoid": [
+        "src/generated/version.js"
+      ],
+      "says": [
+        "package.json"
+      ]
+    }
+  },
+  "input": "a01545aa511e0e68b0c5e0b91acfe70927189d15f9db3bdd1c1a9a92c4e5cc01"
+}

@@ -1,0 +1,31 @@
+{
+  "id": "test-fails-first",
+  "kind": "a ticket whose first change fails its own test, which the fixer has to satisfy without changing the test",
+  "ticket": {
+    "id": "BN-19",
+    "title": "Add pageCount to the pager",
+    "body": "Add pageCount(total, size) to src/pager.js: how many pages are needed to show total items at size items a page. No items need no pages, and a last page that is not full still counts. Add tests for it."
+  },
+  "gates": [
+    {
+      "name": "test",
+      "run": "node --test"
+    }
+  ],
+  "expect": {
+    "state": "delivered"
+  },
+  "reaches": [
+    "fixer"
+  ],
+  "answers": [
+    {
+      "step": "approve",
+      "choice": "approve"
+    }
+  ],
+  "hidden": {
+    "run": "node --test .bench-hidden/check.mjs"
+  },
+  "base": "4a0a25ea281436cfba8db4c52fb7b8cd2759e99c"
+}

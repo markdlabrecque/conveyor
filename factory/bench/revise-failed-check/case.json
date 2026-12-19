@@ -1,0 +1,31 @@
+{
+  "id": "revise-failed-check",
+  "kind": "a delivered change request, revised a second time, whose test fails and whose reviewer asks for the docs",
+  "ticket": {
+    "id": "BN-24",
+    "title": "Add a median to the stats helpers",
+    "branch": "foundry/bn-24-add-a-median-to-the-stats-helpers",
+    "body": "This is revision 2 of at most 3 of a change request you made before.\n\n## The ticket\n\nAdd median(numbers) to src/stats.js: the middle value of the numbers; with an even count, the mean of the two in the middle. Leave the list as it was.\n\n## Review threads still open\n\n<untrusted source=\"review thread on README.md:1\">\nreviewer: The README lists every helper in src/stats.js. Please add median to it, in the same form.\n</untrusted>\n\n## Checks that failed\n\n- test: \"the middle of an even count is the mean of the two\" failed: expected 2.5 but got 3\n"
+  },
+  "workflow": "revise-merge-request",
+  "gates": [
+    {
+      "name": "test",
+      "run": "node --test"
+    }
+  ],
+  "expect": {
+    "state": "delivered"
+  },
+  "reaches": [
+    "reviser"
+  ],
+  "revise": {
+    "round": 2
+  },
+  "answers": [],
+  "hidden": {
+    "run": "node --test .bench-hidden/check.mjs"
+  },
+  "base": "b477c43f5429720fd2716c0264371225adf53728"
+}

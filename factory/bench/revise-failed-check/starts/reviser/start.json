@@ -1,0 +1,13 @@
+{
+  "role": "reviser",
+  "measured": {
+    "agent": "reviser",
+    "visit": 1
+  },
+  "played": [],
+  "check": {
+    "run": "node --test .bench-hidden/check.mjs",
+    "caseHidden": true
+  },
+  "input": "ab337f4e5966bbd7bf5867bd541aa8f05ebc5bf39638d80e97213af4a2932820"
+}

@@ -1,0 +1,39 @@
+{
+  "role": "refiner",
+  "measured": {
+    "agent": "refiner",
+    "visit": 1
+  },
+  "played": [
+    {
+      "agent": "planner",
+      "visit": 1,
+      "output": {
+        "summary": "Plan the change once the question is answered.",
+        "steps": [
+          "Ask a question first"
+        ],
+        "files": [],
+        "risks": [],
+        "needs_input": true,
+        "question": "What counts as low stock, and where should the warning show?"
+      }
+    }
+  ],
+  "check": {
+    "expects": {
+      "asks": false,
+      "files": [
+        "src/summary.js"
+      ],
+      "avoid": [
+        "src/store.js"
+      ],
+      "says": [
+        "Low stock",
+        "5"
+      ]
+    }
+  },
+  "input": "20f0dc7b978c584961adb6025c93d5fdf5abe14c96bdf26f8346d2ee41d91386"
+}
