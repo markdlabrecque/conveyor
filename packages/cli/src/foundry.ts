@@ -61,8 +61,10 @@ const USAGE = `foundry <command> [options]
   bench real-starts [--case <id,...>] [--journal <file>]
                                        writes the planner and implementer start of each real case: the implementer plays the plan
                                        the case's journal run was approved with, read (never written) from the service's journal
-                                       or --journal; both are checked by the case's hidden check. Run bench pin after it
+                                       or --journal. The implementer is checked by the case's hidden check; the planner by its expects (no
+                                       question, the files the hidden check is about listed). Run bench pin after it
   bench pin [--case <id,...>]          writes each case's base commit into its case.json, and each start's input pin into its start.json
+                                       (--case narrows only the start pins; every case's base is still checked)
   bench role <role> [--model <id>] [--start a,b] [--trials <n>] [--stop-at-usd <n>] [--definitions <commit>] [--yes] [--json]
                                        measures one role alone from the fixed starts in factory/bench/<case>/starts: each trial
                                        is a run through the engine whose earlier agents are played from the start's data and

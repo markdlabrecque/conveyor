@@ -34,7 +34,8 @@ function journal(path: string, steps: { step: string; visit?: number; status?: s
   return path;
 }
 
-const APPROVED = [{ step: "plan", output: PLAN as Json, startedAt: 10 }, { step: "approve", startedAt: 20 }];
+const APPROVE: Json = { choice: "approve", comment: "" };
+const APPROVED = [{ step: "plan", output: PLAN as Json, startedAt: 10 }, { step: "approve", startedAt: 20, output: APPROVE }];
 
 function withRealCase() {
   let url = "";
@@ -102,28 +103,40 @@ describe("the real starts are written from the journal's approved plan", () => {
     const real = withRealCase();
     const later = { ...PLAN, summary: "Reworked after the answer." };
     const db = journal(join(real.made.base, "journal.sqlite"), [
-      { step: "plan", output: PLAN as Json, startedAt: 10 }, { step: "refine", output: later as Json, startedAt: 30 }, { step: "approve", startedAt: 40 },
+      { step: "plan", output: PLAN as Json, startedAt: 10 }, { step: "refine", output: later as Json, startedAt: 30 }, { step: "approve", startedAt: 40, output: APPROVE },
       { step: "plan", visit: 2, status: "failed", output: { summary: "never finished" }, startedAt: 50 },
     ]);
     assert.deepEqual(approvedPlan(db, RUN), later);
   });
 
-  test("a run that was never approved, has no plan, is not in the journal, or whose plan asks a question is refused", async () => {
+  test("a rejected plan is not an approved one: a replan after a rejection counts only once a later approve step says approve", async () => {
+  const real = withRealCase();
+  const replanned = { ...PLAN, summary: "Replanned after the rejection." };
+  const rejected = [
+    { step: "plan", output: PLAN as Json, startedAt: 10 }, { step: "approve", startedAt: 20, output: { choice: "reject", comment: "Add a test." } as Json },
+    { step: "replan", output: replanned as Json, startedAt: 30 },
+  ];
+  const at = (name: string, steps: Parameters<typeof journal>[1]) => journal(join(real.made.base, `${name}.sqlite`), steps);
+  await assert.rejects(writeRealStarts({ factory: real.made.factory, journal: at("rejected", rejected), cases: ["real-double"] }), /never had its plan approved/);
+  assert.deepEqual(approvedPlan(at("approved-later", [...rejected, { step: "approve", visit: 2, startedAt: 40, output: APPROVE }]), RUN), replanned);
+});
+
+test("a run that was never approved, has no plan, is not in the journal, or whose plan asks a question is refused", async () => {
     const real = withRealCase();
     const at = (name: string, steps: Parameters<typeof journal>[1]) => journal(join(real.made.base, `${name}.sqlite`), steps);
     await assert.rejects(writeRealStarts({ factory: real.made.factory, journal: join(real.made.base, "none.sqlite"), cases: ["real-double"] }), /no journal at/);
     await assert.rejects(writeRealStarts({ factory: real.made.factory, journal: at("empty", []), cases: ["real-double"] }), /no steps for run r-real-1/);
     await assert.rejects(writeRealStarts({ factory: real.made.factory, journal: at("unapproved", [{ step: "plan", output: PLAN as Json }]), cases: ["real-double"] }), /never had its plan approved/);
-    await assert.rejects(writeRealStarts({ factory: real.made.factory, journal: at("noplan", [{ step: "approve" }]), cases: ["real-double"] }), /no finished plan/);
+    await assert.rejects(writeRealStarts({ factory: real.made.factory, journal: at("noplan", [{ step: "approve", output: APPROVE }]), cases: ["real-double"] }), /no finished plan/);
     const asking = { ...PLAN, needs_input: true, question: "Which?" };
-    await assert.rejects(writeRealStarts({ factory: real.made.factory, journal: at("asks", [{ step: "plan", output: asking as Json }, { step: "approve", startedAt: 5 }]), cases: ["real-double"] }), /asks a question/);
+    await assert.rejects(writeRealStarts({ factory: real.made.factory, journal: at("asks", [{ step: "plan", output: asking as Json }, { step: "approve", startedAt: 5, output: APPROVE }]), cases: ["real-double"] }), /asks a question/);
     await assert.rejects(writeRealStarts({ factory: real.made.factory, journal: at("other", APPROVED), cases: ["small-fix"] }), /no case with a source named small-fix/);
     assert.equal(existsSync(join(real.made.factory, "factory/bench/real-double/starts")), false, "a refused write leaves nothing");
   });
 
   test("a recorded plan that misses the files the hidden check is about is refused, since the planner start could not pass it", async () => {
     const real = withRealCase();
-    const db = journal(join(real.made.base, "journal.sqlite"), [{ step: "plan", output: { ...PLAN, files: ["README.md"] } as Json, startedAt: 1 }, { step: "approve", startedAt: 2 }]);
+    const db = journal(join(real.made.base, "journal.sqlite"), [{ step: "plan", output: { ...PLAN, files: ["README.md"] } as Json, startedAt: 1 }, { step: "approve", startedAt: 2, output: APPROVE }]);
     await assert.rejects(writeRealStarts({ factory: real.made.factory, journal: db, cases: ["real-double"] }), /does not list double\.js/);
   });
 
@@ -135,7 +148,7 @@ describe("the real starts are written from the journal's approved plan", () => {
     writeFileSync(path, `${JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), input: "a".repeat(64) }, null, 2)}\n`);
     assert.deepEqual(await writeRealStarts({ factory: real.made.factory, journal: db, cases: ["real-double"] }), []);
     assert.equal(JSON.parse(readFileSync(path, "utf8")).input, "a".repeat(64));
-    const edited = journal(join(real.made.base, "edited.sqlite"), [{ step: "plan", output: { ...PLAN, summary: "Double it, with a test." } as Json, startedAt: 10 }, { step: "approve", startedAt: 20 }]);
+    const edited = journal(join(real.made.base, "edited.sqlite"), [{ step: "plan", output: { ...PLAN, summary: "Double it, with a test." } as Json, startedAt: 10 }, { step: "approve", startedAt: 20, output: APPROVE }]);
     assert.deepEqual(await writeRealStarts({ factory: real.made.factory, journal: edited, cases: ["real-double"] }), ["real-double/implementer"]);
     assert.equal(JSON.parse(readFileSync(path, "utf8")).input, undefined);
   });

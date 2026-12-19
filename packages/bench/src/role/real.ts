@@ -26,15 +26,20 @@ function stepsOf(journal: string, runId: string): JournalStep[] {
   }
 }
 
-/** The plan the run's person approved: the newest finished plan, read from a run that was approved. */
+/**
+ * The plan the run's person approved: the newest finished plan, refine or replan that started before the newest approval.
+ * A rejected plan's approve step is recorded as succeeded too, with `choice: "reject"`, so only the choice says it was approved.
+ */
 export function approvedPlan(journal: string, runId: string): { [k: string]: Json } {
   const steps = stepsOf(journal, runId);
   if (!steps.length) throw new Error(`the journal has no steps for run ${runId}`);
-  if (!steps.some((s) => s.step === "approve" && s.status === "succeeded")) throw new Error(`run ${runId} never had its plan approved`);
-  const plans = steps.filter((s) => PLAN_STEPS.includes(s.step) && s.status === "succeeded" && s.output && typeof s.output === "object" && !Array.isArray(s.output))
+  const approval = steps.filter((s) => s.step === "approve" && s.status === "succeeded" && (s.output as { choice?: Json } | null)?.choice === "approve")
+    .sort((a, b) => a.startedAt - b.startedAt || a.visit - b.visit).at(-1);
+  if (!approval) throw new Error(`run ${runId} never had its plan approved`);
+  const plans = steps.filter((s) => PLAN_STEPS.includes(s.step) && s.status === "succeeded" && s.startedAt < approval.startedAt && s.output && typeof s.output === "object" && !Array.isArray(s.output))
     .sort((a, b) => a.startedAt - b.startedAt || a.visit - b.visit);
   const newest = plans.at(-1);
-  if (!newest) throw new Error(`run ${runId} has no finished plan`);
+  if (!newest) throw new Error(`run ${runId} has no finished plan before its approval`);
   return newest.output as { [k: string]: Json };
 }
 
