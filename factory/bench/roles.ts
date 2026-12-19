@@ -10,6 +10,9 @@ const suite: RoleSuite = {
     { roles: ["planner", "replanner", "refiner"] },
     { roles: ["checker", "judge", "reviser", "reviewer"] },
   ],
+  // "both" keeps the four rounds of whole-run swaps beside the one-role scores; "replace" swaps them for one whole-run
+  // check of the switched mix against all-Opus; "harness-only" runs neither.
+  wholeRun: "both",
   trials: 3,
   // A swap switches only if no case passes fewer trials than on the baseline and, for the reviewer, no labelled fault
   // the baseline caught is missed (a fault kind it misses outright keeps the baseline model), and it costs less.
