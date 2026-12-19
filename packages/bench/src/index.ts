@@ -1,5 +1,7 @@
-export { benchDir, HIDDEN_DIR, loadCases, makeRepository, materialize, pinCases } from "./cases.ts";
-export type { AnswerRule, BenchCase } from "./cases.ts";
+export { benchDir, fetchSource, HIDDEN_DIR, loadCases, makeRepository, materialize, pinCases, sourcesDir } from "./cases.ts";
+export type { AnswerRule, BenchCase, Source } from "./cases.ts";
+export { checkCases, formatChecks, treeFor, waysOf } from "./check.ts";
+export type { CheckOptions, CheckResult, Way } from "./check.ts";
 export { compareBench } from "./compare.ts";
 export type { CaseComparison, Comparison, Side } from "./compare.ts";
 export { parseModelFlags, withModels } from "./models.ts";

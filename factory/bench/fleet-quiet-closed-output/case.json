@@ -1,0 +1,62 @@
+{
+  "id": "fleet-quiet-closed-output",
+  "kind": "a change to a Rust command line tool: end quietly when the reader of its output closes (a real delivered ticket)",
+  "ticket": {
+    "id": "GH-65",
+    "title": "End quietly when the reader of Fleet's output closes",
+    "body": "End quietly when the reader of Fleet's output closes early, as with `head`.\n\n- `fleet show <host> | head -1` prints its line, then a Rust panic message: \"failed printing to stdout: Broken pipe\"\n- Same for any command whose reader closes; no data is harmed\n- Other write errors, such as a full disk, stay errors, but without a panic\n- Can start now\n\n<details><summary>For agents</summary>\n\n### Evidence\nSeen on `main` (4895dde; the printing code is the same on ff0f504):\n- For a server with ten sites, `fleet show <host>` prints about 1 MB. `fleet show <host> | head -1` ends with `thread 'main' panicked ... failed printing to stdout: Broken pipe (os error 32)`. It needs output larger than the pipe, or a reader that is already gone.\n- `crates/fleet/src/main.rs` prints with `print!` and `println!`, which panic on any write error. So a full disk (`fleet show <host> > file`) panics too.\n- `eprint!` and `eprintln!` in `main.rs` and in `report` in `crates/fleet/src/daemon.rs` panic the same way when standard error is a closed pipe, as in `fleet daemon 2>&1 | head`. There the panic can also keep `fleet daemon` from stopping cleanly, at `fleet: stopping`.\n\n### Outcome\n- One small shared helper in the `fleet` crate writes to standard output through a handle, with `write_all` and then `flush`, and returns a result. `ErrorKind::BrokenPipe` is a normal end: nothing is printed about it. Any other error is returned and reaches `main`, which prints `fleet: cannot write the output: <reason>` and exits 1.\n- `fleet show`, `query` (table and `--json`), `history`, `updates` and `refresh` use it. A closed output alone leaves the exit code as it would have been.\n- `fleet refresh`: all servers are refreshed and stored before anything is printed, as today. With standard output closed, failing servers are still printed to standard error and still make the exit code 1.\n- Messages on standard error never panic: a line that cannot be written is dropped, whatever the error. `fleet daemon` keeps refreshing and still stops cleanly on a signal with exit 0 when its standard error is closed.\n- No `print!`, `println!`, `eprint!` or `eprintln!` is left in `crates/fleet/src` outside tests.\n- Do not restore the default action of `SIGPIPE`, and do not hide the panic with a hook: `fleet daemon` and `fleet refresh` must not be killed in the middle of their work.\n- The printed text does not change, and server text still goes through `terminal::visible`.\n- Add a short rule to `docs/DESIGN.md`, under \"Commands and daemon\". Do not touch `docs/PLAN.md`.\n\n### Out of scope\nStreaming or paging the output, and how the tables look. Open pull requests #63 and #64 change `show.rs` and `main.rs`; keep this change to the printing calls, so that it merges easily.\n\n### Checks\nRun the built `fleet` as a user runs it, from `crates/fleet/tests/cli.rs`:\n- A store whose `fleet show` output is well over 64 KiB, the size of a pipe: read the first line, close the pipe, wait. The line is the right one, standard error is empty, exit 0.\n- `show`, `query`, `query --json`, `history` and `updates` with a pipe whose reading end is closed before the start (`std::io::pipe`, so that there is no race): standard error is empty, exit 0. `updates` must not reach the internet in the test; use a store that needs no lookup, or the local stand-in.\n- `fleet show` with standard output on `/dev/full`: exit 1, one line starting `fleet: cannot write the output:`, no `panicked`.\n- `fleet refresh` of one reachable and one unreachable server with standard output closed: the unreachable one is on standard error, exit 1, and both are in the store.\n- `fleet daemon` with standard error a closed pipe: it refreshes a server at least twice, then stops on SIGTERM with exit 0. No fixed sleeps as proof; wait for the state, with a limit.\n- Each test must fail when the behaviour it covers is removed. Type the expected values. The existing tests still pass, unedited.\n\n### Rules for every ticket\n- Read `docs/DESIGN.md` and `AGENTS.md` first; their rules are requirements.\n- Never connect to a real server. This repository is public: no client, server or site names and no secrets; use `example.org` names.\n- Start test servers with `fleet-testkit`, never Docker.\n- There is no network: use the packages already in `Cargo.lock`.\n- Keep the change under 1,500 lines; aim for 800. This one should be far smaller.\n- Title the pull request `fix: ` and a short summary.\n\n### Gates\n```sh\ncargo fmt --all --check\ncargo clippy --workspace --all-targets --locked -- -D warnings\ncargo nextest run --workspace --locked\ncargo test --workspace --doc --locked\n```\n\n</details>\n",
+    "comments": [],
+    "labels": [
+      "foundry:ready",
+      "foundry:no-plan-review"
+    ],
+    "priority": 3
+  },
+  "environment": "fleet",
+  "workflow": "ticket-to-merge-request",
+  "gates": [
+    {
+      "name": "format",
+      "run": "cargo fmt --all --check"
+    },
+    {
+      "name": "lint",
+      "run": "cargo clippy --workspace --all-targets --locked --offline -- -D warnings"
+    },
+    {
+      "name": "test",
+      "run": "cargo nextest run --workspace --locked --offline --config-file /opt/foundry/nextest.toml"
+    },
+    {
+      "name": "doctest",
+      "run": "cargo test --workspace --doc --locked --offline"
+    }
+  ],
+  "expect": {
+    "state": "delivered"
+  },
+  "answers": [
+    {
+      "step": "approve",
+      "choice": "approve"
+    }
+  ],
+  "hidden": {
+    "run": "sh .bench-hidden/run.sh"
+  },
+  "reaches": [
+    "planner",
+    "implementer",
+    "reviewer"
+  ],
+  "base": "ff0f50460eea535d86180dd99048d8a105221253",
+  "source": {
+    "url": "https://github.com/markdlabrecque/Fleet.git",
+    "run": "r-mxroykpp-c3aa43",
+    "solution": "ec83d80d22950c2d44d3f6c2c6c9387785fd94b2",
+    "leaveOut": [
+      "crates/fleet/src/show.rs",
+      "crates/fleet/src/query.rs"
+    ]
+  }
+}

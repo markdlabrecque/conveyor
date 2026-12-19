@@ -1,0 +1,55 @@
+{
+  "id": "foundry-project-setup",
+  "kind": "a feature in Foundry's CLI: setting a project up copies in the default workflows (a real delivered ticket)",
+  "ticket": {
+    "id": "FND-12",
+    "title": "feat: project setup copies in the default workflows",
+    "body": "**Ask**\n> \"When setting up a project with Foundry, it should copy in the default workflows.\"\n\n- Setting up a project copies the default workflows into it\n- The project then owns and can edit its copies\n- **Needs #11 first** (workflows in YAML), and the multi-workflow issue (project-owned workflows; also needs #9)\n- Ships as a **YAML spec, not TypeScript**: the default workflows it copies in are YAML files in #11's format\n\n<details><summary>For agents</summary>\n\nNeeds #11. Do not start or land before #11 merges; build on #11's YAML workflow format. Foundry does not enforce a \"Needs #N\" line, so this line is the only hold.\n\nBuild: there is no init/add-project command in `packages/cli/src/foundry.ts` today; projects are hand-written `factory/projects/*.ts` (see `npm run example:setup`, `scripts/`). Add or extend a setup step that writes the project file with `workflows` set and copies the shipped defaults (careful, quick, plus browser/revise variants as applicable) into the project's workflow location. The copied defaults must be YAML files in the format #11 defines, not TypeScript. Never overwrite existing files; report what was copied. Test on a scratch repo.\n\n**How workflows work today**\n\nWorkflows are TypeScript only in `factory/workflows/*.ts`, loaded by `packages/kernel/src/load.ts` into one global table; each project has a single `workflow` id and optional `labels` map. #11 changes this to YAML.\n</details>\n",
+    "comments": [
+      "/foundry answer #9 is done and merged (PR #15). Don't wait on it; continue.\n\n<details><summary>For agents</summary>\n\nRun: r-mxsmeewo-a7742a, step clarify. Multi-workflow issue landed earlier via PR #16; #9 landed via PR #15 (merged into develop).\n\n</details>",
+      "#9, #10, #11 are merged into develop. Re-queued for a fresh run on current develop.\n\n<details><summary>For agents</summary>\n\n- Prerequisites verified as ancestors of develop (19d816f): #11 c11bfbc, #10 f745ac0, #9 c0ec4fa.\n- Old run r-mxsmeewo-a7742a (stale base 40dcc42) was already `failed` (\"step implement could not run\"); nothing active to cancel.\n- Labels: removed `foundry:needs-person`, added `foundry:ready`.\n</details>"
+    ],
+    "labels": [
+      "foundry:ready"
+    ],
+    "priority": 3
+  },
+  "environment": "foundry",
+  "workflow": "ticket-to-merge-request",
+  "gates": [
+    {
+      "name": "typecheck",
+      "run": "npm run typecheck"
+    },
+    {
+      "name": "test",
+      "run": "mkdir -p node_modules/.foundry && npm test -- --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=node_modules/.foundry/junit.xml"
+    }
+  ],
+  "expect": {
+    "state": "delivered"
+  },
+  "answers": [
+    {
+      "step": "approve",
+      "choice": "approve"
+    }
+  ],
+  "hidden": {
+    "run": "node --test .bench-hidden/setup.test.ts"
+  },
+  "reaches": [
+    "planner",
+    "implementer",
+    "reviewer"
+  ],
+  "base": "3836e62233946c580c01ebcfde238a1eaf2750f7",
+  "source": {
+    "url": "https://github.com/markdlabrecque/foundry.git",
+    "run": "r-mxtoiqix-adfccf",
+    "solution": "3d2b0df1ee3aa5f3224c2151da7b3c5bb9464d7a",
+    "leaveOut": [
+      "packages/cli/src/foundry.ts"
+    ]
+  }
+}

@@ -204,7 +204,7 @@ async function trial({ engine, store, watch, options, c, commit, overrides, defi
   await mkdir(work, { recursive: true });
   // The run's repository and forge hold the case's repository and nothing else.
   const repo = join(work, "repo");
-  await materialize(c, repo);
+  await materialize(c, repo, data);
   const forge = join(work, "forge.git");
   await git(work, "clone", "--quiet", "--bare", repo, forge);
   const owner = caseWorkflow(definitions, c.workflow)?.owner;
@@ -304,9 +304,7 @@ async function setUpRevision(c: BenchCase, forge: string, repo: string): Promise
 const TAIL = 4000;
 
 /**
- * The delivered branch, cloned, with the hidden folder added in one more commit,
- * is the base of a new workspace in its own folder outside the run's. The run
- * is over by now, and its workspace, journal and model never held these files.
+ * The delivered branch, cloned, is what the hidden checks run on; see `runHidden`.
  */
 async function hiddenChecks(input: {
   options: BenchOptions; c: BenchCase; runId: string; forge: string; branch: string; definitions: Definitions; work: string; data: string;
@@ -314,15 +312,26 @@ async function hiddenChecks(input: {
   const { options, c, runId, forge, branch, definitions, work, data } = input;
   const tree = join(work, "delivered");
   await git(work, "clone", "--quiet", "--no-hardlinks", "--branch", branch, forge, tree);
+  return runHidden({ executor: options.executor, c, id: runId, tree, definitions, data });
+}
+
+/**
+ * The tree, a repository, with the hidden folder added in one more commit, is the base of a new workspace in its own
+ * folder outside the run's. The run is over by now, and its workspace, journal and model never held these files.
+ */
+export async function runHidden(input: {
+  executor?: Executor | undefined; c: BenchCase; id: string; tree: string; definitions: Definitions; data: string;
+}): Promise<{ exitCode: number; output: string }> {
+  const { c, id, tree, definitions, data } = input;
   await cp(join(c.dir, "hidden"), join(tree, HIDDEN_DIR), { recursive: true });
   await git(tree, "add", "--all", "--force");
   await git(tree, "commit", "--quiet", "--no-verify", "--message", "bench: hidden checks");
   const baseCommit = (await git(tree, "rev-parse", "HEAD")).trim();
   const environment = definitions.environments[c.environment]!;
-  const executor: Executor = options.executor ?? new LocalExecutor();
+  const executor: Executor = input.executor ?? new LocalExecutor();
   const described = (await executor.describe?.(environment)) ?? { image: null, claudeCode: null };
-  const dir = join(data, "checks", runId);
-  const workspace = await executor.prepare({ runId: `${runId}-check`, dir, repo: tree, baseCommit, environment, image: described.image });
+  const dir = join(data, "checks", id);
+  const workspace = await executor.prepare({ runId: `${id}-check`, dir, repo: tree, baseCommit, environment, image: described.image });
   try {
     await workspace.setup?.();
     const stopper = new AbortController();

@@ -1,0 +1,59 @@
+{
+  "id": "registry-gitlab-notice",
+  "kind": "a feature in a Next.js application: say why a workspace page shows less when its GitLab project is missing (a real delivered ticket)",
+  "ticket": {
+    "id": "GL-302",
+    "title": "Feedback/Feature Request: Stronger data scent for missing Gitlab information",
+    "body": "When the GitLab project URL is missing the Registry client page looks very different.\n\nThis is not problem, per say, but it is very disturbing if one doesn't know that's what's happening. Especially since the Services block shows the entry has a GitLab entry. The editable information is also different in these circumstances.\n\n## Request\n\n- A strong indication that GitLab information is missing and that's why the display looks the way it does. For example:\n  - On the current display when GitLab is missing, highlight the GitLab link as missing with a note that not information will be displayed differently as a result\n  - On the page version with GitLab information, grey out the boxes that can't be displayed with a note as to why\n\nAll I really need to know is:\n- The system is not broken\n- What I need to do get the information to display\n\n## Screenshots\n\n### Without GitLab link\n\n<details>\n<summary>Click to expand</summary>\n\n![Screenshot_2026-12-07_at_3.57.41_PM](/uploads/058008fc36e1cc0b7e1a259b846584f5/Screenshot_2026-12-07_at_3.57.41_PM.png){width=668 height=600}\n\n</details>\n\n### With GitLab link\n\n<details>\n<summary>Click to expand</summary>\n\n![Screenshot_2026-12-07_at_2.20.05_PM](/uploads/6e4180a9745cf4b073ab4f923ee40b6a/Screenshot_2026-12-07_at_2.20.05_PM.png){width=865 height=600}\n\n</details>",
+    "comments": [
+      "Scope for this fix:\n- Workspace page with no GitLab project: say so near the top, say which sections are hidden because of it, and link to where to add it\n- Client page: mark each workspace that has no GitLab project\n- Workspaces that have their GitLab information: no change\n\n<details><summary>For agents</summary>\n\n- The two screenshots are different pages: the first is a client page, the second a workspace page. The client's GitLab link is a group. The workspace page reads the workspace's own repository, so a client can show a GitLab link while its workspace has none.\n- Use a notice. Do not add greyed-out copies of the hidden sections.\n- Tell two states apart: no GitLab project is recorded (say how to add it), and a GitLab project is recorded but no snapshot exists yet (say it is waiting for one, not that it is missing).\n- Acceptance: the notice shows on a workspace without a repository, such as globex-microsite in the fixture data; it does not show on umbrella-site, which has a repository and a snapshot; the client page for globex marks globex-microsite.\n- Readable at phone width, in light and dark mode.\n- Out of scope: what the snapshot contains, the client's group link, and any data change.\n\n</details>"
+    ],
+    "labels": [
+      "enhancement",
+      "foundry:ready"
+    ],
+    "priority": 3
+  },
+  "environment": "registry",
+  "workflow": "ticket-to-merge-request",
+  "gates": [
+    {
+      "name": "typecheck",
+      "run": "npm run typecheck"
+    },
+    {
+      "name": "test",
+      "run": "npx vitest run"
+    },
+    {
+      "name": "build",
+      "run": "npm run build"
+    }
+  ],
+  "expect": {
+    "state": "delivered"
+  },
+  "answers": [
+    {
+      "step": "approve",
+      "choice": "approve"
+    }
+  ],
+  "hidden": {
+    "run": "npx vitest run .bench-hidden/notice.test.ts"
+  },
+  "reaches": [
+    "planner",
+    "implementer",
+    "reviewer"
+  ],
+  "base": "0cfac63747037780a9d41d2384c79be06640c40d",
+  "source": {
+    "url": "https://git.affinitybridge.com/affinitybridge/affinity-client-registry.git",
+    "run": "r-mxqvq0sa-f4f23c",
+    "solution": "73abe65f1d75c032868418687e92a1a6b34e29a0",
+    "leaveOut": [
+      "lib/workspace-overview.ts"
+    ]
+  }
+}

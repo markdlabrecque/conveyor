@@ -8,7 +8,7 @@ import { parseArgs } from "node:util";
 import { ClaudeCode } from "@foundry/agent";
 import { askService } from "@foundry/ask-agent";
 import {
-  ceiling, formatRoleReport, loadSuite, planRoleBench, runRoleBench, compareBench, describePlan, formatCeiling, formatComparison, formatScores, formatTrials, loadCases, loadReviewSet, parseModelFlags, pendingReviews, pinCases, reviewSetDir, reviewStep, runBench, runReviewBench, savedResults, savedReviews, scoreModel, withModels,
+  ceiling, checkCases, formatChecks, formatRoleReport, loadSuite, planRoleBench, runRoleBench, compareBench, describePlan, formatCeiling, formatComparison, formatScores, formatTrials, loadCases, loadReviewSet, parseModelFlags, pendingReviews, pinCases, reviewSetDir, reviewStep, runBench, runReviewBench, savedResults, savedReviews, scoreModel, withModels,
 } from "@foundry/bench";
 import {
   acquire, Artifacts, checkProject, MERGED_LOOKED_AT, clean as cleanUp, compare, diskUsed, durationMs, Engine, formatCheck, formatMeasure, GROUPS, healthLine, loadDefinitions, lockPath, LocalExecutor, migrateTickets,
@@ -49,11 +49,17 @@ const USAGE = `foundry <command> [options]
                                        in <data>/bench; without --yes it prints the most it could cost and stops
   bench compare <a> <b> [--json]       two variants, case by case, from the saved trials; a variant is a commit, or
                                        <commit>+<role>=<model> for a run with that agent's model swapped
+<<<<<<< HEAD
   bench roles [--round <n>] [--stop-at-usd <n>] [--definitions <commit>] [--yes] [--json]
                                        replays the role benchmark in factory/bench/roles.ts: the all-baseline-model run and each
                                        role swapped to the cheaper model, the reviewer's labelled faults, the margin; prints
                                        and saves a switch-or-keep verdict per role under the definitions commit. Saved
                                        trials are reused. Without --yes it prints the most it could cost and stops
+=======
+  bench check [--case <id,...>]        runs each real case's hidden check, with no model, on the base with nothing done, on the
+                                       change the ticket was delivered as, and on that change without the files the check is
+                                       about: it must fail, pass, fail. Fetches each repository once into <data>/bench/sources
+>>>>>>> bb76fb6 (feat(bench): six real delivered tickets as cases, fetched from pinned commits, with a check that runs each hidden check on right and wrong solutions)
   bench pin                            writes each case's base commit into its case.json
   bench review [--model a,b] [--trials <n>] [--stop-at-usd <n>] [--definitions <commit>] [--item <id,...>] [--yes] [--json]
                                        scores the reviewer prompt of a definitions commit on the labelled diffs in
@@ -386,7 +392,16 @@ async function benchCommand(sub: string | undefined, a: string | undefined, b: s
   }
   if (sub === "review") return benchReview(data);
   if (sub === "roles") return benchRoles(data);
-  if (sub !== "run") throw new Error("bench takes: list, run, compare, pin, review, roles");
+  if (sub === "check") {
+    const only = flags.case?.split(",").map((id) => id.trim()).filter(Boolean);
+    const checked = await checkCases({
+      factory: root, data, ...(flags.definitions && { definitions: flags.definitions }), ...(only && { cases: only }), executor: executor(),
+      onResult: (r) => { if (!flags.json) console.log(formatChecks([r])); },
+    });
+    if (flags.json) print(checked);
+    return checked.every((r) => r.ok) ? 0 : 1;
+  }
+  if (sub !== "run") throw new Error("bench takes: list, run, compare, pin, review, roles, check");
   const trials = Number(flags.trials ?? 3);
   if (!Number.isInteger(trials) || trials < 1) throw new Error("--trials must be 1 or more");
   const stopAt = flags["stop-at-usd"] === undefined ? undefined : Number(flags["stop-at-usd"]);

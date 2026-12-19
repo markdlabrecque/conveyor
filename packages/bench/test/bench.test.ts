@@ -28,7 +28,8 @@ const DELIVERED = ["already-failing-test", "docs-change", "feature-with-tests", 
 const ROLE_CASES = ["browser-checks", "clarify-answered", "gate-fails-first", "plan-rejected", "revise-requested", "target-moved"];
 
 test("the eighteen cases are pinned, small and cover the kinds of ticket the plan names", async () => {
-  const cases = await loadCases(ROOT);
+  // The real cases keep no repository to pin; real.test.ts holds theirs.
+  const cases = (await loadCases(ROOT)).filter((c) => !c.source);
   assert.deepEqual(cases.map((c) => c.id), [...DELIVERED, ...ROLE_CASES, "cannot-be-met", "needs-question"].sort());
   assert.deepEqual(
     cases.filter((c) => c.expect.state === "needs_person").map((c) => c.id), ["cannot-be-met", "needs-question"],

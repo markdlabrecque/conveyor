@@ -1,0 +1,56 @@
+{
+  "id": "seymour-webp-orientation",
+  "kind": "a bug in a Rust web application: a WebP's EXIF turn is measured but not shown (a real delivered ticket)",
+  "ticket": {
+    "id": "GH-46",
+    "title": "WebP with EXIF orientation is measured turned but shown unturned",
+    "body": "A WebP whose EXIF asks for a quarter turn should have stored width, height and variants that match what browsers show.\n\n- the EXIF turn is stored but not applied to the displayed variants\n- add a test with a rotated WebP fixture\n\n<details><summary>For agents</summary>\n\nFound while working on the media pipeline (see `src/` media code and `tests/media_variants.rs`). Do not touch CI or `AGENTS.md`.\n\n</details>\n",
+    "comments": [],
+    "labels": [
+      "foundry:ready"
+    ],
+    "priority": 3
+  },
+  "environment": "seymour",
+  "workflow": "ticket-to-merge-request",
+  "gates": [
+    {
+      "name": "format",
+      "run": "cargo fmt --all --check"
+    },
+    {
+      "name": "lint",
+      "run": "cargo clippy --all-targets --locked --offline -- -D warnings"
+    },
+    {
+      "name": "test",
+      "run": "DATABASE_URL=postgres://postgres:password@db:5432/laravel cargo nextest run --locked --offline --config-file /opt/foundry/nextest.toml"
+    }
+  ],
+  "expect": {
+    "state": "delivered"
+  },
+  "answers": [
+    {
+      "step": "approve",
+      "choice": "approve"
+    }
+  ],
+  "hidden": {
+    "run": "sh .bench-hidden/run.sh"
+  },
+  "reaches": [
+    "planner",
+    "implementer",
+    "reviewer"
+  ],
+  "base": "2618cc64af4dee2075c592b593b1688d5c4b2e5b",
+  "source": {
+    "url": "https://github.com/markdlabrecque/seymour.git",
+    "run": "r-mxovahwf-290a63",
+    "solution": "73dc12067d65c65d0c0e1f6a8253e35f049a0d9d",
+    "leaveOut": [
+      "src/http/handlers/admin/media.rs"
+    ]
+  }
+}
