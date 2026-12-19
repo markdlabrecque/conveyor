@@ -62,5 +62,5 @@
   "check": {
     "run": "node --test .bench-hidden/check.mjs"
   },
-  "input": "a93d6fac53e1ba088ba164f9ac140d9103f04830d4e58361ff7605a315d06a5a"
+  "input": "01b8b7084e472a574e80b5809f3aaa22da953d985d29070cb4c433d1cea5c2d0"
 }

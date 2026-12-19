@@ -190,7 +190,14 @@ test("foundry bench pin writes the pins of every start, the ones the harness the
   assert.match(first.stdout, /pinned starts: .*small-fix\/implementer/);
   assert.match(first.stderr, /browser-checks\/checker is not pinned: .*need a browser, which only the Docker executor has/);
   assert.deepEqual((await local()).map((s) => [s.id, s.input]), committed, "the committed pins are what a fresh pin finds");
-  assert.match(cli(made, "bench", "pin").stdout, /every start is pinned/);
+  const second = cli(made, "bench", "pin");
+  assert.match(second.stdout, /every start that can be pinned here is pinned/);
+  assert.match(second.stdout, /not pinned, they need the Docker executor: browser-checks\/checker, browser-checks\/judge-check-wrong, browser-checks\/judge-page-wrong/);
+  // A name that is no start's is refused as `bench role --start` refuses it, and pins nothing.
+  const unknown = cli(made, "bench", "pin", "--start", "nope");
+  assert.equal(unknown.status, 1);
+  assert.match(unknown.stderr, /no start named nope; the starts are /);
+  assert.equal(cli(made, "bench", "pin", "--start", "implementer").status, 0, "a bare name pins every start of that name");
 });
 
 test("a fault that is not the model's is void, spends towards the limit, and starts no further trial", async () => {

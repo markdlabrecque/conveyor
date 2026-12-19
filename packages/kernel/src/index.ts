@@ -54,5 +54,5 @@ export type { Difference as PictureDifference, PngCheck, Raster } from "./png.ts
 export { matchesPaths } from "./rules.ts";
 export { acceptChecks, byPoint, CHECK_ROUNDS, countLine, keepChecks, MAX_CHECKS, newlyMeasured, stand } from "./checks.ts";
 export type { CheckerOutput, CheckFile, CheckLine, CheckResult, Measured, PointLine, Standing, Verdict } from "./checks.ts";
-export { runChecks, SECOND_LOOK } from "./ticket-checks.ts";
+export { lostBrowser, runChecks, SECOND_LOOK } from "./ticket-checks.ts";
 export type { ChecksDone, ChecksOutput, ChecksRun } from "./ticket-checks.ts";

@@ -50,15 +50,17 @@ export const writes = (role: string) => WRITING_ROLES.includes(role);
  * What differs from one run of a tree to the next and is not what a role works from: a gate's own words, which hold
  * timings and folders, and the commit a step's work was checkpointed as, which carries the time it was made. A gate's exit
  * code, the tests that failed and the files it names stay, as does the target branch's commit. A browser step's `head` is
- * the commit of the step before it, made with the time of the run.
+ * the commit of the step before it, made with the time of the run. A failed check's message holds Playwright's call log, whose
+ * "9 × locator resolved to" counts the polls that fit in the check's wait, which a busy computer lowers.
  */
+const POLLS = /\b\d+ × /g;
 const withoutNoise = (value: Json): Json => {
   if (Array.isArray(value)) return value.map(withoutNoise);
   if (value && typeof value === "object") {
     const gateResult = "exitCode" in value && "name" in value;
     const merge = "moved" in value && "target" in value && "from" in value;
     const browsed = "outcome" in value && typeof (value as { head?: unknown }).head === "string";
-    return Object.fromEntries(Object.entries(value).filter(([k]) => !(gateResult && k === "output") && !(merge && k === "from") && !(browsed && k === "head")).map(([k, v]) => [k, withoutNoise(v)]));
+    return Object.fromEntries(Object.entries(value).filter(([k]) => !(gateResult && k === "output") && !(merge && k === "from") && !(browsed && k === "head")).map(([k, v]) => [k, k === "message" && typeof v === "string" ? v.replace(POLLS, "N × ") : withoutNoise(v)]));
   }
   return value;
 };

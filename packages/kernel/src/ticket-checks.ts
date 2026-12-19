@@ -74,7 +74,8 @@ export interface ChecksRun extends Pick<BrowserRun, "runId" | "settings" | "tick
 export interface ChecksDone { status: "succeeded" | "failed"; output: ChecksOutput; usage?: Usage; transcript?: string }
 
 const byName = (results: CheckResult[] | undefined, name: string) => results?.find((r) => r.name === name);
-const lostBrowser = (results: CheckResult[] | undefined) =>
+/** A failure that says the browser itself could not start or was closed is a run that was lost, not a verdict on the page. */
+export const lostBrowser = (results: CheckResult[] | undefined) =>
   results?.map((r): CheckResult => (r.status === "failed" && !r.notRun && NO_BROWSER.test(r.message) ? { ...r, notRun: "lost" } : r));
 const sentence = (text: string) => redact(text.replace(/\s+/g, " ").trim()).slice(0, 300);
 

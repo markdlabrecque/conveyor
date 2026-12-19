@@ -227,7 +227,7 @@ async function playTo(input: {
   const { run, start, work } = input;
   const c = start.case;
   const { repo, forge, withProject } = await setUpWork(c, input.definitions, work);
-  const measured: Measured = { input: null, drift: null, output: null, turns: null, durationMs: null };
+  const measured: Measured = { input: null, drift: null, output: null, turns: null, durationMs: null, error: null };
   const played = playedStart(start, input.agent, measured, { ...(input.pinning && { pinning: true }) });
   run.watch.current = watched(played, c, repo, []);
   const ticket = c.revise ? await setUpRevision(c, forge, repo) : c.ticket;
@@ -239,16 +239,21 @@ async function playTo(input: {
 }
 
 /** The input pin of each start, read by playing the run up to the measured call; the call itself is never made. */
-export async function pinStarts(options: { factory: string; data: string; definitions?: string; executor?: Executor; warn?: (m: string) => void; /** `case/name` of the starts to pin; every start when absent. */ starts?: string[] }): Promise<string[]> {
+export async function pinStarts(options: { factory: string; data: string; definitions?: string; executor?: Executor; warn?: (m: string) => void; /** `case/name` or a start's name, as `bench role --start` takes them; every start when absent. */ starts?: string[] }): Promise<{ changed: string[]; skipped: string[] }> {
   const loaded = await loadDefinitions(options.factory, options.definitions ? { commit: options.definitions } : {});
   const run = await prepare(options.data, options.executor, options.warn);
   const changed: string[] = [];
+  const skipped: string[] = [];
+  const all = await loadStarts(await loadCases(options.factory));
+  const unknown = (options.starts ?? []).filter((w) => !all.some((s) => s.id === w || s.name === w));
+  if (unknown.length) throw new Error(`no start named ${unknown.join(", ")}; the starts are ${all.map((s) => s.id).join(", ")}`);
   const refuse: AgentBackend = { run: () => { throw new Error("pinning never calls the model under test"); } };
-  for (const start of (await loadStarts(await loadCases(options.factory))).filter((s) => !options.starts || options.starts.includes(s.id))) {
+  for (const start of all.filter((s) => !options.starts || options.starts.some((w) => s.id === w || s.name === w))) {
     try {
       needBrowser([start], options.executor);
     } catch (error) {
       options.warn?.(`${start.id} is not pinned: ${(error as Error).message}`);
+      skipped.push(start.id);
       continue;
     }
     const work = join(options.data, "work", `pin-${slug(start.id)}`);
@@ -264,7 +269,7 @@ export async function pinStarts(options: { factory: string; data: string; defini
       await rm(work, { recursive: true, force: true });
     }
   }
-  return changed;
+  return { changed, skipped };
 }
 
 async function trial({ run, options, start, commit, model, definitions, number, baselines }: TrialInput): Promise<RoleTrial | VoidTrial> {
@@ -278,6 +283,23 @@ async function trial({ run, options, start, commit, model, definitions, number, 
     const voided = (why: string, halt: boolean): VoidTrial => ({ start: start.id, trial: number, void: why, costUsd: sum((r) => r.costUsd), halt });
     if (measured.drift) return voided(`its input no longer hashes to the pin (${measured.drift.actual.slice(0, 12)}, pinned ${measured.drift.expected.slice(0, 12)}); run foundry bench pin`, false);
     const workflow = workflowOf(played.withProject, `bench-${c.id}`, c.workflow)!;
+    // Only what the model itself did scores against it: an answer that does not fit its schema, or a limit of the step's own.
+    // A login that expired, a model that will not load, an outage or a refused setup says nothing of the model and is void.
+    const modelsOwn = (e: { errorClass?: string; resumeAt?: unknown } | null | undefined) => e?.errorClass === "invalid" || (e?.errorClass === "limit" && e.resumeAt === undefined);
+    // The judge is a call inside the checks step, which has no step of its own for it: that step ends failed whenever a check is
+    // confirmed failing, which is its result and not the judge's, and it swallows most errors the call throws. The call's own
+    // answer and error, as the played backend saw them, decide, by the same rule.
+    const inStep = Object.values(workflow.steps).some((s) => s.kind === "browser" && s.judge?.name === start.measured.agent);
+    if (inStep && measured.input !== null && measured.output === null) {
+      const thrown = measured.error;
+      const why = `the ${start.measured.agent} call failed${thrown ? ` (${thrown.errorClass}): ${thrown.message}` : ""}`;
+      if (!modelsOwn(thrown)) return voided(why, true);
+      return {
+        start: start.id, startHash: start.hash, role: start.role, model, definitions: commit, trial: number, runId, state: played.state,
+        step: { status: "failed", error: thrown?.message ?? null }, output: null, costUsd: sum((r) => r.costUsd), inputTokens: sum((r) => r.inputTokens), outputTokens: sum((r) => r.outputTokens),
+        turns: measured.turns ?? 0, durationMs: 0, at: new Date().toISOString(), gates: null, check: null, passed: false, why,
+      };
+    }
     const calls = finals(await run.store.events(runId)).filter(callsOf(workflow, start.measured.agent));
     const call = calls[start.measured.visit - 1];
     if (!call || measured.input === null) {
@@ -285,17 +307,10 @@ async function trial({ run, options, start, commit, model, definitions, number, 
       const reason = (await run.store.run(runId))?.reason;
       return voided(`the run ended ${played.state} before call ${start.measured.visit} of ${start.measured.agent}${reason ? `: ${reason}` : ""}`, true);
     }
-    // The judge's call is inside the checks step, which ends failed whenever a check is confirmed failing: that is the step's own
-    // result, not the judge's. The judge's is its answer; with none the call failed, and the step does not keep why (a login that
-    // ended or an outage ends the run before the call is counted, and is void as any other step's is).
-    const inStep = workflow.steps[call.step!]?.kind === "browser";
-    const status = inStep ? (measured.output !== null ? "succeeded" : "failed") : call.payload.status as string;
-    const error = inStep ? (measured.output !== null ? null : "the judge gave no answer") : (call.payload.error as string | undefined) ?? null;
-    // Only what the model itself did scores against it: an answer that does not fit its schema, or a limit of the step's own.
-    // A login that expired, a model that will not load, an outage or a refused setup says nothing of the model and is void.
+    const status = inStep ? "succeeded" : call.payload.status as string;
+    const error = inStep ? null : (call.payload.error as string | undefined) ?? null;
     const errorClass = call.payload.errorClass as string | undefined;
-    const modelsOwn = inStep || errorClass === "invalid" || (errorClass === "limit" && call.payload.resumeAt === undefined);
-    if (status !== "succeeded" && !modelsOwn) return voided(`the ${start.measured.agent} step ${status}${errorClass ? ` (${errorClass})` : ""}${error ? `: ${error}` : ""}`, true);
+    if (status !== "succeeded" && !modelsOwn({ errorClass, resumeAt: call.payload.resumeAt })) return voided(`the ${start.measured.agent} step ${status}${errorClass ? ` (${errorClass})` : ""}${error ? `: ${error}` : ""}`, true);
     const row = rows.find((r) => r.step === call.step && r.visit === call.payload.visit);
     // The step's output is the checks' results; the call's own is what the judge said.
     const output = (inStep ? measured.output : call.payload.output ?? null) as Json;
@@ -307,7 +322,9 @@ async function trial({ run, options, start, commit, model, definitions, number, 
     if (status !== "succeeded") {
       return { ...base, gates: null, check: null, passed: false, why: `the ${start.measured.agent} step ${status}${error ? `: ${error}` : ""}` };
     }
-    const judged = await judge({ run, options, start, definitions: played.withProject, runId, ref: call.payload.ref as string, output, work, repo: played.repo, baselines });
+    const { lost, ...judged } = await judge({ run, options, start, definitions: played.withProject, runId, ref: call.payload.ref as string, output, work, repo: played.repo, baselines });
+    // The page or the browser was lost while the answer was scored: the model's answer is not what failed.
+    if (lost) return voided(`the answer could not be scored: ${lost}`, true);
     return { ...base, ...judged };
   } finally {
     await rm(work, { recursive: true, force: true });
@@ -333,7 +350,7 @@ async function gatesOn(input: { options: RoleOptions; definitions: Definitions; 
 
 async function judge(input: {
   run: Prepared; options: RoleOptions; start: Start; definitions: Definitions; runId: string; ref: string; output: Json; work: string; repo: string; baselines: Map<string, Promise<string[]>>;
-}): Promise<Pick<RoleTrial, "gates" | "check" | "passed" | "why">> {
+}): Promise<Pick<RoleTrial, "gates" | "check" | "passed" | "why"> & { lost?: string }> {
   const { start, options, runId, work } = input;
   const c = start.case;
   const check = start.check;
@@ -377,6 +394,7 @@ async function judge(input: {
   }) : null;
   const parts = [ran, browsed].filter((p): p is { exitCode: number; output: string } => p !== null);
   const checked = { exitCode: parts.find((p) => p.exitCode !== 0)?.exitCode ?? 0, output: tailOf(parts.map((p) => p.output).join("\n")) };
+  if (browsed?.lost) return { gates, check: checked, passed: false, why: `the browser check could not be scored: ${browsed.lost}`, lost: browsed.lost };
   const brokenGates = (gates ?? []).filter((g) => g.exitCode !== 0 && !g.baseline).map((g) => g.name);
   const passed = !brokenGates.length && checked.exitCode === 0;
   const why = brokenGates.length ? `the gates failed: ${brokenGates.join(", ")}` : checked.exitCode === 0 ? "the gates and the start's check passed" : `the start's check failed (exit ${checked.exitCode})`;

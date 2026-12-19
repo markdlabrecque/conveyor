@@ -3,7 +3,7 @@
 // corrected check must pass on the right page and fail on the page as it was. Each version is a fresh workspace on the
 // case's base commit with the start's folder of files put over it, run by the executor's own browser as a run's are.
 import { join } from "node:path";
-import { acceptChecks, type CheckFile, type CheckResult, type Definitions, type Executor, type Json } from "@foundry/kernel";
+import { acceptChecks, lostBrowser, type CheckFile, type CheckResult, type Definitions, type Executor, type Json } from "@foundry/kernel";
 import type { BenchCase } from "../cases.ts";
 import { inFreshWorkspace, tailOf } from "../run.ts";
 import { writeInto } from "./played.ts";
@@ -26,17 +26,22 @@ export function checksOf(output: Json, only?: string): { files: CheckFile[]; rej
 
 const said = (r: CheckResult) => `${r.name} ${r.notRun ? `did not run (${r.notRun})` : r.status}${r.message ? `: ${r.message.replace(/\s+/g, " ").slice(0, 160)}` : ""}`;
 
-/** Runs the checks on every version; exit 0 when each version did what the start expects of it. */
+/**
+ * Runs the checks on every version; exit 0 when each version did what the start expects of it. `lost` says why the run
+ * could not be scored, which is never the model's: the start's own page did not start, the browser could not launch, or a
+ * check's runner was lost. A check that did not compile is the model's.
+ */
 export async function runBrowserCheck(input: {
   start: Start; check: BrowserCheck; output: Json; executor?: Executor; definitions: Definitions; from: string; work: string; dir: string; runId: string;
-}): Promise<{ exitCode: number; output: string }> {
+}): Promise<{ exitCode: number; output: string; lost: string | null }> {
   const { start, check } = input;
   const c: BenchCase = start.case;
   const settings = c.browser!;
   const { files, rejected } = checksOf(input.output, check.verdict);
   const lines = rejected.map((r) => `left out: ${r}`);
-  if (!files.length) return { exitCode: 1, output: [`no check fit to run${check.verdict ? ` with the verdict ${check.verdict}` : ""}`, ...lines].join("\n") };
+  if (!files.length) return { exitCode: 1, lost: null, output: [`no check fit to run${check.verdict ? ` with the verdict ${check.verdict}` : ""}`, ...lines].join("\n") };
   let wrong = 0;
+  const lost: string[] = [];
   for (const [n, page] of check.pages.entries()) {
     const seen = await inFreshWorkspace({
       ...(input.executor && { executor: input.executor }), definitions: input.definitions, environment: c.environment, from: input.from, ref: c.base, hidden: [],
@@ -47,15 +52,16 @@ export async function runBrowserCheck(input: {
       return workspace.browse({ settings, pages: [], signIn: null, pictures: false, checks: { files }, signal }, signal);
     });
     if (!seen.started) {
-      wrong++;
-      lines.push(`${page.name}: the app did not start: ${seen.reason.slice(0, 300)}`);
+      lost.push(`${page.name}: the app did not start: ${seen.reason.slice(0, 300)}`);
+      lines.push(lost.at(-1)!);
       continue;
     }
-    const results = seen.checks ?? [];
+    const results = lostBrowser(seen.checks) ?? [];
+    for (const r of results) if (r.notRun === "lost" || r.notRun === "stopped") lost.push(`${page.name}: ${r.name} ${r.notRun === "lost" ? "lost its browser" : "was stopped"}`);
     const ran = results.filter((r) => !r.notRun);
     const good = page.expect === "pass" ? results.length === files.length && results.every((r) => r.status === "passed") : ran.some((r) => r.status === "failed");
     if (!good) wrong++;
     lines.push(`${page.name} (${page.expect === "pass" ? "every check should pass" : "a check should fail"}): ${good ? "as expected" : "WRONG"}; ${results.map(said).join("; ")}`);
   }
-  return { exitCode: wrong ? 1 : 0, output: tailOf(lines.join("\n")) };
+  return { exitCode: wrong || lost.length ? 1 : 0, output: tailOf(lines.join("\n")), lost: lost.length ? lost.join("; ") : null };
 }
