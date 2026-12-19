@@ -7,10 +7,10 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
   Engine, git, loadDefinitions, LocalExecutor, protectedFiles, SqliteJournal, stats, validate, ValidationError,
-  type AgentBackend, type Definitions, type EndState, type Executor, type Project, type RunState,
+  type AgentBackend, type Definitions, type EndState, type Executor, type Project, type RunState, type Ticket,
 } from "@foundry/kernel";
-import { LocalForge, TicketDeliverer } from "@foundry/trackers";
-import { HIDDEN_DIR, loadCases, materialize, type AnswerRule, type BenchCase } from "./cases.ts";
+import { branchOf, LocalForge, TicketDeliverer } from "@foundry/trackers";
+import { HIDDEN_DIR, loadCases, materialize, moveTarget, type AnswerRule, type BenchCase } from "./cases.ts";
 import { caseWorkflow } from "./cost.ts";
 import { variantKey, variantSlug, withModels, type ModelOverrides } from "./models.ts";
 
@@ -33,7 +33,9 @@ export interface TrialResult {
   hidden: { exitCode: number; output: string } | null;
   passed: boolean;
   why: string;
-  answers: { step: string; choice: string; rule: number | null }[];
+  answers: { step: string; choice: string; rule: number | null; text?: string }[];
+  /** The agents that ran, by name, in the order each first ran: the journal's steps, and the second look of a browser check, which has no step of its own. */
+  agents: string[];
   costUsd: number;
   inputTokens: number;
   outputTokens: number;
@@ -94,19 +96,40 @@ export async function savedResults(data: string, commit?: string): Promise<Trial
 }
 
 /**
- * The choice a case gives a gate, and the rule that gave it. A gate no rule covers is rejected; one that cannot
- * be, such as a plan's question, gets null: the bench makes up no answer, and the run needs a person.
+ * The choice a case gives a gate, the words that go with it and the rule that gave it. A gate no rule covers is
+ * rejected, with no reason; one that cannot be, such as a plan's question, gets null: the bench makes up no answer,
+ * and the run needs a person.
  */
-export function answerFor(rules: AnswerRule[], gate: { step: string; question: string; choices: string[] }): { choice: string; rule: number | null } | null {
-  const index = rules.findIndex((r) => r.step === gate.step && gate.choices.includes(r.choice) && (r.match === undefined || new RegExp(r.match).test(gate.question)));
-  if (index >= 0) return { choice: rules[index]!.choice, rule: index };
+export function answerFor(rules: AnswerRule[], gate: { step: string; visit?: number; question: string; choices: string[] }): { choice: string; rule: number | null; text?: string } | null {
+  const index = rules.findIndex((r) => r.step === gate.step && gate.choices.includes(r.choice)
+    && (r.visit === undefined || r.visit === gate.visit) && (r.match === undefined || new RegExp(r.match).test(gate.question)));
+  if (index >= 0) return { choice: rules[index]!.choice, rule: index, ...(rules[index]!.text !== undefined && { text: rules[index]!.text }) };
   return gate.choices.includes("reject") ? { choice: "reject", rule: null } : null;
 }
 
 const project = (c: BenchCase, repo: string, forge: string): Project => ({
   type: "project", id: `bench-${c.id}`, repo, branch: "main", tracker: { kind: "local", path: forge },
-  environment: c.environment, gates: c.gates, workflow: c.workflow,
+  environment: c.environment, gates: c.gates, workflow: c.workflow, ...(c.browser && { browser: c.browser }),
 });
+
+/**
+ * The model, watched: the agents that were called are written down by name, and the case's target branch moves once,
+ * right after the first call of the agent it names has finished.
+ */
+function watched(inner: AgentBackend, c: BenchCase, repo: string, agents: string[]): AgentBackend {
+  let moved = false;
+  return {
+    async run(request) {
+      if (!agents.includes(request.agent.name)) agents.push(request.agent.name);
+      const done = await inner.run(request);
+      if (c.moves && !moved && request.agent.name === c.moves.after) {
+        moved = true;
+        await moveTarget(c, repo);
+      }
+      return done;
+    },
+  };
+}
 
 export async function runBench(options: BenchOptions): Promise<TrialResult[]> {
   const data = join(options.data);
@@ -124,9 +147,11 @@ export async function runBench(options: BenchOptions): Promise<TrialResult[]> {
   const swapped = withModels(loaded.definitions, overrides);
 
   const store = new SqliteJournal(join(data, "journal.sqlite"));
+  // One engine serves every trial; each trial puts its own watch on the model.
+  const watch: { current: AgentBackend } = { current: options.agent };
   const engine = new Engine({
     store, dataDir: data,
-    backends: { agent: options.agent, deliver: new TicketDeliverer((p) => new LocalForge(p.tracker!.path as string)) },
+    backends: { agent: { run: (request) => watch.current.run(request) }, deliver: new TicketDeliverer((p) => new LocalForge(p.tracker!.path as string)) },
     ...(options.executor && { executor: options.executor }),
     ...(options.warn && { warn: options.warn }),
   });
@@ -144,7 +169,7 @@ export async function runBench(options: BenchOptions): Promise<TrialResult[]> {
         stop.leftOut.push({ case: c.id, trial: number });
         continue;
       }
-      const result = await trial({ engine, store, options, c, commit, overrides, definitions: swapped, number, data });
+      const result = await trial({ engine, store, watch, options, c, commit, overrides, definitions: swapped, number, data });
       spent += result.costUsd;
       await mkdir(resultsDir(data, variant), { recursive: true });
       await writeFile(join(resultsDir(data, variant), `${c.id}-${String(result.trial).padStart(3, "0")}.json`), `${JSON.stringify(result, null, 2)}\n`);
@@ -162,7 +187,7 @@ export async function runBench(options: BenchOptions): Promise<TrialResult[]> {
 }
 
 interface TrialInput {
-  engine: Engine; store: SqliteJournal; options: BenchOptions; c: BenchCase; commit: string; overrides: ModelOverrides; definitions: Definitions; number: number; data: string;
+  engine: Engine; store: SqliteJournal; watch: { current: AgentBackend }; options: BenchOptions; c: BenchCase; commit: string; overrides: ModelOverrides; definitions: Definitions; number: number; data: string;
 }
 
 /** The `allow:` line a thumbs-up on the newest plan stands for, or none when it lists no protected file. */
@@ -173,7 +198,7 @@ async function allowLineOf(store: SqliteJournal, runId: string): Promise<string>
   return found.length ? `allow: ${found.join(", ")}` : "";
 }
 
-async function trial({ engine, store, options, c, commit, overrides, definitions, number, data }: TrialInput): Promise<TrialResult> {
+async function trial({ engine, store, watch, options, c, commit, overrides, definitions, number, data }: TrialInput): Promise<TrialResult> {
   const work = join(data, "work", `${c.id}-${variantSlug(commit, overrides)}-${number}`);
   await rm(work, { recursive: true, force: true });
   await mkdir(work, { recursive: true });
@@ -190,7 +215,10 @@ async function trial({ engine, store, options, c, commit, overrides, definitions
   const problems = validate(withProject);
   if (problems.length) throw new ValidationError(problems);
 
-  const runId = await engine.createRun({ loaded: { definitions: withProject, commit }, root: work, project: `bench-${c.id}`, ticket: c.ticket });
+  const agents: string[] = [];
+  watch.current = watched(options.agent, c, repo, agents);
+  const ticket = c.revise ? await setUpRevision(c, forge, repo) : c.ticket;
+  const runId = await engine.createRun({ loaded: { definitions: withProject, commit }, root: work, project: `bench-${c.id}`, ticket });
   let state = await engine.drive(runId);
   const answers: TrialResult["answers"] = [];
   let unanswered: string | null = null;
@@ -204,9 +232,10 @@ async function trial({ engine, store, options, c, commit, overrides, definitions
         break;
       }
       const { choice, rule } = answer;
-      answers.push({ step: gate.step, choice, rule });
+      answers.push({ step: gate.step, choice, rule, ...(answer.text !== undefined && { text: answer.text }) });
       // An approval is the thumbs-up of the standard setting: it allows exactly the protected files the plan lists.
-      await engine.answerGate(runId, gate.step, choice, choice === "approve" ? await allowLineOf(store, runId) : "");
+      // Any other choice carries its rule's words: the answer to a question, or the reason a plan is rejected.
+      await engine.answerGate(runId, gate.step, choice, choice === "approve" ? await allowLineOf(store, runId) : answer.text ?? "");
     }
     if (unanswered === null) state = await engine.drive(runId);
   }
@@ -237,6 +266,12 @@ async function trial({ engine, store, options, c, commit, overrides, definitions
     passed = hidden.exitCode === 0;
     why = passed ? "delivered; the hidden checks passed" : `delivered; the hidden checks failed (exit ${hidden.exitCode})`;
   }
+  // A case that is there to test a role has tested nothing when the journal shows the role never ran.
+  const notReached = c.reaches.filter((a) => !agents.includes(a));
+  if (passed && notReached.length) {
+    passed = false;
+    why = `${why}, but the journal shows no run of ${notReached.join(", ")}`;
+  }
 
   // Every agent step counts, a failed or abandoned one too: the sum is over the steps' own rows.
   const rows = await store.steps(runId);
@@ -249,10 +284,21 @@ async function trial({ engine, store, options, c, commit, overrides, definitions
   await rm(work, { recursive: true, force: true });
   return {
     case: c.id, trial: number, definitions: commit, overrides, caseHash: c.hash, runId, state, reason, expected: c.expect.state,
-    delivered: state === "delivered", branch, hidden, passed, why, answers,
+    delivered: state === "delivered", branch, hidden, passed, why, answers, agents,
     costUsd: sum((r) => r.costUsd), inputTokens: sum((r) => r.inputTokens), outputTokens: sum((r) => r.outputTokens),
     durationMs: measures?.durationMs ?? 0, fixRounds: measures?.fixRounds ?? 0, stepCostUsd, rounds, at: new Date().toISOString(),
   };
+}
+
+/**
+ * A change request that was delivered, for a revision to build on: its branch in the forge holds the case's repository,
+ * and the request is open. The ticket then says which commit the revision starts from.
+ */
+async function setUpRevision(c: BenchCase, forge: string, repo: string): Promise<Ticket> {
+  const branch = branchOf(c.ticket);
+  await git(repo, "push", "--quiet", forge, `${c.base}:refs/heads/${branch}`);
+  await new LocalForge(forge).openChangeRequest({ branch, title: c.ticket.title, key: `bench:${c.id}`, body: "Delivered by an earlier run; people have reviewed it." });
+  return { ...c.ticket, revise: { head: c.base, originalBase: c.base, round: c.revise!.round } };
 }
 
 const TAIL = 4000;
