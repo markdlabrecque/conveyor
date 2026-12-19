@@ -101,6 +101,21 @@ export function scoreModel(model: string, items: LoadedItem[], trials: ReviewTri
   };
 }
 
+/**
+ * Faults that every scored model caught in every one of its reviews. A set where most faults land here cannot tell
+ * models apart, so the report shows this count beside the recall it qualifies.
+ */
+export function saturation(scores: Score[]): { faults: number; caughtByAll: string[] } {
+  const ids = [...new Set(scores.flatMap((s) => s.faults.map((f) => f.fault)))].sort();
+  const caughtByAll = ids.filter((id) =>
+    scores.every((s) => {
+      const f = s.faults.find((x) => x.fault === id);
+      return !!f && f.reviews > 0 && f.caught === f.reviews;
+    }),
+  );
+  return { faults: ids.length, caughtByAll };
+}
+
 const pct = (t: Tally) => (t.total ? `${((100 * t.caught) / t.total).toFixed(0)}% (${t.caught}/${t.total})` : "-");
 const share = (n: number, of: number) => (of ? `${((100 * n) / of).toFixed(0)}% (${n}/${of})` : "-");
 
@@ -112,6 +127,8 @@ export function formatScores(scores: Score[], dropped: { id: string; why: string
   row("recall, all faults", scores.map((s) => pct(s.recall.overall)));
   for (const kind of KINDS) row(`  ${kind}`, scores.map((s) => pct(s.recall.byKind[kind])));
   for (const origin of ORIGINS.filter((o) => o !== "clean")) row(`  from ${origin} diffs`, scores.map((s) => pct(s.recall.byOrigin[origin])));
+  const sat = saturation(scores);
+  row("faults caught every time", [share(sat.caughtByAll.length, sat.faults)]);
   row("false alarms on clean diffs", scores.map((s) => pct(s.falseAlarms)));
   row("cost per review, list price", scores.map((s) => (s.costUsdPerReview === null ? "-" : `$${s.costUsdPerReview.toFixed(4)}`)));
   row("time per review", scores.map((s) => (s.secondsPerReview === null ? "-" : `${s.secondsPerReview.toFixed(1)}s`)));

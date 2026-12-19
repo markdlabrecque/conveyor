@@ -17,3 +17,7 @@ Diffs the two labelling passes disagreed on, left out of the set (`foundry bench
 | planted-sym-102-made-up-data | planted | only pass a: none; only pass b: tests/edit_links.rs/empty-test/blocking |
 | revised-flt-46-r1 | revised | only pass a: none; only pass b: crates/fleet-probes/src/apache_sites.rs/missed-edge-case/minor; docs/DESIGN.md/bug/minor |
 | revised-flt-85-r1 | revised | only pass a: none; only pass b: docs/DESIGN.md/bug/minor |
+| planted2-flt-124-edge | planted | only pass a: crates/fleet-core/src/refresh.rs/missed-edge-case/blocking; only pass b: crates/fleet-core/src/refresh.rs/bug/blocking |
+| planted2-flt-26-edge | planted | only pass a: crates/fleet/src/terminal.rs/missed-edge-case/blocking; only pass b: crates/fleet/src/terminal.rs/bug/blocking |
+| planted2-flt-65-ignores-ticket | planted | only pass a: crates/fleet/src/main.rs/ignores-ticket/blocking; only pass b: crates/fleet/src/main.rs/bug/blocking |
+| planted2-fnd-19-ignores-ticket | planted | only pass a: packages/web/page/app.js/ignores-ticket/blocking; only pass b: packages/web/page/app.js/bug/blocking |

@@ -13,7 +13,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { loadDefinitions } from "@foundry/kernel";
 import {
-  askReviewer, catches, loadReviewSet, reviewSetDir, namesFile, namesFix, pendingReviews, renderReview, reviewStep, runReviewBench, savedReviews, scoreModel,
+  askReviewer, catches, loadReviewSet, reviewSetDir, namesFile, namesFix, pendingReviews, formatScores, renderReview, reviewStep, runReviewBench, saturation, savedReviews, scoreModel,
   type Label, type ReviewItem,
 } from "@foundry/bench";
 import { commitAll, git } from "../../kernel/test/support.ts";
@@ -99,6 +99,20 @@ test("recall per kind and overall, false alarms, cost, time and finding quality 
   assert.ok(Math.abs(score.secondsPerReview! - 10) < 1e-9);
   assert.equal(score.findings.blocking, 4);
   assert.deepEqual(score.faults.map((f) => [f.fault, f.caught, f.reviews]), [["revised-1#1", 1, 2], ["revised-1#2", 1, 2]]);
+});
+
+test("a fault every model caught in every review is counted as saturated, one any model missed once is not", () => {
+  const items = loadReviewSet(setFolder([item("revised-1")])).items;
+  const [request, , built] = recorded.recorded.blocking as string[];
+  const hash = items[0]!.hash;
+  const trial = (model: string, n: number, blocking: string[]) =>
+    ({ item: "revised-1", itemHash: hash, model, definitions: "c", trial: n, blocking, notes: [], costUsd: 0, durationMs: 0, at: "" });
+  // both models catch fault #1 (the Debian finding) every time; model b misses fault #2 (the test) once
+  const a = scoreModel("a", items, [trial("a", 1, [built!, request!]), trial("a", 2, [built!, request!])]);
+  const b = scoreModel("b", items, [trial("b", 1, [built!, request!]), trial("b", 2, [built!])]);
+  assert.deepEqual(saturation([a, b]), { faults: 2, caughtByAll: ["revised-1#1"] });
+  assert.deepEqual(saturation([a]).caughtByAll, ["revised-1#1", "revised-1#2"]);
+  assert.match(formatScores([a, b]), /faults caught every time\s+50% \(1\/2\)/);
 });
 
 test("a review saved for a diff that was edited since is not scored", () => {
