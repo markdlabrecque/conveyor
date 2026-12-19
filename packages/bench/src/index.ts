@@ -17,3 +17,5 @@ export { catches, diffFiles, formatScores, namesFile, namesFix, saturation, scor
 export type { ReviewTrial, Score } from "./review/score.ts";
 export { itemClass, itemHash, KINDS, loadReviewSet, ORIGINS, passesAgree, reviewSetDir, SEVERITIES } from "./review/set.ts";
 export type { Kind, Label, LoadedItem, Origin, ReviewItem, ReviewSet, Severity } from "./review/set.ts";
+export { baselineOverrides, checkSuite, decide, formatRoleReport, loadSuite, missedFaults, planRoleBench, planSwaps, rolesReached, runRoleBench, savedRoleReport } from "./roles.ts";
+export type { RoleBenchOptions, RoleReport, RoleSuite, RoleTotals, RoleVerdict, SwapRun } from "./roles.ts";

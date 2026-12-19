@@ -8,7 +8,7 @@ import { parseArgs } from "node:util";
 import { ClaudeCode } from "@foundry/agent";
 import { askService } from "@foundry/ask-agent";
 import {
-  ceiling, compareBench, describePlan, formatCeiling, formatComparison, formatScores, formatTrials, loadCases, loadReviewSet, parseModelFlags, pendingReviews, pinCases, reviewSetDir, reviewStep, runBench, runReviewBench, savedResults, savedReviews, scoreModel, withModels,
+  ceiling, formatRoleReport, loadSuite, planRoleBench, runRoleBench, compareBench, describePlan, formatCeiling, formatComparison, formatScores, formatTrials, loadCases, loadReviewSet, parseModelFlags, pendingReviews, pinCases, reviewSetDir, reviewStep, runBench, runReviewBench, savedResults, savedReviews, scoreModel, withModels,
 } from "@foundry/bench";
 import {
   acquire, Artifacts, checkProject, MERGED_LOOKED_AT, clean as cleanUp, compare, diskUsed, durationMs, Engine, formatCheck, formatMeasure, GROUPS, healthLine, loadDefinitions, lockPath, LocalExecutor, migrateTickets,
@@ -49,6 +49,11 @@ const USAGE = `foundry <command> [options]
                                        in <data>/bench; without --yes it prints the most it could cost and stops
   bench compare <a> <b> [--json]       two variants, case by case, from the saved trials; a variant is a commit, or
                                        <commit>+<role>=<model> for a run with that agent's model swapped
+  bench roles [--round <n>] [--stop-at-usd <n>] [--definitions <commit>] [--yes] [--json]
+                                       replays the role benchmark in factory/bench/roles.ts: the all-baseline-model run and each
+                                       role swapped to the cheaper model, the reviewer's labelled faults, the margin; prints
+                                       and saves a switch-or-keep verdict per role under the definitions commit. Saved
+                                       trials are reused. Without --yes it prints the most it could cost and stops
   bench pin                            writes each case's base commit into its case.json
   bench review [--model a,b] [--trials <n>] [--stop-at-usd <n>] [--definitions <commit>] [--item <id,...>] [--yes] [--json]
                                        scores the reviewer prompt of a definitions commit on the labelled diffs in
@@ -108,7 +113,7 @@ const { values: flags, positionals } = parseArgs({
     project: { type: "string" }, ticket: { type: "string", multiple: true }, graph: { type: "string" }, resume: { type: "boolean" },
     definitions: { type: "string" }, by: { type: "string" }, since: { type: "string" }, workflow: { type: "string" },
     compare: { type: "string" }, json: { type: "boolean" }, choice: { type: "string" }, comment: { type: "string" },
-    concurrency: { type: "string" }, "daily-cap": { type: "string" }, from: { type: "string" }, trials: { type: "string" }, case: { type: "string" }, model: { type: "string", multiple: true }, item: { type: "string" }, "stop-at-usd": { type: "string" }, yes: { type: "boolean" }, run: { type: "string" }, port: { type: "string" }, "allow-host": { type: "string" }, executor: { type: "string" }, stdio: { type: "boolean" }, "otlp-endpoint": { type: "string" }, name: { type: "string" }, "app-name": { type: "string" }, organization: { type: "string" }, credentials: { type: "string" },
+    concurrency: { type: "string" }, "daily-cap": { type: "string" }, from: { type: "string" }, trials: { type: "string" }, case: { type: "string" }, model: { type: "string", multiple: true }, item: { type: "string" }, "stop-at-usd": { type: "string" }, round: { type: "string" }, yes: { type: "boolean" }, run: { type: "string" }, port: { type: "string" }, "allow-host": { type: "string" }, executor: { type: "string" }, stdio: { type: "boolean" }, "otlp-endpoint": { type: "string" }, name: { type: "string" }, "app-name": { type: "string" }, organization: { type: "string" }, credentials: { type: "string" },
     "stop-seconds": { type: "string" }, workspaces: { type: "string" }, artifacts: { type: "string" }, images: { type: "string" },
     "dry-run": { type: "boolean" }, apply: { type: "boolean" }, rollback: { type: "boolean" }, source: { type: "string" }, to: { type: "string" }, force: { type: "boolean" }, "move-existing": { type: "boolean" }, "no-start": { type: "boolean" }, "purge-credentials": { type: "boolean" }, renew: { type: "boolean" }, follow: { type: "boolean" }, lines: { type: "string" }, help: { type: "boolean" },
   },
@@ -380,7 +385,8 @@ async function benchCommand(sub: string | undefined, a: string | undefined, b: s
     return 0;
   }
   if (sub === "review") return benchReview(data);
-  if (sub !== "run") throw new Error("bench takes: list, run, compare, pin, review");
+  if (sub === "roles") return benchRoles(data);
+  if (sub !== "run") throw new Error("bench takes: list, run, compare, pin, review, roles");
   const trials = Number(flags.trials ?? 3);
   if (!Number.isInteger(trials) || trials < 1) throw new Error("--trials must be 1 or more");
   const stopAt = flags["stop-at-usd"] === undefined ? undefined : Number(flags["stop-at-usd"]);
@@ -407,6 +413,40 @@ async function benchCommand(sub: string | undefined, a: string | undefined, b: s
   });
   if (flags.json) print(ran);
   else console.log(`\n${formatTrials(ran)}`);
+  return 0;
+}
+
+/** `bench roles`: the committed suite replayed. Without --yes it prints the most it could cost; with it, runs what is not saved and prints the verdicts. */
+async function benchRoles(data: string): Promise<number> {
+  const suite = await loadSuite(root);
+  const round = flags.round === undefined ? undefined : Number(flags.round);
+  const stopAt = flags["stop-at-usd"] === undefined ? undefined : Number(flags["stop-at-usd"]);
+  if (stopAt !== undefined && !(stopAt > 0)) throw new Error("--stop-at-usd takes a number of dollars above 0");
+  const base = { factory: root, data, suite, ...(flags.definitions && { definitions: flags.definitions }), ...(round !== undefined && { round }) };
+  if (!flags.yes) {
+    const plan = await planRoleBench(base);
+    const cap = stopAt ?? suite.capUsd;
+    if (flags.json) {
+      print({ ran: false, definitions: plan.commit, trials: suite.trials, capUsd: cap, baselineCases: plan.baselineCases, swaps: plan.swaps.map((s) => ({ round: s.round, role: s.role, cases: s.cases, minutes: s.minutes })), minutes: plan.minutes });
+    } else {
+      console.log([
+        `definitions ${plan.commit.slice(0, 12)}; baseline ${suite.baseline}, swaps to ${suite.swapTo}, ${suite.trials} trials`,
+        `baseline: ${plan.baselineCases.length} cases, up to ${plan.baselineMinutes} agent minutes`,
+        ...plan.swaps.map((s) => `round ${s.round} ${s.role.padEnd(12)} ${s.cases.length} cases, up to ${s.minutes} agent minutes${s.cases.length ? "" : " (no case reaches it)"}`),
+        `Most it could take: ${plan.minutes} agent minutes, plus the reviewer's labelled faults. Spend stops at $${cap}. Saved trials are reused, so a rerun costs less.`,
+        "Nothing ran. Run again with --yes to start.",
+      ].join("\n"));
+    }
+    return 2;
+  }
+  const report = await runRoleBench({
+    ...base, ...(stopAt !== undefined && { stopAtUsd: stopAt }), agent: new ClaudeCode({ mcp, warn }), executor: executor(), warn,
+    onTrial: (r) => { if (!flags.json) console.log(`${r.case} #${r.trial}: ${r.passed ? "passed" : `failed, ${r.why}`}`); },
+    onReview: (t) => { if (!flags.json) console.log(`${t.model} ${t.item} #${t.trial}: ${t.blocking.length} blocking`); },
+    onStop: (spent, cap) => console.error(`stopped at $${spent.toFixed(2)} (limit $${cap}); roles not fully measured keep their model`),
+  });
+  if (flags.json) print(report);
+  else console.log(`\n${formatRoleReport(report)}`);
   return 0;
 }
 
