@@ -159,6 +159,18 @@ test("the reviewer is asked as the journey asks it: the committed prompt, the mo
   assert.ok(answer.durationMs >= 0);
 });
 
+test("a claude that never answers is stopped at the time limit and counts as a failed review", async () => {
+  const dir = scratch("claude-hang");
+  writeFileSync(join(dir, "claude"), "#!/bin/sh\nexec sleep 30\n");
+  chmodSync(join(dir, "claude"), 0o755);
+  const started = Date.now();
+  await assert.rejects(
+    askReviewer({ model: "m", prompt: "p", system: "s", schema: {}, env: { ...process.env, PATH: `${dir}:${process.env.PATH}` }, timeoutMs: 300 }),
+    /claude gave no answer in \d+ seconds and was stopped/,
+  );
+  assert.ok(Date.now() - started < 10_000, "the hung call was not killed");
+});
+
 test("a run saves each review under the definitions commit and model, and a rerun runs only the missing ones", async () => {
   const { definitions } = await loadDefinitions(ROOT, { dirty: true });
   const items = loadReviewSet(setFolder([item("revised-1"), clean("clean-1")])).items;

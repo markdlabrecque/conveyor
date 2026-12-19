@@ -42,8 +42,11 @@ export function reviewerEnv(from: NodeJS.ProcessEnv = process.env): NodeJS.Proce
   };
 }
 
+/** The agent step's own limit for a review: its 10 minutes and a minute's grace. */
+export const REVIEW_TIMEOUT_MS = 11 * 60_000;
+
 /** Sends one rendered review to a model through the `claude` command, with no tools and no repository. */
-export async function askReviewer(input: { command?: string; model: string; prompt: string; system: string; schema: Json; env?: NodeJS.ProcessEnv }): Promise<ReviewAnswer> {
+export async function askReviewer(input: { command?: string; model: string; prompt: string; system: string; schema: Json; env?: NodeJS.ProcessEnv; timeoutMs?: number }): Promise<ReviewAnswer> {
   const empty = tempFolder("review");
   const started = Date.now();
   try {
@@ -54,12 +57,17 @@ export async function askReviewer(input: { command?: string; model: string; prom
     let stderr = "";
     child.stdout.on("data", (d) => { stdout += d; });
     child.stderr.on("data", (d) => { stderr += d; });
+    // A hung call must end as a failure, so that a run's three-failures stop counts it.
+    const limit = input.timeoutMs ?? REVIEW_TIMEOUT_MS;
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; child.kill("SIGKILL"); }, limit);
     const status = await new Promise<number | null>((done, fail) => {
       child.on("error", fail);
       child.on("close", done);
       child.stdin.on("error", () => {});
       child.stdin.end(input.prompt);
-    });
+    }).finally(() => clearTimeout(timer));
+    if (timedOut) throw new Error(`claude gave no answer in ${Math.round(limit / 1000)} seconds and was stopped`);
     if (status !== 0) throw new Error(`claude exited ${status}: ${(stderr || stdout).slice(-2000)}`);
     const result = JSON.parse(stdout);
     const out = result.structured_output;
