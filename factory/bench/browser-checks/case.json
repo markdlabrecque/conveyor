@@ -1,0 +1,45 @@
+{
+  "id": "browser-checks",
+  "kind": "a ticket that shows on a page, with the browser step, written checks and a second look at a failed one",
+  "ticket": {
+    "id": "BN-17",
+    "title": "Show the opening hours on the contact page",
+    "body": "The contact page does not say when the shop is open. Add a section named Opening hours: Monday to Friday, 9:00 to 17:00, and closed at the weekend.",
+    "labels": [],
+    "priority": 3
+  },
+  "workflow": "ticket-to-merge-request-browser",
+  "gates": [
+    {
+      "name": "test",
+      "run": "node --test"
+    }
+  ],
+  "expect": {
+    "state": "delivered"
+  },
+  "reaches": [
+    "checker",
+    "judge"
+  ],
+  "browser": {
+    "start": "node app.js",
+    "port": 3000,
+    "ready": "/",
+    "visible": [
+      "src/**"
+    ],
+    "image": "mcr.microsoft.com/playwright:v1.59.1-noble@sha256:b0ab6f3cb0ab6f3cb0ab6f3cb0ab6f3cb0ab6f3cb0ab6f3cb0ab6f3cb0ab6f3c",
+    "playwright": "1.59.1"
+  },
+  "answers": [
+    {
+      "step": "approve",
+      "choice": "approve"
+    }
+  ],
+  "hidden": {
+    "run": "node --test .bench-hidden/check.mjs"
+  },
+  "base": "6bae42308b7ab6f9bd8ffb3d663a5a1bfa91b6f1"
+}

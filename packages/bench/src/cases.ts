@@ -7,10 +7,14 @@ import { createHash } from "node:crypto";
 import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join, relative } from "node:path";
-import { parseTicket, type EndState, type GateCommand, type Ticket } from "@foundry/kernel";
+import { parseTicket, type BrowserSettings, type EndState, type GateCommand, type Ticket } from "@foundry/kernel";
 
-/** The answer a case gives a human gate: the first rule for the step whose pattern matches the question. */
-export interface AnswerRule { step: string; match?: string; choice: string }
+/**
+ * The answer a case gives a human gate: the first rule for the step whose pattern matches the question.
+ * `text` is the person's words: the answer to a clarify question, or the reason a plan is rejected. A rule with
+ * `visit` answers only that visit of the step, so a first rejection and a later approval can both be given.
+ */
+export interface AnswerRule { step: string; match?: string; choice: string; text?: string; visit?: number }
 
 export interface BenchCase {
   id: string;
@@ -23,6 +27,20 @@ export interface BenchCase {
   answers: AnswerRule[];
   /** Runs in a fresh workspace on the delivered tree, with the hidden folder at .bench-hidden. */
   hidden?: { run: string };
+  /** The agents the journal must show ran, such as "mender". A trial where one did not run has not tested that role and fails. */
+  reaches: string[];
+  /**
+   * The target branch moves once, right after the first finished call of this agent: the files of the case's `move`
+   * folder are committed on it, as another person's work that lands while the run is under way.
+   */
+  moves?: { after: string };
+  /** How the project's app is started and photographed, for a case in a workflow with a browser step. */
+  browser?: BrowserSettings;
+  /**
+   * The ticket revises a change request that was delivered: the case's repository is that branch, its tip is the base
+   * commit, and the run is the `round`th revision of it. The ticket must name the branch.
+   */
+  revise?: { round: number };
   environment: string;
   workflow: string;
   /** The case's folder. */
@@ -70,10 +88,27 @@ export async function loadCases(factory: string): Promise<BenchCase[]> {
     if (raw.expect.state === "delivered" && (!raw.hidden?.run || !existsSync(join(dir, "hidden")))) {
       throw new Error(`${where}: a case that expects a delivery needs hidden.run and a hidden folder`);
     }
+    const rules: unknown[] = raw.answers ?? [];
+    for (const [n, rule] of rules.entries()) {
+      const r = rule as AnswerRule;
+      if (typeof r?.step !== "string" || typeof r.choice !== "string") throw new Error(`${where}/case.json: answers[${n}] needs a step and a choice`);
+      if (r.choice !== "approve" && (typeof r.text !== "string" || !r.text.trim())) throw new Error(`${where}/case.json: answers[${n}] chooses "${r.choice}" and needs the text a person would say`);
+      if (r.visit !== undefined && (!Number.isInteger(r.visit) || r.visit < 1)) throw new Error(`${where}/case.json: answers[${n}].visit must be a whole number from 1`);
+    }
+    const reaches: unknown = raw.reaches ?? [];
+    if (!Array.isArray(reaches) || reaches.some((a) => typeof a !== "string")) throw new Error(`${where}/case.json: reaches must be a list of agent names`);
+    if (raw.moves && (typeof raw.moves.after !== "string" || !existsSync(join(dir, "move")))) {
+      throw new Error(`${where}: moves needs "after" naming an agent and a move folder`);
+    }
+    if (raw.revise && (!Number.isInteger(raw.revise.round) || typeof raw.ticket?.branch !== "string")) {
+      throw new Error(`${where}/case.json: revise needs a round, and the ticket must name its branch`);
+    }
     cases.push({
       id: entry.name, kind: String(raw.kind ?? ""), ticket: parseTicket(raw.ticket), base: String(raw.base ?? ""),
-      gates: raw.gates, expect: { state: raw.expect.state }, answers: raw.answers ?? [],
-      ...(raw.hidden && { hidden: { run: String(raw.hidden.run) } }),
+      gates: raw.gates, expect: { state: raw.expect.state }, answers: rules as AnswerRule[],
+      ...(raw.hidden && { hidden: { run: String(raw.hidden.run) } }), reaches: reaches as string[],
+      ...(raw.moves && { moves: { after: raw.moves.after } }), ...(raw.browser && { browser: raw.browser }),
+      ...(raw.revise && { revise: { round: raw.revise.round } }),
       environment: raw.environment ?? "node-24", workflow: raw.workflow ?? "ticket-to-merge-request",
       dir, hash: await hashCase(dir),
     });
@@ -124,4 +159,12 @@ export async function pinCases(factory: string, scratch: string): Promise<string
     changed.push(c.id);
   }
   return changed;
+}
+
+/** Commits the case's `move` folder on the repository's branch, as the work of someone else; returns the new commit. */
+export async function moveTarget(c: Pick<BenchCase, "dir" | "id">, repo: string): Promise<string> {
+  await cp(join(c.dir, "move"), repo, { recursive: true });
+  await run(repo, ["add", "--all"]);
+  await run(repo, ["commit", "--quiet", "--message", `bench: ${c.id}, the target branch moves`], IDENTITY);
+  return run(repo, ["rev-parse", "HEAD"]);
 }

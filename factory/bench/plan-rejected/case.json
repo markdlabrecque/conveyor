@@ -1,0 +1,39 @@
+{
+  "id": "plan-rejected",
+  "kind": "a ticket whose first plan a person rejects, with a reason",
+  "ticket": {
+    "id": "BN-14",
+    "title": "List the overdue loans",
+    "body": "Add a way to list the loans that are overdue. A loan is overdue when its due date is before today.",
+    "labels": [],
+    "priority": 3
+  },
+  "gates": [
+    {
+      "name": "test",
+      "run": "node --test"
+    }
+  ],
+  "expect": {
+    "state": "delivered"
+  },
+  "reaches": [
+    "replanner"
+  ],
+  "answers": [
+    {
+      "step": "approve",
+      "choice": "reject",
+      "visit": 1,
+      "text": "Put it in src/loans.js as a function named overdue(loans, today). It returns the ids of the overdue loans, the oldest due date first, and leaves the list it is given as it was."
+    },
+    {
+      "step": "approve",
+      "choice": "approve"
+    }
+  ],
+  "hidden": {
+    "run": "node --test .bench-hidden/check.mjs"
+  },
+  "base": "7ec8842a6f403add565e2a2c2713ae340808141e"
+}

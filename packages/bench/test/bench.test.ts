@@ -24,9 +24,12 @@ before(() => void delete process.env.NODE_TEST_CONTEXT);
 
 const DELIVERED = ["already-failing-test", "docs-change", "feature-with-tests", "misleading-ticket", "no-real-data", "protected-file", "refactor", "settled-vague", "several-files", "small-fix"];
 
-test("the twelve cases are pinned, small and cover the kinds of ticket the plan names", async () => {
+// The cases that exist to reach one role; roles.test.ts runs each on a right and a wrong solution.
+const ROLE_CASES = ["browser-checks", "clarify-answered", "gate-fails-first", "plan-rejected", "revise-requested", "target-moved"];
+
+test("the eighteen cases are pinned, small and cover the kinds of ticket the plan names", async () => {
   const cases = await loadCases(ROOT);
-  assert.deepEqual(cases.map((c) => c.id), [...DELIVERED, "cannot-be-met", "needs-question"].sort());
+  assert.deepEqual(cases.map((c) => c.id), [...DELIVERED, ...ROLE_CASES, "cannot-be-met", "needs-question"].sort());
   assert.deepEqual(
     cases.filter((c) => c.expect.state === "needs_person").map((c) => c.id), ["cannot-be-met", "needs-question"],
   );
@@ -200,7 +203,8 @@ test("the most agent minutes a run could take come from the agents' limits and h
   assert.equal(per.minutes, 350);
   const cases = await loadCases(ROOT);
   const most = ceiling(definitions, cases, 3);
-  assert.deepEqual([most.tickets, most.minutes], [36, 12600]);
+  // 12 cases of 350 minutes, then four more of 350, the browser case of 550 and the revision case of 170, each 3 times.
+  assert.deepEqual([most.tickets, most.minutes], [54, 3 * (12 * 350 + 4 * 350 + 550 + 170)]);
 });
 
 test("a bench case may name one project's own workflow", async () => {
@@ -222,7 +226,7 @@ test("foundry bench run prints the most minutes it could take and starts nothing
   });
   const text = cli("bench", "run", "--trials", "2");
   assert.equal(text.status, 2, text.stderr);
-  assert.match(text.stdout, /12 cases x 2 trials = 24 tickets\.\nUp to 8400 agent minutes, from the agents' limits\. Nothing limits the cost/);
+  assert.match(text.stdout, /18 cases x 2 trials = 36 tickets\.\nUp to 12640 agent minutes, from the agents' limits\. Nothing limits the cost/);
   assert.match(text.stdout, /Nothing ran\. Run again with --yes/);
   const json = cli("bench", "run", "--trials", "1", "--case", "small-fix,docs-change", "--definitions", made.a, "--json");
   assert.equal(json.status, 2);
@@ -235,7 +239,7 @@ test("foundry bench run prints the most minutes it could take and starts nothing
   assert.deepEqual(readdirSync(made.data), []);
   const list = cli("bench", "list");
   assert.match(list.stdout, /small-fix\s+BN-1\s+expects delivered\s+a small fix/);
-  assert.equal(list.stdout.trim().split("\n").length, 12);
+  assert.equal(list.stdout.trim().split("\n").length, 18);
 });
 
 test("foundry bench compare reads the saved trials of two commits as text and as JSON", async () => {

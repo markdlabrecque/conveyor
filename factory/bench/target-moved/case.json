@@ -1,0 +1,36 @@
+{
+  "id": "target-moved",
+  "kind": "a ticket whose target branch moves, on the same line, while it is made",
+  "ticket": {
+    "id": "BN-15",
+    "title": "Show the item count in the order summary",
+    "body": "The order summary line should say how many items the order has, such as \"Order 42: 3 items\". A quantity counts as that many items, and one item is written \"1 item\".",
+    "labels": [],
+    "priority": 3
+  },
+  "gates": [
+    {
+      "name": "test",
+      "run": "node --test"
+    }
+  ],
+  "expect": {
+    "state": "delivered"
+  },
+  "reaches": [
+    "mender"
+  ],
+  "moves": {
+    "after": "implementer"
+  },
+  "answers": [
+    {
+      "step": "approve",
+      "choice": "approve"
+    }
+  ],
+  "hidden": {
+    "run": "node --test .bench-hidden/check.mjs"
+  },
+  "base": "4062ba1596d16ba1ab7817c1fb1e28f53343b476"
+}
