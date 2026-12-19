@@ -33,5 +33,5 @@
   "hidden": {
     "run": "node --test .bench-hidden/check.mjs"
   },
-  "base": "4da707351f0151560d4668547015948342d19e4b"
+  "base": "c4cb57acc91486b3f8b0ac588cc0a1e7793a7485"
 }
