@@ -7,7 +7,7 @@ import { outputSchema, schemaError } from "./schema.ts";
 import type { Definitions, FlowNode, Project, Schema, StepDef, Workflow } from "./types.ts";
 
 /** A full model id names a version. `opus`, `sonnet` or `-latest` move under a run's feet. */
-const MODEL_ID = /^claude-(?:[a-z]+(?:-\d{1,2}){1,2}|\d(?:-\d)?-[a-z]+)(?:-\d{8})?$/;
+export const MODEL_ID = /^claude-(?:[a-z]+(?:-\d{1,2}){1,2}|\d(?:-\d)?-[a-z]+)(?:-\d{8})?$/;
 const HOST = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/;
 const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,98}[A-Za-z0-9])?$/;
 const SERVICE = /^[a-z][a-z0-9-]{0,30}$/;

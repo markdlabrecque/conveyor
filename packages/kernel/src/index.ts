@@ -33,7 +33,7 @@ export { SqliteJournal } from "./sqlite.ts";
 export { compare, formatMeasure, outcomeOf, parseSince, runFigures, stats, GROUPS } from "./stats.ts";
 export type { Compared, Filter, Group, Outcome as ChangeOutcome, Row, RunFigures, RunMeasures, StepMeasures, Stats } from "./stats.ts";
 export { mismatch } from "./schema.ts";
-export { validate, validateWorkflow } from "./validate.ts";
+export { MODEL_ID, validate, validateWorkflow } from "./validate.ts";
 export { VERSION } from "./version.ts";
 export { parseJunit, compareTests, MAX_TESTS } from "./junit.ts";
 export type { TestReport, TestStatus } from "./junit.ts";

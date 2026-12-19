@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { ClaudeCode } from "@foundry/agent";
 import { askService } from "@foundry/ask-agent";
-import { ceiling, compareBench, formatCeiling, formatComparison, formatTrials, loadCases, pinCases, runBench, savedResults } from "@foundry/bench";
+import { ceiling, compareBench, parseModelFlags, withModels, formatCeiling, formatComparison, formatTrials, loadCases, pinCases, runBench, savedResults } from "@foundry/bench";
 import {
   acquire, Artifacts, checkProject, MERGED_LOOKED_AT, clean as cleanUp, compare, diskUsed, durationMs, Engine, formatCheck, formatMeasure, GROUPS, healthLine, loadDefinitions, lockPath, LocalExecutor, migrateTickets,
   DEFAULT_CONCURRENCY, parseAllowHost, parseSince, parseTicket, queue, readHealth, readHolder, type TokenHealth, replay, repoPath, Scheduler, SqliteJournal, stats, ticketPrefixOf, validate, ValidationError, VERSION, workflowOf, writeHealth,
@@ -42,10 +42,11 @@ const USAGE = `foundry <command> [options]
                                        none); /mcp stays on loopback names
   serve --stdio                        the MCP server alone, on stdin and stdout
   bench list                           the cases in factory/bench
-  bench run [--definitions <commit>] [--trials <n>] [--case <id,...>] [--stop-at-usd <n>] [--yes] [--json]
+  bench run [--definitions <commit>] [--model <role>=<model>]... [--trials <n>] [--case <id,...>] [--stop-at-usd <n>] [--yes] [--json]
                                        runs each case n times (default 3) through the engine with a local forge,
                                        in <data>/bench; without --yes it prints the most it could cost and stops
-  bench compare <a> <b> [--json]       two definitions commits, case by case, from the saved trials
+  bench compare <a> <b> [--json]       two variants, case by case, from the saved trials; a variant is a commit, or
+                                       <commit>+<role>=<model> for a run with that agent's model swapped
   bench pin                            writes each case's base commit into its case.json
   project check <id> [--json]          builds the image, runs setup, then every gate on the base commit three times,
                                        with no model call: time, peak memory, gates that fail or vary, gates that
@@ -99,7 +100,7 @@ const { values: flags, positionals } = parseArgs({
     project: { type: "string" }, ticket: { type: "string", multiple: true }, graph: { type: "string" }, resume: { type: "boolean" },
     definitions: { type: "string" }, by: { type: "string" }, since: { type: "string" }, workflow: { type: "string" },
     compare: { type: "string" }, json: { type: "boolean" }, choice: { type: "string" }, comment: { type: "string" },
-    concurrency: { type: "string" }, "daily-cap": { type: "string" }, from: { type: "string" }, trials: { type: "string" }, case: { type: "string" }, "stop-at-usd": { type: "string" }, yes: { type: "boolean" }, run: { type: "string" }, port: { type: "string" }, "allow-host": { type: "string" }, executor: { type: "string" }, stdio: { type: "boolean" }, "otlp-endpoint": { type: "string" }, name: { type: "string" }, "app-name": { type: "string" }, organization: { type: "string" }, credentials: { type: "string" },
+    concurrency: { type: "string" }, "daily-cap": { type: "string" }, from: { type: "string" }, trials: { type: "string" }, case: { type: "string" }, model: { type: "string", multiple: true }, "stop-at-usd": { type: "string" }, yes: { type: "boolean" }, run: { type: "string" }, port: { type: "string" }, "allow-host": { type: "string" }, executor: { type: "string" }, stdio: { type: "boolean" }, "otlp-endpoint": { type: "string" }, name: { type: "string" }, "app-name": { type: "string" }, organization: { type: "string" }, credentials: { type: "string" },
     "stop-seconds": { type: "string" }, workspaces: { type: "string" }, artifacts: { type: "string" }, images: { type: "string" },
     "dry-run": { type: "boolean" }, apply: { type: "boolean" }, rollback: { type: "boolean" }, source: { type: "string" }, to: { type: "string" }, force: { type: "boolean" }, "move-existing": { type: "boolean" }, "no-start": { type: "boolean" }, "purge-credentials": { type: "boolean" }, renew: { type: "boolean" }, follow: { type: "boolean" }, lines: { type: "string" }, help: { type: "boolean" },
   },
@@ -380,15 +381,17 @@ async function benchCommand(sub: string | undefined, a: string | undefined, b: s
   const unknown = (only ?? []).filter((id) => !all.some((c) => c.id === id));
   if (unknown.length) throw new Error(`no case named ${unknown.join(", ")}; the cases are ${all.map((c) => c.id).join(", ")}`);
   const cases = only ? all.filter((c) => only.includes(c.id)) : all;
-  const { definitions, commit } = await loadDefinitions(root, flags.definitions ? { commit: flags.definitions } : {});
-  const most = ceiling(definitions, cases, trials);
+  const loaded = await loadDefinitions(root, flags.definitions ? { commit: flags.definitions } : {});
+  const models = parseModelFlags(flags.model ?? []);
+  const { commit } = loaded;
+  const most = ceiling(withModels(loaded.definitions, models), cases, trials);
   if (!flags.yes) {
-    if (flags.json) print({ ran: false, definitions: commit, cases: cases.length, trials, ...most });
-    else console.log(`definitions ${commit?.slice(0, 12)}\n${formatCeiling(most, trials, cases.length)}`);
+    if (flags.json) print({ ran: false, definitions: commit, models, cases: cases.length, trials, ...most });
+    else console.log(`definitions ${commit?.slice(0, 12)}${Object.keys(models).length ? `\nmodels ${Object.entries(models).map(([r, m]) => `${r}=${m}`).join(" ")}` : ""}\n${formatCeiling(most, trials, cases.length)}`);
     return 2;
   }
   const ran = await runBench({
-    factory: root, data, trials, ...(flags.definitions && { definitions: flags.definitions }), ...(only && { cases: only }),
+    factory: root, data, trials, ...(flags.definitions && { definitions: flags.definitions }), models, ...(only && { cases: only }),
     agent: new ClaudeCode({ mcp, warn }), executor: executor(), warn, ...(stopAt !== undefined && { stopAtUsd: stopAt }),
     onStop: (s) => { if (!flags.json) console.log(`stopped at $${s.spentUsd.toFixed(2)} (limit $${s.stopAtUsd}); not started: ${s.leftOut.map((l) => `${l.case} #${l.trial}`).join(", ")}`); },
     onTrial: (r) => { if (!flags.json) console.log(`${r.case} #${r.trial}: ${r.passed ? "passed" : `failed, ${r.why}`}`); },

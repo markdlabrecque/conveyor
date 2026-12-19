@@ -36,8 +36,8 @@ npm run foundry -- replay <run> --definitions <commit>
 npm run foundry -- stats --by workflow,step --compare <commit> <commit>
 npm run foundry -- stats --run <run> --by step
 npm run foundry -- bench list
-npm run foundry -- bench run [--definitions <commit>] [--trials n] [--case id,id] [--yes] [--json]
-npm run foundry -- bench compare <commit> <commit> [--json]
+npm run foundry -- bench run [--definitions <commit>] [--model <role>=<model>]... [--trials n] [--case id,id] [--yes] [--json]
+npm run foundry -- bench compare <variant> <variant> [--json]
 npm run foundry -- github connect   # registers Foundry's GitHub App (manifest flow, loopback); id and key go to the service's encrypted credentials; then install the app on the repositories
 npm run foundry -- serve    # web page on http://127.0.0.1:4680/, MCP at /mcp
 npm run foundry -- serve --stdio   # MCP on stdin and stdout
@@ -127,11 +127,11 @@ The cases: a small fix, a feature with tests, a ticket that needs a question, on
 
 `bench run` runs each case `--trials` times (default 3) through the normal engine, in `<data>/bench`, which has its own journal, so `stats` over the real data never sees them. Each run has a local forge of its own. When a run has ended, the bench clones the delivered branch, adds the hidden folder as `.bench-hidden/` in one more commit and runs the case's check in a fresh workspace made from that commit, with the executor the run used (a new container under Docker). The run's repository, workspace, journal and prompts never held those files. A trial passes when the run ended in the expected state and, for a delivery, the hidden check exited 0; a delivery that passes its own gates and fails the hidden check is a failed trial.
 
-Without `--yes`, `bench run` starts nothing: it prints the most agent minutes the run could take, from the agents' limits and how often the flow can run each, and exits 2. Results are one file per trial in `<data>/bench/results/<definitions commit>/`; running the same commit again adds trials.
+Without `--yes`, `bench run` starts nothing: it prints the most agent minutes the run could take, from the agents' limits and how often the flow can run each, and exits 2. Results are one file per trial in `<data>/bench/results/<definitions commit>/`; running the same commit again adds trials. `--model <role>=<model>` (repeatable; the role is an agent's name, the model a full model id) runs that agent on another model for this run only, with no definitions commit; the trials record the swap and are saved in `results/<commit>+<role>=<model>/`, apart from the commit's plain trials. A role no agent has, or a value that is not a full model id, starts nothing.
 
 `scripts/live-bench.sh` is the one fixed way to start a live bench run on the model token (for example through Secrets, so one standing allow covers it). It reads the cases, trials and stop from `bench-live.json` and never lets the stop pass the ceiling written in the script.
 
-`bench compare <a> <b>` takes two commits (any unique prefix) that have results and shows, per case, passes out of the trials, whether all passed, and the mean cost, tokens, time and fix rounds, and lists the cases whose pass counts differ. It states the trial counts, notes unequal counts or an edited case, and calls nothing an improvement. Cases are read from the working copy of `factory/bench/`, not from `--definitions`, so both commits see the same tickets.
+`bench compare <a> <b>` takes two variants that have results: a commit (any unique prefix), or `<commit>+<role>=<model>` for that commit run with those swaps, so one commit can be compared with itself under another model. It shows, per case, passes out of the trials, whether all passed, and the mean cost, tokens, time and fix rounds; the mean cost of each step; the mean runs of the steps that redo work (`fix`, `rework`, `replan`); and the trials that ended needing a person (escalations, counted whether or not the case expects it). Results saved before these were recorded show `-`. It lists the cases whose pass counts differ. It states the trial counts, notes unequal counts or an edited case, and calls nothing an improvement. Cases are read from the working copy of `factory/bench/`, not from `--definitions`, so both commits see the same tickets.
 
 ## GitLab
 

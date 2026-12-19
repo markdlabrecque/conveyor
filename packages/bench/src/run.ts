@@ -12,12 +12,15 @@ import {
 import { LocalForge, TicketDeliverer } from "@foundry/trackers";
 import { HIDDEN_DIR, loadCases, materialize, type AnswerRule, type BenchCase } from "./cases.ts";
 import { caseWorkflow } from "./cost.ts";
+import { variantKey, withModels, type ModelOverrides } from "./models.ts";
 
 export interface TrialResult {
   case: string;
   trial: number;
   /** The definitions commit the run used, in full. */
   definitions: string;
+  /** The models swapped in for agents, by role; none for a plain run. Results saved before the swap existed lack it. */
+  overrides?: ModelOverrides;
   /** The case's hash when the trial ran; a changed case is not comparable. */
   caseHash: string;
   runId: string;
@@ -36,8 +39,16 @@ export interface TrialResult {
   outputTokens: number;
   durationMs: number;
   fixRounds: number;
+  /** Cost of each step that ran, by step name, failed tries too. Results saved before it existed lack it. */
+  stepCostUsd?: { [step: string]: number };
+  /** Runs of the steps that redo work: a failed gate's fix, a blocking review's rework, a rejected plan's replan. */
+  rounds?: Rounds;
+  /** The run ended needing a person, whether or not the case expected it. */
+  escalated?: boolean;
   at: string;
 }
+
+export interface Rounds { fix: number; rework: number; replan: number }
 
 export interface BenchOptions {
   /** The git repository holding factory/ and factory/bench/. */
@@ -45,6 +56,8 @@ export interface BenchOptions {
   /** The folder this bench uses for its journal, runs and results. Nothing outside it is written. */
   data: string;
   definitions?: string;
+  /** Models swapped in for agents by role, for this run only. */
+  models?: ModelOverrides;
   trials: number;
   cases?: string[];
   agent: AgentBackend;
@@ -67,7 +80,8 @@ export interface BenchStop {
   leftOut: { case: string; trial: number }[];
 }
 
-export const resultsDir = (data: string, commit: string) => join(data, "results", commit);
+/** The folder of a variant's trials: a definitions commit, or `<commit>+<role>=<model>...` when models were swapped. */
+export const resultsDir = (data: string, variant: string) => join(data, "results", variant);
 
 export async function savedResults(data: string, commit?: string): Promise<TrialResult[]> {
   const commits = commit ? [commit] : existsSync(join(data, "results")) ? await readdir(join(data, "results")) : [];
@@ -107,6 +121,9 @@ export async function runBench(options: BenchOptions): Promise<TrialResult[]> {
   const loaded = await loadDefinitions(options.factory, options.definitions ? { commit: options.definitions } : {});
   if (!loaded.commit) throw new Error("a bench run needs definitions at a commit");
   const commit = loaded.commit;
+  const overrides = options.models ?? {};
+  const variant = variantKey(commit, overrides);
+  const swapped = withModels(loaded.definitions, overrides);
 
   const store = new SqliteJournal(join(data, "journal.sqlite"));
   const engine = new Engine({
@@ -117,7 +134,7 @@ export async function runBench(options: BenchOptions): Promise<TrialResult[]> {
   });
   const results: TrialResult[] = [];
   const next = new Map<string, number>();
-  for (const c of cases) next.set(c.id, (await savedResults(data, commit)).filter((r) => r.case === c.id).length);
+  for (const c of cases) next.set(c.id, (await savedResults(data, variant)).filter((r) => r.case === c.id).length);
   let spent = 0;
   let stop: BenchStop | null = null;
   for (let n = 1; n <= options.trials; n++) {
@@ -129,10 +146,10 @@ export async function runBench(options: BenchOptions): Promise<TrialResult[]> {
         stop.leftOut.push({ case: c.id, trial: number });
         continue;
       }
-      const result = await trial({ engine, store, options, c, commit, definitions: loaded.definitions, number, data });
+      const result = await trial({ engine, store, options, c, commit, overrides, definitions: swapped, number, data });
       spent += result.costUsd;
-      await mkdir(resultsDir(data, commit), { recursive: true });
-      await writeFile(join(resultsDir(data, commit), `${c.id}-${String(result.trial).padStart(3, "0")}.json`), `${JSON.stringify(result, null, 2)}\n`);
+      await mkdir(resultsDir(data, variant), { recursive: true });
+      await writeFile(join(resultsDir(data, variant), `${c.id}-${String(result.trial).padStart(3, "0")}.json`), `${JSON.stringify(result, null, 2)}\n`);
       results.push(result);
       options.onTrial?.(result);
     }
@@ -147,7 +164,7 @@ export async function runBench(options: BenchOptions): Promise<TrialResult[]> {
 }
 
 interface TrialInput {
-  engine: Engine; store: SqliteJournal; options: BenchOptions; c: BenchCase; commit: string; definitions: Definitions; number: number; data: string;
+  engine: Engine; store: SqliteJournal; options: BenchOptions; c: BenchCase; commit: string; overrides: ModelOverrides; definitions: Definitions; number: number; data: string;
 }
 
 /** The `allow:` line a thumbs-up on the newest plan stands for, or none when it lists no protected file. */
@@ -158,7 +175,7 @@ async function allowLineOf(store: SqliteJournal, runId: string): Promise<string>
   return found.length ? `allow: ${found.join(", ")}` : "";
 }
 
-async function trial({ engine, store, options, c, commit, definitions, number, data }: TrialInput): Promise<TrialResult> {
+async function trial({ engine, store, options, c, commit, overrides, definitions, number, data }: TrialInput): Promise<TrialResult> {
   const work = join(data, "work", `${c.id}-${commit.slice(0, 12)}-${number}`);
   await rm(work, { recursive: true, force: true });
   await mkdir(work, { recursive: true });
@@ -227,12 +244,16 @@ async function trial({ engine, store, options, c, commit, definitions, number, d
   const rows = await store.steps(runId);
   const sum = (f: (r: (typeof rows)[number]) => number) => rows.reduce((t, r) => t + f(r), 0);
   const measures = (await stats(store, ["workflow"], { run: runId })).runs[0]?.measures;
+  const stepCostUsd: { [step: string]: number } = {};
+  for (const r of rows) stepCostUsd[r.step] = (stepCostUsd[r.step] ?? 0) + r.costUsd;
+  const rounds: Rounds = { fix: 0, rework: 0, replan: 0 };
+  for (const r of rows) if (r.step in rounds) rounds[r.step as keyof Rounds]++;
   await rm(work, { recursive: true, force: true });
   return {
-    case: c.id, trial: number, definitions: commit, caseHash: c.hash, runId, state, reason, expected: c.expect.state,
+    case: c.id, trial: number, definitions: commit, overrides, caseHash: c.hash, runId, state, reason, expected: c.expect.state,
     delivered: state === "delivered", branch, hidden, passed, why, answers,
     costUsd: sum((r) => r.costUsd), inputTokens: sum((r) => r.inputTokens), outputTokens: sum((r) => r.outputTokens),
-    durationMs: measures?.durationMs ?? 0, fixRounds: measures?.fixRounds ?? 0, at: new Date().toISOString(),
+    durationMs: measures?.durationMs ?? 0, fixRounds: measures?.fixRounds ?? 0, stepCostUsd, rounds, escalated: state === "needs_person", at: new Date().toISOString(),
   };
 }
 
