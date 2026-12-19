@@ -9,7 +9,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { before, test } from "node:test";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { StepError } from "@foundry/kernel";
+import { SqliteJournal, StepError } from "@foundry/kernel";
 import { loadCases, loadStarts, roleResultsDir, runRole, savedRoleTrials, type RoleTrial } from "@foundry/bench";
 import { exampleBackend } from "./role-support.ts";
 import { factoryWithTwoPrompts } from "./support.ts";
@@ -236,13 +236,15 @@ test("a result keeps the measured call's turns and its own time", async () => {
   const start = await startOf(made.factory, SMALL);
   const model = exampleBackend(start, "right");
   const slow = { run: async (request: Parameters<typeof model.backend.run>[0]) => { await new Promise((r) => setTimeout(r, 300)); return { ...(await model.backend.run(request)), usage: { inputTokens: 1000, outputTokens: 100, costUsd: 0.01, turns: 7 } }; } };
-  const began = Date.now();
   const run = await runRole({ factory: made.factory, data: made.data, definitions: made.a, role: "implementer", starts: [SMALL], trials: 1, agent: slow });
-  const whole = Date.now() - began;
   const t = run.trials[0] as RoleTrial;
+  const journal = new SqliteJournal(join(made.data, "role-run", "journal.sqlite"));
+  const row = (await journal.steps(t.runId)).find((r) => r.step === "implement")!;
+  await journal.close();
   assert.equal(t.turns, 7);
-  // The trial's setup, gates and checks take seconds; the call is the 300 ms it slept, so its time sits well under the whole.
-  assert.equal(t.durationMs >= 300 && t.durationMs <= whole - 500, true, `the call's time, not the trial's: ${t.durationMs} of ${whole}`);
+  // The call's own step row, not the trial: the played planner, the clone and the checks fall outside it.
+  assert.equal(t.durationMs, row.finishedAt! - row.startedAt);
+  assert.equal(t.durationMs >= 300, true);
 });
 
 test("a start whose role is not the agent it measures is refused, as --model would swap the one and measure the other", async () => {
