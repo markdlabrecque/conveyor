@@ -81,6 +81,7 @@ export function validate(definitions: Definitions): string[] {
       errors.push(`${at}: approval is "command", "thumbs-up" or "plain-words"`);
     }
     errors.push(...validateTracking(at, project.tracking));
+    errors.push(...validateMerge(at, project.merge, project.branch));
     if (project.noPlanReviewLabel !== undefined && (typeof project.noPlanReviewLabel !== "string" || !/^[^,\s][^,]{0,49}$/.test(project.noPlanReviewLabel))) errors.push(`${at}: noPlanReviewLabel must be one label name`);
     if (project.protectedOk !== undefined && !["thumbs-up", "typed"].includes(project.protectedOk)) errors.push(`${at}: protectedOk is "thumbs-up" or "typed"`);
     errors.push(...validateRules(at, project.rules));
@@ -397,6 +398,19 @@ function validateRules(at: string, rules: unknown): string[] {
 
 const TYPE_WORD = /^[a-z]+$/;
 const isLabels = (v: unknown): boolean => Array.isArray(v) && v.every((l) => typeof l === "string" && l.trim() !== "" && !l.includes(","));
+
+function validateMerge(at: string, merge: unknown, branch: unknown): string[] {
+  if (merge === undefined) return [];
+  if (typeof merge !== "object" || merge === null || Array.isArray(merge)) return [`${at}: merge must be an object`];
+  const m = merge as Record<string, unknown>;
+  const errors: string[] = [];
+  for (const key of Object.keys(m)) if (!["enabled", "method"].includes(key)) errors.push(`${at}: merge has no setting "${key}"`);
+  if (typeof m.enabled !== "boolean") errors.push(`${at}: merge.enabled must be true or false`);
+  if (m.method !== undefined && !["squash", "merge"].includes(m.method as string)) errors.push(`${at}: merge.method is "squash" or "merge"`);
+  if (m.enabled === true && (typeof branch !== "string" || !branch)) errors.push(`${at}: merge needs branch, the only branch Foundry merges into`);
+  else if (m.enabled === true && branch === "main") errors.push(`${at}: merge never goes into main; set branch to another, such as develop`);
+  return errors;
+}
 
 function validateTracking(at: string, tracking: unknown): string[] {
   if (tracking === undefined) return [];

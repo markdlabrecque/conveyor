@@ -68,6 +68,24 @@ export const madeUpText = (items: MadeUp[]): string[] =>
 export const captureText = (items: MadeUp[]): string[] =>
   section("Real data to capture, in place of the made-up data", items.map((m) => `${quote(m.file)}: ${oneLine(m.capture)}`));
 
+/** Each gate as the last step that ran it saw it, the baseline left out, and the gates that already failed before. */
+function latestGates(input: { [k: string]: Json }): { latest: Map<string, number>; preexisting: Set<string> } {
+  const latest = new Map<string, number>();
+  const preexisting = new Set<string>();
+  for (const [step, check] of Object.entries((input.checks ?? {}) as unknown as { [step: string]: Check })) {
+    if (step === "baseline") continue;
+    for (const result of check.results) latest.set(result.name, result.exitCode);
+    for (const name of check.preexisting) preexisting.add(name);
+  }
+  return { latest, preexisting };
+}
+
+/** Whether the run's gates passed, as the change request tells them: some gate ran, each one's latest run passed, and the change fits its target. */
+export function gatesPassed(input: { [k: string]: Json }): boolean {
+  const { latest } = latestGates(input);
+  return input.unfit == null && latest.size > 0 && [...latest.values()].every((code) => code === 0);
+}
+
 /** The description of a change request, from what the deliver step is given. */
 export function changeText(runId: string, ticket: { id: string }, input: { [k: string]: Json }, dependencies?: DependencyChanges, pictures: Posted = NO_PICTURES, project?: Pick<Project, "tracker">): string {
   const given = (input.inputs ?? {}) as { [k: string]: any };
@@ -77,14 +95,7 @@ export function changeText(runId: string, ticket: { id: string }, input: { [k: s
   const unfit = input.unfit as { branch: string | null; conflicts: string[] } | undefined;
   const madeUp = madeUpData(Object.values(given));
   const checks = Object.entries((input.checks ?? {}) as unknown as { [step: string]: Check });
-  // Each gate as the last step that ran it saw it.
-  const latest = new Map<string, number>();
-  const preexisting = new Set<string>();
-  for (const [step, check] of checks) {
-    if (step === "baseline") continue;
-    for (const result of check.results) latest.set(result.name, result.exitCode);
-    for (const name of check.preexisting) preexisting.add(name);
-  }
+  const { latest, preexisting } = latestGates(input);
   // A warning names the rule, the file and the reason; a finding never carries the text that raised it.
   const warnings = ((input.ruleFindings as { findings?: { rule: string; mode: string; path: string; line?: number; reason: string }[] } | undefined)?.findings ?? [])
     .filter((f) => f.mode === "warn")
@@ -236,7 +247,27 @@ export class TicketDeliverer implements Deliverer {
     const made = await forge.openChangeRequest({
       branch, title, key, body: changeText(runId, ticket, input, await dependencyChanges(workspace.repository, baseCommit, head), pictures, project), ...(project.branch && { base: project.branch }),
     });
-    return { url: made.url, branch: made.branch, text: `# ${made.title}\n\n${made.body}` };
+    return { url: made.url, branch: made.branch, text: `# ${made.title}\n\n${made.body}`, ...(await this.#merge(project, forge, made, input, commit)) };
+  }
+
+  /**
+   * Merges the change request when the project opted in, its gates passed, and it goes into the project's branch, which
+   * is never main. Anything else leaves it open and says why; a failed merge never undoes the delivery.
+   */
+  async #merge(project: Project, forge: Forge, change: ChangeRequest, input: { [k: string]: Json }, headSha: string): Promise<{ merged?: string }> {
+    if (project.merge?.enabled !== true) return {};
+    const open = (reason: string) => ({ merged: `left open: ${reason}` });
+    const base = project.branch;
+    if (!gatesPassed(input)) return open("the run's gates did not all pass");
+    if (!base || base === "main") return open("Foundry merges only into the project's branch, never into main");
+    if (change.base !== base) return open(`it targets ${change.base}, not ${base}`);
+    if (!forge.merge) return open("this forge cannot merge");
+    try {
+      const done = await forge.merge(change, { base, method: project.merge.method ?? "squash", headSha });
+      return done.merged ? { merged: `merged into ${base}` } : open(done.reason);
+    } catch (error) {
+      return open((error as Error).message.split("\n")[0]!);
+    }
   }
 
   /** The browser step's last result, posted to the project. A picture that cannot be posted is left out and never stops a delivery. */
@@ -287,7 +318,7 @@ export class TicketDeliverer implements Deliverer {
     const commit = await commitOf(repository, tree, parents, message, await dateOf(repository, head));
     const size = await this.#oversize(request, forge, change, commit);
     await forge.pushBranch({ repository, commit, branch });
-    return { url: change.url, branch, text: message, ...size };
+    return { url: change.url, branch, text: message, ...size, ...(await this.#merge(project, forge, change, request.input, commit)) };
   }
 
   /**

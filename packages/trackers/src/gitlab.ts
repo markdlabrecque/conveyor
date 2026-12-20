@@ -29,6 +29,10 @@ const TRUSTED_LEVEL = 30;
 const MARK = "<!-- foundry-";
 /** GitLab's refusal of a merge request whose branch was pushed a moment ago and is not visible to its API yet. */
 const BRANCH_NOT_VISIBLE = JSON.stringify({ source_branch: ["does not exist"] });
+/** How long, and how often, a merge waits while GitLab still works out whether a merge request can be merged. */
+export const MERGE_STATUS_WAIT = { tries: 5, ms: 1000 };
+const STATUS_PENDING = new Set(["checking", "unchecked", "preparing"]);
+const STATUS_OK = new Set(["mergeable", "ci_must_pass", "ci_still_running"]);
 const LABEL_COLOR = "#1d76db";
 const LABEL_DESCRIPTION = "Foundry starts a run on this issue";
 
@@ -56,7 +60,7 @@ interface Note {
   resolvable?: boolean; resolved?: boolean; position?: { new_path?: string; new_line?: number | null };
 }
 interface Discussion { notes: Note[] }
-interface Merge { iid: number; web_url: string; title: string; description: string | null; source_branch: string; target_branch: string; state?: string; sha?: string }
+interface Merge { iid: number; web_url: string; title: string; description: string | null; source_branch: string; target_branch: string; state?: string; sha?: string; has_conflicts?: boolean; detailed_merge_status?: string }
 
 class Client {
   repository: string;
@@ -390,6 +394,33 @@ export class GitLabForge implements Forge, ReviewForge {
 
   async comment(request: ChangeRequest, body: string, key: string): Promise<void> {
     await post(this.#client, `/merge_requests/${request.id}/notes`, body, key);
+  }
+
+  /**
+   * Only an open merge request into `base` with no conflicts is merged; while its pipeline still runs, GitLab merges it
+   * when the pipeline succeeds. A refusal is told, never forced.
+   */
+  async merge(request: ChangeRequest, options: { base: string; method: "squash" | "merge"; headSha?: string }): Promise<{ merged: true } | { merged: false; reason: string }> {
+    let merge = await this.#client.request<Merge>("GET", `/merge_requests/${request.id}`);
+    for (let tries = 1; STATUS_PENDING.has(merge.detailed_merge_status ?? "") && merge.state === "opened" && tries < MERGE_STATUS_WAIT.tries; tries++) {
+      await new Promise((resolve) => setTimeout(resolve, MERGE_STATUS_WAIT.ms));
+      merge = await this.#client.request<Merge>("GET", `/merge_requests/${request.id}`);
+    }
+    if (merge.state !== "opened") return { merged: false, reason: "the merge request is not open" };
+    if (merge.target_branch !== options.base) return { merged: false, reason: `the merge request targets ${merge.target_branch}, not ${options.base}` };
+    if (merge.has_conflicts) return { merged: false, reason: "the merge request has conflicts" };
+    const status = merge.detailed_merge_status ?? "";
+    if (!STATUS_OK.has(status)) return { merged: false, reason: `GitLab says the merge request is ${status || "of unknown state"}` };
+    try {
+      await this.#client.request("PUT", `/merge_requests/${request.id}/merge`, {
+        ...(options.headSha && { sha: options.headSha }), squash: options.method === "squash",
+        ...(status === "ci_still_running" && { merge_when_pipeline_succeeds: true }),
+      });
+      return { merged: true };
+    } catch (error) {
+      if (error instanceof GitLabError && [401, 403, 405, 406, 409, 422].includes(error.status)) return { merged: false, reason: error.message };
+      throw error;
+    }
   }
 
   async recentMergedBases(limit: number): Promise<string[]> {

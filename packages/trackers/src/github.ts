@@ -48,7 +48,7 @@ export class GitHubError extends Error {
 
 interface Issue { number: number; title: string; body: string | null; state: string; labels: ({ name: string } | string)[]; author_association: string; pull_request?: unknown }
 interface Comment { id?: number; body: string | null; author_association: string; user?: { id: number } | null; created_at?: string; updated_at?: string }
-interface Pull { number: number; html_url: string; title: string; body: string | null; head: { ref: string; sha?: string }; base: { ref: string }; state?: string; merged_at?: string | null }
+interface Pull { number: number; html_url: string; title: string; body: string | null; head: { ref: string; sha?: string }; base: { ref: string }; state?: string; merged_at?: string | null; mergeable?: boolean | null; mergeable_state?: string }
 
 class Client {
   repository: string;
@@ -348,6 +348,11 @@ export const EVIDENCE_BRANCH = "foundry-evidence";
 
 const KEY = /\n*<!-- foundry-key: (\S+) -->\s*$/;
 
+/** How long, and how often, a merge waits for GitHub to work out whether a pull request has conflicts. */
+export const MERGEABLE_WAIT = { tries: 5, ms: 1000 };
+/** States in which GitHub would refuse the merge, or Foundry should not try it. */
+const UNMERGEABLE = new Set(["dirty", "blocked", "behind", "unknown", "draft"]);
+
 export class GitHubForge implements Forge, ReviewForge {
   #client: Client;
   constructor(options: GitHubOptions) { this.#client = new Client(options); }
@@ -474,6 +479,30 @@ export class GitHubForge implements Forge, ReviewForge {
 
   async comment(request: ChangeRequest, body: string, key: string): Promise<void> {
     await post(this.#client, `/issues/${request.id}/comments`, body, key);
+  }
+
+  /** Only an open pull request into `base` that GitHub calls mergeable is merged. A refusal is told, never forced. */
+  async merge(request: ChangeRequest, options: { base: string; method: "squash" | "merge"; headSha?: string }): Promise<{ merged: true } | { merged: false; reason: string }> {
+    let pull = await this.#client.request<Pull>("GET", `/pulls/${request.id}`);
+    // GitHub works out `mergeable` after it is asked; null means not yet.
+    for (let tries = 1; pull.mergeable == null && pull.state === "open" && tries < MERGEABLE_WAIT.tries; tries++) {
+      await new Promise((resolve) => setTimeout(resolve, MERGEABLE_WAIT.ms));
+      pull = await this.#client.request<Pull>("GET", `/pulls/${request.id}`);
+    }
+    if (pull.state !== "open" || pull.merged_at) return { merged: false, reason: "the pull request is not open" };
+    if (pull.base.ref !== options.base) return { merged: false, reason: `the pull request targets ${pull.base.ref}, not ${options.base}` };
+    if (pull.mergeable == null) return { merged: false, reason: "GitHub has not yet said whether the pull request has conflicts" };
+    if (!pull.mergeable || pull.mergeable_state === "dirty") return { merged: false, reason: "the pull request has conflicts" };
+    if (UNMERGEABLE.has(pull.mergeable_state ?? "")) return { merged: false, reason: `GitHub says the pull request is ${pull.mergeable_state}` };
+    try {
+      const done = await this.#client.request<{ merged?: boolean; message?: string }>("PUT", `/pulls/${request.id}/merge`, {
+        merge_method: options.method, ...(options.headSha && { sha: options.headSha }),
+      });
+      return done?.merged === false ? { merged: false, reason: `GitHub did not merge: ${done.message ?? "no reason given"}` } : { merged: true };
+    } catch (error) {
+      if (error instanceof GitHubError && [403, 405, 409].includes(error.status)) return { merged: false, reason: error.message };
+      throw error;
+    }
   }
 
   async recentMergedBases(limit: number): Promise<string[]> {

@@ -1,5 +1,6 @@
 // Foundry's own code: issues labelled foundry:ready on markdlabrecque/foundry become pull requests into develop.
-// Only the owner approves a plan. Foundry never merges.
+// Only the owner approves a plan. Merge is opted in: Foundry squash-merges its own pull request into develop once the run's gates
+// passed and GitHub says it has no conflicts, and never into main, because release to main stays the captain's decision.
 import { project } from "@foundry/kernel";
 
 export default project("foundry", {
@@ -11,6 +12,7 @@ export default project("foundry", {
   pageApprovers: { "markdlabrecque@github": "markdlabrecque" },
   approval: "thumbs-up",
   dependencies: "fetch-only",
+  merge: { enabled: true, method: "squash" },
   // A merged change closes its issue.
   tracking: { closeOnMerge: true },
   // The code that installs and upgrades the running service is the owner's to change: a plan that needs one says so in an `allow:` line.
