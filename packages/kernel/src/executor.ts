@@ -68,7 +68,7 @@ export interface RunSpec {
 
 export interface Executor {
   /** The image and agent version a run will use, recorded in its manifest. */
-  describe?(environment: Environment): Promise<{ image: string | null; claudeCode: string | null }>;
+  describe?(environment: Environment): Promise<{ image: string | null; claudeCode: string | null; pi?: string | null }>;
   /** Removes what killed engines left behind. Called before an engine drives its first run. */
   sweep?(): Promise<void>;
   prepare(run: RunSpec): Promise<Workspace>;

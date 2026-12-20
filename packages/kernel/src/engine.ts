@@ -39,6 +39,8 @@ export interface Manifest {
   project: string;
   image: string | null;
   claudeCode: string | null;
+  /** The pinned Pi, when the image carries it. */
+  pi?: string | null;
   baseCommit: string;
   /** Set when the run starts from its target branch as that is when it first starts, not as it was when it was made. */
   follows?: boolean;

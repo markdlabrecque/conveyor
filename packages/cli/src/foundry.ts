@@ -4,7 +4,7 @@ import { readFile, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { ClaudeCode } from "@foundry/agent";
+import { Agents, PI_PROVIDERS, type PiOptions } from "@foundry/agent";
 import { askService } from "@foundry/ask-agent";
 import {
   ceiling, checkCases, formatChecks, formatRolePlan, formatRoleReport, formatRoleScores, loadSuite, pinStarts, planRole, runRole, savedRoleTrials, startsFor, planRoleBench, runRoleBench, compareBench, describePlan, formatCeiling, formatComparison, formatScores, formatTrials, keepReadme, lastingPlaces, loadCases, loadReviewSet, parseModelFlags, pendingReviews, pinCases, reviewSetDir, writeRealStarts, reviewStep, runBench, runReviewBench, savedResults, savedReviews, scoreModel, withModels,
@@ -129,7 +129,10 @@ const USAGE = `foundry <command> [options]
   --stop-seconds <n>     how long a step may finish after the service is asked to stop (default 60)
   --daily-cap <usd|none> start no new run once the last 24 hours cost this much at list price (default:
                          FOUNDRY_DAILY_CAP, or none); runs that have started finish
-  --otlp-endpoint <url>  send each finished run's trace (default: OTEL_EXPORTER_OTLP_ENDPOINT; off when unset)`;
+  --otlp-endpoint <url>  send each finished run's trace (default: OTEL_EXPORTER_OTLP_ENDPOINT; off when unset)
+  --pi-provider <name>   the provider an agent that says \`backend: pi\` runs on: pi-claude-subscription (default; Claude through the
+                         extension, on the Claude setup token) or anthropic (Pi's own provider, on an API key). FOUNDRY_PI_PROVIDER too.
+  --pi-thinking <level>  Pi's thinking level: off, minimal, low, medium (default), high, xhigh or max. FOUNDRY_PI_THINKING too.`;
 
 const { values: flags, positionals } = parseArgs({
   allowPositionals: true,
@@ -138,7 +141,7 @@ const { values: flags, positionals } = parseArgs({
     project: { type: "string" }, ticket: { type: "string", multiple: true }, graph: { type: "string" }, resume: { type: "boolean" },
     definitions: { type: "string" }, by: { type: "string" }, since: { type: "string" }, workflow: { type: "string" },
     compare: { type: "string" }, json: { type: "boolean" }, choice: { type: "string" }, comment: { type: "string" },
-    concurrency: { type: "string" }, "daily-cap": { type: "string" }, from: { type: "string" }, trials: { type: "string" }, case: { type: "string" }, journal: { type: "string" }, start: { type: "string" }, model: { type: "string", multiple: true }, item: { type: "string" }, "stop-at-usd": { type: "string" }, round: { type: "string" }, yes: { type: "boolean" }, run: { type: "string" }, port: { type: "string" }, "allow-host": { type: "string" }, executor: { type: "string" }, stdio: { type: "boolean" }, "otlp-endpoint": { type: "string" }, name: { type: "string" }, "app-name": { type: "string" }, organization: { type: "string" }, credentials: { type: "string" },
+    concurrency: { type: "string" }, "daily-cap": { type: "string" }, from: { type: "string" }, trials: { type: "string" }, case: { type: "string" }, journal: { type: "string" }, start: { type: "string" }, model: { type: "string", multiple: true }, item: { type: "string" }, "stop-at-usd": { type: "string" }, round: { type: "string" }, yes: { type: "boolean" }, run: { type: "string" }, port: { type: "string" }, "allow-host": { type: "string" }, executor: { type: "string" }, stdio: { type: "boolean" }, "otlp-endpoint": { type: "string" }, "pi-provider": { type: "string" }, "pi-thinking": { type: "string" }, name: { type: "string" }, "app-name": { type: "string" }, organization: { type: "string" }, credentials: { type: "string" },
     "stop-seconds": { type: "string" }, workspaces: { type: "string" }, artifacts: { type: "string" }, images: { type: "string" },
     repo: { type: "string" }, environment: { type: "string" }, branch: { type: "string" },
     "dry-run": { type: "boolean" }, apply: { type: "boolean" }, rollback: { type: "boolean" }, source: { type: "string" }, to: { type: "string" }, force: { type: "boolean" }, "move-existing": { type: "boolean" }, "no-start": { type: "boolean" }, "purge-credentials": { type: "boolean" }, renew: { type: "boolean" }, follow: { type: "boolean" }, lines: { type: "string" }, help: { type: "boolean" },
@@ -272,6 +275,16 @@ async function updateCopy(project: Project): Promise<void> {
   warn(`${variable} is not set, so the copy of ${where.repository} is checked as it was last updated`);
 }
 
+/** The settings of the opt-in Pi backend. Claude Code runs every agent that does not say `backend: pi`. */
+function piSettings(): PiOptions {
+  const provider = flags["pi-provider"] ?? process.env.FOUNDRY_PI_PROVIDER;
+  const thinking = flags["pi-thinking"] ?? process.env.FOUNDRY_PI_THINKING;
+  if (provider && !(PI_PROVIDERS as readonly string[]).includes(provider)) throw new Error(`--pi-provider takes ${PI_PROVIDERS.join(" or ")}, not "${provider}"`);
+  const levels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+  if (thinking && !levels.includes(thinking)) throw new Error(`--pi-thinking takes ${levels.join(", ")}, not "${thinking}"`);
+  return { ...(provider && { provider: provider as PiOptions["provider"] }), ...(thinking && { thinking: thinking as PiOptions["thinking"] }) };
+}
+
 function engine() {
   const otlpEndpoint = flags["otlp-endpoint"] ?? process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
   return new Engine({
@@ -280,7 +293,7 @@ function engine() {
     backends: {
       mcp,
       deliver: deliverer,
-      agent: new ClaudeCode({ mcp, ...(otlpEndpoint && { otlpEndpoint }), warn }),
+      agent: new Agents({ mcp, ...(otlpEndpoint && { otlpEndpoint }), warn, pi: piSettings() }),
     },
     executor: executor(),
     ...(otlpEndpoint && { otlpEndpoint }),
@@ -457,7 +470,7 @@ async function benchCommand(sub: string | undefined, a: string | undefined, b: s
   }
   const ran = await runBench({
     factory: root, data, scratch, trials, ...(flags.definitions && { definitions: flags.definitions }), models, ...(only && { cases: only }),
-    agent: new ClaudeCode({ mcp, warn }), executor: executor(), warn, ...(stopAt !== undefined && { stopAtUsd: stopAt }),
+    agent: new Agents({ mcp, warn, pi: piSettings() }), executor: executor(), warn, ...(stopAt !== undefined && { stopAtUsd: stopAt }),
     onStop: (s) => { if (!flags.json) console.log(`stopped at $${s.spentUsd.toFixed(2)} (limit $${s.stopAtUsd}); not started: ${s.leftOut.map((l) => `${l.case} #${l.trial}`).join(", ")}`); },
     onTrial: (r) => { if (!flags.json) console.log(`${r.case} #${r.trial}: ${r.passed ? "passed" : `failed, ${r.why}`}`); },
   });
@@ -491,7 +504,7 @@ async function benchRole(data: string, scratch: string, role: string | undefined
     return 2;
   }
   const run = await runRole({
-    ...base, ...(stopAt !== undefined && { stopAtUsd: stopAt }), agent: new ClaudeCode({ mcp, warn }), executor: executor(), warn,
+    ...base, ...(stopAt !== undefined && { stopAtUsd: stopAt }), agent: new Agents({ mcp, warn, pi: piSettings() }), executor: executor(), warn,
     onTrial: (t) => { if (!flags.json) console.log(`${t.start} #${t.trial}: ${t.passed ? "passed" : `failed, ${t.why}`}`); },
     onVoid: (v) => { if (!flags.json) console.log(`${v.start} #${v.trial}: void, ${v.void}`); },
     onStop: (s) => console.error(`stopped at $${s.spentUsd.toFixed(2)} (limit $${s.stopAtUsd}); not started: ${s.leftOut.map((l) => `${l.start} #${l.trial}`).join(", ")}`),
@@ -526,7 +539,7 @@ async function benchRoles(data: string, scratch: string): Promise<number> {
     return 2;
   }
   const report = await runRoleBench({
-    ...base, ...(stopAt !== undefined && { stopAtUsd: stopAt }), agent: new ClaudeCode({ mcp, warn }), executor: executor(), warn,
+    ...base, ...(stopAt !== undefined && { stopAtUsd: stopAt }), agent: new Agents({ mcp, warn, pi: piSettings() }), executor: executor(), warn,
     onTrial: (r) => { if (!flags.json) console.log(`${r.case} #${r.trial}: ${r.passed ? "passed" : `failed, ${r.why}`}`); },
     onRoleTrial: (t) => { if (!flags.json) console.log(`${t.role} on ${t.model}, ${t.start} #${t.trial}: ${t.passed ? "passed" : `failed, ${t.why}`}`); },
     onRoleVoid: (v) => { if (!flags.json) console.log(`${v.start} #${v.trial}: void, ${v.void}`); },

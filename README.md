@@ -489,6 +489,17 @@ implement: agent(implementer, { in: ["plan"], out: Change }),
 - The journal keeps each step's cost, tokens (input counts cached input) and turns, and the transcript as an artifact.
 - With `OTEL_EXPORTER_OTLP_ENDPOINT` set, Claude Code's telemetry joins the run's trace. The proxy holds it until the step ends; foundry then sends it on.
 
+### Running an agent on Pi
+
+Claude Code runs every agent. An agent that says `backend: pi` in its definition runs on [Pi](https://github.com/earendil-works/pi) instead; no shipped agent does. It is for trying a role on Pi, and for `foundry bench role`, `bench roles` and `bench review`, which run such a role like any other.
+
+- The image carries Pi 1.10.0 (standalone, checked against the release's checksum), ripgrep, fd and `pi-claude-subscription` v1.7.0 (commit 19859d5) installed as it is from the lockfile in `packages/sandbox/pi`, without install scripts. Claude models run through that extension, which starts the image's pinned Claude Code, so the plan token stays in the proxy as it does for Claude Code and never enters the container.
+- Pi runs as `pi --mode rpc` with extensions, skills, prompt templates, themes, context files, project trust, built-in MCP and network all off, except the captain's extension and Foundry's own (`packages/agent/pi`). Foundry's extension gives the agent `StructuredOutput` with the step's schema (it ends the turn), relays the agent's MCP calls to the server this computer holds, and reports every model answer's status and rate-limit headers. Pi's own retry is off, the extension's API key fallback is unset, and `CLAUDE_AGENT_SDK_CLIENT_APP` names Foundry.
+- `--pi-provider` (or `FOUNDRY_PI_PROVIDER`) sets the provider: `pi-claude-subscription` (default, on the Claude setup token) or `anthropic` (Pi's own provider, on an API key). A setup token is refused for any other provider, and an API key for the extension. `--pi-thinking` (or `FOUNDRY_PI_THINKING`) sets Pi's thinking level, medium unless given; it is recorded in the transcript with Pi's version.
+- Turns, minutes and `atTurnLimit` are enforced by Foundry. Errors are classed from the answer's status and headers, never its text: a 400 stops the run with the text reported as it is, since it may be Anthropic's notice about extra usage, and no prompt is reworded to avoid it; a 429 whose `anthropic-ratelimit-unified-status` is `rejected` parks the run until its reset time; other 429, 529 and 5xx pass. Tokens and cost come from Pi's own price table, which is list price.
+- Pi's folders (home, temp, sessions, Claude's config) sit in one folder that is removed after each step. The extension cannot return a picture that a tool produced, or one from an earlier prompt once another follows; keep a role whose tools read pictures on Claude Code.
+- The Ask agent stays on Claude Code. `bench review` runs a reviewer that says `backend: pi` on this computer, with `FOUNDRY_PI_EXTENSION` naming the extension's `index.ts` and `FOUNDRY_PI` the `pi` program.
+
 ## Recovery
 
 Each error that ends a step attempt is recorded in the journal, on its `step.finished` (or `stage.finished`) event, as an `errorClass`:
