@@ -36,7 +36,7 @@ test("the plan swaps each role alone on the Opus baseline and runs only the case
   assert.ok(plan.swaps.find((s) => s.role === "mender")!.cases.includes("target-moved"));
   const only = await planRoleBench({ factory: made.factory, data: made.data, suite, definitions: made.a, round: 2 });
   assert.deepEqual(only.swaps.map((s) => s.role), ["mender"]);
-  assert.deepEqual(baselineOverrides(plan.definitions, suite), {}, "every role is already on Opus at these definitions");
+  assert.deepEqual(baselineOverrides(plan.definitions, suite), Object.fromEntries(["checker", "fixer", "judge", "mender", "refiner", "replanner", "reviser"].map((r) => [r, "claude-opus-5-5"])), "the seven roles switched to Sonnet are held on Opus for the baseline; implementer, planner and reviewer already are Opus");
 });
 
 const suite = { baseline: "claude-opus-5-5", swapTo: "claude-sonnet-5-5" } as RoleSuite;
