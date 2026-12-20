@@ -17,6 +17,11 @@ const PI_SHA256 = { x64: "9d3ab63c88f9974b74526b206592f50b2ef6e5858a5016d174a023
 /** markdlabrecque/pi-claude-subscription v1.7.0, installed as it is from the lockfile beside this file. */
 export const PI_EXTENSION_COMMIT = "19859d5ebc9415c8b6431bb6feb5ff95888f336a";
 export const PI_EXTENSION_DIR = "/opt/foundry-pi/node_modules/pi-claude-subscription";
+/**
+ * Foundry's own node, last on a Pi step's PATH: the extension starts its tool server with `node`, which many
+ * environment images do not have. An image's own node still comes first, as it does for the project's commands.
+ */
+export const PI_NODE_DIR = "/opt/foundry-pi/bin";
 const extensionFile = (name: string) => readFileSync(new URL(`../pi/${name}`, import.meta.url), "utf8");
 /** Runs the egress proxy, and fetches Claude Code for the shared layer. */
 export const NODE_IMAGE = "node:24-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8";
@@ -77,7 +82,9 @@ RUN command -v rg >/dev/null && command -v fd >/dev/null || { apt-get update && 
 COPY --from=claude /claude /usr/local/bin/claude
 COPY --from=pi /opt/pi/pi /opt/pi
 COPY --from=pi /opt/foundry-pi /opt/foundry-pi
-RUN ln -s /opt/pi/pi /usr/local/bin/pi && git --version && claude --version && pi --version && rg --version && fd --version && mkdir -p /workspace /home/foundry && chown 1000:1000 /workspace /home/foundry
+COPY --from=pi /usr/local/bin/node ${PI_NODE_DIR}/node
+RUN ${PI_NODE_DIR}/node --version >/dev/null 2>&1 || { apt-get update && apt-get install -y --no-install-recommends libstdc++6 && rm -rf /var/lib/apt/lists/*; }
+RUN ln -s /opt/pi/pi /usr/local/bin/pi && ${PI_NODE_DIR}/node --version && git --version && claude --version && pi --version && rg --version && fd --version && mkdir -p /workspace /home/foundry && chown 1000:1000 /workspace /home/foundry
 `;
 
 /** The id of the image a run of this environment uses, building it when needed. */

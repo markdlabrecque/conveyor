@@ -6,7 +6,7 @@ import { readFile } from "node:fs/promises";
 import {
   classify, mismatch, StepError, VERSION, type AgentBackend, type ChangeLimits, type ChangeSize, type ErrorClass, type Json, type McpCaller, type McpSession, type Schema, type Usage,
 } from "@foundry/kernel";
-import { PI_EXTENSION_DIR, PI_VERSION, type ModelRoute, type SandboxWorkspace } from "@foundry/sandbox";
+import { PI_EXTENSION_DIR, PI_NODE_DIR, PI_VERSION, type ModelRoute, type SandboxWorkspace } from "@foundry/sandbox";
 import { allowance, checks, goingOn, instructions, readOnlyChecks, renderPrompt, sizeLimit, turnLimit } from "./prompt.ts";
 
 /** The provider of the captain's extension, the only way a Claude setup token reaches Pi. */
@@ -32,6 +32,10 @@ type Request = Parameters<AgentBackend["run"]>[0];
 type Message = { [key: string]: any };
 
 const PI = "/usr/local/bin/pi";
+/** Pi's PATH: the image's own programs first, then Foundry's node for the extension's tool server. */
+const PI_PATH = `/usr/local/bin:/usr/bin:/bin:${PI_NODE_DIR}`;
+/** The file the extension's tool server runs from, started as `node <file>`. */
+const TOOL_SERVER = `${PI_EXTENSION_DIR}/src/mcp-schema-server.cjs`;
 const STOP_SECONDS = 10;
 /** The turns of the one ask at an agent's turn limit. */
 const LAST_ASK_TURNS = 3;
@@ -302,6 +306,12 @@ export class PiAgent implements AgentBackend {
       // Before anything that costs: the credential must be one this provider may carry.
       const problem = providerProblem(provider, route.env);
       if (problem) throw new StepError(problem, "refused");
+      // Also before anything that costs: without a node that can load it, the extension's tool server never starts
+      // and every request goes out with no tools, so the step could not read, edit or answer.
+      if (provider === PI_EXTENSION_PROVIDER) {
+        const node = await request.workspace.run(`PATH=${PI_PATH} node --check ${TOOL_SERVER}`, signal);
+        if (node.exitCode !== 0) throw new StepError(`Pi's tools need a node in the image that can run ${TOOL_SERVER}, and there is none: ${node.output.trim()}`, "refused");
+      }
       // Everything Pi and the extension write lives under this folder: HOME, the temp folder, Pi's and Claude Code's own.
       const made = await request.workspace.run(`mkdir -m 700 ${dir} ${dir}/home ${dir}/tmp ${dir}/pi ${dir}/sessions ${dir}/claude`, signal);
       if (made.exitCode !== 0) throw new Error(`could not make the agent's folder: ${made.output}`);
@@ -327,7 +337,7 @@ export class PiAgent implements AgentBackend {
       const env = {
         ...route.env, HOME: `${dir}/home`, TMPDIR: `${dir}/tmp`, CLAUDE_CONFIG_DIR: `${dir}/claude`, FOUNDRY_PI_CONFIG: `${dir}/config.json`, PI_OFFLINE: "1",
         CLAUDE_AGENT_SDK_CLIENT_APP: `foundry/${VERSION}`, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
-        PATH: "/usr/local/bin:/usr/bin:/bin",
+        PATH: PI_PATH,
       };
       const step = new Step(request, route, mcp);
       step.transcript.push(JSON.stringify({

@@ -133,3 +133,40 @@ test("pictures given to a Pi agent reach the model as images in the prompt", asy
   assert.match(JSON.stringify(content), /Picture: support, before the change\./);
   assert.doesNotMatch(ran.transcript, new RegExp(png.toString("base64").slice(100, 160).replace(/[+]/g, "\\+")));
 });
+
+// Intent: FOUN-242. The extension starts Pi's tool server with `node`, which many environment images lack: a Pi step
+// there still offers the model its tools, and one whose image's node cannot run the server is refused before any request.
+const onImage = (box: ReturnType<typeof sandbox>, files: { [path: string]: string }) => {
+  write(box.factory, files);
+  commitAll(box.factory, "chore: change the environment's image");
+  return box;
+};
+
+test("on an image with no node, a Pi step still offers the model its tools", async () => {
+  const box = onImage(sandbox(), {
+    "factory/environments/node.ts": `import { environment } from "@foundry/kernel";
+export default environment("node-24", { image: "debian:trixie", limits: { cpus: 2, memoryMb: 2048, pids: 512 } });\n`,
+  });
+  const ran = await pi([bash("command -v node || echo 'no node of its own'"), structured({ summary: "Read it." })], {}, { box });
+  assert.equal(ran.state, "delivered", ran.finished.error);
+  const offered = ran.asked.map((a) => ((a.body as { tools?: { name: string }[] }).tools ?? []).map((t) => t.name));
+  // The extension's tool server offers Pi's tools under its own name, on every request.
+  assert.equal(offered.length, 2);
+  for (const names of offered) for (const tool of ["bash", "edit", "read", "write", "StructuredOutput"]) assert.ok(names.includes(`mcp__custom-tools__${tool}`), `${tool} in ${names}`);
+  // Foundry's node is on Pi's PATH, after the image's own, which this image does not have.
+  assert.match(JSON.stringify(ran.asked[1]!.body.messages), /\/opt\/foundry-pi\/bin\/node/);
+});
+
+test("on an image whose own node cannot run the tool server, a Pi step is refused before any request", async () => {
+  const box = onImage(sandbox(), {
+    "factory/environments/node.ts": `import { environment } from "@foundry/kernel";
+export default environment("node-24", { dockerfile: "old-node.Dockerfile", limits: { cpus: 2, memoryMb: 2048, pids: 512 } });\n`,
+    "factory/environments/old-node.Dockerfile": "FROM node:8-slim AS old\nFROM debian:trixie\nCOPY --from=old /usr/local/bin/node /usr/local/bin/node\n",
+  });
+  const ran = await pi([structured({ summary: "Never." })], {}, { box });
+  assert.equal(ran.state, "failed");
+  assert.equal(ran.finished.errorClass, "refused");
+  assert.match(ran.finished.error, /Pi's tools need a node in the image that can run .*mcp-schema-server\.cjs/);
+  assert.match(ran.finished.error, /SyntaxError/);
+  assert.equal(ran.asked.length, 0);
+});
