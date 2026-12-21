@@ -2,6 +2,7 @@
 // the text of every measure are the server's, counted as `foundry stats` counts
 // them; the charts draw each run's own figures. Text reaches the page through
 // textContent alone.
+import { newestRuns, outcome, resultRows } from "./clutter.js";
 
 const mins = (ms) => {
   const m = ms / 60_000;
@@ -50,12 +51,15 @@ const OUTCOMES = {
   running: ["Running now", "c-live", "▸"], waiting: ["Waiting for you", "c-wait", "◷"], parked: ["Paused on a usage limit", "c-wait", "‖"],
   queued: ["Queued", "c-off", "…"],
 };
-const outcome = (run) => (run.state === "delivered" ? (run.outcome?.state ?? "open") : run.state);
+/** The one row that holds several outcomes. */
+const DELIVERED = ["Delivered", "c-ok", "✓"];
 
 /** What the reader chose. It outlives a redraw. */
 const chosen = { project: "", kind: "new", older: null, newer: null };
 const open = new Set();
 const all = new Set();
+/** Outcomes whose tickets the reader opened or closed, against how they start. */
+const turned = new Set();
 
 export function measuresQuery() {
   return `/api/measures?${new URLSearchParams(Object.entries(chosen).filter(([, v]) => v))}`;
@@ -115,8 +119,8 @@ document.addEventListener("keydown", (event) => (event.key === "Escape" ? hide()
 addEventListener("hashchange", hide);
 
 /** One stop for Tab in a chart; the arrow keys move between its marks. */
-function roving(chart) {
-  const marks = [...chart.querySelectorAll("[data-tip]")];
+function roving(chart, which = "[data-tip]") {
+  const marks = [...chart.querySelectorAll(which)];
   marks[0]?.setAttribute("tabindex", "0");
   chart.addEventListener("keydown", (event) => {
     const at = marks.indexOf(document.activeElement);
@@ -162,15 +166,22 @@ export function measuresPage(data, reload) {
   const table = (head, rows) => h("div", { class: "scroll" }, h("table", {},
     h("thead", {}, h("tr", {}, head.map((c) => h("th", {}, c)))),
     h("tbody", {}, rows.map((row) => h("tr", {}, row.map((c) => h("td", {}, c)))))));
-  /** The newest of a long chart, until the reader asks for all of it. */
-  const newest = (id, runs, most, draw) => {
-    if (runs.length <= most) return draw(runs);
-    const button = h("button", { type: "button", class: "more", id: `more-${id}` }, all.has(id) ? `Show the newest ${most}` : `Show all ${runs.length} runs`);
+  /** The newest of a long chart, until the reader asks for all of it. It redraws in place, so the reader is not sent to the top. */
+  const newest = (id, runs, draw) => {
+    const chart = h("div", {});
+    const button = h("button", { type: "button", class: "more", id: `more-${id}` });
+    const redraw = () => {
+      const { shown, button: text } = newestRuns(runs, all.has(id));
+      button.textContent = text ?? "";
+      button.hidden = text === null;
+      chart.replaceChildren(draw(shown));
+    };
     button.addEventListener("click", () => {
       if (!all.delete(id)) all.add(id);
-      reload();
+      redraw();
     });
-    return h("div", {}, draw(all.has(id) ? runs : runs.slice(-most)), button);
+    redraw();
+    return h("div", {}, chart, button);
   };
 
   const how = (name) => {
@@ -190,16 +201,35 @@ export function measuresPage(data, reload) {
   const ended = runs.filter((r) => r.durationMs !== null);
   const sum = (values) => values.reduce((a, b) => a + b, 0);
 
+  /** One outcome: its count and its share of all runs, and its tickets behind a click. */
+  function resultRow({ key, count, parts, open: atFirst }) {
+    const [text, colour, icon] = OUTCOMES[key] ?? DELIVERED;
+    const name = (part) => h("span", {}, h("b", { class: OUTCOMES[part.outcome][1], "aria-hidden": "true" }, `${OUTCOMES[part.outcome][2]} `), `${OUTCOMES[part.outcome][0]} `, h("span", { class: "muted" }, String(part.runs.length)));
+    const tickets = h("div", { class: "tickets", id: `tickets-${key}` }, parts.flatMap((part) => [
+      parts.length > 1 ? name(part) : null,
+      roving(h("div", { class: "pills" }, part.runs.map((r) => tipped(h("span", { class: `pill ${OUTCOMES[part.outcome][1]}` }, r.ticket), `${r.ticket}: ${OUTCOMES[part.outcome][0]}`, about(r))))),
+    ]));
+    const button = h("button", { type: "button", class: "turn", id: `turn-${key}`, "aria-controls": tickets.id, "aria-label": `${text}, ${count} run${count === 1 ? "" : "s"}: tickets` },
+      h("b", { class: colour, "aria-hidden": "true" }, icon), h("span", {}, text));
+    const draw = () => {
+      const showing = atFirst !== turned.has(key);
+      tickets.hidden = !showing;
+      button.setAttribute("aria-expanded", String(showing));
+    };
+    button.addEventListener("click", () => {
+      if (!turned.delete(key)) turned.add(key);
+      draw();
+    });
+    draw();
+    return h("div", { class: "outcome" }, button,
+      h("div", { class: "parts share" }, parts.map((part) => tipped(sized("i", { class: OUTCOMES[part.outcome][1] }, { width: `${part.share * 100}%` }),
+        `${OUTCOMES[part.outcome][0]}: ${part.runs.length}`, `${part.runs.length} of ${runs.length} runs, ${(part.share * 100).toFixed(part.share < 0.1 ? 1 : 0)}%.`))),
+      h("span", { class: "n" }, String(count)), tickets);
+  }
+
   function results() {
     const counted = ended.filter((r) => r.state !== "cancelled");
-    const chart = roving(h("div", {}, Object.entries(OUTCOMES).map(([key, [text, colour, icon]]) => {
-      const these = runs.filter((r) => outcome(r) === key);
-      if (!these.length) return null;
-      return h("div", { class: "outcome" },
-        h("span", {}, h("b", { class: colour, "aria-hidden": "true" }, `${icon} `), text),
-        h("span", { class: "pills" }, these.map((r) => tipped(h("span", { class: `pill ${colour}` }, r.ticket), `${r.ticket}: ${text}`, about(r)))),
-        h("span", { class: "n" }, String(these.length)));
-    })));
+    const chart = roving(h("div", {}, resultRows(runs).map(resultRow)), ".share [data-tip]");
     return question("Do tickets get finished?",
       counted.length ? `${counted.filter((r) => r.state === "delivered").length} of ${counted.length}` : "–",
       "finished runs delivered a merge request. Cancelled runs are left out.",
@@ -207,7 +237,7 @@ export function measuresPage(data, reload) {
   }
 
   function time() {
-    const chart = newest("time", ended, 30, (shown) => {
+    const chart = newest("time", ended, (shown) => {
       const top = Math.max(...shown.map((r) => r.durationMs), 1);
       return roving(h("div", {}, shown.map((r) => {
         const idle = Math.max(0, r.durationMs - r.workingMs - r.gateWaitMs);
@@ -246,7 +276,7 @@ export function measuresPage(data, reload) {
   }
 
   function cost() {
-    const chart = newest("cost", runs, 60, (shown) => {
+    const chart = newest("cost", runs, (shown) => {
       const dearest = Math.max(...shown.map((r) => r.costUsd));
       const labelled = shown.find((r) => r.costUsd === dearest);
       return h("div", {},
