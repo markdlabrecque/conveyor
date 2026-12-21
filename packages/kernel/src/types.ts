@@ -40,6 +40,8 @@ export interface AgentDef {
    * result. An agent that has it is also told its turn limit.
    */
   atTurnLimit?: string;
+  /** What runs the agent: Claude Code unless it says `pi`, which is opt-in per agent. */
+  backend?: "claude-code" | "pi";
 }
 
 interface StepBase {

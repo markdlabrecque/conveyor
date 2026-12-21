@@ -14,7 +14,7 @@ createServer(async (request, response) => {
   if (request.url === "/seen") return json(seen);
   if (!request.url.startsWith("/v1/messages") || request.url.includes("count_tokens")) return json({ input_tokens: 10 });
   const asked = JSON.parse(body);
-  seen.push({ authorization: request.headers.authorization ?? null, body: asked });
+  seen.push({ authorization: request.headers.authorization ?? null, userAgent: request.headers["user-agent"] ?? null, body: asked });
   const turn = script[Math.min(n++, script.length - 1)];
   if (turn.hang) return;
   // An error the way the model API answers one: a status, its headers and the error body.

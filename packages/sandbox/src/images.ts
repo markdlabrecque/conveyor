@@ -1,6 +1,7 @@
 // A run's image: the environment's own image, by digest or Dockerfile, with a
 // shared layer that adds git and a pinned Claude Code.
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tempFolder, type Environment, type ImageStore } from "@foundry/kernel";
@@ -10,6 +11,18 @@ import { docker, tryDocker } from "./docker.ts";
 export const IMAGE_LABEL = "foundry.owned=1";
 
 export const CLAUDE_CODE_VERSION = "2.1.347";
+/** The standalone Pi the image carries, with the release's own checksums, and the captain's extension that runs Claude models through Claude Code. */
+export const PI_VERSION = "1.10.0";
+const PI_SHA256 = { x64: "9d3ab63c88f9974b74526b206592f50b2ef6e5858a5016d174a0234b28a6bd82", arm64: "8a481b3a167f8442813e2263b1f6025a99480ac39b1d02f841b4627a8b2aaaba" };
+/** markdlabrecque/pi-claude-subscription v1.7.0, installed as it is from the lockfile beside this file. */
+export const PI_EXTENSION_COMMIT = "19859d5ebc9415c8b6431bb6feb5ff95888f336a";
+export const PI_EXTENSION_DIR = "/opt/foundry-pi/node_modules/pi-claude-subscription";
+/**
+ * Foundry's own node, last on a Pi step's PATH: the extension starts its tool server with `node`, which many
+ * environment images do not have. An image's own node still comes first, as it does for the project's commands.
+ */
+export const PI_NODE_DIR = "/opt/foundry-pi/bin";
+const extensionFile = (name: string) => readFileSync(new URL(`../pi/${name}`, import.meta.url), "utf8");
 /** Runs the egress proxy, and fetches Claude Code for the shared layer. */
 export const NODE_IMAGE = "node:24-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8";
 
@@ -50,11 +63,28 @@ async function build(dockerfile: string, repository: string): Promise<string> {
 const sharedLayer = (base: string) => `FROM ${NODE_IMAGE} AS claude
 RUN npm install --global @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \\
  && cp "$(find /usr/local/lib/node_modules -type f -name claude -path '*claude-code-linux-*' | head -n 1)" /claude
+FROM ${NODE_IMAGE} AS pi
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git && rm -rf /var/lib/apt/lists/*
+RUN case "$(uname -m)" in x86_64) arch=x64; sum=${PI_SHA256.x64};; aarch64) arch=arm64; sum=${PI_SHA256.arm64};; *) exit 1;; esac \\
+ && node -e 'fetch(process.argv[1]).then((r) => r.arrayBuffer()).then((b) => require("fs").writeFileSync("/pi.tar.gz", Buffer.from(b)))' "https://github.com/earendil-works/pi/releases/download/v${PI_VERSION}/pi-linux-$arch.tar.gz" \\
+ && echo "$sum  /pi.tar.gz" | sha256sum --check - && mkdir /opt/pi && tar -xzf /pi.tar.gz -C /opt/pi
+WORKDIR /opt/foundry-pi
+COPY <<'EOF' package.json
+${extensionFile("extension.package.json")}EOF
+COPY <<'EOF' package-lock.json
+${extensionFile("extension.package-lock.json")}EOF
+# Locked, with no install scripts and none of the extension's peers: Pi supplies its own.
+RUN npm ci --omit=dev --ignore-scripts --legacy-peer-deps
 FROM ${base}
 USER root
 RUN command -v git >/dev/null || { apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*; }
+RUN command -v rg >/dev/null && command -v fd >/dev/null || { apt-get update && apt-get install -y --no-install-recommends ripgrep fd-find && { command -v fd >/dev/null || ln -s "$(command -v fdfind)" /usr/local/bin/fd; } && rm -rf /var/lib/apt/lists/*; }
 COPY --from=claude /claude /usr/local/bin/claude
-RUN git --version && claude --version && mkdir -p /workspace /home/foundry && chown 1000:1000 /workspace /home/foundry
+COPY --from=pi /opt/pi/pi /opt/pi
+COPY --from=pi /opt/foundry-pi /opt/foundry-pi
+COPY --from=pi /usr/local/bin/node ${PI_NODE_DIR}/node
+RUN ${PI_NODE_DIR}/node --version >/dev/null 2>&1 || { apt-get update && apt-get install -y --no-install-recommends libstdc++6 && rm -rf /var/lib/apt/lists/*; }
+RUN ln -s /opt/pi/pi /usr/local/bin/pi && ${PI_NODE_DIR}/node --version && git --version && claude --version && pi --version && rg --version && fd --version && mkdir -p /workspace /home/foundry && chown 1000:1000 /workspace /home/foundry
 `;
 
 /** The id of the image a run of this environment uses, building it when needed. */

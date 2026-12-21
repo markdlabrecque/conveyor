@@ -19,7 +19,7 @@ const KINDS: { [kind: string]: string[] } = {
   command: ["run"], gate: ["gates", "record"], agent: ["agent", "in", "out", "continues", "pictures"], mcp: ["server", "tool", "args", "out"],
   human: ["question", "choices"], deliver: ["in"], update: [], browser: ["in", "checks", "judge"],
 };
-const AGENT = ["name", "model", "prompt", "tools", "mcp", "limits", "atTurnLimit"];
+const AGENT = ["name", "model", "prompt", "tools", "mcp", "limits", "atTurnLimit", "backend"];
 const TOP = ["type", "id", "title", "steps", "flow", "extends", "browser", "replace", "insert", "remove"];
 
 const isMap = (value: unknown): value is Fields => typeof value === "object" && value !== null && !Array.isArray(value);

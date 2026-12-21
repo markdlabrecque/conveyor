@@ -12,7 +12,7 @@ import {
 } from "@foundry/kernel";
 import { browse } from "./browser.ts";
 import { docker, lines, tryDocker, type DockerResult } from "./docker.ts";
-import { CLAUDE_CODE_VERSION, ensureImage, NODE_IMAGE, runImage } from "./images.ts";
+import { CLAUDE_CODE_VERSION, PI_VERSION, ensureImage, NODE_IMAGE, runImage } from "./images.ts";
 
 export const PRESETS: { [name: string]: string[] } = {
   npm: ["registry.npmjs.org"],
@@ -126,7 +126,7 @@ export class DockerExecutor implements Executor {
   }
 
   async describe(environment: Environment) {
-    return { image: await runImage(environment), claudeCode: CLAUDE_CODE_VERSION };
+    return { image: await runImage(environment), claudeCode: CLAUDE_CODE_VERSION, pi: PI_VERSION };
   }
 
   /** Removes what engines that no longer run left behind. A live engine's runs are left alone. */

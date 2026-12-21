@@ -282,7 +282,7 @@ npm run foundry -- status    # holder of the lock, last poll per project, last e
 `foundry serve` serves a web page with three tabs:
 
 - **Now** (`#/now`, the first page): the tickets in progress across all projects, each at its step along one line (In line, Plan, Your answer, Build, Check, Review, Pull request), with how long it has been there and the usual time at each step. Orange stops wait for a person; the link under a ticket goes to the issue or change request on GitHub or GitLab, where you approve, answer, review and merge. A waiting plan can also be [approved here](#approving-a-plan-on-the-page). A ticket is in progress from when Foundry takes it until its change request is merged or closed. A stopped ticket stays until it is started again or its issue is closed, and a cancelled one leaves. On a narrow window the line runs top to bottom. The page reads `GET /api/now`.
-- **Measures** (`#/measures`): the measures, with two definitions commits side by side.
+- **Measures** (`#/measures`): the measures, with two definitions commits side by side. The results chart counts the runs of each outcome; click one for its tickets, which start open for failed, cancelled and stuck runs. The time and cost charts start with the newest 15 runs.
 - **Event Log** (`#/events`): every run, newest first. `#/runs` goes here, and `#/runs/<id>` draws one run's step graph with its live position.
 
 It listens on 127.0.0.1 only, opens the journal read-only and loads nothing from outside. Anyone who can reach that port on this computer can read it, and ask questions that use the subscription ([Ask](#ask)). Apart from [approving a waiting plan](#approving-a-plan-on-the-page), nothing on the page changes a run.
@@ -465,7 +465,7 @@ export default environment("node-24", {
 
 ## Agent steps
 
-An `agent` step runs unmodified Claude Code, headless, in the run's container, and hands on a result that matches the step's schema.
+An `agent` step runs unmodified Claude Code, headless, in the run's container, and hands on a result that matches the step's schema. (An agent that says `backend: pi` runs on Pi instead; see below.)
 
 ```ts
 const implementer = defineAgent("implementer", {
@@ -488,6 +488,19 @@ implement: agent(implementer, { in: ["plan"], out: Change }),
 - An MCP server of an agent runs on your machine, as for `mcp` steps. The agent's calls to it go through the step's own pipes, so the container needs no network and gets no credential of the server.
 - The journal keeps each step's cost, tokens (input counts cached input) and turns, and the transcript as an artifact.
 - With `OTEL_EXPORTER_OTLP_ENDPOINT` set, Claude Code's telemetry joins the run's trace. The proxy holds it until the step ends; foundry then sends it on.
+
+### Running an agent on Pi (experimental)
+
+Claude Code runs every agent. An agent that says `backend: pi` in its definition runs on [Pi](https://github.com/earendil-works/pi) instead; no shipped agent does, and Claude Code stays the default. It is experimental and opt-in, for trying a role on Pi, and for `foundry bench role`, `bench roles` and `bench review`, which run such a role like any other. It has been tested with a played model only, not yet with real Foundry traffic.
+
+- It needs what Claude Code needs: the Claude setup token (`claude-oauth-token`) for the default provider, or an API key (`anthropic-api-key`) for `--pi-provider anthropic`, and Docker.
+
+- The image carries Pi 1.10.0 (standalone, checked against the release's checksum), ripgrep, fd and `pi-claude-subscription` v1.7.0 (commit 19859d5) installed as it is from the lockfile in `packages/sandbox/pi`, without install scripts. Claude models run through that extension, which starts the image's pinned Claude Code, so the plan token stays in the proxy as it does for Claude Code and never enters the container.
+- Pi runs as `pi --mode rpc` with extensions, skills, prompt templates, themes, context files, project trust, built-in MCP and network all off, except the captain's extension and Foundry's own (`packages/agent/pi`). Foundry's extension gives the agent `StructuredOutput` with the step's schema (it ends the turn), relays the agent's MCP calls to the server this computer holds, and reports every model answer's status and rate-limit headers. Pi's own retry is off, the extension's API key fallback is unset, and `CLAUDE_AGENT_SDK_CLIENT_APP` names Foundry.
+- `--pi-provider` (or `FOUNDRY_PI_PROVIDER`) sets the provider: `pi-claude-subscription` (default, on the Claude setup token) or `anthropic` (Pi's own provider, on an API key). A setup token is refused for any other provider, and an API key for the extension. `--pi-thinking` (or `FOUNDRY_PI_THINKING`) sets Pi's thinking level, medium unless given; it is recorded in the transcript with Pi's version.
+- Turns, minutes and `atTurnLimit` are enforced by Foundry. Errors are classed from the answer's status and headers, never its text: a 400 stops the run with the text reported as it is, since it may be Anthropic's notice about extra usage, and no prompt is reworded to avoid it; a 429 whose `anthropic-ratelimit-unified-status` is `rejected` parks the run until its reset time; other 429, 529 and 5xx pass. Tokens and cost come from Pi's own price table, which is list price.
+- Pi's folders (home, temp, sessions, Claude's config) sit in one folder that is removed after each step. The extension cannot return a picture that a tool produced, or one from an earlier prompt once another follows; keep a role whose tools read pictures on Claude Code.
+- The Ask agent stays on Claude Code. `bench review` runs a reviewer that says `backend: pi` on this computer, with `FOUNDRY_PI_EXTENSION` naming the extension's `index.ts` and `FOUNDRY_PI` the `pi` program.
 
 ## Recovery
 

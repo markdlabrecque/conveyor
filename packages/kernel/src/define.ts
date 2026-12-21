@@ -140,7 +140,7 @@ function rewrite(flow: FlowNode[], change: (node: FlowNode) => FlowNode[]): Flow
 
 export function defineAgent(
   name: string,
-  spec: { model: string; prompt: { file: string; text?: string }; tools?: string[]; mcp?: string[]; limits?: Limits; atTurnLimit?: string },
+  spec: { model: string; prompt: { file: string; text?: string }; tools?: string[]; mcp?: string[]; limits?: Limits; atTurnLimit?: string; backend?: "claude-code" | "pi" },
 ): AgentDef {
   return compact({ type: "agent" as const, name, ...spec, tools: spec.tools ?? [], mcp: spec.mcp ?? [] });
 }

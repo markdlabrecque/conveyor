@@ -63,7 +63,7 @@ export function enter(fresh) {
   main.querySelectorAll(".station").forEach((st, s) => { index(st, s); st.querySelectorAll(".token").forEach((t, k) => index(t, s + k * 1.6)); });
   main.querySelectorAll(".plans .token").forEach((t, k) => index(t, k * 2));
   main.querySelectorAll(".stack, .col, .tile, .outcome, tbody tr, svg.graph g").forEach((n) => index(n, Math.min(40, [...n.parentNode.children].indexOf(n))));
-  main.querySelectorAll(".outcome").forEach((o, r) => o.querySelectorAll(".pill").forEach((p, k) => index(p, r * 3 + k)));
+  main.querySelectorAll(".outcome").forEach((o, r) => o.querySelectorAll(".pill").forEach((p, k) => index(p, Math.min(40, r * 3 + k))));
   main.classList.remove("fresh");
   if (!fresh) return;
   void main.offsetWidth;

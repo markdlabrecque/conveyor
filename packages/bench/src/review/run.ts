@@ -3,7 +3,7 @@ import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Definitions } from "@foundry/kernel";
-import { askReviewer, renderReview, reviewStep, type ReviewAnswer } from "./ask.ts";
+import { askReviewer, askReviewerPi, renderReview, reviewStep, type ReviewAnswer } from "./ask.ts";
 import type { ReviewTrial } from "./score.ts";
 import { itemClass, type LoadedItem } from "./set.ts";
 
@@ -62,7 +62,7 @@ export async function runReviewBench(o: ReviewBenchOptions): Promise<ReviewBench
   const pending = await pendingReviews(o);
   const wanted = o.items.length * o.models.length * o.trials;
   const run: ReviewBenchRun = { ran: [], reused: wanted - pending.length, stopped: null, failed: 0 };
-  const ask = o.ask ?? ((i) => askReviewer({ ...i, schema: i.schema as never }));
+  const ask = o.ask ?? ((i) => (step.backend === "pi" ? askReviewerPi : askReviewer)({ ...i, schema: i.schema as never }));
   let spent = 0;
   let inARow = 0;
   for (const [index, { item, model, trial }] of pending.entries()) {
