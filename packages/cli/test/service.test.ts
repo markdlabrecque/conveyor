@@ -44,13 +44,20 @@ import { parseAllowHost, repoPath } from "@foundry/kernel";
 import { dataDirectory, install, moveExisting, refreshUnit, worktreeAround } from "../src/service.ts";
 import { scratch } from "../../kernel/test/scratch.ts";
 
-test("the data folder is under XDG_DATA_HOME, or ~/.local/share", () => {
-  const before = process.env.XDG_DATA_HOME;
+test("the data folder is under XDG_DATA_HOME, or ~/.local/share", (t) => {
+  const before = { HOME: process.env.HOME, XDG_DATA_HOME: process.env.XDG_DATA_HOME };
+  t.after(() => {
+    for (const [name, value] of Object.entries(before)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
   process.env.XDG_DATA_HOME = "/srv/share";
   assert.equal(dataDirectory("foundry"), "/srv/share/foundry/foundry");
   delete process.env.XDG_DATA_HOME;
-  assert.match(dataDirectory("scratch"), /\/\.local\/share\/foundry\/scratch$/);
-  if (before) process.env.XDG_DATA_HOME = before;
+  // A home of its own: an install under either product name on this computer would change the folder.
+  process.env.HOME = "/home/sam";
+  assert.equal(dataDirectory("scratch"), "/home/sam/.local/share/foundry/scratch");
 });
 
 test("a project path under ./.foundry/mirrors/ lives in the data folder, any other is the factory's", () => {
