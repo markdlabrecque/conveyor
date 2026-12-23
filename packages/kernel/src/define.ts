@@ -166,6 +166,7 @@ export function mcpServer(name: string, spec: Omit<McpServer, "type" | "name">):
  * A workflow with the browser step added: after its `verify` loop, and again after its `review` loop, which may have
  * reworked the code. Each time, a new version that does not start goes to `fix` and the gates, up to 2 rounds, and then
  * to a person. `reads` are the steps whose output the browser step is given; `fix` is the fixer's step.
+ * The gates after a browser fix run what `verify` runs, so they take its time limit.
  */
 export function withBrowser(base: Workflow, id: string, options: { title: string; reads: string[]; fix: StepDef; checker?: StepDef; fixChecks?: StepDef; judge?: AgentDef }): Workflow {
   const again = (step: string, fix: string, recheck: string, checks = false): FlowNode =>
@@ -174,14 +175,15 @@ export function withBrowser(base: Workflow, id: string, options: { title: string
       // A fix that changed no file leaves nothing for another round to find.
       ...(checks && { giveUp: { field: `${step}.stuck`, op: "eq" as const, value: true } }),
     });
+  const recheck = { timeout: base.steps.verify?.timeout };
   const steps: { [id: string]: StepDef } = {
     ...base.steps,
     browse: browser({ in: options.reads, timeout: "25m" }),
     fixBrowse: options.fix,
-    recheckBrowse: gate(projectGates, { timeout: "10m" }),
+    recheckBrowse: gate(projectGates, recheck),
     rebrowse: { ...browser({ in: [...options.reads, "browse"], timeout: "25m" }), revises: "browse" },
     fixRebrowse: options.fix,
-    recheckRebrowse: gate(projectGates, { timeout: "10m" }),
+    recheckRebrowse: gate(projectGates, recheck),
   };
   // Ticket checks: written once by a checker agent from the ticket, the approved points, the code and the pictures, never
   // from the implementer's notes; run after the first look, and again on what the review's rework left.
@@ -191,10 +193,10 @@ export function withBrowser(base: Workflow, id: string, options: { title: string
       writeChecks: options.checker,
       checks: browser({ in: [...options.reads, "browse", "writeChecks?", "checks?"], checks: true, judge: options.judge, timeout: "40m" }),
       fixChecks: options.fixChecks,
-      recheckChecks: gate(projectGates, { timeout: "10m" }),
+      recheckChecks: gate(projectGates, recheck),
       rechecks: { ...browser({ in: [...options.reads, "browse", "writeChecks?", "checks?"], checks: true, judge: options.judge, timeout: "40m" }), revises: "checks" },
       fixRechecks: options.fixChecks,
-      recheckRechecks: gate(projectGates, { timeout: "10m" }),
+      recheckRechecks: gate(projectGates, recheck),
     });
   }
   const loops = (node: FlowNode, step: string) => typeof node === "object" && "loop" in node && node.loop.step === step;
