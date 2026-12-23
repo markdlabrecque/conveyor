@@ -247,6 +247,8 @@ A project with a `browser` setting shows what a change looks like. Its workflow 
 
 `foundry service` runs `foundry serve` as a systemd user unit on Linux. It needs no administrator rights, and restarts on failure. It starts at boot where lingering is on for the user (`loginctl enable-linger`, once).
 
+Installing the service under its default name also writes `~/.local/bin/convey`, which runs the copy the service runs, from any folder; it follows upgrades and rollbacks, and `service uninstall` removes it. A file of that name that an install did not write is left as it is.
+
 ```sh
 printf '%s' "$TOKEN" | npm run foundry -- service credential github-token   # also gitlab-token, mcp-token, claude-oauth-token, anthropic-api-key
 npm run foundry -- service install [--name foundry] [--commit <c>] [--source <checkout>] [--data <dir>] [--force] [--move-existing] [--no-start] [--port <n>] [--allow-host <name|none>] [--concurrency <n>]
