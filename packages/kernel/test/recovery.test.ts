@@ -156,7 +156,9 @@ test("a passing error while the workspace is made is tried again; any other ends
 });
 
 // Intent: "a usage limit parks then resumes after a restart", and the container is released.
-test("a usage limit parks the run, frees its workspace, and goes on by itself after a restart", async () => {
+test("a usage limit parks the run, frees its workspace, and goes on by itself after a restart", async (t) => {
+  // The clock stands still until the test moves it, so a slow computer cannot lift the limit early.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   const box = recovering();
   const local = new LocalExecutor();
   let open = 0;
@@ -172,7 +174,7 @@ test("a usage limit parks the run, frees its workspace, and goes on by itself af
       return workspace;
     },
   };
-  const resumeAt = Date.now() + 1500;
+  const resumeAt = Date.now() + 5 * 3_600_000;
   const first = counted((agent, call) => {
     if (agent === "implementer" && call === 1) throw new StepError("You've hit your 5-hour limit", "limit", { resumeAt, usage: { inputTokens: 100, outputTokens: 10, costUsd: 0.03, turns: 1 } });
   });
@@ -185,13 +187,14 @@ test("a usage limit parks the run, frees its workspace, and goes on by itself af
   const row = (await open1.run(runId))!;
   assert.deepEqual([row.state, row.resumeAt, row.finishedAt], ["parked", resumeAt, null]);
   assert.match(row.reason!, /usage limit at "implement"/);
-  // Not yet: the run is left alone, and no model is called.
+  // Not yet, to the last millisecond: the run is left alone, and no model is called.
+  t.mock.timers.setTime(resumeAt - 1);
   assert.equal(await engine.drive(runId), "parked");
   assert.equal(first.calls.implementer, 1);
   await open1.close();
 
   // A new process, once the limit has lifted. Parked time is not a failure of the step.
-  await sleep(Math.max(0, resumeAt - Date.now()) + 50);
+  t.mock.timers.setTime(resumeAt);
   const second = counted();
   const store = new SqliteJournal(join(box.data, "journal.sqlite"));
   const restarted = new Engine({ store, dataDir: box.data, executor, backends: { agent: second.backend, deliver: forgeStandIn() } });
