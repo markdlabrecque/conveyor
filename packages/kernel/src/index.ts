@@ -38,7 +38,7 @@ export { VERSION } from "./version.ts";
 export { parseJunit, compareTests, MAX_TESTS } from "./junit.ts";
 export type { TestReport, TestStatus } from "./junit.ts";
 export * from "./dependencies.ts";
-export { baseWarning, checkProject, formatCheck, MERGED_LOOKED_AT } from "./check.ts";
+export { baseWarning, checkProject, formatCheck, gateLimitMs, MERGED_LOOKED_AT } from "./check.ts";
 export type { CheckReport, GateReport } from "./check.ts";
 export { sweepTemp, tempFolder } from "./temp.ts";
 export { acquire, LockHeld, lockPath, readHolder } from "./lock.ts";

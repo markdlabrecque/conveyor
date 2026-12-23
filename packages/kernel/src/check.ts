@@ -2,9 +2,11 @@
 // It builds the image, runs setup, then runs every gate on the base commit
 // several times and says what it saw.
 import { join } from "node:path";
+import { durationMs } from "./canonical.ts";
+import { workflowOf, workflowsOf } from "./engine.ts";
 import type { Executor } from "./executor.ts";
 import { git, revParse } from "./git.ts";
-import type { Environment, Project } from "./types.ts";
+import type { Definitions, Environment, Project } from "./types.ts";
 
 export interface GateReport {
   name: string;
@@ -52,11 +54,26 @@ export function baseWarning(used: string, merged: string[]): string | null {
   return `the last ${merged.length} merged change requests mostly went into ${top} (${n} of ${merged.length}), but this project uses ${used}: ` +
     `if ${top} is where its work lands, set branch: "${top}" in the project file`;
 }
+/** One gate pass's limit when no workflow the project offers runs its gates. */
 const GATE_MS = 10 * 60_000;
+
+/**
+ * How long a run gives the project's gates: the shortest time limit of the gate steps that run them, over the workflows
+ * the project offers, since a run of any of them has to fit it.
+ */
+export function gateLimitMs(definitions: Definitions, project: Project): number {
+  const limits = workflowsOf(project)
+    .flatMap((id) => Object.values(workflowOf(definitions, project.id, id)?.steps ?? {}))
+    .flatMap((step) => (step.kind === "gate" && !Array.isArray(step.gates) ? [durationMs(step.timeout) ?? GATE_MS] : []));
+  return limits.length ? Math.min(...limits) : GATE_MS;
+}
+
 const seconds = (since: number) => Math.round((Date.now() - since) / 100) / 10;
 
 export async function checkProject(options: {
   executor: Executor; project: Project; environment: Environment; dir: string; id: string; rounds?: number; log?: (line: string) => void;
+  /** The time limit of one gate pass, from `gateLimitMs`. */
+  gateMs?: number;
   /** The branches the repository's newest merged change requests went into; a failure is a warning, never a failed check. */
   mergedBases?: () => Promise<string[]>;
 }): Promise<CheckReport> {
@@ -110,7 +127,7 @@ export async function checkProject(options: {
         log(`round ${round}: ${gate.name}`);
         const entry = reports[index]!;
         const begun = Date.now();
-        const work = async () => workspace.run(gate.run, AbortSignal.timeout(GATE_MS));
+        const work = async () => workspace.run(gate.run, AbortSignal.timeout(options.gateMs ?? GATE_MS));
         const seen = workspace.observe ? await workspace.observe(work) : { value: await work(), peakMb: null, network: null };
         entry.rounds.push({ seconds: seconds(begun), exitCode: seen.value.exitCode, peakMb: seen.peakMb });
         for (const host of seen.network ?? []) if (!entry.network.includes(host)) entry.network.push(host);
