@@ -1,33 +1,41 @@
 // The played trackers, in the same terms for both: a repository on disk served by the played host, an issue
 // labelled foundry:ready, people who write on it, and Foundry's intake polling it with the played model.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { after } from "node:test";
 import { Engine, Scheduler, SqliteJournal, type Executor, type Project, type RunRow } from "@foundry/kernel";
 import { GitHubForge, GitHubTickets, GitLabForge, GitLabTickets, Intake, TicketDeliverer } from "@foundry/trackers";
 import { standIn as github } from "./github-stand-in.ts";
 import { standIn as gitlab } from "./gitlab-stand-in.ts";
-import { approvers, box, configure, git, playedModel, write, type Play } from "./support.ts";
+import { approvers, box, commitAll, configure, git, playedModel, write, type Play } from "./support.ts";
 
 type Login = "alice" | "mallory" | "bob";
 const closers: (() => Promise<unknown>)[] = [];
 after(async () => void (await Promise.all(closers.map((close) => close()))));
 
 /** One played tracker, in the same terms for both. */
-export async function played(kind: "github" | "gitlab", play: Play, approving: string[] | null = ["alice"], approval?: "thumbs-up" | "plain-words", settings?: string, protectedOk?: "typed", extra: { executor?: Executor; repo?: (made: ReturnType<typeof box>) => void; waitMs?: number } = {}) {
+export async function played(kind: "github" | "gitlab", play: Play, approving: string[] | null = ["alice"], approval?: "thumbs-up" | "plain-words", settings?: string, protectedOk?: "typed", extra: { executor?: Executor; repo?: (made: ReturnType<typeof box>) => void; waitMs?: number; project?: { id: string; prefix: string; otherPrefix: string } } = {}) {
   const made = box();
+  const projectId = extra.project?.id ?? "pilot";
   if (approving) approvers(made, approving, approval, protectedOk);
   if (settings) configure(made, settings);
   extra.repo?.(made);
+  if (extra.project) {
+    const file = join(made.factory, "factory/projects/pilot.ts");
+    write(made.factory, { "factory/projects/pilot.ts": readFileSync(file, "utf8").replace('project("pilot"', `project("${projectId}"`) });
+    commitAll(made.factory, "chore: rename the project");
+  }
   git(made.base, "clone", "--quiet", "--bare", made.repo, join(made.base, "pilot.git"));
   const hosted = kind === "github" ? await github(made.base) : await gitlab(made.base);
   closers.push(hosted.close);
   const model = playedModel(play);
   const journal = join(made.data, "journal.sqlite");
-  const prefix = kind === "github" ? "GH-" : "GL-";
+  const prefix = extra.project ? `${extra.project.prefix}-` : kind === "github" ? "GH-" : "GL-";
+  const named = extra.project && { prefix: extra.project.prefix, otherPrefix: extra.project.otherPrefix };
   const sources = () => (kind === "github"
-    ? { source: new GitHubTickets((hosted as Awaited<ReturnType<typeof github>>).options), forge: new GitHubForge((hosted as Awaited<ReturnType<typeof github>>).options) }
-    : { source: new GitLabTickets((hosted as Awaited<ReturnType<typeof gitlab>>).options), forge: new GitLabForge((hosted as Awaited<ReturnType<typeof gitlab>>).options) });
+    ? { source: new GitHubTickets({ ...(hosted as Awaited<ReturnType<typeof github>>).options, ...named }), forge: new GitHubForge((hosted as Awaited<ReturnType<typeof github>>).options) }
+    : { source: new GitLabTickets({ ...(hosted as Awaited<ReturnType<typeof gitlab>>).options, ...named }), forge: new GitLabForge((hosted as Awaited<ReturnType<typeof gitlab>>).options) });
   const issue = hosted.issue(7, "Slugs keep extra spaces as dashes", "slug() should trim.");
   const prefix2 = prefix.toLowerCase();
   const branch = `foundry/${prefix2}7-slugs-keep-extra-spaces-as-dashes`;
@@ -75,7 +83,7 @@ export async function played(kind: "github" | "gitlab", play: Play, approving: s
     const warnings: string[] = [];
     const intake = new Intake({
       engine, scheduler, root: made.factory,
-      tracker: (p: Project) => (p.id === "pilot" ? { ...sources(), label: "foundry:ready" } : null),
+      tracker: (p: Project) => (p.id === projectId ? { ...sources(), label: "foundry:ready" } : null),
       owns: (id) => id.startsWith(prefix),
       warn: (message) => void warnings.push(message),
     });

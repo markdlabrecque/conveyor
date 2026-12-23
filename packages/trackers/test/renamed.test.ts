@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { join } from "node:path";
-import { GitHubTickets, readCommands, TicketDeliverer } from "@foundry/trackers";
+import { foreignCopy, GitHubTickets, readCommands, TicketDeliverer } from "@foundry/trackers";
 import { standIn } from "./github-stand-in.ts";
 import { played } from "./harness.ts";
 import { box, commitAll, git, write } from "./support.ts";
@@ -107,6 +107,19 @@ for (const kind of ["github", "gitlab"] as const) {
       assert.equal(t.pulls(), 1);
       assert.deepEqual(t.labels(), ["foundry:review"]);
     });
+
+    test("an issue delivered under the project's old ticket prefix and labelled ready again starts no second run", async () => {
+      const t = await played(kind, {}, ["alice"], undefined, undefined, undefined, { project: { id: "conveyor", prefix: "CNV", otherPrefix: "FND" } });
+      const branch = "foundry/fnd-7-slugs-keep-extra-spaces-as-dashes";
+      git(join(t.made.base, "pilot.git"), "branch", branch, "main");
+      t.openByHand(branch);
+      const run = t.start();
+      await run.tick();
+      await run.tick();
+      assert.equal((await run.runs()).length, 0);
+      assert.equal(t.pulls(), 1);
+      assert.match(t.ours().at(-1)!, /Not started: branch `foundry\/fnd-7-slugs-keep-extra-spaces-as-dashes` already has/);
+    });
   });
 }
 
@@ -133,20 +146,38 @@ test("a ticket stored with the id the project had under the other name is still 
   assert.equal(await source.get("XYZ-7"), null);
 });
 
+// A run interrupted during delivery asks for its change by its key, which starts with the product's name.
+test("an opened change request is found by the key the run had under the other name, and by no other run's", async () => {
+  const change = { url: "https://example.test/pull/3", branch: "foundry/gh-7-slugs", base: "main", title: "fix: slugs", body: "", key: "foundry:r-mxow8e7l-000000:publish:0" };
+  const deliverer = new TicketDeliverer(() => ({ findChangeRequest: async (name: string) => (name === change.branch ? change : null) }) as never);
+  const find = (key: string) => deliverer.find({ key, project: { id: "pilot" }, ticket: { id: "GH-7", title: "Slugs", branch: "conveyor/gh-7-slugs" } } as never);
+  assert.equal((await find("conveyor:r-mxow8e7l-000000:publish:0"))!.url, "https://example.test/pull/3");
+  assert.equal(await find("conveyor:r-mxow8e7l-ffffff:publish:0"), null);
+});
+
 // A resumed revision finds the commit it already pushed, by the trailer either name writes.
-test("a pushed revision is found by a Conveyor-Key trailer", async () => {
+test("a pushed revision is found by a Conveyor-Key trailer and a key under either name", async () => {
   const made = box();
   const { repo } = made;
   const base = git(repo, "rev-parse", "HEAD").trim();
   write(repo, { "NOTES.md": "Revised.\n" });
-  commitAll(repo, "fix: revise\n\nConveyor-Key: run-1:deliver");
+  commitAll(repo, "fix: revise\n\nConveyor-Key: conveyor:r-mxow8e7l-000000:publish:0");
   git(repo, "update-ref", "refs/foundry/tip", "HEAD");
   const change = { url: "https://example.test/pull/3", branch: "conveyor/gh-7-slugs", base: "main", title: "fix: revise", body: "", key: "" };
   const forge = { fetchBranch: async (_: string, name: string) => (name === "main" ? null : "tip"), findChangeRequest: async () => change };
   const deliverer = new TicketDeliverer(() => forge as never);
   const found = await deliverer.find({
-    key: "run-1:deliver", project: { id: "pilot" }, baseCommit: base, workspace: { repository: repo },
+    key: "foundry:r-mxow8e7l-000000:publish:0", project: { id: "pilot" }, baseCommit: base, workspace: { repository: repo },
     ticket: { id: "GH-7", title: "Slugs", branch: "conveyor/gh-7-slugs", revise: { head: base, round: 0 } },
   } as never);
   assert.equal(found!.url, "https://example.test/pull/3");
+});
+
+test("a project copy marked under the new name is still the product's own", async () => {
+  const { base } = box();
+  const copy = join(base, "copy.git");
+  git(base, "init", "--quiet", "--bare", copy);
+  git(copy, "config", "conveyor.mirror", "acme/pilot");
+  assert.equal(await foreignCopy(copy, "acme/pilot"), null);
+  assert.match((await foreignCopy(copy, "acme/other"))!, /is not Foundry's copy of acme\/other/);
 });

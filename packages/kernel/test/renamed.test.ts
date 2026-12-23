@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-import { acquire, LocalExecutor, lockPath, projectIds, projectTicketNumber, repoPath, sweepTemp } from "@foundry/kernel";
+import { acquire, LocalExecutor, lockPath, processStart, projectTicketNumber, repoPath, sweepTemp } from "@foundry/kernel";
 import { commitAll, git, runsIn, sandbox, write, clean, type Sandbox } from "./support.ts";
 import { scratch } from "./scratch.ts";
 
@@ -56,10 +56,33 @@ test("a renamed project and environment are found by the ids they had, and so is
   assert.equal(replayed.code, 0, replayed.out + replayed.err);
 });
 
-test("an id that another project holds is that project's alone", () => {
-  assert.deepEqual(projectIds({ conveyor: {} }, "conveyor"), ["conveyor", "foundry"]);
-  assert.deepEqual(projectIds({ conveyor: {}, foundry: {} }, "conveyor"), ["conveyor"]);
-  assert.deepEqual(projectIds({}, "foundry-pilot"), ["foundry-pilot"]);
+test("a factory holding both of the product's names as two projects, environments or workflow folders is refused", () => {
+  const box = sandbox();
+  redefine(box, "factory/projects/greeter.ts", (text) => text.replace('project("greeter"', 'project("foundry"'));
+  redefine(box, "factory/projects/handbook.ts", (text) => text.replace('project("handbook"', 'project("conveyor"'));
+  const environment = readFileSync(join(box.factory, "factory/environments/node.ts"), "utf8");
+  const own = 'import { extend } from "@foundry/kernel";\nimport base from "../fix-and-test.ts";\nexport default extend("NAME-careful", base, {});\n';
+  write(box.factory, {
+    "factory/environments/first.ts": environment.replace('"node-24"', '"foundry"'),
+    "factory/environments/second.ts": environment.replace('"node-24"', '"conveyor"'),
+    "factory/workflows/foundry/careful.ts": own.replace("NAME", "foundry"),
+    "factory/workflows/conveyor/careful.ts": own.replace("NAME", "conveyor"),
+  });
+  commitAll(box.factory, "chore: hold both names");
+  const checked = box.cli(["validate"]);
+  assert.notEqual(checked.code, 0);
+  for (const what of ["project", "environment", "workflow folder"]) {
+    assert.ok((checked.out + checked.err).includes(`${what} "foundry" and ${what} "conveyor" are one ${what}`), checked.out + checked.err);
+  }
+});
+
+test("a workflow folder named by the id the project had is that project's", () => {
+  const box = sandbox();
+  redefine(box, "factory/projects/greeter.ts", (text) => text.replace('project("greeter"', 'project("conveyor"'));
+  write(box.factory, { "factory/workflows/foundry/careful.ts": 'import { extend } from "@foundry/kernel";\nimport base from "../fix-and-test.ts";\nexport default extend("careful", base, {});\n' });
+  commitAll(box.factory, "feat: its own workflow");
+  const checked = box.cli(["validate"]);
+  assert.equal(checked.code, 0, checked.out + checked.err);
 });
 
 test("a ticket id with the prefix of the project's other name is that project's ticket", () => {
@@ -134,4 +157,22 @@ test("a workspace a version under the other name marked as ready is not cloned a
   write(dir, { ".git/conveyor-ready": "", "half-done.txt": "work in progress\n" });
   await new LocalExecutor().prepare({ dir: base } as never);
   assert.equal(readFileSync(join(dir, "half-done.txt"), "utf8"), "work in progress\n");
+});
+
+test("a command left running that a version under the other name recorded is stopped", async (t) => {
+  const base = scratch("leftover");
+  const dir = join(base, "workspace");
+  mkdirSync(dir);
+  git(dir, "init", "--quiet");
+  write(dir, { "notes.md": "work\n" });
+  commitAll(dir, "chore: work");
+  const left = spawn("sleep", ["600"], { detached: true, stdio: "ignore" });
+  const exited = new Promise((resolve) => left.once("exit", (_, signal) => resolve(signal)));
+  t.after(() => void left.kill("SIGKILL"));
+  const record = join(dir, ".git", "conveyor-command");
+  write(dir, { ".git/conveyor-ready": "", ".git/conveyor-command": `${left.pid} ${processStart(left.pid!)}` });
+  const workspace = await new LocalExecutor().prepare({ dir: base } as never);
+  await workspace.reset("HEAD");
+  assert.equal(existsSync(record), false);
+  assert.equal(await exited, "SIGKILL");
 });

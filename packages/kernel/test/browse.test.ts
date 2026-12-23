@@ -252,6 +252,12 @@ test("a project with no Playwright of its own is photographed with Foundry's ver
   assert.equal(none.output.outcome, "verified");
 });
 
+// Intent: the rename to Conveyor - settings stored under the new name are read as the old ones are.
+test("the setting under the product's new name leaves the lockfile uncompared too", async () => {
+  const run = await scenario({ lock: LOCK("1.58.2"), settings: { conveyorPlaywright: true } });
+  assert.equal(run.output.outcome, "verified", run.output.reason);
+});
+
 test("a file that is not a PNG is left out with a note, and the rest is delivered", async () => {
   const run = await scenario({ after: started([...shots("after").slice(0, 1), { ...shots("after")[1]!, png: Buffer.from("<html>not a picture</html>".repeat(5)) }]) });
   assert.deepEqual(run.output.pictures.map((p) => p.view), ["desktop"]);

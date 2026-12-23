@@ -1,6 +1,7 @@
 // Foundry is being renamed to Conveyor. What is stored or read outside the code is accepted under either name and
 // written under the old one, so that a ticket, a run or an install that already carries one name goes on under
-// code that knows the other. Where both are set, the new name's value is the newer one and wins.
+// code that knows the other. Where an environment setting is set under both, the new name's value is the newer one
+// and wins.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
@@ -20,10 +21,6 @@ export function byEitherName<T>(table: { readonly [id: string]: T }, id: string)
   const found = bothNames(id).find((n) => Object.hasOwn(table, n));
   return found === undefined ? undefined : table[found];
 }
-
-/** The ids a project's runs are stored under. An id that another project holds is that project's alone. */
-export const projectIds = (projects: { readonly [id: string]: unknown }, id: string): string[] =>
-  bothNames(id).filter((n) => n === id || !Object.hasOwn(projects, n));
 
 /** `CONVEYOR_name`, or `FOUNDRY_name`. */
 export const namedEnv = (name: string, env: NodeJS.ProcessEnv = process.env): string | undefined =>

@@ -22,7 +22,7 @@ export { allowedPaths, changeLimits, changeSize, evaluate, oversize, targetOf, t
 export type { ChangeLimits, ChangeSize, Finding, RuleInput, RuleResult } from "./rules.ts";
 export { pageOrigin, parseAllowHost } from "./page-host.ts";
 export { repoPath } from "./repo-path.ts";
-export { bothNames, byEitherName, dropEnv, hasEitherName, namedEnv, namedFolder, projectIds } from "./names.ts";
+export { bothNames, byEitherName, dropEnv, hasEitherName, namedEnv, namedFolder } from "./names.ts";
 export { LEGACY_PREFIXES, otherTicketPrefix, projectTicketNumber, TICKET_PREFIX, ticketNumber, ticketPrefixOf } from "./ticket-prefix.ts";
 export { migrateTickets, planTicketMigration, ticketMatches } from "./migrate-tickets.ts";
 export type { TicketMigration } from "./migrate-tickets.ts";

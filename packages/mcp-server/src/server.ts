@@ -239,7 +239,7 @@ export function createServer({ engine, root, scheduler, check }: Foundry): McpSe
           ...(owner && { project: owner }),
           steps: Object.entries(w.steps).map(([id, s]) => ({ id, kind: s.kind })),
           projects: Object.values(definitions.projects)
-            .filter((p) => (!owner || p.id === owner) && workflowsOf(p).includes(w.id)).map((p) => p.id).sort(),
+            .filter((p) => (!owner || bothNames(owner).includes(p.id)) && workflowsOf(p).includes(w.id)).map((p) => p.id).sort(),
         })),
       };
     },

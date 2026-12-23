@@ -4,11 +4,11 @@
 // restarted process neither starts nor tells anything twice.
 import { resolve } from "node:path";
 import {
-  BACKOFF_FROM, backoff, bothNames, byEitherName, git, hasEitherName, projectIds, pagesOf, type BrowserOutput, type Json, hashOf, history, loadDefinitions, protectedFiles, redact, repoPath, type ChangeRequest, type Engine, type Event, type Forge, type GateRow,
+  BACKOFF_FROM, backoff, bothNames, byEitherName, git, hasEitherName, otherTicketPrefix, projectTicketNumber, pagesOf, type BrowserOutput, type Json, hashOf, history, loadDefinitions, protectedFiles, redact, repoPath, type ChangeRequest, type Engine, type Event, type Forge, type GateRow,
   type PollHealth, type Project, type ReviewForge, type RuleResult, type RunRow, type Scheduler, type Ticket, type TicketComment, type TicketSource,
 } from "@foundry/kernel";
 import { meansCommand, parseCommand, readCommands, readTrusted, type Given } from "./commands.ts";
-import { branchName, captureText, changeOf, isOwnEmail, madeUpData, madeUpText } from "./deliver.ts";
+import { branchName, captureText, isOwnEmail, madeUpData, madeUpText } from "./deliver.ts";
 import { postPictures, NO_PICTURES, type Posted } from "./pictures.ts";
 import { workflowFiles, workflowRefusal } from "./workflow-files.ts";
 import { sameTicket } from "./ticket-id.ts";
@@ -297,7 +297,7 @@ export class Intake {
 
   async #project(project: Project, tracker: Tracker, loaded: Awaited<ReturnType<typeof loadDefinitions>>): Promise<void> {
     const { engine, owns } = this.#options;
-    const ids = projectIds(loaded.definitions.projects, project.id);
+    const ids = bothNames(project.id);
     const runs = async () => (await engine.store.runs()).filter((r) => ids.includes(r.project) && owns(r.ticket, project));
     const each = async (list: Iterable<string | RunRow>, work: (item: any) => Promise<void>) => {
       for (const item of list) {
@@ -727,7 +727,7 @@ export class Intake {
     const { engine } = this.#options;
     const had: Revisions = { used: 0, active: false, runs: [] };
     for (const run of await engine.store.runs()) {
-      if (!projectIds(this.#loaded?.definitions.projects ?? {}, project.id).includes(run.project) || run.ticket !== ticket || !isRevision(run.workflow)) continue;
+      if (!bothNames(project.id).includes(run.project) || run.ticket !== ticket || !isRevision(run.workflow)) continue;
       const ticketOf = (await engine.manifest(run.runId)).ticket;
       if (ticketOf.branch !== branch || !ticketOf.revise) continue;
       had.runs.push({ run, revise: ticketOf.revise });
@@ -925,7 +925,7 @@ export class Intake {
   async #revisionOf(project: Project, ticket: string, branch: string, command: string): Promise<string | null> {
     const { engine } = this.#options;
     for (const run of await engine.store.runs()) {
-      if (!projectIds(this.#loaded?.definitions.projects ?? {}, project.id).includes(run.project) || run.ticket !== ticket || !isRevision(run.workflow)) continue;
+      if (!bothNames(project.id).includes(run.project) || run.ticket !== ticket || !isRevision(run.workflow)) continue;
       const m = (await engine.manifest(run.runId)).ticket;
       if (m.branch === branch && m.revise?.command === command) return run.runId;
     }
@@ -970,7 +970,7 @@ export class Intake {
   async #take(id: string, project: Project, tracker: Tracker, loaded: Awaited<ReturnType<typeof loadDefinitions>>): Promise<void> {
     const { engine, scheduler, root } = this.#options;
     for (const run of await engine.store.runs()) {
-      if (!projectIds(this.#loaded?.definitions.projects ?? {}, project.id).includes(run.project) || !sameTicket(run.ticket, id, project)) continue;
+      if (!bothNames(project.id).includes(run.project) || !sameTicket(run.ticket, id, project)) continue;
       // Under way, or ended and not yet told: the ready label is not a new request.
       if (run.finishedAt === null || !told(await engine.store.events(run.runId))) return;
     }
@@ -987,24 +987,31 @@ export class Intake {
     }
 
     await tracker.forge.mirror(repoPath(root, engine.dataDir, project.repo));
-    // A change request that was closed unmerged is over: the next run takes a branch of its own.
-    const first = branchName(found.ticket);
-    let branch = first;
+    // A change request that was closed unmerged is over: the next run takes a branch of its own. An earlier one may
+    // be on a branch named by either of the project's ticket prefixes, and by either product name.
+    const other = otherTicketPrefix(project);
+    const number = projectTicketNumber(found.ticket.id, project);
+    const ids = [found.ticket.id, ...(other && number !== null ? [`${other}-${number}`] : [])];
+    const firsts = ids.map((as) => branchName({ ...found.ticket, id: as }));
+    let branch = firsts[0]!;
     for (let n = 2; ; n++) {
-      const earlier = await changeOf(tracker.forge, branch);
-      const mirror = repoPath(root, engine.dataDir, project.repo);
-      if (!earlier && !(await Promise.all(bothNames(branch).map((name) => branchExists(mirror, name)))).includes(true)) break;
-      if (earlier && (earlier.state ?? "open") !== "closed") {
+      const suffix = branch.slice(firsts[0]!.length);
+      const names = firsts.flatMap((first) => bothNames(`${first}${suffix}`));
+      const earlier = (await Promise.all(names.map((name) => tracker.forge.findChangeRequest(name)))).filter((change) => change !== null);
+      const standing = earlier.find((change) => (change.state ?? "open") !== "closed");
+      if (standing) {
         // Another run of it would be refused at delivery, after its model calls were spent.
         const noun = tracker.forge.noun ?? "pull request";
-        const said = earlier.state === "merged" ? `a merged ${noun}` : `a ${noun}`;
-        await tracker.source.comment(id, `Not started: branch \`${branch}\` already has ${said}: ${earlier.url}`, branch);
+        const said = standing.state === "merged" ? `a merged ${noun}` : `a ${noun}`;
+        await tracker.source.comment(id, `Not started: branch \`${standing.branch}\` already has ${said}: ${standing.url}`, branch);
         await tracker.source.setLabels(id, { add: [LABELS.review], remove: carried(found.ticket.labels, [tracker.label]) });
         return;
       }
-      branch = `${first}-${n}`;
+      const mirror = repoPath(root, engine.dataDir, project.repo);
+      if (!earlier.length && !(await Promise.all(names.map((name) => branchExists(mirror, name)))).includes(true)) break;
+      branch = `${firsts[0]}-${n}`;
     }
-    const ticket = branch === first ? found.ticket : { ...found.ticket, branch };
+    const ticket = branch === firsts[0] ? found.ticket : { ...found.ticket, branch };
     const runId = await engine.createRun({ loaded, root, project: project.id, ticket });
     scheduler.submit(runId);
     await this.#markRunning(id, found.ticket.labels, tracker);

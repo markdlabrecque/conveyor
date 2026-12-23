@@ -13,9 +13,6 @@ export type Command =
   /** On a delivered change request: revise it. The text, when there is any, says what to change. */
   | { name: "revise"; text: string };
 
-/** What Foundry writes into its own comments. */
-export const OWN_MARK = "<!-- foundry-";
-
 /** Whether Foundry wrote this text, under either product name. */
 export const isOwnText = (body: string): boolean => /<!-- (?:foundry|conveyor)-/.test(body);
 

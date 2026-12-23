@@ -37,12 +37,13 @@ export async function findRun(source: Source, { run: key, project }: RunKey): Pr
   // A ticket's runs by its id now or the one it had before `foundry tickets migrate`, with the runs of the other.
   const found = byId ? [byId] : all.filter((r) => ticketMatches(r, key) && (!project || bothNames(project).includes(r.project)));
   const same = all
-    .filter((r) => found.some((f) => f.project === r.project && (ticketMatches(r, f.ticket) || (!!f.legacyTicket && ticketMatches(r, f.legacyTicket)))))
+    .filter((r) => found.some((f) => bothNames(f.project).includes(r.project) && (ticketMatches(r, f.ticket) || (!!f.legacyTicket && ticketMatches(r, f.legacyTicket)))))
     .sort((a, b) => b.createdAt - a.createdAt);
   const run = byId ?? same[0];
   if (!run) throw new Error(`no run or ticket "${brief(key, 100)}"${project ? ` in project "${brief(project, 50)}"` : ""}; find_runs lists them`);
-  const projects = new Set(same.map((r) => r.project));
-  if (!byId && projects.size > 1) throw new Error(`ticket "${run.ticket}" is in ${[...projects].join(" and ")}; say which with project`);
+  if (!byId && same.some((r) => !bothNames(run.project).includes(r.project))) {
+    throw new Error(`ticket "${run.ticket}" is in ${[...new Set(same.map((r) => r.project))].join(" and ")}; say which with project`);
+  }
   return { run, others: same.filter((r) => r.runId !== run.runId) };
 }
 

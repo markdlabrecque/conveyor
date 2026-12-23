@@ -215,6 +215,7 @@ export class GitHubTickets implements TicketSource {
   #prefix: string;
   #other: string | undefined;
   constructor(options: GitHubOptions) { this.#client = new Client(options); this.#prefix = options.prefix ?? "GH"; this.#other = options.otherPrefix; }
+  #number(id: string): number | null { return issueNumber(id, this.#prefix, this.#other); }
 
   async reachable(): Promise<boolean> {
     return this.#client.repo().then(() => true, (error) => {
@@ -242,7 +243,7 @@ export class GitHubTickets implements TicketSource {
   }
 
   async get(id: string): Promise<TrackedTicket | null> {
-    const number = issueNumber(id, this.#prefix, this.#other);
+    const number = this.#number(id);
     if (number === null) return null;
     let issue: Issue;
     try {
@@ -270,15 +271,15 @@ export class GitHubTickets implements TicketSource {
   }
 
   async comment(id: string, body: string, key: string): Promise<void> {
-    await post(this.#client, `/issues/${issueNumber(id, this.#prefix, this.#other)}/comments`, body, key);
+    await post(this.#client, `/issues/${this.#number(id)}/comments`, body, key);
   }
 
   async comments(id: string): Promise<TicketComment[]> {
-    return comments(await this.#client.list<Comment>(`/issues/${issueNumber(id, this.#prefix, this.#other)}/comments`), await this.#client.selfId());
+    return comments(await this.#client.list<Comment>(`/issues/${this.#number(id)}/comments`), await this.#client.selfId());
   }
 
   async reactions(id: string, key: string): Promise<CommentReactions | null> {
-    const own = (await this.#client.list<Comment>(`/issues/${issueNumber(id, this.#prefix, this.#other)}/comments`)).find((c) => c.id !== undefined && holdsMark(c.body ?? "", `comment: ${key}`));
+    const own = (await this.#client.list<Comment>(`/issues/${this.#number(id)}/comments`)).find((c) => c.id !== undefined && holdsMark(c.body ?? "", `comment: ${key}`));
     if (!own) return null;
     const all = await this.#client.list<{ content: string; user?: { id: number } | null; created_at?: string }>(`/issues/comments/${own.id}/reactions`);
     return {
@@ -288,7 +289,7 @@ export class GitHubTickets implements TicketSource {
   }
 
   async labeledBy(id: string, label: string): Promise<{ userId: string; createdAt: number } | null> {
-    const events = await this.#client.list<{ event: string; label?: { name: string } | null; actor?: { id: number } | null; created_at?: string }>(`/issues/${issueNumber(id, this.#prefix, this.#other)}/events`);
+    const events = await this.#client.list<{ event: string; label?: { name: string } | null; actor?: { id: number } | null; created_at?: string }>(`/issues/${this.#number(id)}/events`);
     const added = events.filter((e) => e.event === "labeled" && e.label?.name === label && e.actor && e.created_at)
       .map((e) => ({ userId: String(e.actor!.id), createdAt: Date.parse(e.created_at!) })).sort((a, b) => a.createdAt - b.createdAt);
     return added.at(-1) ?? null;
@@ -305,11 +306,11 @@ export class GitHubTickets implements TicketSource {
   }
 
   async close(id: string): Promise<void> {
-    await this.#client.request("PATCH", `/issues/${issueNumber(id, this.#prefix, this.#other)}`, { state: "closed", state_reason: "completed" });
+    await this.#client.request("PATCH", `/issues/${this.#number(id)}`, { state: "closed", state_reason: "completed" });
   }
 
   async setLabels(id: string, change: { add: string[]; remove: string[] }): Promise<void> {
-    const path = `/issues/${issueNumber(id, this.#prefix, this.#other)}/labels`;
+    const path = `/issues/${this.#number(id)}/labels`;
     // Added first: an issue with no label of Foundry's is one whose run is cancelled.
     if (change.add.length) await this.#client.request("POST", path, { labels: change.add });
     for (const label of change.remove) {

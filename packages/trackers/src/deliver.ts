@@ -20,7 +20,7 @@ export function branchName(ticket: { id: string; title: string }): string {
 export const branchOf = (ticket: { id: string; title: string; branch?: string }): string => ticket.branch ?? branchName(ticket);
 
 /** The change request on this branch, or on the one whose start is the other product name. */
-export async function changeOf(forge: Forge, branch: string): Promise<ChangeRequest | null> {
+async function changeOf(forge: Forge, branch: string): Promise<ChangeRequest | null> {
   for (const name of bothNames(branch)) {
     const found = await forge.findChangeRequest(name);
     if (found) return found;
@@ -235,12 +235,13 @@ export class TicketDeliverer implements Deliverer {
       // A revision is a commit that carries its key, so that a resumed run finds it already pushed.
       const { repository } = request.workspace;
       if (!(await forge.fetchBranch(repository, branch))) return null;
-      const found = (await git(repository, "log", "--fixed-strings", `--grep=Foundry-Key: ${request.key}`, `--grep=Conveyor-Key: ${request.key}`, "--format=%H", "-1", `${request.baseCommit}..refs/foundry/tip`)).trim();
+      const trailers = bothNames(request.key).flatMap((key) => [`--grep=Foundry-Key: ${key}`, `--grep=Conveyor-Key: ${key}`]);
+      const found = (await git(repository, "log", "--fixed-strings", ...trailers, "--format=%H", "-1", `${request.baseCommit}..refs/foundry/tip`)).trim();
       const change = found ? await forge.findChangeRequest(branch) : null;
       return change ? { url: change.url, branch, text: found, ...(await this.#oversize(request, forge, change, found)) } : null;
     }
     const found = await changeOf(forge, branch);
-    if (found?.key !== request.key) return null;
+    if (!found || !bothNames(request.key).includes(found.key)) return null;
     return { url: found.url, branch: found.branch, text: `# ${found.title}\n\n${found.body}` };
   }
 

@@ -1,7 +1,7 @@
 // The bare copy of a hosted repository that runs take their base commit from.
 // The poll and `foundry project check` make it, and bring it up to date, the same way.
 import { mkdir, stat } from "node:fs/promises";
-import { git } from "@foundry/kernel";
+import { bothNames, git } from "@foundry/kernel";
 
 export interface MirrorSource {
   repository: string;
@@ -17,8 +17,10 @@ export interface MirrorSource {
  */
 export async function foreignCopy(dir: string, repository: string): Promise<string | null> {
   if (!(await stat(dir).catch(() => null))) return null;
-  const made = await git(dir, "config", "--local", "--get", "foundry.mirror").catch(() => "");
-  if (made.trim() === repository) return null;
+  for (const mark of bothNames("foundry.mirror")) {
+    const made = await git(dir, "config", "--local", "--get", mark).catch(() => "");
+    if (made.trim() === repository) return null;
+  }
   return `${dir} is not Foundry's copy of ${repository}. Move it away: Foundry makes its own there`;
 }
 

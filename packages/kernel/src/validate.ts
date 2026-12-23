@@ -1,5 +1,5 @@
 import { canonical, durationMs } from "./canonical.ts";
-import { byEitherName } from "./names.ts";
+import { bothNames, byEitherName } from "./names.ts";
 import { isOptional, stepReferences, templatePaths } from "./refs.ts";
 import { workflowOf, workflowsOf } from "./engine.ts";
 import { MODES, RULES } from "./rules.ts";
@@ -23,8 +23,15 @@ const TICKET_FIELDS = ["id", "title", "body", "comments", "labels", "priority"];
 export function validate(definitions: Definitions): string[] {
   const errors = [...definitions.loadErrors];
   for (const flow of Object.values(definitions.workflows)) errors.push(...validateWorkflow(flow, definitions));
+  // Everything that looks up by id takes either product name, so two entries that differ only by it would be read as one.
+  for (const [what, table] of [["project", definitions.projects], ["environment", definitions.environments], ["workflow folder", definitions.projectWorkflows ?? {}]] as const) {
+    for (const id of Object.keys(table)) {
+      const other = bothNames(id)[1];
+      if (other && id.startsWith("foundry") && Object.hasOwn(table, other)) errors.push(`${what} "${id}" and ${what} "${other}" are one ${what} under the two product names; keep one`);
+    }
+  }
   for (const [folder, flows] of Object.entries(definitions.projectWorkflows ?? {})) {
-    if (!Object.hasOwn(definitions.projects, folder)) errors.push(`factory/workflows/${folder}/: names no project`);
+    if (!byEitherName(definitions.projects, folder)) errors.push(`factory/workflows/${folder}/: names no project`);
     for (const flow of Object.values(flows)) errors.push(...validateWorkflow(flow, definitions));
   }
 

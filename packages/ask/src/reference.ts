@@ -108,7 +108,7 @@ export async function settings(source: Source, { project }: { project?: string }
     lines.push(project ? "  gates:" : `  gates: ${p.gates?.map((g) => g.name).join(", ") || "none"}`);
     if (project) for (const gate of p.gates ?? []) lines.push(`    ${gate.name}: ${gate.run}`);
     if (p.rules) lines.push(`  change rules: ${JSON.stringify(p.rules)}`);
-    const limits = definitions.environments[p.environment]?.limits;
+    const limits = byEitherName(definitions.environments, p.environment)?.limits;
     if (limits) lines.push(`  container limits: ${JSON.stringify(limits)}`);
   }
   lines.push("", `change rules block by default; default limits: ${JSON.stringify(DEFAULT_LIMITS)}`, "", "agents");
