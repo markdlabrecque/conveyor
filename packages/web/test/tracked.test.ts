@@ -2,7 +2,7 @@
 // (FLT-12) links to its issue; a run whose project files were cleaned keeps only an old GH-n or GL-n id's forge.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Project } from "@foundry/kernel";
+import type { Project } from "@conveyor/kernel";
 import { issueLink, tracked } from "../src/now.ts";
 
 const project = (id: string, tracker: Project["tracker"]) => ({ type: "project", id, repo: ".", tracker, environment: "e", gates: [], workflow: "w" }) as Project;

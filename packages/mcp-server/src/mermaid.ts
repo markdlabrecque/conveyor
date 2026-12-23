@@ -1,6 +1,6 @@
 // A workflow's graph as a Mermaid flowchart, drawn from the same plain data the
 // runner walks. With a run, each step also shows where it got to.
-import type { FlowNode, Workflow } from "@foundry/kernel";
+import type { FlowNode, Workflow } from "@conveyor/kernel";
 
 export interface StepNumbers {
   status: "running" | "succeeded" | "failed" | "error" | "waiting";

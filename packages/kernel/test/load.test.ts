@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { loadDefinitions } from "@foundry/kernel";
+import { loadDefinitions } from "@conveyor/kernel";
 import { scratch } from "./scratch.ts";
 import { commitAll, git, write } from "./support.ts";
 

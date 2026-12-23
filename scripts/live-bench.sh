@@ -7,8 +7,8 @@ set -eu
 CEILING_USD=10
 root=$(git rev-parse --show-toplevel)
 cd "$root"
-mkdir -p .foundry
-log=.foundry/live-bench.log
+mkdir -p .conveyor
+log=.conveyor/live-bench.log
 # Reads the settings and prints: <cases> <trials> <stop>, with the stop never above the ceiling.
 set -- $(node -e '
   const s = JSON.parse(require("node:fs").readFileSync("bench-live.json", "utf8"));
@@ -21,6 +21,6 @@ set -- $(node -e '
 ' "$CEILING_USD")
 cases=$1; trials=$2; stop=$3
 if [ "$cases" = all ]; then
-  exec npm run foundry -- bench run --yes --trials "$trials" --stop-at-usd "$stop" >> "$log" 2>&1
+  exec npm run convey -- bench run --yes --trials "$trials" --stop-at-usd "$stop" >> "$log" 2>&1
 fi
-exec npm run foundry -- bench run --yes --case "$cases" --trials "$trials" --stop-at-usd "$stop" >> "$log" 2>&1
+exec npm run convey -- bench run --yes --case "$cases" --trials "$trials" --stop-at-usd "$stop" >> "$log" 2>&1

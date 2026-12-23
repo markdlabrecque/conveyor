@@ -11,7 +11,7 @@ async function ask<T>(server: string, token: string, method: string, path: strin
     method,
     redirect: "error",
     signal: AbortSignal.timeout(30_000),
-    headers: { accept: "application/json", "private-token": token.replace(/\s/g, ""), "user-agent": "foundry", ...(body !== undefined && { "content-type": "application/json" }) },
+    headers: { accept: "application/json", "private-token": token.replace(/\s/g, ""), "user-agent": "conveyor", ...(body !== undefined && { "content-type": "application/json" }) },
     ...(body !== undefined && { body: JSON.stringify(body) }),
   });
   const text = await response.text();

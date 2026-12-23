@@ -1,5 +1,5 @@
 // The agent backend the engine is given: each agent definition runs on Claude Code unless it says `backend: pi`.
-import type { AgentBackend } from "@foundry/kernel";
+import type { AgentBackend } from "@conveyor/kernel";
 import { ClaudeCode, type ClaudeCodeOptions } from "./claude.ts";
 import { PiAgent, type PiOptions } from "./pi.ts";
 

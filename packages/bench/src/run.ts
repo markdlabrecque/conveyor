@@ -9,8 +9,8 @@ import {
   byEitherName,
   Engine, git, loadDefinitions, LocalExecutor, protectedFiles, SqliteJournal, stats, validate, ValidationError,
   type AgentBackend, type Definitions, type EndState, type Executor, type Project, type RunState, type Ticket, type Workspace,
-} from "@foundry/kernel";
-import { branchOf, LocalForge, TicketDeliverer } from "@foundry/trackers";
+} from "@conveyor/kernel";
+import { branchOf, LocalForge, TicketDeliverer } from "@conveyor/trackers";
 import { HIDDEN_DIR, loadCases, materialize, moveTarget, type AnswerRule, type BenchCase } from "./cases.ts";
 import { caseWorkflow } from "./cost.ts";
 import { variantKey, variantSlug, withModels, type ModelOverrides } from "./models.ts";
@@ -354,7 +354,7 @@ export async function inFreshWorkspace<T>(input: {
     await writeFile(join(tree, HIDDEN_DIR, path), text);
   }
   await git(tree, "add", "--all", "--force");
-  await git(tree, "-c", "user.name=Foundry bench", "-c", "user.email=bench@localhost", "commit", "--quiet", "--allow-empty", "--no-verify", "--message", "bench: hidden checks");
+  await git(tree, "-c", "user.name=Conveyor bench", "-c", "user.email=bench@localhost", "commit", "--quiet", "--allow-empty", "--no-verify", "--message", "bench: hidden checks");
   const baseCommit = (await git(tree, "rev-parse", "HEAD")).trim();
   const environment = byEitherName(input.definitions.environments, input.environment)!;
   const executor: Executor = input.executor ?? new LocalExecutor();
@@ -384,7 +384,7 @@ export async function runHidden(input: {
 }): Promise<{ exitCode: number; output: string }> {
   const { c, id, tree, definitions, data } = input;
   await git(tree, "add", "--all", "--force");
-  await git(tree, "-c", "user.name=Foundry bench", "-c", "user.email=bench@localhost", "commit", "--quiet", "--allow-empty", "--no-verify", "--message", "bench: tree to check");
+  await git(tree, "-c", "user.name=Conveyor bench", "-c", "user.email=bench@localhost", "commit", "--quiet", "--allow-empty", "--no-verify", "--message", "bench: tree to check");
   const dir = join(data, "checks", id);
   await rm(dir, { recursive: true, force: true });
   return inFreshWorkspace({

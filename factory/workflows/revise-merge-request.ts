@@ -5,7 +5,7 @@
 // request lacks, conflicting or not, so that the agent and every gate work on the two together.
 // The third has no agent: it merges a base branch that git merges cleanly, runs the gates on the two together and
 // pushes the merge. A failing gate ends it with nothing pushed.
-import { agent, command, deliver, gate, loop, projectGates, TooBig, workflow, type Json, type Schema } from "@foundry/kernel";
+import { agent, command, deliver, gate, loop, projectGates, TooBig, workflow, type Json, type Schema } from "@conveyor/kernel";
 import { fixer, reviewer, reviser } from "../agents/agents.ts";
 import { MadeUp } from "./ticket-to-merge-request.ts";
 

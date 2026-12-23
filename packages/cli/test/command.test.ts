@@ -33,13 +33,13 @@ function machine(t: TestContext) {
     "package.json": '{ "name": "product", "version": "1.0.0", "private": true }\n',
     "package-lock.json": '{ "name": "product", "version": "1.0.0", "lockfileVersion": 3, "requires": true, "packages": { "": { "name": "product", "version": "1.0.0" } } }\n',
     // Says which copy answered and with what.
-    "packages/cli/src/foundry.ts": 'console.log(process.argv[1] + " " + process.argv.slice(2).join(" "));\n',
+    "packages/cli/src/conveyor.ts": 'console.log(process.argv[1] + " " + process.argv.slice(2).join(" "));\n',
   });
   git(source, "init", "--quiet", "--initial-branch=main");
   const commit = commitAll(source, "chore: a version");
   const flags = (name: string): ServiceFlags => ({ name, data: join(base, "data", name), executor: "local", credentials: join(base, "credentials", name), stopSeconds: 5, start: false, retention: [] });
   const from = { source, force: false, moveExisting: false };
-  const program = (data: string, at: string) => join(versionDirectory(data, at), "packages/cli/src/foundry.ts");
+  const program = (data: string, at: string) => join(versionDirectory(data, at), "packages/cli/src/conveyor.ts");
   // Run from another folder, as a person would.
   const call = () => spawnSync(commandFile(), ["status", "two words"], { cwd: base, encoding: "utf8" });
   return { base, source, commit, flags, from, program, call };
@@ -47,7 +47,7 @@ function machine(t: TestContext) {
 
 test("install puts convey on the person's PATH, follows a new version, and uninstall removes it", { timeout: 60_000 }, async (t) => {
   const m = machine(t);
-  const flags = m.flags("foundry");
+  const flags = m.flags("conveyor");
   const installed = await install(flags, m.from);
   assert.equal(commandFile(), join(m.base, "home", ".local", "bin", "convey"));
   assert.ok(installed.includes(`command: ${commandFile()}`), installed.join("\n"));
@@ -64,14 +64,14 @@ test("install puts convey on the person's PATH, follows a new version, and unins
   await uninstall("beside", m.flags("beside").credentials, false, m.flags("beside").data);
   assert.equal(m.call().stdout, `${m.program(flags.data, next)} status two words\n`);
 
-  const removed = await uninstall("foundry", flags.credentials, false, flags.data);
+  const removed = await uninstall("conveyor", flags.credentials, false, flags.data);
   assert.ok(removed.includes(`removed ${commandFile()}`), removed.join("\n"));
   assert.equal(existsSync(commandFile()), false);
 });
 
 test("install run from the installed copy takes the checkout the service was installed from", { timeout: 60_000 }, async (t) => {
   const m = machine(t);
-  const flags = m.flags("foundry");
+  const flags = m.flags("conveyor");
   await install(flags, m.from);
   await install(flags, { ...m.from, source: versionDirectory(flags.data, m.commit) });
   assert.equal(JSON.parse(readFileSync(join(flags.data, "service.json"), "utf8")).source, m.source);
@@ -82,9 +82,9 @@ test("a convey that no install wrote is left as it is", { timeout: 60_000 }, asy
   const m = machine(t);
   mkdirSync(join(m.base, "home", ".local", "bin"), { recursive: true });
   writeFileSync(commandFile(), "#!/bin/sh\necho theirs\n", { mode: 0o755 });
-  const flags = m.flags("foundry");
+  const flags = m.flags("conveyor");
   const installed = await install(flags, m.from);
   assert.ok(installed.includes(`command: ${commandFile()} is not from an install, so it is left as it is`), installed.join("\n"));
-  await uninstall("foundry", flags.credentials, false, flags.data);
+  await uninstall("conveyor", flags.credentials, false, flags.data);
   assert.equal(readFileSync(commandFile(), "utf8"), "#!/bin/sh\necho theirs\n");
 });

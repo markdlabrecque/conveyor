@@ -1,4 +1,4 @@
-// Intent: FOUN-39 piece "fast-lane", on both played trackers. A label (foundry:no-plan-review) added by an approver, by the
+// Intent: FOUN-39 piece "fast-lane", on both played trackers. A label (conveyor:no-plan-review) added by an approver, by the
 // tracker's own id, before the plan was ready lets the plan go on without waiting; the plan is still posted and says how to
 // stop it, and the journal records the approval as given by the label and by whom. Added by a stranger, or with no
 // approvers listed, or after the plan was ready, it does nothing and the comment says so. It never skips a question, a plan
@@ -8,13 +8,13 @@
 // during that poll; one made after the comment is told on the ticket, once.
 import assert from "node:assert/strict";
 import { before, describe, test } from "node:test";
-import { replay, stats } from "@foundry/kernel";
-import { GitHubTickets, GitLabTickets } from "@foundry/trackers";
+import { replay, stats } from "@conveyor/kernel";
+import { GitHubTickets, GitLabTickets } from "@conveyor/trackers";
 import { played } from "./harness.ts";
 
 before(() => void delete process.env.NODE_TEST_CONTEXT);
 
-const LABEL = "foundry:no-plan-review";
+const LABEL = "conveyor:no-plan-review";
 /** The tracker keeps whole seconds, so a label put on with the ticket is from well before the plan. */
 const early = () => Date.now() - 5000;
 const states = async (run: { runs: () => Promise<{ state: string }[]> }) => (await run.runs()).map((r) => r.state);
@@ -34,7 +34,7 @@ for (const kind of ["github", "gitlab"] as const) {
       assert.deepEqual(await states(run), ["delivered"]);
       assert.deepEqual(agents(t), ["planner", "implementer", "reviewer"]);
       const plan = t.ours().find((c) => /goes on without waiting/.test(c))!;
-      assert.match(open(plan), /\/foundry cancel/);
+      assert.match(open(plan), /\/convey cancel/);
       assert.match(open(plan), /Trim the title/);
       assert.deepEqual(approvals(await run.events()), [["approve", "label"]]);
       const given = (await run.events()).find((e) => e.type === "ticket.command")!.payload as any;
@@ -82,7 +82,7 @@ for (const kind of ["github", "gitlab"] as const) {
       await run.tick();
       assert.deepEqual(await states(run), ["delivered"]);
       assert.equal(mentions(t, /goes on without waiting.*@alice/), 1);
-      assert.match(open(t.ours()[1]!), /\/foundry cancel/);
+      assert.match(open(t.ours()[1]!), /\/convey cancel/);
       assert.equal(t.ours().length, 3, "the plan, the decision, and the end");
     });
 
@@ -170,7 +170,7 @@ for (const kind of ["github", "gitlab"] as const) {
       await run.tick();
       assert.deepEqual(await states(run), ["waiting"]);
       assert.match(open(t.ours().at(-1)!), /has a question/);
-      t.say("alice", "/foundry answer Dash.");
+      t.say("alice", "/convey answer Dash.");
       await run.tick();
       assert.deepEqual(await states(run), ["waiting"]);
       assert.match(open(t.ours().at(-1)!), /plan approved/i);
@@ -186,7 +186,7 @@ for (const kind of ["github", "gitlab"] as const) {
       await new Promise((resolve) => setTimeout(resolve, 1100));
       t.label("alice", LABEL);
       await new Promise((resolve) => setTimeout(resolve, 1100));
-      t.say("alice", "/foundry reject use underscores");
+      t.say("alice", "/convey reject use underscores");
       await run.tick();
       assert.deepEqual(await states(run), ["waiting"]);
       assert.equal(mentions(t, /does not apply: this plan follows a rejection/), 1);

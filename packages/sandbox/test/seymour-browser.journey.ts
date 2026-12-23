@@ -11,8 +11,8 @@ import { existsSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { checkPng, decode, replay } from "@foundry/kernel";
-import { GitHubForge } from "@foundry/trackers";
+import { checkPng, decode, replay } from "@conveyor/kernel";
+import { GitHubForge } from "@conveyor/trackers";
 import { commitAll, git, write } from "../../trackers/test/support.ts";
 import { internetless, keep, nothingLeft, through, timeout } from "./joined-support.ts";
 import { scratch } from "../../kernel/test/scratch.ts";
@@ -101,7 +101,7 @@ test("Seymour's Updated date commits give the article editor pair on a played Gi
   assert.deepEqual([sizes[2]!.width, sizes[2]!.height], [sizes[3]!.width, sizes[3]!.height]);
   assert.notEqual(shown[0]!.url, shown[1]!.url, "the new field shows");
 
-  const tip = t.hosted.git("rev-parse", "refs/heads/foundry-evidence");
+  const tip = t.hosted.git("rev-parse", "refs/heads/conveyor-evidence");
   assert.throws(() => t.hosted.git("merge-base", "refs/heads/main", tip), "the pictures share no history with the code");
   assert.equal(t.hosted.git("rev-list", "--max-parents=0", "--count", tip), "1");
   assert.ok(t.hosted.dataCommits.every((c: { message: string }) => c.message.includes("[skip ci]")));

@@ -1,4 +1,4 @@
-// `foundry github connect`: registers Foundry's GitHub App through GitHub's manifest
+// `convey github connect`: registers Conveyor's GitHub App through GitHub's manifest
 // flow. A page on a loopback address posts the manifest to GitHub; the person's
 // browser comes back to the same address with a one-time code, which is traded for
 // the app's id and key. Those go straight to the store (the service's encrypted
@@ -32,7 +32,7 @@ const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt
 export function manifest(name: string, redirect: string): object {
   return {
     name, url: "https://github.com", redirect_url: redirect, public: false, default_permissions: PERMISSIONS, default_events: [],
-    // No webhook: Foundry polls.
+    // No webhook: Conveyor polls.
     hook_attributes: { url: "https://example.com/unused", active: false },
   };
 }
@@ -50,21 +50,21 @@ export async function connect(options: ConnectOptions): Promise<{ slug: string; 
     const url = new URL(request.url ?? "/", `http://127.0.0.1:${port}`);
     if (url.pathname === "/") {
       const action = `${web}/${options.organization ? `organizations/${encodeURIComponent(options.organization)}/` : ""}settings/apps/new?state=${state}`;
-      const json = JSON.stringify(manifest(options.name ?? "Foundry", `http://127.0.0.1:${port}/callback`));
+      const json = JSON.stringify(manifest(options.name ?? "Conveyor", `http://127.0.0.1:${port}/callback`));
       response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(
-        `<!doctype html><title>Foundry</title><form id=f method=post action="${escapeHtml(action)}"><input type=hidden name=manifest value="${escapeHtml(json)}"><button>Register Foundry's GitHub App</button></form><script>document.getElementById("f").submit()</script>`);
+        `<!doctype html><title>Conveyor</title><form id=f method=post action="${escapeHtml(action)}"><input type=hidden name=manifest value="${escapeHtml(json)}"><button>Register Conveyor's GitHub App</button></form><script>document.getElementById("f").submit()</script>`);
       return;
     }
     if (url.pathname !== "/callback") return void response.writeHead(404).end();
     const given = Buffer.from(url.searchParams.get("state") ?? "");
     const code = url.searchParams.get("code") ?? "";
     if (given.length !== state.length || !timingSafeEqual(given, Buffer.from(state)) || !/^[A-Za-z0-9]+$/.test(code)) {
-      return void response.writeHead(400).end("This is not the answer to Foundry's request.");
+      return void response.writeHead(400).end("This is not the answer to Conveyor's request.");
     }
     try {
       const converted = await fetch(`${api}/app-manifests/${code}/conversions`, {
         method: "POST", redirect: "error", signal: AbortSignal.timeout(30_000),
-        headers: { accept: "application/vnd.github+json", "user-agent": "foundry", "x-github-api-version": "2022-11-28" },
+        headers: { accept: "application/vnd.github+json", "user-agent": "conveyor", "x-github-api-version": "2022-11-28" },
       });
       if (!converted.ok) throw new Error(`GitHub refused the registration: ${converted.status}`);
       const app = (await converted.json()) as { id?: number; slug?: string; pem?: string };
@@ -72,7 +72,7 @@ export async function connect(options: ConnectOptions): Promise<{ slug: string; 
       // The webhook secret and client secret in the answer are left unread.
       await options.store("github-app-id", String(app.id));
       await options.store("github-app-key", app.pem);
-      response.writeHead(200, { "content-type": "text/plain" }).end("Foundry's GitHub App is registered. Install it on the repositories to watch, then close this page.");
+      response.writeHead(200, { "content-type": "text/plain" }).end("Conveyor's GitHub App is registered. Install it on the repositories to watch, then close this page.");
       finish({ slug: app.slug, install: `${web}/apps/${app.slug}/installations/new` });
     } catch (error) {
       response.writeHead(500).end("The registration failed; see the terminal.");

@@ -21,8 +21,10 @@ RUN update-alternatives --set php /usr/bin/php8.4 \
     drupal/core-composer-scaffold:11.5.1 drupal/core-project-message:11.5.1 drush/drush:13.8.1 \
  && chmod -R a+rwX /opt/fixtures /usr/local/cargo /usr/local/rustup
 # The test gate's settings, outside the tree so that a change cannot edit them. The path is inside target/nextest/default.
-RUN mkdir /opt/foundry \
- && printf '%s\n' '[profile.default]' 'fail-fast = false' 'retries = 0' '[profile.default.junit]' 'path = "junit.xml"' > /opt/foundry/nextest.toml
+RUN mkdir /opt/conveyor \
+ && printf '%s\n' '[profile.default]' 'fail-fast = false' 'retries = 0' '[profile.default.junit]' 'path = "junit.xml"' > /opt/conveyor/nextest.toml
+# The recorded bench cases' commands read the settings by the path they had before the rename.
+RUN ln -s conveyor /opt/foundry
 # The tests start sshd as the run's user, 1000: it needs a name, and a password field that is not locked, or sshd
 # refuses the login.
 RUN useradd --create-home --uid 1000 --password "*" fleet

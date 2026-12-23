@@ -6,9 +6,9 @@ import { createHash } from "node:crypto";
 import {
   checkPng, type ChangeCommit, type ChangeRequest, type FailedCheck, type Forge, type ReviewForge, type ReviewThread, type TicketComment,
   type CommentReactions, type TicketSource, type TrackedTicket,
-} from "@foundry/kernel";
-import { holdsMark, isFoundryCommand, isOwnText, OWN_KEY } from "./commands.ts";
-import { FOUNDRY_EMAIL } from "./deliver.ts";
+} from "@conveyor/kernel";
+import { holdsMark, isConveyorCommand, isOwnText, OWN_KEY } from "./commands.ts";
+import { CONVEYOR_EMAIL } from "./deliver.ts";
 import { type GitHubApp } from "./github-app.ts";
 import { updateMirror } from "./mirror.ts";
 import { ticketNumber } from "./ticket-id.ts";
@@ -33,10 +33,10 @@ export interface GitHubOptions {
 export const REPOSITORY = /^[A-Za-z0-9-]+\/(?!\.\.?$)[A-Za-z0-9._-]+$/;
 /** Comments by these may reach an agent's prompt; anyone else can write one on a public repository. */
 const TRUSTED = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
-/** Marks what Foundry wrote, so that it is found again and never read as part of a ticket. */
-const MARK = "<!-- foundry-";
+/** Marks what Conveyor wrote, so that it is found again and never read as part of a ticket. */
+const MARK = "<!-- conveyor-";
 const LABEL_COLOR = "1d76db";
-const LABEL_DESCRIPTION = "Foundry starts a run on this issue";
+const LABEL_DESCRIPTION = "Conveyor starts a run on this issue";
 
 export const issueNumber = (id: string, prefix = "GH", other?: string): number | null =>
   ticketNumber(id, prefix, "GH") ?? (other ? ticketNumber(id, other) : null);
@@ -76,7 +76,7 @@ class Client {
   /** Why the repository cannot be used, or null. */
   async problem(): Promise<string | null> {
     if (!REPOSITORY.test(this.repository)) return `"${this.repository}" is not a GitHub repository as owner/name`;
-    if (!this.#token && !this.#app) return "FOUNDRY_GITHUB_TOKEN is not set";
+    if (!this.#token && !this.#app) return "CONVEYOR_GITHUB_TOKEN is not set";
     try {
       await this.repo();
       return null;
@@ -96,10 +96,10 @@ class Client {
   /** Null for a personal token, which GitHub does not say this of. */
   async workflowsRefused(): Promise<string | null> {
     if (!this.#app || (await this.#app.mayChangeWorkflows(this.repository))) return null;
-    return "GitHub refuses a push that changes files under .github/workflows from Foundry's GitHub App, because the app has no workflows permission";
+    return "GitHub refuses a push that changes files under .github/workflows from Conveyor's GitHub App, because the app has no workflows permission";
   }
 
-  /** Who Foundry writes as, when it is an app: its bot user's id. */
+  /** Who Conveyor writes as, when it is an app: its bot user's id. */
   async selfId(): Promise<string | null> {
     return this.#app ? (await this.#app.identity()).botId : null;
   }
@@ -120,7 +120,7 @@ class Client {
       headers: {
         accept: "application/vnd.github+json",
         authorization: `Bearer ${bearer}`,
-        "user-agent": "foundry",
+        "user-agent": "conveyor",
         "x-github-api-version": "2022-11-28",
         ...(body !== undefined && { "content-type": "application/json" }),
       },
@@ -145,7 +145,7 @@ class Client {
     const bearer = await this.bearer();
     const response = await fetch(`${this.#api}/graphql`, {
       method: "POST", redirect: "error", signal: AbortSignal.timeout(30_000),
-      headers: { accept: "application/json", authorization: `Bearer ${bearer}`, "user-agent": "foundry", "content-type": "application/json" },
+      headers: { accept: "application/json", authorization: `Bearer ${bearer}`, "user-agent": "conveyor", "content-type": "application/json" },
       body: JSON.stringify({ query, variables }),
     });
     const text = await response.text();
@@ -163,7 +163,7 @@ class Client {
     const bearer = await this.bearer();
     const first = await fetch(`${this.#api}/repos/${this.repository}/actions/jobs/${jobId}/logs`, {
       redirect: "manual", signal: AbortSignal.timeout(30_000),
-      headers: { accept: "application/vnd.github+json", authorization: `Bearer ${bearer}`, "user-agent": "foundry", "x-github-api-version": "2022-11-28" },
+      headers: { accept: "application/vnd.github+json", authorization: `Bearer ${bearer}`, "user-agent": "conveyor", "x-github-api-version": "2022-11-28" },
     });
     if (first.status >= 300 && first.status < 400) {
       const where = first.headers.get("location");
@@ -263,7 +263,7 @@ export class GitHubTickets implements TicketSource {
         id,
         title: issue.title,
         body: issue.body ?? "",
-        comments: comments.filter((c) => TRUSTED.has(c.author_association) && !isOwnText(c.body ?? "") && !isFoundryCommand(c.body ?? "")).map((c) => c.body ?? ""),
+        comments: comments.filter((c) => TRUSTED.has(c.author_association) && !isOwnText(c.body ?? "") && !isConveyorCommand(c.body ?? "")).map((c) => c.body ?? ""),
         labels: issue.labels.map((l) => (typeof l === "string" ? l : l.name)),
         priority: 3,
       },
@@ -311,7 +311,7 @@ export class GitHubTickets implements TicketSource {
 
   async setLabels(id: string, change: { add: string[]; remove: string[] }): Promise<void> {
     const path = `/issues/${this.#number(id)}/labels`;
-    // Added first: an issue with no label of Foundry's is one whose run is cancelled.
+    // Added first: an issue with no label of Conveyor's is one whose run is cancelled.
     if (change.add.length) await this.#client.request("POST", path, { labels: change.add });
     for (const label of change.remove) {
       try {
@@ -334,7 +334,7 @@ const THREADS = `query($owner:String!,$name:String!,$number:Int!){repository(own
 /** The comments of people, as the tracker's own ids and times give them. */
 function comments(all: Comment[], selfId: string | null): TicketComment[] {
   return all
-    // Foundry's own are found by what it signs with and, as an app, by the id GitHub gives what it writes.
+    // Conveyor's own are found by what it signs with and, as an app, by the id GitHub gives what it writes.
     .filter((c) => c.id !== undefined && c.user && c.created_at && !isOwnText(c.body ?? "") && String(c.user.id) !== selfId)
     .map((c) => ({
       id: String(c.id), authorId: String(c.user!.id), body: c.body ?? "", createdAt: Date.parse(c.created_at!),
@@ -349,11 +349,11 @@ async function post(client: Client, path: string, body: string, key: string): Pr
 }
 
 /** The branch that holds the pictures. */
-export const EVIDENCE_BRANCH = "foundry-evidence";
+export const EVIDENCE_BRANCH = "conveyor-evidence";
 
 /** How long, and how often, a merge waits for GitHub to work out whether a pull request has conflicts. */
 export const MERGEABLE_WAIT = { tries: 5, ms: 1000 };
-/** States in which GitHub would refuse the merge, or Foundry should not try it. */
+/** States in which GitHub would refuse the merge, or Conveyor should not try it. */
 const UNMERGEABLE = new Set(["dirty", "blocked", "behind", "unknown", "draft"]);
 
 export class GitHubForge implements Forge, ReviewForge {
@@ -381,7 +381,7 @@ export class GitHubForge implements Forge, ReviewForge {
   }
 
   /**
-   * GitHub documents its image upload only for a person's OAuth or classic token, and Foundry signs in as an app. A
+   * GitHub documents its image upload only for a person's OAuth or classic token, and Conveyor signs in as an app. A
    * picture is instead a file of a branch that shares no history with the code, is never merged, and starts no CI: its
    * first commit has no parent, and every commit says `[skip ci]`. Only a checked PNG is written. The link names the
    * commit, so the picture stays what it was; it opens for whoever may read the repository, which is everyone on a public
@@ -436,8 +436,8 @@ export class GitHubForge implements Forge, ReviewForge {
     const ref = `refs/heads/${branch}`;
     const listed = await this.#client.git(repository, "ls-remote", this.#client.remote, ref);
     if (!listed.trim()) return null;
-    await this.#client.git(repository, "fetch", "--quiet", "--no-tags", this.#client.remote, `+${ref}:refs/foundry/tip`);
-    return (await this.#client.git(repository, "rev-parse", "refs/foundry/tip")).trim();
+    await this.#client.git(repository, "fetch", "--quiet", "--no-tags", this.#client.remote, `+${ref}:refs/conveyor/tip`);
+    return (await this.#client.git(repository, "rev-parse", "refs/conveyor/tip")).trim();
   }
 
   async threads(request: ChangeRequest): Promise<ReviewThread[]> {
@@ -469,10 +469,10 @@ export class GitHubForge implements Forge, ReviewForge {
   async commits(request: ChangeRequest): Promise<ChangeCommit[]> {
     const all = await this.#client.list<{ sha: string; author?: { id: number } | null; committer?: { id: number } | null; commit: { author?: { email?: string } } }>(`/pulls/${request.id}/commits`);
     const selfId = await this.#client.selfId();
-    // What the app pushed is Foundry's, by the id GitHub gives it as well as by the email Foundry signs with.
+    // What the app pushed is Conveyor's, by the id GitHub gives it as well as by the email Conveyor signs with.
     return all.map((c) => ({
       sha: c.sha,
-      authorEmail: selfId && (String(c.author?.id) === selfId || String(c.committer?.id) === selfId) ? FOUNDRY_EMAIL : c.commit.author?.email ?? "",
+      authorEmail: selfId && (String(c.author?.id) === selfId || String(c.committer?.id) === selfId) ? CONVEYOR_EMAIL : c.commit.author?.email ?? "",
     }));
   }
 
@@ -524,7 +524,7 @@ export class GitHubForge implements Forge, ReviewForge {
       title: request.title,
       head: request.branch,
       base: request.base ?? (await this.#client.repo()).default_branch,
-      body: `${request.body}\n<!-- foundry-key: ${request.key} -->\n`,
+      body: `${request.body}\n<!-- conveyor-key: ${request.key} -->\n`,
     });
     return change(pull);
   }

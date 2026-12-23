@@ -9,7 +9,7 @@ import { createServer } from "node:http";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { DockerExecutor } from "@foundry/sandbox";
+import { DockerExecutor } from "@conveyor/sandbox";
 import { docker, objects, outputs, runGraph, runSpec, sandbox, step, useEnvironment } from "./support.ts";
 
 /** Prints what happens to each way out, one per line. */
@@ -28,7 +28,7 @@ await say("allowed", get("https://registry.npmjs.org/"));
 await say("other", get("https://example.com/"));
 // A client that hands the proxy the whole address, without a tunnel.
 const plain = (url) => () => new Promise((resolve, reject) => {
-  request({ host: "foundry-proxy", port: 3128, path: url, headers: { host: new URL(url).host } }, (r) => { r.resume(); resolve(r.statusCode); }).on("error", reject).end();
+  request({ host: "conveyor-proxy", port: 3128, path: url, headers: { host: new URL(url).host } }, (r) => { r.resume(); resolve(r.statusCode); }).on("error", reject).end();
 });
 await say("plain-other", plain("http://example.com/"));
 await say("tunnel-other", get("http://example.com/"));
@@ -53,9 +53,9 @@ test("setup reaches the allowlist and nothing else; steps reach nothing", async 
   const box = sandbox();
   useEnvironment(box, {
     image: "node:24-slim", egress: ["npm", "localhost"],
-    setup: [`${probe(addresses)} > /home/foundry/setup-probe`, "(sleep 600 >/dev/null 2>&1 &)"],
+    setup: [`${probe(addresses)} > /home/conveyor/setup-probe`, "(sleep 600 >/dev/null 2>&1 &)"],
   });
-  const run = runGraph(box, { setup: step("cat /home/foundry/setup-probe"), later: step(probe(addresses)) });
+  const run = runGraph(box, { setup: step("cat /home/conveyor/setup-probe"), later: step(probe(addresses)) });
   assert.equal(run.state, "delivered", run.err);
   const out = await outputs(box, run.id);
   const hosts = addresses.map(([address]) => `host:${address} failed`);
@@ -72,7 +72,7 @@ test("an internal network gives this computer no address on it", async (t) => {
   const runId = `gateway-${process.pid}`;
   const workspace = await new DockerExecutor().prepare(runSpec(box, runId));
   t.after(() => workspace.dispose());
-  const config = JSON.parse(docker("network", "inspect", "--format", "{{json .IPAM.Config}}", `foundry-${runId}-internal`)) as { Gateway?: string }[];
+  const config = JSON.parse(docker("network", "inspect", "--format", "{{json .IPAM.Config}}", `conveyor-${runId}-internal`)) as { Gateway?: string }[];
   assert.deepEqual(config.map((c) => c.Gateway), [undefined]);
 });
 
@@ -90,18 +90,18 @@ test("the model route opens for a token and adds the credential outside the cont
     await workspace.dispose();
   });
   // The API is played by a small server on the proxy's outside network.
-  docker("run", "--detach", "--name", standIn, "--network", `foundry-${runId}-external`, "--network-alias", "stand-in", "node:24-slim", "node", "-e", UPSTREAM);
+  docker("run", "--detach", "--name", standIn, "--network", `conveyor-${runId}-external`, "--network-alias", "stand-in", "node:24-slim", "node", "-e", UPSTREAM);
   const signal = AbortSignal.timeout(90_000);
 
   const call = async (token: string, path = "/v1/messages") => (await workspace.run(
-    `node -e 'fetch(process.argv[1], { method: "POST", headers: { authorization: "Bearer " + process.argv[2] } }).then(async (r) => console.log(r.status, await r.text()))' http://foundry-proxy:3128${path} '${token}'`,
+    `node -e 'fetch(process.argv[1], { method: "POST", headers: { authorization: "Bearer " + process.argv[2] } }).then(async (r) => console.log(r.status, await r.text()))' http://conveyor-proxy:3128${path} '${token}'`,
     signal,
   )).output.trim();
 
   assert.match(await call("guess"), /^403 /);
   const route = await workspace.openModelRoute();
   const token = route.env.CLAUDE_CODE_OAUTH_TOKEN!;
-  assert.equal(route.env.ANTHROPIC_BASE_URL, "http://foundry-proxy:3128");
+  assert.equal(route.env.ANTHROPIC_BASE_URL, "http://conveyor-proxy:3128");
   assert.equal(await call(token), `200 {"path":"/v1/messages","authorization":"Bearer ${SECRET}","key":null}`);
   assert.match(await call("guess"), /^403 /);
   assert.match(await call(token, "/v1/files"), /^403 /);
@@ -128,9 +128,9 @@ test("two runs at once cannot see each other's workspace or network", async (t) 
   await one!.run(`node -e 'require("http").createServer((q, r) => r.end("one")).listen(8000)' >/dev/null 2>&1 & sleep 1`, signal);
   const address = (container: string, network: string) => docker("inspect", "--format", `{{(index .NetworkSettings.Networks "${network}").IPAddress}}`, container);
   const targets: [string, number][] = [
-    [address(one!.container, `foundry-${ids[0]}-internal`), 8000],
-    [address(`foundry-${ids[0]}-proxy`, `foundry-${ids[0]}-internal`), 3128],
-    [address(`foundry-${ids[0]}-proxy`, `foundry-${ids[0]}-external`), 3128],
+    [address(one!.container, `conveyor-${ids[0]}-internal`), 8000],
+    [address(`conveyor-${ids[0]}-proxy`, `conveyor-${ids[0]}-internal`), 3128],
+    [address(`conveyor-${ids[0]}-proxy`, `conveyor-${ids[0]}-external`), 3128],
     [one!.container, 8000],
   ];
   const dial = (host: string, port: number) =>

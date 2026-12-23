@@ -1,5 +1,5 @@
 // The Measures page: four questions, each with its own chart. The averages and
-// the text of every measure are the server's, counted as `foundry stats` counts
+// the text of every measure are the server's, counted as `convey stats` counts
 // them; the charts draw each run's own figures. Text reaches the page through
 // textContent alone.
 import { newestRuns, outcome, resultRows } from "./clutter.js";
@@ -13,7 +13,7 @@ const usd = (v) => `$${v.toFixed(2)}`;
 const tokens = (v) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `${Math.round(v / 1e3)}k` : String(Math.round(v)));
 
 // name, explainer, how it is counted, the name it had, and how it is written
-// when that is not `foundry stats`' own text.
+// when that is not `convey stats`' own text.
 const MEASURES = {
   deliveryRate: ["Delivered", "Finished with a merge request for you to look at.",
     "Delivered runs, out of runs that were delivered, failed or stopped for a person. Cancelled runs are left out.", "Delivery rate"],
@@ -21,7 +21,7 @@ const MEASURES = {
     "Merged, out of merge requests that were merged or closed. Ones still open do not count.", "Merged rate"],
   peopleCommitRate: ["Edited by a person", "A person added their own commits before it was decided.",
     "Out of merge requests that were merged or closed.", "Changed by people"],
-  revisions: ["Follow-up changes", "Times Foundry changed a merge request after opening it.",
+  revisions: ["Follow-up changes", "Times Conveyor changed a merge request after opening it.",
     "Average per merge request that was merged or closed. Catching up with the target branch is not counted.", "Revisions per change request"],
   durationMs: ["Start to finish", "From picking up the ticket to the end of the run.",
     "Average per finished run. It includes waiting for you and pauses between retries.", "Duration", mins],
@@ -137,7 +137,7 @@ function roving(chart, which = "[data-tip]") {
 
 export function measuresPage(data, reload) {
   hide();
-  if (!data.total) return [h("p", {}, "No runs yet. Start one with foundry run.")];
+  if (!data.total) return [h("p", {}, "No runs yet. Start one with convey run.")];
 
   const version = (id) => data.versions.find((v) => v.id === (id ?? "unpinned"));
   const date = (at) => new Date(at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -188,7 +188,7 @@ export function measuresPage(data, reload) {
     const [title, , counted, was] = MEASURES[name];
     const cell = data.measures[name];
     return tipped(h("button", { type: "button", class: "how", id: `how-${name}`, "aria-label": `How ${title} is counted` }, "i"),
-      `${title}: how it is counted`, `${counted} Also called ${was}. foundry stats: ${cell.text}.`);
+      `${title}: how it is counted`, `${counted} Also called ${was}. convey stats: ${cell.text}.`);
   };
   const tile = (name) => h("div", { class: "tile", "data-measure": name },
     h("h3", {}, MEASURES[name][0]), how(name), h("b", {}, written(name, data.measures[name])), h("p", {}, MEASURES[name][1]));
@@ -250,7 +250,7 @@ export function measuresPage(data, reload) {
       })));
     });
     const total = sum(ended.map((r) => r.durationMs));
-    const legend = [["k-work", "Foundry working"], ["k-wait", "Waiting for you"], ["k-idle", "Paused or starting up"]];
+    const legend = [["k-work", "Conveyor working"], ["k-wait", "Waiting for you"], ["k-idle", "Paused or starting up"]];
     return question("Where does the time go?",
       total ? `${Math.round((sum(ended.map((r) => r.gateWaitMs)) / total) * 100)}%` : "–",
       "of all finished runs' time was spent waiting for your answer.",
@@ -338,7 +338,7 @@ export function measuresPage(data, reload) {
         h("div", { class: "n" }, `${written(name, a)} → ${written(name, b)}`));
     });
     return fold("compare", "Compare two versions",
-      h("p", { class: "muted" }, "A version is one commit of Foundry that runs took their workflows, agent instructions and project settings from."),
+      h("p", { class: "muted" }, "A version is one commit of Conveyor that runs took their workflows, agent instructions and project settings from."),
       h("div", { class: "filters versions" }, pick("older", "Compare", older), pick("newer", "with", newer)),
       h("div", { class: "note" }, h("b", {}, verdict[0]), verdict[1]),
       changed,

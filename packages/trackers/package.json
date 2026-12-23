@@ -1,8 +1,8 @@
 {
-  "name": "@foundry/trackers",
+  "name": "@conveyor/trackers",
   "version": "0.2.0",
   "private": true,
   "type": "module",
   "exports": { ".": "./src/index.ts" },
-  "dependencies": { "@foundry/kernel": "0.2.0" }
+  "dependencies": { "@conveyor/kernel": "0.2.0" }
 }

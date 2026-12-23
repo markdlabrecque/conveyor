@@ -1,5 +1,5 @@
 {
-  "name": "foundry",
+  "name": "conveyor",
   "private": true,
   "type": "module",
   "workspaces": [
@@ -9,19 +9,19 @@
     "node": ">=24"
   },
   "scripts": {
-    "foundry": "node packages/cli/src/foundry.ts",
+    "convey": "node packages/cli/src/conveyor.ts",
     "example:setup": "node examples/setup.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node --test \"packages/*/test/*.test.ts\"",
     "test:collector": "node --test packages/kernel/test/collector.journey.ts",
     "test:workflow": "node --test --test-concurrency=1 packages/trackers/test/workflow.journey.ts",
     "test:recovery": "node --test --test-concurrency=1 packages/trackers/test/recovery.journey.ts",
-    "test:workflow:live": "mkdir -p .foundry && node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=spec --test-reporter-destination=.foundry/live-workflow.log packages/trackers/test/live.journey.ts",
+    "test:workflow:live": "mkdir -p .conveyor && node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=spec --test-reporter-destination=.conveyor/live-workflow.log packages/trackers/test/live.journey.ts",
     "test:bench:browser": "node --test --test-concurrency=1 packages/bench/test/role-browser.journey.ts",
     "test:sandbox": "node --test --test-concurrency=1 \"packages/sandbox/test/*.journey.ts\"",
     "check": "npm run typecheck && npm test",
     "test:agent": "node --test --test-concurrency=1 packages/agent/test/agent.journey.ts packages/agent/test/pi.journey.ts packages/agent/test/seymour-packages.journey.ts packages/ask-agent/test/ask-agent.journey.ts",
-    "test:agent:live": "mkdir -p .foundry && node --test --test-concurrency=1 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=spec --test-reporter-destination=.foundry/live.log packages/agent/test/live.journey.ts",
+    "test:agent:live": "mkdir -p .conveyor && node --test --test-concurrency=1 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=spec --test-reporter-destination=.conveyor/live.log packages/agent/test/live.journey.ts",
     "test:service": "node --test --test-concurrency=1 packages/cli/test/service.journey.ts"
   },
   "devDependencies": {

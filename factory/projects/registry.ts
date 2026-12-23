@@ -1,11 +1,11 @@
-// Affinity Client Registry: issues labelled foundry:ready on affinitybridge/affinity-client-registry (git.affinitybridge.com,
+// Affinity Client Registry: issues labelled conveyor:ready on affinitybridge/affinity-client-registry (git.affinitybridge.com,
 // a self-hosted GitLab) become merge requests into develop.
-// Its AGENTS.md makes develop the base of all work, and merging develop into main deploys to production, so Foundry
+// Its AGENTS.md makes develop the base of all work, and merging develop into main deploys to production, so Conveyor
 // never targets main, and does not merge (merge is not opted in). Only the owner approves a plan.
-import { project } from "@foundry/kernel";
+import { project } from "@conveyor/kernel";
 
 export default project("registry", {
-  repo: "./.foundry/mirrors/registry.git",
+  repo: "./.conveyor/mirrors/registry.git",
   tracker: { kind: "gitlab", repository: "affinitybridge/affinity-client-registry" },
   branch: "develop",
   environment: "registry",
@@ -13,7 +13,7 @@ export default project("registry", {
   pageApprovers: { "markdlabrecque@github": "mark" },
   approval: "thumbs-up",
   // Its AGENTS.md: a merge request is titled "docs: #211 subject", the type taken from the issue's label, never chosen by
-  // a model. Foundry takes off the stage it set before; a stage a person set, such as stage::ready, stays. The issue
+  // a model. Conveyor takes off the stage it set before; a stage a person set, such as stage::ready, stays. The issue
   // stays open after a merge, for the release. The label names in `types` are the registry's type labels; one it lacks falls to chore.
   tracking: {
     title: {
@@ -35,8 +35,8 @@ export default project("registry", {
     { name: "openapi", run: "npm run openapi:check" },
     {
       name: "test",
-      run: "npx vitest run --reporter=default --reporter=junit --outputFile.junit=node_modules/.foundry/junit.xml && npm run test --workspace @affinitybridge/registry-mcp",
-      report: { format: "junit", path: "node_modules/.foundry/junit.xml" },
+      run: "npx vitest run --reporter=default --reporter=junit --outputFile.junit=node_modules/.conveyor/junit.xml && npm run test --workspace @affinitybridge/registry-mcp",
+      report: { format: "junit", path: "node_modules/.conveyor/junit.xml" },
     },
     { name: "build", run: "npm run build" },
   ],
@@ -64,8 +64,8 @@ export default project("registry", {
     // answer too slowly for the tests' own time limits.
     // The app starts fresh each time, so its fake data is as it begins. On the old version four tests fail (T12-03, 09, 11, 12).
     tests: {
-      run: "PLAYWRIGHT_JUNIT_OUTPUT_FILE=node_modules/.foundry/e2e-junit.xml bash scripts/e2e-env.sh npx playwright test --retries=0 --workers=4 --reporter=junit",
-      report: { format: "junit", path: "node_modules/.foundry/e2e-junit.xml" },
+      run: "PLAYWRIGHT_JUNIT_OUTPUT_FILE=node_modules/.conveyor/e2e-junit.xml bash scripts/e2e-env.sh npx playwright test --retries=0 --workers=4 --reporter=junit",
+      report: { format: "junit", path: "node_modules/.conveyor/e2e-junit.xml" },
     },
     // The ticket's checks are used once, as evidence; one still failing after 2 rounds opens the merge request with "Not met".
     ticketChecks: "evidence",

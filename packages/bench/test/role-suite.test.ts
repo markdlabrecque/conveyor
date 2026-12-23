@@ -3,7 +3,7 @@
 // role gets a switch-or-keep verdict from the saved results. The factory and its definitions are the real ones.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { baselineOverrides, decide, loadSuite, planRoleBench, type RoleSuite, type Side } from "@foundry/bench";
+import { baselineOverrides, decide, loadSuite, planRoleBench, type RoleSuite, type Side } from "@conveyor/bench";
 import { factoryWithTwoPrompts } from "./support.ts";
 
 const ROOT = new URL("../../..", import.meta.url).pathname;

@@ -5,7 +5,7 @@ import { execFile } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { DockerExecutor } from "@foundry/sandbox";
+import { DockerExecutor } from "@conveyor/sandbox";
 import { played } from "../../trackers/test/harness.ts";
 import { commitAll } from "../../trackers/test/support.ts";
 import { containers } from "./browse-support.ts";
@@ -31,7 +31,7 @@ export function watchNetworks() {
     if (busy) return;
     busy = true;
     try {
-      const names = (await run("docker", ["ps", "--all", "--filter", "label=foundry.run", "--format", '{{.Names}} {{.Label "foundry.run"}}'])).stdout.split("\n").filter(Boolean).map((line) => line.split(" ") as [string, string]);
+      const names = (await run("docker", ["ps", "--all", "--filter", "label=conveyor.run", "--format", '{{.Names}} {{.Label "conveyor.run"}}'])).stdout.split("\n").filter(Boolean).map((line) => line.split(" ") as [string, string]);
       for (const [name, label] of names) {
         if (seen.has(name)) continue;
         const networks = (await run("docker", ["inspect", name, "--format", "{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}"]).catch(() => ({ stdout: "" }))).stdout.split(/\s+/).filter(Boolean);
@@ -54,7 +54,7 @@ export type Networks = ReturnType<typeof watchNetworks>["seen"];
 export const nothingLeft = async (runId: string) => {
   const left = containers(runId);
   if (!left.length) return;
-  const detail = (await run("docker", ["ps", "--all", "--filter", "label=foundry.run", "--format", "{{.Names}} {{.Status}} created {{.CreatedAt}} {{.Labels}}"])).stdout;
+  const detail = (await run("docker", ["ps", "--all", "--filter", "label=conveyor.run", "--format", "{{.Names}} {{.Status}} created {{.CreatedAt}} {{.Labels}}"])).stdout;
   assert.fail(`left behind by ${runId}:\n${detail}`);
 };
 
@@ -87,7 +87,7 @@ async function drive(options: Parameters<typeof through>[0], seen: Networks) {
   const t = await played(options.host ?? "gitlab", options.play, ["alice"], undefined, options.settings, undefined, { executor, repo: adapt(options.repository, options.environment), waitMs });
   const engineRun = t.start();
   await engineRun.tick();
-  t.say("alice", `/foundry approve ${t.plan()}`);
+  t.say("alice", `/convey approve ${t.plan()}`);
   await engineRun.tick();
   const [row] = await engineRun.runs();
   return { t, engineRun, row: row!, networks: new Map([...seen].filter(([, c]) => c.run === row!.runId || c.run.startsWith(`${row!.runId}-`))) };

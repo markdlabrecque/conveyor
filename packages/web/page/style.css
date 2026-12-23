@@ -1,7 +1,7 @@
-/* Fonts are served by Foundry itself: the page's content policy allows nothing from outside. */
+/* Fonts are served by Conveyor itself: the page's content policy allows nothing from outside. */
 @font-face { font-family: "Fraunces"; src: url("/fonts/fraunces-latin-opsz-normal.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
 @font-face { font-family: "Instrument Sans"; src: url("/fonts/instrument-sans-latin-wght-normal.woff2") format("woff2"); font-weight: 400 700; font-style: normal; font-display: swap; }
-/* Foundry's page: the structure every concept shares. Each colour, face, corner and duration is a token a concept sets.
+/* Conveyor's page: the structure every concept shares. Each colour, face, corner and duration is a token a concept sets.
    Written for the real page (packages/web/page/style.css); the preview's build scopes it to its drawn window. */
 *, *::before, *::after { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); font: var(--fs)/1.5 var(--font); font-feature-settings: var(--feat); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
@@ -376,7 +376,7 @@ main.fresh svg.graph path.edge { animation: fade var(--slow) var(--ease) 360ms b
 .source { font-size: 12px; border: 1px solid var(--line); border-radius: 10px; padding: 1px 8px; white-space: nowrap; }
 .source.custom { border-color: var(--b); }
 
-/* The desktop app's own screen (desktop/ui): what it shows while Foundry cannot be reached. The same tokens, one column. */
+/* The desktop app's own screen (desktop/ui): what it shows while Conveyor cannot be reached. The same tokens, one column. */
 body.status { min-height: 100vh; display: flex; flex-direction: column; }
 body.status header { position: static; border-bottom-color: transparent; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
 body.status main { flex: 1; width: 100%; max-width: 600px; padding: 9vh var(--pad) 40px; display: flex; flex-direction: column; align-items: flex-start; }
@@ -453,7 +453,7 @@ form .buttons { margin-top: 6px; }
   --mark-fg: #17161b; --bar-shadow: 0 1px 0 var(--line), 0 14px 30px -18px #000000cc; --ink: var(--raised);
   --tip-bg: #f6f2ec; --tip-text: #25211c; --tip-shadow: 0 14px 34px -10px #000000cc; --ask-shadow: -20px 0 44px -28px #000000e6;
 }
-/* A wash of the two colours behind every page: Foundry's from the left, yours from the right. */
+/* A wash of the two colours behind every page: Conveyor's from the left, yours from the right. */
 body { background-image: radial-gradient(900px 420px at 12% -8%, color-mix(in srgb, var(--a) 9%, transparent), transparent 70%), radial-gradient(800px 420px at 96% -6%, color-mix(in srgb, var(--b) 9%, transparent), transparent 70%); background-repeat: no-repeat; }
 header { -webkit-backdrop-filter: blur(14px) saturate(1.3); backdrop-filter: blur(14px) saturate(1.3); }
 h1, h2, .big, .nothing, .tile b, .token .title, summary { font-optical-sizing: auto; }

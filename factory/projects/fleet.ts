@@ -1,12 +1,12 @@
-// Fleet, health facts about servers gathered over SSH: issues labelled foundry:ready on affinitybridge/fleet (git.affinitybridge.com,
-// a self-hosted GitLab) become merge requests. Only the owner approves a plan. Foundry never merges.
+// Fleet, health facts about servers gathered over SSH: issues labelled conveyor:ready on affinitybridge/fleet (git.affinitybridge.com,
+// a self-hosted GitLab) become merge requests. Only the owner approves a plan. Conveyor never merges.
 // Fleet moved from GitHub with code only: its GitLab issues start again at 1, so the FLG prefix keeps new ticket ids clear
 // of the FLT-2 to FLT-124 that earlier runs hold.
-import { project } from "@foundry/kernel";
+import { project } from "@conveyor/kernel";
 
 export default project("fleet", {
   ticketPrefix: "FLG",
-  repo: "./.foundry/mirrors/fleet-gitlab.git",
+  repo: "./.conveyor/mirrors/fleet-gitlab.git",
   tracker: { kind: "gitlab", repository: "affinitybridge/fleet" },
   branch: "main",
   environment: "fleet",
@@ -28,7 +28,7 @@ export default project("fleet", {
     { name: "format", run: "cargo fmt --all --check" },
     { name: "lint", run: "cargo clippy --workspace --all-targets --locked --offline -- -D warnings" },
     {
-      name: "test", run: "cargo nextest run --workspace --locked --offline --config-file /opt/foundry/nextest.toml",
+      name: "test", run: "cargo nextest run --workspace --locked --offline --config-file /opt/conveyor/nextest.toml",
       report: { format: "junit", path: "target/nextest/default/junit.xml" },
     },
     { name: "doctest", run: "cargo test --workspace --doc --locked --offline" },

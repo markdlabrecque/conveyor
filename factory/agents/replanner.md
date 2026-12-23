@@ -22,5 +22,5 @@ Return a whole new plan, not a patch of the old one:
 - needs_input: true only when the ticket still cannot be built without an answer from a person. Then put the question in question.
 - points: when the change shows on a page, the acceptance points: what a person looking at the result should be able to see, one short sentence each. Otherwise an empty list.
 - pages: when the change shows on a page, up to 4 pages to photograph, each with address (a path below the app, such as /support?q=soylent, never a full web address), name (a word or two), and signIn (true when the page needs the signed-in test account). Otherwise an empty list.
-- too_big: only when Foundry gives a size limit and the whole ticket cannot fit in it: files, lines and why. Leave it out otherwise.
+- too_big: only when Conveyor gives a size limit and the whole ticket cannot fit in it: files, lines and why. Leave it out otherwise.
 - missing_packages: only when the change needs packages that no lockfile in the repository holds (package-lock.json, composer.lock, Cargo.lock): their names, such as `left-pad`. An npm package is installed for the run from the registry after planning; naming any other ends the run before anything is built, for a person to add them. Leave it out when every package the change needs is already locked.

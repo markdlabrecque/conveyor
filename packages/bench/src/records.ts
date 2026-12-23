@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { namedFolder } from "@foundry/kernel";
+import { namedFolder } from "@conveyor/kernel";
 
 export interface BenchPlaces {
   /** Results, stops, the journal and each run's transcripts: kept for good. */
@@ -14,7 +14,7 @@ export interface BenchPlaces {
   scratch: string;
 }
 
-/** The lasting folder and its cache, from the XDG folders (`~/.local/share/foundry/bench`, `~/.cache/foundry/bench`). */
+/** The lasting folder and its cache, from the XDG folders (`~/.local/share/conveyor/bench`, `~/.cache/conveyor/bench`). */
 export function lastingPlaces(env: { XDG_DATA_HOME?: string | undefined; XDG_CACHE_HOME?: string | undefined } = process.env): BenchPlaces {
   return {
     data: join(namedFolder(env.XDG_DATA_HOME || join(homedir(), ".local", "share")), "bench"),
@@ -22,11 +22,11 @@ export function lastingPlaces(env: { XDG_DATA_HOME?: string | undefined; XDG_CAC
   };
 }
 
-export const README = `# Foundry bench results
+export const README = `# Conveyor bench results
 
-What \`foundry bench\` has measured. Every bench command saves its results here and reads them back, so a rerun pays
-only for the trials not saved yet. Nothing here is deleted by Foundry: not by a task ending, a reinstall, a version
-change or the service's clean-up. This README is written by \`foundry bench\`; edits to it are replaced.
+What \`convey bench\` has measured. Every bench command saves its results here and reads them back, so a rerun pays
+only for the trials not saved yet. Nothing here is deleted by Conveyor: not by a task ending, a reinstall, a version
+change or the service's clean-up. This README is written by \`convey bench\`; edits to it are replaced.
 
 ## Where everything is
 
@@ -39,21 +39,21 @@ change or the service's clean-up. This README is written by \`foundry bench\`; e
 | Runs stopped at the spend limit | \`stops/\` |
 | \`bench run\`'s journal and each run's transcripts, as \`runId\` in a result names them | \`journal.sqlite\`, \`runs/<runId>/\` |
 | \`bench role\`'s journal and transcripts | \`role-run/journal.sqlite\`, \`role-run/runs/<runId>/\` |
-| Fetched source repositories, working copies, check workspaces (not kept; safe to delete) | \`~/.cache/foundry/bench\` |
+| Fetched source repositories, working copies, check workspaces (not kept; safe to delete) | \`~/.cache/conveyor/bench\` |
 
 ## Reading it
 
 \`\`\`
-foundry bench compare <a> <b>    # two definitions commits, case by case
-foundry bench roles              # without --yes: the saved verdicts and what is left to run, sending nothing
-foundry bench review             # without --yes: scores the saved reviews, sending nothing
+convey bench compare <a> <b>    # two definitions commits, case by case
+convey bench roles              # without --yes: the saved verdicts and what is left to run, sending nothing
+convey bench review             # without --yes: scores the saved reviews, sending nothing
 \`\`\`
 
 Each result is JSON with \`costUsd\` at list price, \`durationMs\` and \`passed\` with its reason in \`why\`.
 
 ## Another folder
 
-\`--data <dir>\` puts a run's results in \`<dir>/bench\` instead, for tests and throwaway runs. \`FOUNDRY_HOME\` does not
+\`--data <dir>\` puts a run's results in \`<dir>/bench\` instead, for tests and throwaway runs. \`CONVEYOR_HOME\` does not
 move them.
 `;
 

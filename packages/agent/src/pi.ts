@@ -5,8 +5,8 @@ import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import {
   classify, mismatch, StepError, VERSION, type AgentBackend, type ChangeLimits, type ChangeSize, type ErrorClass, type Json, type McpCaller, type McpSession, type Schema, type Usage,
-} from "@foundry/kernel";
-import { PI_EXTENSION_DIR, PI_NODE_DIR, PI_VERSION, type ModelRoute, type SandboxWorkspace } from "@foundry/sandbox";
+} from "@conveyor/kernel";
+import { PI_EXTENSION_DIR, PI_NODE_DIR, PI_VERSION, type ModelRoute, type SandboxWorkspace } from "@conveyor/sandbox";
 import { allowance, checks, goingOn, instructions, readOnlyChecks, renderPrompt, sizeLimit, turnLimit } from "./prompt.ts";
 
 /** The provider of the captain's extension, the only way a Claude setup token reaches Pi. */
@@ -32,14 +32,14 @@ type Request = Parameters<AgentBackend["run"]>[0];
 type Message = { [key: string]: any };
 
 const PI = "/usr/local/bin/pi";
-/** Pi's PATH: the image's own programs first, then Foundry's node for the extension's tool server. */
+/** Pi's PATH: the image's own programs first, then Conveyor's node for the extension's tool server. */
 const PI_PATH = `/usr/local/bin:/usr/bin:/bin:${PI_NODE_DIR}`;
 /** The file the extension's tool server runs from, started as `node <file>`. */
 const TOOL_SERVER = `${PI_EXTENSION_DIR}/src/mcp-schema-server.cjs`;
 const STOP_SECONDS = 10;
 /** The turns of the one ask at an agent's turn limit. */
 const LAST_ASK_TURNS = 3;
-const EXTENSION_FILE = new URL("../pi/foundry-extension.mjs", import.meta.url);
+const EXTENSION_FILE = new URL("../pi/conveyor-extension.mjs", import.meta.url);
 
 /** Claude Code's tool names, as Pi names them. A tool with no entry is not run by Pi. */
 export const PI_TOOLS: { [claude: string]: string } = { Read: "read", Edit: "edit", Write: "write", Bash: "bash", Grep: "grep", Glob: "find" };
@@ -148,9 +148,9 @@ class Process {
     this.#child.stderr.on("data", (chunk) => {
       this.stderr = (this.stderr + chunk).slice(-4000);
       for (const line of String(chunk).split("\n")) {
-        if (!line.startsWith("FOUNDRY_RESPONSE ")) continue;
+        if (!line.startsWith("CONVEYOR_RESPONSE ")) continue;
         try {
-          this.#answered(JSON.parse(line.slice("FOUNDRY_RESPONSE ".length)));
+          this.#answered(JSON.parse(line.slice("CONVEYOR_RESPONSE ".length)));
         } catch {}
       }
     });
@@ -208,7 +208,7 @@ class Process {
 
   #answered(answer: Answer): void {
     this.answers.push(answer);
-    this.#step.transcript.push(JSON.stringify({ type: "foundry.response", ...answer }));
+    this.#step.transcript.push(JSON.stringify({ type: "conveyor.response", ...answer }));
     // A 400 ends the step now: nothing is sent again, whatever Pi would do next.
     if (answer.status === 400) this.stop();
   }
@@ -220,7 +220,7 @@ class Process {
     } catch {
       return void this.#step.transcript.push(line);
     }
-    if (message.type === "extension_ui_request" && message.method === "input" && message.title === "foundry-mcp") {
+    if (message.type === "extension_ui_request" && message.method === "input" && message.title === "conveyor-mcp") {
       return void this.#calls.push(this.#relay(message));
     }
     // A picture is kept as an artifact by name; its bytes are not repeated in the transcript.
@@ -232,7 +232,7 @@ class Process {
         this.#step.outputTokens += usage.output ?? 0;
         this.#step.costUsd += usage.cost?.total ?? 0;
       }
-      // A request that Foundry's own abort cut off is not an error, and not a turn.
+      // A request that Conveyor's own abort cut off is not an error, and not a turn.
       if (stopReason === "aborted") return;
       if (stopReason === "error" || errorMessage) this.errors.push(String(errorMessage ?? "the model's service answered with an error"));
       else this.#step.turns++;
@@ -294,7 +294,7 @@ export class PiAgent implements AgentBackend {
     const system = [told.text, allowance((input.allowedProtected ?? []) as string[]), size, limit, canRun ? checks(gates, services) : readOnlyChecks(gates, services, packages)].filter(Boolean).join("\n\n");
 
     const mcp = new Map<string, McpSession>();
-    const dir = `/tmp/foundry-pi-${randomBytes(8).toString("hex")}`;
+    const dir = `/tmp/conveyor-pi-${randomBytes(8).toString("hex")}`;
     let route: ModelRoute | undefined;
     let proc: Process | undefined;
     try {
@@ -319,7 +319,7 @@ export class PiAgent implements AgentBackend {
         server, tool: tool.name, name: `mcp__${server}__${tool.name}`, description: tool.description, inputSchema: tool.inputSchema,
       })));
       await this.#write(workspace as SandboxWorkspace, `${dir}/config.json`, JSON.stringify({ schema, tools }));
-      await this.#write(workspace as SandboxWorkspace, `${dir}/foundry-extension.mjs`, await readFileText());
+      await this.#write(workspace as SandboxWorkspace, `${dir}/conveyor-extension.mjs`, await readFileText());
       // Pi's own retry is off: the engine's retries are journaled and fixed.
       await this.#write(workspace as SandboxWorkspace, `${dir}/pi/settings.json`, JSON.stringify({ retry: { enabled: false, maxRetries: 0, provider: { maxRetries: 0 } } }));
       if (system) await this.#write(workspace as SandboxWorkspace, `${dir}/instructions.md`, system);
@@ -330,18 +330,18 @@ export class PiAgent implements AgentBackend {
         // Nothing found on its own: no extensions, skills, templates, themes, context files, project files or built-in MCP, and no network.
         "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-themes", "--no-context-files", "--no-approve", "--no-mcp", "--offline",
         ...(provider === PI_EXTENSION_PROVIDER ? ["--extension", `${PI_EXTENSION_DIR}/index.ts`] : []),
-        "--extension", `${dir}/foundry-extension.mjs`,
+        "--extension", `${dir}/conveyor-extension.mjs`,
         "--tools", names.join(","),
         ...(system ? ["--append-system-prompt", `${dir}/instructions.md`] : []),
       ];
       const env = {
-        ...route.env, HOME: `${dir}/home`, TMPDIR: `${dir}/tmp`, CLAUDE_CONFIG_DIR: `${dir}/claude`, FOUNDRY_PI_CONFIG: `${dir}/config.json`, PI_OFFLINE: "1",
-        CLAUDE_AGENT_SDK_CLIENT_APP: `foundry/${VERSION}`, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
+        ...route.env, HOME: `${dir}/home`, TMPDIR: `${dir}/tmp`, CLAUDE_CONFIG_DIR: `${dir}/claude`, CONVEYOR_PI_CONFIG: `${dir}/config.json`, PI_OFFLINE: "1",
+        CLAUDE_AGENT_SDK_CLIENT_APP: `conveyor/${VERSION}`, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
         PATH: PI_PATH,
       };
       const step = new Step(request, route, mcp);
       step.transcript.push(JSON.stringify({
-        type: "foundry.step", backend: "pi", agentVersion: PI_VERSION, provider, model: agent.model, thinking: this.#options.thinking ?? "medium", tools: names, mcp: agent.mcp,
+        type: "conveyor.step", backend: "pi", agentVersion: PI_VERSION, provider, model: agent.model, thinking: this.#options.thinking ?? "medium", tools: names, mcp: agent.mcp,
         limits: agent.limits, traceparent, instructions: told.files, system, prompt, schema,
         ...(request.pictures && { pictures: request.pictures.map(({ label, artifact }) => ({ label, artifact })) }),
       }));

@@ -1,7 +1,7 @@
-// Intent: FOUN-193 part 4, "Replay about six real past Foundry tickets as bench cases ... each a bench case pinned at its
+// Intent: FOUN-193 part 4, "Replay about six real past Conveyor tickets as bench cases ... each a bench case pinned at its
 // starting commit with a hidden check written from the delivered result. Each case must rebuild on demand from pinned
 // inputs on this computer, so it replays any time. Client repositories and data stay in the local bench data folder, never
-// committed to the Foundry repository; the committed case only names how to fetch the base. Show each hidden check failing
+// committed to the Conveyor repository; the committed case only names how to fetch the base. Show each hidden check failing
 // on a wrong solution." Git, the engine, the executor's hidden-check run and the forge are real; the remote is a repository
 // on this disk, which `git fetch` reads as it would a hosted one, and the model is played.
 import assert from "node:assert/strict";
@@ -9,8 +9,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { before, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import type { AgentBackend } from "@foundry/kernel";
-import { checkCases, fetchSource, loadCases, materialize, runBench, treeFor, waysOf } from "@foundry/bench";
+import type { AgentBackend } from "@conveyor/kernel";
+import { checkCases, fetchSource, loadCases, materialize, runBench, treeFor, waysOf } from "@conveyor/bench";
 import { commitAll, factoryWithTwoPrompts, git } from "./support.ts";
 import { scratch } from "../../kernel/test/scratch.ts";
 

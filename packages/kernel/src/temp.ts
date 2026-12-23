@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { alive, processStart } from "./process.ts";
 
-const OWNED = /^(?:foundry|conveyor)-tmp-(\d+)-(\d+|none)-[A-Za-z0-9]{6}$/;
+const OWNED = /^(?:conveyor|foundry)-tmp-(\d+)-(\d+|none)-[A-Za-z0-9]{6}$/;
 let root: string | undefined;
 
 /** A new, empty folder. Remove it when done with it; what is left goes when this process ends. */
@@ -19,7 +19,7 @@ export function tempFolder(name: string): string {
     sweepTemp();
   }
   // A process that runs for weeks can outlast its folder: some systems clear old ones.
-  if (!root || !existsSync(root)) root = mkdtempSync(join(tmpdir(), `foundry-tmp-${process.pid}-${processStart(process.pid) ?? "none"}-`));
+  if (!root || !existsSync(root)) root = mkdtempSync(join(tmpdir(), `conveyor-tmp-${process.pid}-${processStart(process.pid) ?? "none"}-`));
   return mkdtempSync(join(root, `${name}-`));
 }
 

@@ -11,8 +11,8 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { replay, SqliteJournal } from "@foundry/kernel";
-import { McpSteps, writeLock } from "@foundry/mcp-steps";
+import { replay, SqliteJournal } from "@conveyor/kernel";
+import { McpSteps, writeLock } from "@conveyor/mcp-steps";
 import { commitAll, write } from "../../kernel/test/support.ts";
 import { Change, CREDENTIAL, git, run, sandbox } from "./support.ts";
 
@@ -41,7 +41,7 @@ test("an agent edits the repository and returns a typed result, recorded with it
   });
   assert.equal(ran.state, "delivered", ran.finished.error);
   assert.deepEqual(ran.finished.output, { summary: "Noted the change." });
-  assert.equal(git(join(box.data, "runs", ran.runId, "repo.git"), "show", "refs/foundry/steps/1:CHANGES.md"), "Titles are trimmed.");
+  assert.equal(git(join(box.data, "runs", ran.runId, "repo.git"), "show", "refs/conveyor/steps/1:CHANGES.md"), "Titles are trimmed.");
 
   const first = JSON.stringify(ran.asked[0]!.body);
   assert.match(first, /Ticket AG-1: A title with two spaces makes a double dash\./);
@@ -53,7 +53,7 @@ test("an agent edits the repository and returns a typed result, recorded with it
   assert.doesNotMatch(first, /gitStatus|chore: add instructions/, "nothing about the repository is added by itself");
 
   assert.equal(ran.asked[0]!.authorization, `Bearer ${CREDENTIAL}`, "the proxy added the credential");
-  assert.match(ran.transcript, /ANTHROPIC_BASE_URL=http:\/\/foundry-proxy:3128/);
+  assert.match(ran.transcript, /ANTHROPIC_BASE_URL=http:\/\/conveyor-proxy:3128/);
   assert.match(ran.transcript, /CLAUDE_CODE_OAUTH_TOKEN=\[route token\]/);
   assert.doesNotMatch(ran.transcript, new RegExp(CREDENTIAL));
 
@@ -152,7 +152,7 @@ test("a model that cannot be reached parks the run, and the proxy logs why", asy
   const ran = await run({ model: { upstream: "http://model.invalid:8080", header: "authorization", value: CREDENTIAL } });
   assert.equal(ran.state, "parked", ran.finished.error);
   assert.equal(ran.finished.errorClass, "unreachable");
-  assert.match(ran.finished.error, /Foundry could not reach the model: .*model\.invalid/);
+  assert.match(ran.finished.error, /Conveyor could not reach the model: .*model\.invalid/);
   const log = readFileSync(join(ran.box.data, "runs", ran.runId, "egress.log"), "utf8");
   assert.match(log, /"kind":"model-error","error":"[^"]*(ENOTFOUND|EAI_AGAIN)/);
   assert.doesNotMatch(log + ran.finished.error, new RegExp(CREDENTIAL));
@@ -193,7 +193,7 @@ test("out of turns, a new session goes on from the files of the last one", async
     spec: { limits: { turns: 2 }, continues: 1 },
   });
   assert.equal(ran.state, "delivered", ran.finished.error);
-  assert.equal(git(join(ran.box.data, "runs", ran.runId, "repo.git"), "show", "refs/foundry/steps/1:WORK.md"), "half\nwhole");
+  assert.equal(git(join(ran.box.data, "runs", ran.runId, "repo.git"), "show", "refs/conveyor/steps/1:WORK.md"), "half\nwhole");
   const second = JSON.stringify(ran.asked[2]!.body.messages);
   assert.match(second, /An earlier session worked on this and was stopped before it finished: the agent reached its limit of 2 turns/);
   assert.doesNotMatch(second, /echo half/, "a session of its own, not the old one resumed");
@@ -206,10 +206,10 @@ test("a retry of a step that reached its limit goes on from its files in a new c
   turns.splice(0, turns.length, bash("echo whole >> WORK.md"), structured({ summary: "Finished." }) as any);
   await ran.engine.retry(ran.runId);
   assert.equal(await ran.engine.drive(ran.runId), "delivered");
-  assert.equal(git(join(ran.box.data, "runs", ran.runId, "repo.git"), "show", "refs/foundry/steps/1:WORK.md"), "half\nwhole");
+  assert.equal(git(join(ran.box.data, "runs", ran.runId, "repo.git"), "show", "refs/conveyor/steps/1:WORK.md"), "half\nwhole");
 });
 
-// Intent: "Remove the cap from spend on all Foundry projects". A run started before then has a dollar limit in its
+// Intent: "Remove the cap from spend on all Conveyor projects". A run started before then has a dollar limit in its
 // recorded definitions, and goes on without it.
 test("no dollar limit stops a step, and its cost is still recorded", async () => {
   const limits = { usd: 0.0001 } as object;
@@ -235,7 +235,7 @@ test("a tool Claude Code does not have stops the step", async () => {
 test("an agent's MCP server is called from this computer, with only its allowed tools", async () => {
   const box = sandbox();
   write(box.factory, {
-    "factory/mcp.ts": `import { mcpServer } from "@foundry/kernel";
+    "factory/mcp.ts": `import { mcpServer } from "@conveyor/kernel";
 export const tracker = mcpServer("tracker", {
   command: [process.execPath, ${JSON.stringify(new URL("../../mcp-steps/test/tracker-server.ts", import.meta.url).pathname)}],
   version: "1.2.0", tools: ["triage"],

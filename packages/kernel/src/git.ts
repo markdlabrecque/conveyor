@@ -7,7 +7,7 @@ function invocation(cwd: string, args: string[]) {
   const env = { ...process.env };
   for (const name of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR"]) delete env[name];
   return {
-    args: ["-c", "core.hooksPath=/dev/null", "-c", "user.name=Foundry", "-c", "user.email=foundry@localhost", "-c", "commit.gpgsign=false", ...args],
+    args: ["-c", "core.hooksPath=/dev/null", "-c", "user.name=Conveyor", "-c", "user.email=conveyor@localhost", "-c", "commit.gpgsign=false", ...args],
     options: { cwd, env, maxBuffer: MAX_OUTPUT },
   };
 }

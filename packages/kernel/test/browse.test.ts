@@ -242,19 +242,19 @@ test("a browser of another version than the lockfile's, or none at all, is not v
   assert.match(none.output.line, /this run has no browser/);
 });
 
-// Intent: FOUN-48 piece 3 - Seymour has no browser tests and so no Playwright in its lockfile; Foundry's own version is
+// Intent: FOUN-48 piece 3 - Seymour has no browser tests and so no Playwright in its lockfile; Conveyor's own version is
 // used and the lockfile is not compared, where Registry's must match.
-test("a project with no Playwright of its own is photographed with Foundry's version, whatever its lockfile holds", async () => {
-  const run = await scenario({ lock: LOCK("1.58.2"), settings: { foundryPlaywright: true } });
+test("a project with no Playwright of its own is photographed with Conveyor's version, whatever its lockfile holds", async () => {
+  const run = await scenario({ lock: LOCK("1.58.2"), settings: { conveyorPlaywright: true } });
   assert.equal(run.output.outcome, "verified", run.output.reason);
   assert.equal(run.requests.length, 2);
-  const none = await scenario({ lock: "{}", settings: { foundryPlaywright: true } });
+  const none = await scenario({ lock: "{}", settings: { conveyorPlaywright: true } });
   assert.equal(none.output.outcome, "verified");
 });
 
-// Intent: the rename to Conveyor - settings stored under the new name are read as the old ones are.
-test("the setting under the product's new name leaves the lockfile uncompared too", async () => {
-  const run = await scenario({ lock: LOCK("1.58.2"), settings: { conveyorPlaywright: true } });
+// Intent: the rename to Conveyor - a setting stored under the old name is still read.
+test("the setting under the product's old name leaves the lockfile uncompared too", async () => {
+  const run = await scenario({ lock: LOCK("1.58.2"), settings: { foundryPlaywright: true } });
   assert.equal(run.output.outcome, "verified", run.output.reason);
 });
 

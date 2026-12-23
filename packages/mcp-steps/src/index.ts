@@ -5,7 +5,7 @@ import { join } from "node:path";
 import {
   canonical, hashOf, loadDefinitions, mismatch, validate, ValidationError, VERSION,
   type Json, type McpCaller, type McpLock, type McpServer, type McpSession, type McpTool, type Schema,
-} from "@foundry/kernel";
+} from "@conveyor/kernel";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
@@ -21,7 +21,7 @@ const NO_LIMIT = 2 ** 31 - 1;
 async function connected<T>(
   server: McpServer, cwd: string, signal: AbortSignal, use: (client: Client, tools: Tool[], version: string) => Promise<T>,
 ): Promise<T> {
-  const client = new Client({ name: "foundry", version: VERSION }, { versionNegotiation: { mode: "auto" } });
+  const client = new Client({ name: "conveyor", version: VERSION }, { versionNegotiation: { mode: "auto" } });
   let stderr = "";
   let transport;
   if (server.command) {

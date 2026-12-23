@@ -1,4 +1,4 @@
-import { defineAgent, file } from "@foundry/kernel";
+import { defineAgent, file } from "@conveyor/kernel";
 
 const limits = { turns: 60, minutes: 30 };
 

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import { loadDefinitions, validate } from "@foundry/kernel";
+import { loadDefinitions, validate } from "@conveyor/kernel";
 import { commitAll, sandbox, write } from "./support.ts";
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));

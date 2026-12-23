@@ -3,7 +3,7 @@
 // last must fail and the middle one pass; a check that does otherwise cannot tell a right solution from a wrong one.
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { git, loadDefinitions, type Executor } from "@foundry/kernel";
+import { git, loadDefinitions, type Executor } from "@conveyor/kernel";
 import { checkout, fetchSource, loadCases, type BenchCase } from "./cases.ts";
 import { runHidden } from "./run.ts";
 

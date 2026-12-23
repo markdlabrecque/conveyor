@@ -1,4 +1,4 @@
-// Intent: piece 6 of Foundry's second plan - "a second poller is refused and says
+// Intent: piece 6 of Conveyor's second plan - "a second poller is refused and says
 // who holds it", "a killed service restarts and finishes its run" (here: the next
 // process resumes a run it did not start, not from a tracker), a graceful stop
 // that starts no step and leaves the run for the next process, "cleanup keeps a
@@ -10,10 +10,10 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-import { SqliteJournal } from "@foundry/kernel";
+import { SqliteJournal } from "@conveyor/kernel";
 import { appears, clean, runsIn, sandbox, write, type Sandbox } from "./support.ts";
 
-const CLI = fileURLToPath(new URL("../../cli/src/foundry.ts", import.meta.url));
+const CLI = fileURLToPath(new URL("../../cli/src/conveyor.ts", import.meta.url));
 
 const alive = (pid: number) => {
   try {
@@ -61,7 +61,7 @@ async function journal<T>(box: Sandbox, read: (store: SqliteJournal) => Promise<
   }
 }
 
-/** A run that was started by `foundry run` and killed mid-step: unfinished, with no ticket tracker behind it. */
+/** A run that was started by `convey run` and killed mid-step: unfinished, with no ticket tracker behind it. */
 async function interruptedRun(t: TestContext, box: Sandbox, id: string): Promise<string> {
   write(box.data, { hold: "" });
   box.scripts([
@@ -164,13 +164,13 @@ test("cleanup removes an old run's files and keeps a waiting run's, and the jour
   assert.ok(existsSync(join(box.data, "journal.sqlite")));
   const after = await journal(box, async (store) => [(await store.events(done.id)).length, (await store.events(waiting.id)).length]);
   assert.deepEqual(after, before, "no event is removed");
-  // A folder that is not a run of the journal is not Foundry's to remove.
+  // A folder that is not a run of the journal is not Conveyor's to remove.
   mkdirSync(join(box.data, "runs", "someone-elses"), { recursive: true });
   box.cli(["clean", "--workspaces", "1ms", "--artifacts", "1ms"]);
   assert.ok(existsSync(join(box.data, "runs", "someone-elses")));
 });
 
-test("the journal is copied before a different version of Foundry first starts", { timeout: 60_000 }, async (t) => {
+test("the journal is copied before a different version of Conveyor first starts", { timeout: 60_000 }, async (t) => {
   const box = sandbox();
   box.cli(["run", "--project", "greeter", "--ticket", box.ticket("GR-33")]);
   writeFileSync(join(box.data, "engine-version"), "0.0.1\n");

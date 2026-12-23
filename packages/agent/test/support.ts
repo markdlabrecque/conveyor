@@ -3,12 +3,12 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Agents, type ClaudeCodeOptions, type PiOptions } from "@foundry/agent";
+import { Agents, type ClaudeCodeOptions, type PiOptions } from "@conveyor/agent";
 import {
   type AgentBackend, type AgentPicture,
   agent, defineAgent, Engine, gate, loadDefinitions, SqliteJournal, workflow, type Event, type Executor, type GateCommand, type Limits, type Schema,
-} from "@foundry/kernel";
-import { DockerExecutor, type DockerExecutorOptions } from "@foundry/sandbox";
+} from "@conveyor/kernel";
+import { DockerExecutor, type DockerExecutorOptions } from "@conveyor/sandbox";
 import { git, sandbox, type Sandbox } from "../../kernel/test/support.ts";
 
 export { git, sandbox };
@@ -62,8 +62,8 @@ export function withStandIn(executor: DockerExecutor, turns: Turn[], seen: Asked
     sweep: () => executor.sweep(),
     async prepare(run) {
       const workspace = await executor.prepare(run);
-      const name = `foundry-stand-in-${run.runId}`;
-      docker("run", "--detach", "--name", name, "--network", `foundry-${run.runId}-external`, "--network-alias", "stand-in",
+      const name = `conveyor-stand-in-${run.runId}`;
+      docker("run", "--detach", "--name", name, "--network", `conveyor-${run.runId}-external`, "--network-alias", "stand-in",
         "--env", `SCRIPT=${JSON.stringify(turns)}`, "node:24-slim", "node", "--input-type=module", "--eval", readFileSync(STAND_IN, "utf8"));
       docker("exec", name, "node", "-e", `(async()=>{for(;;){try{await fetch("http://127.0.0.1:8080/seen");return}catch{await new Promise(r=>setTimeout(r,50))}}})()`);
       const dispose = workspace.dispose.bind(workspace);

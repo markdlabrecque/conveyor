@@ -10,7 +10,7 @@ import {
   bothNames,
   alive, git, patch, processStart, revParse, type BrowseRequest, type Browsed, type CommandResult, type Environment, type Executor, type RunSpec, type Service,
   type Workspace,
-} from "@foundry/kernel";
+} from "@conveyor/kernel";
 import { browse } from "./browser.ts";
 import { docker, lines, tryDocker, type DockerResult } from "./docker.ts";
 import { CLAUDE_CODE_VERSION, PI_VERSION, ensureImage, NODE_IMAGE, runImage } from "./images.ts";
@@ -64,17 +64,17 @@ export interface SandboxWorkspace extends Workspace {
   spawn(args: string[], env?: { [name: string]: string }): ChildProcessWithoutNullStreams;
 }
 
-const PROXY = "foundry-proxy:3128";
-const CACHE_HOME = "/home/foundry";
+const PROXY = "conveyor-proxy:3128";
+const CACHE_HOME = "/home/conveyor";
 /** What the package cache holds, inside the container's home. */
 const CACHE_PATHS = [".cache/npm", ".cache/composer", ".cargo/registry"];
 const LOCKFILES = new Set(["package-lock.json", "npm-shrinkwrap.json", "composer.lock", "Cargo.lock"]);
-const RUN_LABEL = "foundry.run";
-const OWNER_LABEL = "foundry.owner";
+const RUN_LABEL = "conveyor.run";
+const OWNER_LABEL = "conveyor.owner";
 
 const owner = `${process.pid}:${processStart(process.pid) ?? ""}`;
 const labels = (runId: string) => ["--label", `${RUN_LABEL}=${runId}`, "--label", `${OWNER_LABEL}=${owner}`];
-/** What every container Foundry starts is held to. */
+/** What every container Conveyor starts is held to. */
 const confined = ["--cap-drop", "ALL", "--security-opt", "no-new-privileges"];
 
 type Kind = "container" | "network" | "volume";
@@ -156,7 +156,7 @@ export class DockerExecutor implements Executor {
    */
   async box(id: string): Promise<Box> {
     const image = await runImage({ type: "environment", id, image: NODE_IMAGE });
-    const name = `foundry-${id}`;
+    const name = `conveyor-${id}`;
     const [internal, external, proxy] = [`${name}-internal`, `${name}-external`, `${name}-proxy`];
     const dispose = async () => {
       await removeRun(id);
@@ -168,10 +168,10 @@ export class DockerExecutor implements Executor {
       await docker(["network", "create", ...labels(id), external]);
       await startProxy(id, proxy, internal, external, this.#options.model);
       await docker([
-        "run", "--detach", "--name", name, "--hostname", "foundry", ...labels(id), ...confined, "--user", "1000:1000",
+        "run", "--detach", "--name", name, "--hostname", "conveyor", ...labels(id), ...confined, "--user", "1000:1000",
         "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,size=256m,mode=1777",
         "--pids-limit", "256", "--memory", "1g", "--memory-swap", "1g", "--cpus", "1", "--network", internal,
-        "--workdir", "/tmp", "--env", "HOME=/tmp", "--env", "NO_PROXY=foundry-proxy", "--env", `HTTP_PROXY=http://${PROXY}`, "--env", `HTTPS_PROXY=http://${PROXY}`,
+        "--workdir", "/tmp", "--env", "HOME=/tmp", "--env", "NO_PROXY=conveyor-proxy", "--env", `HTTP_PROXY=http://${PROXY}`, "--env", `HTTPS_PROXY=http://${PROXY}`,
         "--entrypoint", "sh", image, "-c", "while :; do sleep 3600 & wait $!; done",
       ]);
     } catch (error) {
@@ -232,19 +232,19 @@ export class DockerExecutor implements Executor {
 
     const limits = environment.limits ?? {};
     const memory = `${limits.memoryMb ?? 4096}m`;
-    const noProxy = ["localhost", "127.0.0.1", "foundry-proxy", ...services.map((s) => s.name)].join(",");
+    const noProxy = ["localhost", "127.0.0.1", "conveyor-proxy", ...services.map((s) => s.name)].join(",");
     const env = {
-      HOME: "/home/foundry",
+      HOME: "/home/conveyor",
       // Package managers keep their caches here, which the package cache fills from setup and restores into later runs.
       npm_config_update_notifier: "false", npm_config_audit: "false", npm_config_fund: "false", npm_config_cache: `${CACHE_HOME}/.cache/npm`, COMPOSER_CACHE_DIR: `${CACHE_HOME}/.cache/composer`, CARGO_HOME: `${CACHE_HOME}/.cargo`,
       HTTP_PROXY: `http://${PROXY}`, HTTPS_PROXY: `http://${PROXY}`, http_proxy: `http://${PROXY}`, https_proxy: `http://${PROXY}`,
       NO_PROXY: noProxy, no_proxy: noProxy, NODE_USE_ENV_PROXY: "1",
       // The identity is git configuration, not GIT_AUTHOR_*: those variables outrank `git -c user.name=...`, so a
-      // project's tests that commit as someone else would get Foundry's name instead.
-      GIT_CONFIG_GLOBAL: "/tmp/foundry.gitconfig",
+      // project's tests that commit as someone else would get Conveyor's name instead.
+      GIT_CONFIG_GLOBAL: "/tmp/conveyor.gitconfig",
     };
     await docker([
-      "run", "--detach", "--name", container, "--hostname", "foundry", ...labels(runId), ...confined, "--user", "1000:1000",
+      "run", "--detach", "--name", container, "--hostname", "conveyor", ...labels(runId), ...confined, "--user", "1000:1000",
       "--pids-limit", String(limits.pids ?? 512), "--memory", memory, "--memory-swap", memory,
       "--cpus", String(limits.cpus ?? 2), "--network", internal, "--mount", `type=volume,source=${volume},target=/workspace`,
       "--workdir", "/workspace", ...Object.entries(env).flatMap(([name, value]) => ["--env", `${name}=${value}`]),
@@ -252,7 +252,7 @@ export class DockerExecutor implements Executor {
       "--entrypoint", "sh", image, "-c", "while :; do sleep 3600 & wait $!; done",
     ]);
 
-    await docker(["exec", container, "sh", "-c", 'git config --file /tmp/foundry.gitconfig user.name Foundry && git config --file /tmp/foundry.gitconfig user.email foundry@localhost']);
+    await docker(["exec", container, "sh", "-c", 'git config --file /tmp/conveyor.gitconfig user.name Conveyor && git config --file /tmp/conveyor.gitconfig user.email conveyor@localhost']);
     await workspace.cloneIn();
   }
 }
@@ -263,15 +263,15 @@ async function startProxy(id: string, proxy: string, internal: string, external:
   const source = await readFile(new URL("./proxy.mjs", import.meta.url), "utf8");
   await docker([
     "create", "--name", proxy, ...labels(id), ...confined, "--user", "1000:1000", "--read-only", "--pids-limit", "256",
-    "--memory", "256m", "--network", internal, "--network-alias", "foundry-proxy",
+    "--memory", "256m", "--network", internal, "--network-alias", "conveyor-proxy",
     // Named without values, so that the credential is never on a command line.
-    "--env", "FOUNDRY_UPSTREAM", "--env", "FOUNDRY_HEADER_NAME", "--env", "FOUNDRY_HEADER_VALUE",
+    "--env", "CONVEYOR_UPSTREAM", "--env", "CONVEYOR_HEADER_NAME", "--env", "CONVEYOR_HEADER_VALUE",
     "--entrypoint", "node", NODE_IMAGE, "--input-type=module", "--eval", source,
   ], {
     env: {
-      FOUNDRY_UPSTREAM: model?.upstream ?? "",
-      FOUNDRY_HEADER_NAME: model?.header ?? "",
-      FOUNDRY_HEADER_VALUE: model ? (model.header === "authorization" ? `Bearer ${model.value}` : model.value) : "",
+      CONVEYOR_UPSTREAM: model?.upstream ?? "",
+      CONVEYOR_HEADER_NAME: model?.header ?? "",
+      CONVEYOR_HEADER_VALUE: model ? (model.header === "authorization" ? `Bearer ${model.value}` : model.value) : "",
     },
   });
   await docker(["network", "connect", external, proxy]);
@@ -291,7 +291,7 @@ async function control(proxy: string, change: { hosts?: string[]; model?: string
 /** Opens the model route with a token of its own, which opens nothing else. */
 async function openRoute(proxy: string, model: DockerExecutorOptions["model"], drain: () => Promise<Telemetry[]>): Promise<ModelRoute> {
   if (!model) throw new Error("no model credential is configured");
-  const token = `foundry-route-${randomBytes(24).toString("hex")}`;
+  const token = `conveyor-route-${randomBytes(24).toString("hex")}`;
   await control(proxy, { model: token });
   const name = model.header === "authorization" ? "CLAUDE_CODE_OAUTH_TOKEN" : "ANTHROPIC_API_KEY";
   return {
@@ -330,7 +330,7 @@ async function waitReady(name: string, service: Service): Promise<void> {
 /** What a helper that copies a service's data is allowed: the service's own capabilities, and no network. */
 const COPY = (runId: string, name: string, service: Service, snapshot: string, script: string) => [
   "run", "--rm", ...labels(runId), ...confined, ...["CHOWN", "DAC_OVERRIDE", "FOWNER"].flatMap((c) => ["--cap-add", c]),
-  "--network", "none", "--user", "0", "--volumes-from", name, "--mount", `type=volume,source=${snapshot},target=/foundry-snapshot`,
+  "--network", "none", "--user", "0", "--volumes-from", name, "--mount", `type=volume,source=${snapshot},target=/conveyor-snapshot`,
   "--entrypoint", "sh", service.image, "-c", script, service.data!,
 ];
 
@@ -339,9 +339,9 @@ const COPY = (runId: string, name: string, service: Service, snapshot: string, s
  * ignored as a whole is one entry, so what a gate built there (target/, node_modules/) stays, and is not copied.
  */
 const LIST_IGNORED = "git ls-files -z --others --ignored --exclude-standard --directory | LC_ALL=C sort -z";
-const KEEP_IGNORED = `set -e; d=/tmp/foundry-ignored; rm -rf $d; mkdir $d; ${LIST_IGNORED} > $d/before
+const KEEP_IGNORED = `set -e; d=/tmp/conveyor-ignored; rm -rf $d; mkdir $d; ${LIST_IGNORED} > $d/before
 { grep -zv '/$' $d/before || true; } | tar --create --file $d/files.tar --null --verbatim-files-from --files-from -`;
-const RESTORE_IGNORED = `set -e; d=/tmp/foundry-ignored; ${LIST_IGNORED} > $d/after
+const RESTORE_IGNORED = `set -e; d=/tmp/conveyor-ignored; ${LIST_IGNORED} > $d/after
 LC_ALL=C comm -z -13 $d/before $d/after | xargs -0 -r rm -rf --
 tar --extract --preserve-permissions --file $d/files.tar; rm -rf $d`;
 
@@ -350,7 +350,7 @@ async function hostRepository(run: RunSpec): Promise<string> {
   const dir = join(run.dir, "repo.git");
   if (!existsSync(join(dir, "HEAD"))) await git(run.dir, "init", "--quiet", "--bare", dir);
   // Each looked for by itself: a retried run has the folder of its first try, which may hold only one.
-  for (const [ref, commit] of [["refs/foundry/base", run.baseCommit], ["refs/foundry/merge", run.merge]] as const) {
+  for (const [ref, commit] of [["refs/conveyor/base", run.baseCommit], ["refs/conveyor/merge", run.merge]] as const) {
     if (commit && !(await revParse(dir, ref).catch(() => null))) await git(dir, "fetch", "--quiet", "--no-tags", run.repo, `${commit}:${ref}`);
   }
   return dir;
@@ -369,7 +369,7 @@ class ContainerWorkspace implements SandboxWorkspace {
 
   constructor(run: RunSpec, image: string, hostRepo: string, options: DockerExecutorOptions, released: () => void) {
     this.#image = image;
-    const name = `foundry-${run.runId}`;
+    const name = `conveyor-${run.runId}`;
     this.names = { internal: `${name}-internal`, external: `${name}-external`, volume: `${name}-workspace`, proxy: `${name}-proxy`, container: name };
     this.container = name;
     this.hostRepo = hostRepo;
@@ -394,10 +394,10 @@ class ContainerWorkspace implements SandboxWorkspace {
 
   async cloneIn(): Promise<void> {
     const bundle = join(this.#run.dir, "in.bundle");
-    await git(this.hostRepo, "bundle", "create", bundle, "--glob=refs/foundry/*", "--glob=refs/conveyor/*");
+    await git(this.hostRepo, "bundle", "create", bundle, "--glob=refs/conveyor/*", "--glob=refs/foundry/*");
     try {
       await this.#shell(
-        'cat > /tmp/in.bundle && git init --quiet /workspace && git fetch --quiet /tmp/in.bundle "refs/foundry/*:refs/foundry/*" "refs/conveyor/*:refs/conveyor/*" ' +
+        'cat > /tmp/in.bundle && git init --quiet /workspace && git fetch --quiet /tmp/in.bundle "refs/conveyor/*:refs/conveyor/*" "refs/foundry/*:refs/foundry/*" ' +
         '&& git checkout --quiet --detach "$1" && rm /tmp/in.bundle',
         [this.#run.baseCommit], { input: await readFile(bundle) },
       );
@@ -409,13 +409,13 @@ class ContainerWorkspace implements SandboxWorkspace {
   get repository() { return this.hostRepo; }
 
   async bring(repo: string, commit: string): Promise<void> {
-    await git(this.hostRepo, "fetch", "--quiet", "--no-tags", repo, `+${commit}:refs/foundry/merge`);
+    await git(this.hostRepo, "fetch", "--quiet", "--no-tags", repo, `+${commit}:refs/conveyor/merge`);
     const bundle = join(this.#run.dir, "merge.bundle");
     try {
-      await git(this.hostRepo, "bundle", "create", bundle, "refs/foundry/merge", `^${this.#run.baseCommit}`);
+      await git(this.hostRepo, "bundle", "create", bundle, "refs/conveyor/merge", `^${this.#run.baseCommit}`);
       await docker(["start", this.container]);
       await this.#shell(
-        'cat > /tmp/merge.bundle && git fetch --quiet /tmp/merge.bundle "+refs/foundry/merge:refs/foundry/merge" && rm /tmp/merge.bundle',
+        'cat > /tmp/merge.bundle && git fetch --quiet /tmp/merge.bundle "+refs/conveyor/merge:refs/conveyor/merge" && rm /tmp/merge.bundle',
         [], { input: await readFile(bundle) },
       );
     } finally {
@@ -555,7 +555,7 @@ class ContainerWorkspace implements SandboxWorkspace {
       if (!service.data) continue;
       await docker(["volume", "create", ...labels(this.#run.runId), snapshot]);
       await docker(["stop", name]);
-      await docker(COPY(this.#run.runId, name, service, snapshot, 'rm -rf /foundry-snapshot/* /foundry-snapshot/.[!.]* ; cp -a "$0"/. /foundry-snapshot/'));
+      await docker(COPY(this.#run.runId, name, service, snapshot, 'rm -rf /conveyor-snapshot/* /conveyor-snapshot/.[!.]* ; cp -a "$0"/. /conveyor-snapshot/'));
       await docker(["start", name]);
       await waitReady(name, service);
     }
@@ -565,7 +565,7 @@ class ContainerWorkspace implements SandboxWorkspace {
     for (const { service, name, snapshot } of this.#services) {
       if (service.data) {
         await docker(["stop", name]);
-        await docker(COPY(this.#run.runId, name, service, snapshot, 'find "$0" -mindepth 1 -delete; cp -a /foundry-snapshot/. "$0"/'));
+        await docker(COPY(this.#run.runId, name, service, snapshot, 'find "$0" -mindepth 1 -delete; cp -a /conveyor-snapshot/. "$0"/'));
         await docker(["start", name]);
         await waitReady(name, service);
       } else {
@@ -585,11 +585,11 @@ class ContainerWorkspace implements SandboxWorkspace {
     await this.restart();
     const git_ = "git -c core.hooksPath=/dev/null -c commit.gpgsign=false";
     const commit = (await this.#shell(
-      `${git_} add --all && { [ -z "$(git status --porcelain)" ] || ${git_} commit --quiet --no-verify --message "foundry: step $1"; } ` +
-      '&& git update-ref "refs/foundry/steps/$1" HEAD && git rev-parse HEAD',
+      `${git_} add --all && { [ -z "$(git status --porcelain)" ] || ${git_} commit --quiet --no-verify --message "conveyor: step $1"; } ` +
+      '&& git update-ref "refs/conveyor/steps/$1" HEAD && git rev-parse HEAD',
       [String(n)],
     )).trim();
-    await this.#fetchOut(`refs/foundry/steps/${n}`, commit);
+    await this.#fetchOut(`refs/conveyor/steps/${n}`, commit);
     return commit;
   }
 

@@ -1,4 +1,4 @@
-// Intent: FND-8 - "When the ticket is awaiting approval of it's plan, I'd like to see it
+// Intent: CNV-8 - "When the ticket is awaiting approval of it's plan, I'd like to see it
 // link over to the plan tab instead of the ticket in the tracker. From there, we should
 // be able to approve the plan. The button on the Now screen ticket should be 'Review
 // plan'. Upon approval, the plan should disappear from the Pending Plans tab and take you

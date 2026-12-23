@@ -17,4 +17,4 @@ Return:
 - tests_added: the tests you added, or an empty list.
 - notes: anything a reviewer should know, or an empty list.
 - made_up: every file you wrote or changed that holds made-up data where real data was asked for or would be assumed, each with `file` (its path), `stands_for` (the real data it stands in for, in a few words) and `capture` (how a person gets the real data, such as the request or command). An empty list when there is none. Ordinary test inputs that nobody would take for a capture do not count.
-- too_big: only when Foundry gives a size limit and the whole ticket cannot fit in it: files, lines and why. Leave it out otherwise.
+- too_big: only when Conveyor gives a size limit and the whole ticket cannot fit in it: files, lines and why. Leave it out otherwise.

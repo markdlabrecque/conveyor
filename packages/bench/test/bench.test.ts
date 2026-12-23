@@ -11,15 +11,15 @@ import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { before, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { git as kernelGit, loadDefinitions, SqliteJournal } from "@foundry/kernel";
-import { caseWorkflow, ceiling, compareBench, formatComparison, lastingPlaces, loadCases, parseModelFlags, materialize, RECORDS_README, runBench, savedResults, ticketCeiling, type TrialResult } from "@foundry/bench";
+import { git as kernelGit, loadDefinitions, SqliteJournal } from "@conveyor/kernel";
+import { caseWorkflow, ceiling, compareBench, formatComparison, lastingPlaces, loadCases, parseModelFlags, materialize, RECORDS_README, runBench, savedResults, ticketCeiling, type TrialResult } from "@conveyor/bench";
 import { EDGES, factoryWithTwoPrompts, filesHolding, git, playedBench, spyExecutor, type Seen } from "./support.ts";
 import { scratch } from "../../kernel/test/scratch.ts";
 
-const CLI = fileURLToPath(new URL("../../cli/src/foundry.ts", import.meta.url));
+const CLI = fileURLToPath(new URL("../../cli/src/conveyor.ts", import.meta.url));
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 
-// The gates' own `node --test` must fail like one, also while Foundry's tests run it.
+// The gates' own `node --test` must fail like one, also while Conveyor's tests run it.
 before(() => void delete process.env.NODE_TEST_CONTEXT);
 
 const DELIVERED = ["already-failing-test", "docs-change", "feature-with-tests", "misleading-ticket", "no-real-data", "protected-file", "refactor", "settled-vague", "several-files", "small-fix"];
@@ -227,10 +227,10 @@ test("a bench case may name one project's own workflow", async () => {
   assert.equal(ceiling(own, [first!], 1).minutes, ceiling(definitions, [first!], 1).minutes);
 });
 
-test("foundry bench run prints the most minutes it could take and starts nothing without --yes", async () => {
+test("convey bench run prints the most minutes it could take and starts nothing without --yes", async () => {
   const made = factoryWithTwoPrompts();
   const cli = (...args: string[]) => spawnSync(process.execPath, [CLI, ...args, "--factory", made.factory, "--data", made.data], {
-    encoding: "utf8", env: { ...process.env, OTEL_EXPORTER_OTLP_ENDPOINT: "", FOUNDRY_EXECUTOR: "local", ANTHROPIC_API_KEY: "", CLAUDE_CODE_OAUTH_TOKEN: "" },
+    encoding: "utf8", env: { ...process.env, OTEL_EXPORTER_OTLP_ENDPOINT: "", CONVEYOR_EXECUTOR: "local", ANTHROPIC_API_KEY: "", CLAUDE_CODE_OAUTH_TOKEN: "" },
   });
   const text = cli("bench", "run", "--trials", "2");
   assert.equal(text.status, 2, text.stderr);
@@ -254,13 +254,13 @@ test("foundry bench run prints the most minutes it could take and starts nothing
   assert.match(lines[at + 1]!, /^\s+journal run r-mxrhxqrx-d05692, base 16eda7f047bb, delivered as 96150bfb6343$/);
 });
 
-test("foundry bench compare reads the saved trials of two commits as text and as JSON", async () => {
+test("convey bench compare reads the saved trials of two commits as text and as JSON", async () => {
   const made = factoryWithTwoPrompts();
   const options = { factory: made.factory, data: join(made.data, "bench"), trials: 1, cases: ["small-fix"], agent: playedBench() };
   await runBench({ ...options, definitions: made.a });
   await runBench({ ...options, definitions: made.b });
   const cli = (...args: string[]) => spawnSync(process.execPath, [CLI, ...args, "--factory", made.factory, "--data", made.data], {
-    encoding: "utf8", env: { ...process.env, OTEL_EXPORTER_OTLP_ENDPOINT: "", FOUNDRY_EXECUTOR: "local" },
+    encoding: "utf8", env: { ...process.env, OTEL_EXPORTER_OTLP_ENDPOINT: "", CONVEYOR_EXECUTOR: "local" },
   });
   const text = cli("bench", "compare", made.a.slice(0, 10), made.b.slice(0, 10));
   assert.equal(text.status, 0, text.stderr);
@@ -273,21 +273,21 @@ test("foundry bench compare reads the saved trials of two commits as text and as
 });
 
 // Intent: FOUN-215, "keep the benchmark data in a local folder where we keep long-term data": results go to
-// $XDG_DATA_HOME/foundry/bench with a README beside them even when FOUNDRY_HOME names a task's folder, and the
-// working copies and fetched repositories go to $XDG_CACHE_HOME/foundry/bench, out of the records.
-test("foundry bench keeps its results in the lasting folder, its working copies in the cache, and FOUNDRY_HOME moves neither", async () => {
+// $XDG_DATA_HOME/conveyor/bench with a README beside them even when CONVEYOR_HOME names a task's folder, and the
+// working copies and fetched repositories go to $XDG_CACHE_HOME/conveyor/bench, out of the records.
+test("convey bench keeps its results in the lasting folder, its working copies in the cache, and CONVEYOR_HOME moves neither", async () => {
   const made = factoryWithTwoPrompts();
   const home = scratch("bench-home");
   const env = { XDG_DATA_HOME: join(home, "share"), XDG_CACHE_HOME: join(home, "cache") };
   const lasting = lastingPlaces(env);
-  assert.deepEqual(lasting, { data: join(home, "share", "foundry", "bench"), scratch: join(home, "cache", "foundry", "bench") });
+  assert.deepEqual(lasting, { data: join(home, "share", "conveyor", "bench"), scratch: join(home, "cache", "conveyor", "bench") });
   const options = { factory: made.factory, ...lasting, trials: 1, cases: ["small-fix"], agent: playedBench() };
   await runBench({ ...options, definitions: made.a });
   await runBench({ ...options, definitions: made.b });
   assert.deepEqual(readdirSync(lasting.data).filter((n) => !n.startsWith("journal.sqlite-")).sort(), ["journal.sqlite", "results", "runs"]);
   assert.deepEqual(readdirSync(lasting.scratch).sort(), ["checks", "work"]);
   const cli = spawnSync(process.execPath, [CLI, "bench", "compare", made.a.slice(0, 10), made.b.slice(0, 10), "--factory", made.factory], {
-    encoding: "utf8", env: { ...process.env, ...env, FOUNDRY_HOME: join(home, "task"), OTEL_EXPORTER_OTLP_ENDPOINT: "", FOUNDRY_EXECUTOR: "local" },
+    encoding: "utf8", env: { ...process.env, ...env, CONVEYOR_HOME: join(home, "task"), OTEL_EXPORTER_OTLP_ENDPOINT: "", CONVEYOR_EXECUTOR: "local" },
   });
   assert.equal(cli.status, 0, cli.stderr);
   assert.match(cli.stdout, /small-fix\s+0\/1\s+1\/1 all\s+yes/);
@@ -329,7 +329,7 @@ test("a stop at a dollar amount starts no further trial, counts a failed agent s
   assert.equal((await savedResults(made.data, made.a)).length, 2);
 });
 
-// Intent: FOUN-193 part 2, "foundry bench run --model <role>=<model> overrides one agent's model for that run, records
+// Intent: FOUN-193 part 2, "convey bench run --model <role>=<model> overrides one agent's model for that run, records
 // the overrides in each TrialResult, and bench compare treats a commit plus overrides as one variant, so a role swap
 // needs no definitions commit. Compare shows per-step cost, rework rounds (fix, rework, replan) and escalations beside
 // pass counts, and never calls a difference an improvement." The model is played: the swapped reviewer costs $0.10 a
@@ -435,10 +435,10 @@ test("results saved before the swap existed still compare, with the new measures
   assert.match(formatComparison(compared), /fix\/rework\/replan\s+A\s+-\s+B\s+-/);
 });
 
-test("foundry bench run --model is repeatable, names what it swaps, and refuses a role or value that does not exist", async () => {
+test("convey bench run --model is repeatable, names what it swaps, and refuses a role or value that does not exist", async () => {
   const made = factoryWithTwoPrompts();
   const cli = (...args: string[]) => spawnSync(process.execPath, [CLI, ...args, "--factory", made.factory, "--data", made.data], {
-    encoding: "utf8", env: { ...process.env, OTEL_EXPORTER_OTLP_ENDPOINT: "", FOUNDRY_EXECUTOR: "local", ANTHROPIC_API_KEY: "", CLAUDE_CODE_OAUTH_TOKEN: "" },
+    encoding: "utf8", env: { ...process.env, OTEL_EXPORTER_OTLP_ENDPOINT: "", CONVEYOR_EXECUTOR: "local", ANTHROPIC_API_KEY: "", CLAUDE_CODE_OAUTH_TOKEN: "" },
   });
   const shown = cli("bench", "run", "--case", "small-fix", "--model", `reviewer=${SWAPPED}`, "--model", "planner=claude-sonnet-5-5");
   assert.equal(shown.status, 2, shown.stderr);
@@ -453,13 +453,13 @@ test("foundry bench run --model is repeatable, names what it swaps, and refuses 
   assert.deepEqual(readdirSync(made.data), []);
 });
 
-test("foundry bench compare takes <commit>+<role>=<model> as a variant of the same commit, as text and as JSON", async () => {
+test("convey bench compare takes <commit>+<role>=<model> as a variant of the same commit, as text and as JSON", async () => {
   const { made, agent } = swapSetup();
   const options = { factory: made.factory, data: join(made.data, "bench"), definitions: made.b, trials: 1, cases: ["small-fix"], agent };
   await runBench(options);
   await runBench({ ...options, models: { reviewer: SWAPPED } });
   const cli = (...args: string[]) => spawnSync(process.execPath, [CLI, ...args, "--factory", made.factory, "--data", made.data], {
-    encoding: "utf8", env: { ...process.env, OTEL_EXPORTER_OTLP_ENDPOINT: "", FOUNDRY_EXECUTOR: "local" },
+    encoding: "utf8", env: { ...process.env, OTEL_EXPORTER_OTLP_ENDPOINT: "", CONVEYOR_EXECUTOR: "local" },
   });
   const [a, b] = [made.b.slice(0, 10), `${made.b.slice(0, 10)}+reviewer=${SWAPPED}`];
   const text = cli("bench", "compare", a, b);

@@ -1,8 +1,8 @@
 {
-  "name": "@foundry/cli",
+  "name": "@conveyor/cli",
   "version": "0.2.0",
   "private": true,
   "type": "module",
-  "bin": { "foundry": "./src/foundry.ts" },
-  "dependencies": { "@foundry/agent": "0.2.0", "@foundry/ask-agent": "*", "@foundry/bench": "0.2.0", "@foundry/kernel": "0.2.0", "@foundry/mcp-server": "0.2.0", "@foundry/mcp-steps": "0.2.0", "@foundry/sandbox": "0.2.0", "@foundry/trackers": "0.2.0", "@foundry/web": "0.2.0" }
+  "bin": { "convey": "./src/conveyor.ts" },
+  "dependencies": { "@conveyor/agent": "0.2.0", "@conveyor/ask-agent": "*", "@conveyor/bench": "0.2.0", "@conveyor/kernel": "0.2.0", "@conveyor/mcp-server": "0.2.0", "@conveyor/mcp-steps": "0.2.0", "@conveyor/sandbox": "0.2.0", "@conveyor/trackers": "0.2.0", "@conveyor/web": "0.2.0" }
 }

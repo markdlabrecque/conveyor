@@ -15,11 +15,11 @@ import { fileURLToPath } from "node:url";
 import { test, type TestContext } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { Engine, LocalExecutor, SqliteJournal, type Executor } from "@foundry/kernel";
-import { foundry, serveOverHttp } from "@foundry/mcp-server";
+import { Engine, LocalExecutor, SqliteJournal, type Executor } from "@conveyor/kernel";
+import { conveyor, serveOverHttp } from "@conveyor/mcp-server";
 import { appears, clean, commitAll, git, sandbox, write, type Sandbox } from "../../kernel/test/support.ts";
 
-const CLI = fileURLToPath(new URL("../../cli/src/foundry.ts", import.meta.url));
+const CLI = fileURLToPath(new URL("../../cli/src/conveyor.ts", import.meta.url));
 const MODERN = "2026-07-28";
 
 const TOOLS = [
@@ -77,7 +77,7 @@ test("over stdio a client starts a run, follows it, answers its gate and reads t
   for (let time = 0; time < 2; time++) {
     const { tools } = await client.listTools(undefined, { cacheMode: "refresh" });
     assert.deepEqual(tools.map((tool) => tool.name), TOOLS);
-    // The tools for questions about Foundry only read.
+    // The tools for questions about Conveyor only read.
     assert.ok(tools.slice(TOOLS.indexOf("now")).every((tool) => tool.annotations?.readOnlyHint === true));
   }
   const settings = await client.callTool({ name: "settings", arguments: {} });
@@ -116,20 +116,20 @@ test("over stdio a client starts a run, follows it, answers its gate and reads t
   assert.deepEqual(measured.steps.map((r: any) => r.group.step), ["approve", "implement", "publish", "setup", "verify"]);
 
   const read = async (uri: string) => (await client.readResource({ uri })).contents[0] as { text: string };
-  assert.equal(JSON.parse((await read(`foundry://runs/${runId}/manifest`)).text).workflow, "docs-change");
-  assert.equal(JSON.parse((await read(`foundry://runs/${runId}/journal`)).text).length, events.length);
+  assert.equal(JSON.parse((await read(`conveyor://runs/${runId}/manifest`)).text).workflow, "docs-change");
+  assert.equal(JSON.parse((await read(`conveyor://runs/${runId}/journal`)).text).length, events.length);
   const log = events.find((e) => e.type === "step.finished" && e.step === "setup").payload.artifacts.log;
-  assert.match((await read(`foundry://runs/${runId}/artifacts/${log}`)).text, /^git version /);
+  assert.match((await read(`conveyor://runs/${runId}/artifacts/${log}`)).text, /^git version /);
   // An artifact name is a hash, never a path out of the run.
-  await assert.rejects(read(`foundry://runs/${runId}/artifacts/..%2F..%2F..%2Fjournal.sqlite`), /not found/i);
-  await assert.rejects(read("foundry://runs/r-0-00/manifest"), /not found/i);
+  await assert.rejects(read(`conveyor://runs/${runId}/artifacts/..%2F..%2F..%2Fjournal.sqlite`), /not found/i);
+  await assert.rejects(read("conveyor://runs/r-0-00/manifest"), /not found/i);
 });
 
 test("workflow_list and workflow_describe show a project's own workflow with its project", { timeout: 60_000 }, async (t) => {
   const box = sandbox();
   const path = join(box.factory, "factory/projects/greeter.ts");
   write(box.factory, {
-    "factory/workflows/greeter/careful.ts": 'import { extend } from "@foundry/kernel";\nimport base from "../fix-and-test.ts";\nexport default extend("greeter-careful", base, {});\n',
+    "factory/workflows/greeter/careful.ts": 'import { extend } from "@conveyor/kernel";\nimport base from "../fix-and-test.ts";\nexport default extend("greeter-careful", base, {});\n',
     "factory/projects/greeter.ts": readFileSync(path, "utf8").replace(/labels: \{/, 'workflows: ["fix-and-test", "greeter-careful", "docs-change"],\n  labels: { careful: "greeter-careful", '),
   });
   commitAll(box.factory, "feat: greeter's own workflow");
@@ -161,9 +161,9 @@ test("definitions_validate returns the validator's error for a broken definition
   assert.match(await refused(client, "run_start", { project: "handbook", ticket: ticket("HB-1"), commit: broken }), /workflow "no-such" does not exist/);
   assert.deepEqual((await call(client, "run_list")).runs, []);
 
-  // As `foundry validate` does, it also asks each registered MCP server for its tools.
+  // As `convey validate` does, it also asks each registered MCP server for its tools.
   write(box.factory, {
-    "factory/mcp.ts": 'import { mcpServer } from "@foundry/kernel";\nexport const tracker = mcpServer("tracker", { command: ["no-such-program"], version: "1", tools: [] });\n',
+    "factory/mcp.ts": 'import { mcpServer } from "@conveyor/kernel";\nexport const tracker = mcpServer("tracker", { command: ["no-such-program"], version: "1", tools: [] });\n',
   });
   const unreachable = await call(client, "definitions_validate", { commit: commitAll(box.factory, "chore: add a server") });
   assert.match(unreachable.errors.join(), /^MCP server "tracker": cannot list its tools: /);
@@ -254,7 +254,7 @@ test("a gate is answered, and a run cancelled, while the workspace is still bein
   };
   const store = new SqliteJournal(join(box.data, "journal.sqlite"));
   const engine = new Engine({ store, dataDir: box.data, executor });
-  const server = await serveOverHttp(foundry({ engine, root: box.factory }), { token: "test-token", port: 0 });
+  const server = await serveOverHttp(conveyor({ engine, root: box.factory }), { token: "test-token", port: 0 });
   const client = new Client({ name: "test", version: "1" }, { versionNegotiation: { mode: { pin: MODERN } } });
   const url = new URL(`http://127.0.0.1:${(server.address() as { port: number }).port}/mcp`);
   await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers: { authorization: "Bearer test-token" } } }));
@@ -280,7 +280,7 @@ test("a gate is answered, and a run cancelled, while the workspace is still bein
   }
 });
 
-/** Runs `foundry serve` on a free port, and gives the address of its MCP server. */
+/** Runs `convey serve` on a free port, and gives the address of its MCP server. */
 async function overHttp(t: TestContext, box: Sandbox, more: string[] = []): Promise<URL> {
   const server = spawn(process.execPath, serveArgs(box, ["--port", "0", ...more]), { env: env(), stdio: ["ignore", "pipe", "pipe"] });
   t.after(() => void server.kill());

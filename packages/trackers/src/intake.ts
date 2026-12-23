@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 import {
   BACKOFF_FROM, backoff, bothNames, byEitherName, git, hasEitherName, otherTicketPrefix, projectTicketNumber, pagesOf, type BrowserOutput, type Json, hashOf, history, loadDefinitions, protectedFiles, redact, repoPath, type ChangeRequest, type Engine, type Event, type Forge, type GateRow,
   type PollHealth, type Project, type ReviewForge, type RuleResult, type RunRow, type Scheduler, type Ticket, type TicketComment, type TicketSource,
-} from "@foundry/kernel";
+} from "@conveyor/kernel";
 import { meansCommand, parseCommand, readCommands, readTrusted, type Given } from "./commands.ts";
 import { branchName, captureText, isOwnEmail, madeUpData, madeUpText } from "./deliver.ts";
 import { postPictures, NO_PICTURES, type Posted } from "./pictures.ts";
@@ -21,10 +21,10 @@ export interface Tracker {
   label: string;
 }
 
-export const LABELS = { running: "foundry:running", review: "foundry:review", needsPerson: "foundry:needs-person", approval: "foundry:approval" };
-export const INTAKE_LABEL = "foundry:ready";
+export const LABELS = { running: "conveyor:running", review: "conveyor:review", needsPerson: "conveyor:needs-person", approval: "conveyor:approval" };
+export const INTAKE_LABEL = "conveyor:ready";
 /** The label an approver adds to a ticket so that its plan goes on without waiting; a project may name another. */
-export const NO_PLAN_REVIEW_LABEL = "foundry:no-plan-review";
+export const NO_PLAN_REVIEW_LABEL = "conveyor:no-plan-review";
 
 /** What was decided about the label for one visit of the plan's gate, as the journal holds it. */
 export interface FastDecision { outcome: "given" | "kept"; reason?: string; by?: string; label: string }
@@ -93,7 +93,7 @@ const carried = (labels: readonly string[], list: readonly string[]): string[] =
 const scopeOf = (label: string): string | null => (label.includes("::") ? label.slice(0, label.lastIndexOf("::")) : null);
 
 /**
- * The scoped labels this project's settings have Foundry add at another moment, in the scope of one added now. They
+ * The scoped labels this project's settings have Conveyor add at another moment, in the scope of one added now. They
  * are named for removal because not every GitLab server replaces them by itself, and GitHub never does. A label of
  * the same scope that the settings do not add is a person's, and stays.
  */
@@ -238,10 +238,10 @@ export class Intake {
     const { run, gate, tracker, approver, allows } = found;
     const stale = (reason: string): PageRefusal => ({ refused: 409, reason });
     if (plan !== planId(run, gate)) return stale("That plan is no longer the one waiting; reload the page.");
-    // The ticket may have been closed, or taken back from Foundry, since the last poll.
+    // The ticket may have been closed, or taken back from Conveyor, since the last poll.
     const ticket = await tracker.source.get(run.ticket);
     if (!ticket?.open || ![tracker.label, LABELS.running, LABELS.approval].some((l) => hasEitherName(ticket.ticket.labels, l))) {
-      return stale("The ticket is closed or no longer Foundry's.");
+      return stale("The ticket is closed or no longer Conveyor's.");
     }
     try {
       await engine.answerGate(runId, gate.step, "approve", allows.length ? allowLine(allows) : "");
@@ -267,7 +267,7 @@ export class Intake {
     const approver = project?.approvers?.find((a) => a.toLowerCase() === named?.toLowerCase());
     if (!project || !approver) return no(403, `${identity} is not an approver of this project.`);
     const tracker = owns(run.ticket, project) && !project.paused ? this.#options.tracker(project) : null;
-    if (!tracker) return no(409, "Foundry is not watching this ticket.");
+    if (!tracker) return no(409, "Conveyor is not watching this ticket.");
     const gate = (await engine.store.gates(runId)).find((g) => g.answeredAt === null);
     if (!gate || gate.step !== PLAN_STEP || run.finishedAt !== null || Date.now() > gate.expiresAt) return no(409, "No plan of this run waits for approval.");
     const events = await engine.store.events(runId);
@@ -286,7 +286,7 @@ export class Intake {
     if (!errors.has(ticket)) errors.set(ticket, message);
   }
 
-  /** A repository new to Foundry has no label to ask for a run with. The others come with their first use. */
+  /** A repository new to Conveyor has no label to ask for a run with. The others come with their first use. */
   async #label(project: Project, tracker: Tracker): Promise<void> {
     try {
       await tracker.source.ensureLabel?.(tracker.label);
@@ -352,7 +352,7 @@ export class Intake {
     return true;
   }
 
-  /** A run whose ticket was closed, or lost every label of Foundry's, is cancelled. */
+  /** A run whose ticket was closed, or lost every label of Conveyor's, is cancelled. */
   async #reconcile(run: RunRow, project: Project, tracker: Tracker): Promise<void> {
     const { engine, scheduler } = this.#options;
     const found = await tracker.source.get(run.ticket);
@@ -464,7 +464,7 @@ export class Intake {
       await engine.store.append(run.runId, { type: "ticket.fast", step: gate.step, payload: { visit: gate.visit, ...decision } as never });
     }
     if (decision.outcome !== "given") return;
-    // Foundry's own comment for the plan first, so that the ticket shows the plan and how to stop the run.
+    // Conveyor's own comment for the plan first, so that the ticket shows the plan and how to stop the run.
     await this.#ask(run, gate, project, tracker);
     const comment = `label:${label}:${decision.userId}:${decision.at}`;
     try {
@@ -482,7 +482,7 @@ export class Intake {
   }
 
   /**
-   * Applies what approvers wrote on the ticket: /foundry approve, reject, answer and cancel. Each comment is used
+   * Applies what approvers wrote on the ticket: /convey approve, reject, answer and cancel. Each comment is used
    * once, the journal holding which, so a restart or a second process applies nothing twice. A comment that was
    * likely meant as an answer, and is none, gets a reply that says how to answer.
    */
@@ -522,7 +522,7 @@ export class Intake {
         continue;
       }
       if (!gate.choices.includes(command.name)) {
-        await this.#help(run, gate, comment, `\`/foundry ${command.name}\` does not answer this.`, tracker, project);
+        await this.#help(run, gate, comment, `\`/convey ${command.name}\` does not answer this.`, tracker, project);
         await note(one, "ignored", `the gate takes: ${gate.choices.join(", ")}`);
         continue;
       }
@@ -562,12 +562,12 @@ export class Intake {
     if (wrong) {
       // One reply serves all that is unread.
       for (const c of unread) if (c !== wrong) await this.#helped(run, gate, c);
-      await this.#help(run, gate, wrong, "Foundry could not read that command.", tracker, project);
-    } else if (plain) await this.#help(run, gate, plain, "Foundry acts on commands only, so that comment changed nothing.", tracker, project);
+      await this.#help(run, gate, wrong, "Conveyor could not read that command.", tracker, project);
+    } else if (plain) await this.#help(run, gate, plain, "Conveyor acts on commands only, so that comment changed nothing.", tracker, project);
   }
 
   /**
-   * A thumbs-up on Foundry's own comment for this gate approves its plan, when an approver, by the tracker's id,
+   * A thumbs-up on Conveyor's own comment for this gate approves its plan, when an approver, by the tracker's id,
    * gave it while the gate was open and the comment was never edited. The comment is the gate's own, so a
    * reaction on an older plan's comment is never read. Whether it answered.
    */
@@ -591,7 +591,7 @@ export class Intake {
       // The files are allowed by a typed line only: the thumbs-up starts nothing, and is told once.
       await tracker.source.comment(run.ticket, [
         `A thumbs-up does not approve this plan: it lists protected files (${files.join(", ")}) and this project asks for the allow line to be typed.`, "",
-        "Write a new comment with both lines:", "", "```", `/foundry approve ${planId(run, gate)}`, allowLine(files), "```", "",
+        "Write a new comment with both lines:", "", "```", `/convey approve ${planId(run, gate)}`, allowLine(files), "```", "",
         "<details><summary>For agents</summary>", "", `Run: ${run.runId}`, `Step: ${gate.step} (visit ${gate.visit})`, "", "</details>", "",
       ].join("\n"), `${run.runId}:${gate.step}:${gate.visit}:allow-needed`);
       await note("ignored", "the allow line is needed");
@@ -634,7 +634,7 @@ export class Intake {
   }
 
   /**
-   * What a merge or a close leaves on the ticket, once per run: foundry:review goes, the project's merge labels are
+   * What a merge or a close leaves on the ticket, once per run: conveyor:review goes, the project's merge labels are
    * set, and a merge closes the issue when the project says so. A run whose outcome was recorded before this was
    * done is settled the same way the first time it is seen, so a ticket left behind is repaired.
    */
@@ -746,7 +746,7 @@ export class Intake {
   }
 
   /**
-   * A delivered change request: a person's /foundry revise starts a revision; a merge or a close is recorded; a target
+   * A delivered change request: a person's /convey revise starts a revision; a merge or a close is recorded; a target
    * branch that moved and merges cleanly is merged in, with no agent, once its gates pass. Failed checks, conflicts and a
    * merge that fails the gates are told to the ticket once, offering the command. No agent works unasked.
    */
@@ -800,7 +800,7 @@ export class Intake {
     const tell = async (kind: string, lines: string[]) => {
       const key = `${run.runId}:${kind}:${head}`;
       await tracker.source.comment(run.ticket, [
-        ...lines, "", `Reply \`/foundry revise\` to have Foundry fix it. Foundry does nothing until then.`, "", "<details><summary>For agents</summary>", "",
+        ...lines, "", `Reply \`/convey revise\` to have Conveyor fix it. Conveyor does nothing until then.`, "", "<details><summary>For agents</summary>", "",
         `Run: ${run.runId}`, `Branch: ${branch}`, `Commit: ${head}`, `Change request: ${change.url}`, "", "</details>", "",
       ].join("\n"), key);
       await engine.store.append(run.runId, { type: "change.reported", payload: { kind, head } });
@@ -819,11 +819,11 @@ export class Intake {
       const failures = (end.stopped?.output as { failures?: string[] } | null | undefined)?.failures ?? [];
       await tell("catch-up", failures.length
         ? [`${change.url} merges cleanly with the newest ${change.base}, but the two fail together: ${failures.join(", ")}. The merge was not pushed.`]
-        : [`Foundry could not bring ${change.url} up to date with ${change.base}: ${String(end.reason).split("\n")[0]!.slice(0, 300)}. Nothing was pushed.`]);
+        : [`Conveyor could not bring ${change.url} up to date with ${change.base}: ${String(end.reason).split("\n")[0]!.slice(0, 300)}. Nothing was pushed.`]);
     }
   }
 
-  /** Reads /foundry revise from approvers on the ticket and on the change request; starts a revision for the first one. */
+  /** Reads /convey revise from approvers on the ticket and on the change request; starts a revision for the first one. */
   async #revise(
     run: RunRow, project: Project, tracker: Tracker, loaded: Awaited<ReturnType<typeof loadDefinitions>>, change: ChangeRequest,
     events: Event[], had: Revisions, standing: Standing,
@@ -871,7 +871,7 @@ export class Intake {
       if (count >= MAX_REVISIONS && !catchingUp) {
         // Answered before it is noted: a reply that could not be posted is tried again at the next poll.
         await this.#answer(run, tracker, change, one,
-          `Foundry has made ${MAX_REVISIONS} revisions to ${change.url}, the most it makes. Catching up with ${change.base} is not counted and goes on. Push further changes to the branch yourself, or close it and add \`foundry:ready\` for a new run.`,
+          `Conveyor has made ${MAX_REVISIONS} revisions to ${change.url}, the most it makes. Catching up with ${change.base} is not counted and goes on. Push further changes to the branch yourself, or close it and add \`conveyor:ready\` for a new run.`,
           `${run.runId}:limit`);
         await note(one, "ignored", `${MAX_REVISIONS} revisions are used`);
         continue;
@@ -884,9 +884,9 @@ export class Intake {
         } catch (error) {
           // The command is not used: it is tried again at the next poll, and the reply is posted once.
           const why = (error as Error).message;
-          this.#ticketFailed(project, run.ticket, `/foundry revise could not start: ${why}`);
+          this.#ticketFailed(project, run.ticket, `/convey revise could not start: ${why}`);
           await tracker.source.comment(run.ticket, [
-            `Foundry could not start that revision: ${why.split("\n")[0]!.slice(0, 300)}`, "",
+            `Conveyor could not start that revision: ${why.split("\n")[0]!.slice(0, 300)}`, "",
             "The command is not used up: it is tried again at the next poll. Nothing was pushed.", "",
             "<details><summary>For agents</summary>", "", `Run: ${run.runId}`, `Comment: ${one.comment.id}`, "", "</details>", "",
           ].join("\n"), `${run.runId}:revise-failed:${one.comment.id}`);
@@ -908,7 +908,7 @@ export class Intake {
     return (await tracker.forge.threads(change).then(some, unread)) || tracker.forge.failedChecks({ ...change, headSha: head }).then(some, unread);
   }
 
-  /** Whether this commit is a merge of the target branch that Foundry made with no agent. */
+  /** Whether this commit is a merge of the target branch that Conveyor made with no agent. */
   async #mergedBy(project: Project, had: Revisions, head: string): Promise<boolean> {
     const mirror = repoPath(this.#options.root, this.#options.engine.dataDir, project.repo);
     const parents = (await git(mirror, "rev-list", "--parents", "-n", "1", head)).trim().split(" ").slice(1).join(" ");
@@ -1021,7 +1021,7 @@ export class Intake {
 
 /** The comment on a ticket that is not started because its change could not be pushed. */
 const refusedText = (why: string, words: string): string => [
-  "Not started: this ticket needs a workflow change that Foundry cannot push. Nothing was spent.", "",
+  "Not started: this ticket needs a workflow change that Conveyor cannot push. Nothing was spent.", "",
   `- Found in the ticket: "${words}"`,
   `- ${why}`,
   "- Make that change by hand. For the rest, take those words out of the ticket and label it again.",
@@ -1041,14 +1041,14 @@ export function endText(run: RunRow, events: Event[], noun: string = "pull reque
   const refused = refusedPlan(events);
   const lines =
     run.state === "cancelled" && refused ? [
-      "Foundry stopped before building: the plan changes workflow files that Foundry cannot push. Nothing was delivered.", "",
+      "Conveyor stopped before building: the plan changes workflow files that Conveyor cannot push. Nothing was delivered.", "",
       `- Files: ${refused.files.map((f) => `\`${f}\``).join(", ")}`, `- ${refused.why}`,
       "- Make that change by hand. For the rest, say in the ticket to leave those files unchanged and label it again.",
     ]
-    : run.state === "delivered" ? [`Foundry opened a ${noun}: ${(delivery?.payload.output as { url: string } | undefined)?.url ?? "none"}`]
-    : run.state === "cancelled" ? ["Foundry cancelled this run. Nothing was delivered."]
+    : run.state === "delivered" ? [`Conveyor opened a ${noun}: ${(delivery?.payload.output as { url: string } | undefined)?.url ?? "none"}`]
+    : run.state === "cancelled" ? ["Conveyor cancelled this run. Nothing was delivered."]
     : run.state === "needs_person" ? [
-      "Foundry stopped and needs a person. Nothing was delivered.",
+      "Conveyor stopped and needs a person. Nothing was delivered.",
       "",
       ...(stopped?.failures?.length ? [`- Failing gates: ${stopped.failures.join(", ")}`] : []),
       ...(stopped?.reason ? [`- ${stopped.reason.split("\n")[0]!.slice(0, 300)}`] : []),
@@ -1057,7 +1057,7 @@ export function endText(run: RunRow, events: Event[], noun: string = "pull reque
         ? [`- ${finished.reason}`, "- Add them to the project's dependencies and lockfile, and label it again."] : []),
       ...(stopped?.blocking ?? []).map((b) => `- Blocking: ${b}`),
     ]
-    : ["Foundry's run failed. Nothing was delivered.", "", `- ${whyFailed(finished.reason, steps)}`];
+    : ["Conveyor's run failed. Nothing was delivered.", "", `- ${whyFailed(finished.reason, steps)}`];
   return [
     ...lines,
     "",
@@ -1081,8 +1081,8 @@ export const planId = (run: Pick<RunRow, "runId">, gate: Pick<GateRow, "step" | 
 /** The commands that answer a gate, as a list. */
 const answers = (run: RunRow, gate: GateRow, form: Project["approval"] = "command"): string[] => (gate.choices.includes("approve")
   ? [
-    `- Approve: \`/foundry approve ${planId(run, gate)}\`${form === "command" ? "" : ", or react with 👍 to this plan's comment"}${form === "plain-words" ? ", or write the comment `Plan approved`" : ""}`, "- Reject, with the reason: `/foundry reject <reason>`", "- Stop: `/foundry cancel`"]
-  : ["- Answer: `/foundry answer <text>`", "- Stop: `/foundry cancel`"]);
+    `- Approve: \`/convey approve ${planId(run, gate)}\`${form === "command" ? "" : ", or react with 👍 to this plan's comment"}${form === "plain-words" ? ", or write the comment `Plan approved`" : ""}`, "- Reject, with the reason: `/convey reject <reason>`", "- Stop: `/convey cancel`"]
+  : ["- Answer: `/convey answer <text>`", "- Stop: `/convey cancel`"]);
 
 /** The reply to a comment that did not answer a waiting gate. */
 export function helpText(run: RunRow, gate: GateRow, why: string, form?: Project["approval"]): string {
@@ -1118,13 +1118,13 @@ function shortened(line: string, limit: number): string {
 
 /** The first line of a plan that goes on by the label. */
 const goingText = (fast: FastDecision): string =>
-  `Foundry's plan goes on without waiting: \`${fast.label}\` was added${fast.by ? ` by @${fast.by}` : ""}, an approver, before the plan was ready.`;
+  `Conveyor's plan goes on without waiting: \`${fast.label}\` was added${fast.by ? ` by @${fast.by}` : ""}, an approver, before the plan was ready.`;
 const keptText = (fast: FastDecision): string => `\`${fast.label}\` does not apply: ${fast.reason}.`;
 
 /** The short comment for a decision about the label that was made after the plan's own comment. */
 function lateText(run: RunRow, gate: GateRow, fast: FastDecision): string {
   return [
-    ...(fast.outcome === "given" ? [goingText(fast), "", "- Stop it: `/foundry cancel`"] : [keptText(fast), "", "The plan still waits for approval."]),
+    ...(fast.outcome === "given" ? [goingText(fast), "", "- Stop it: `/convey cancel`"] : [keptText(fast), "", "The plan still waits for approval."]),
     "", "<details><summary>For agents</summary>", "", `Run: ${run.runId}`, `Step: ${gate.step} (visit ${gate.visit})`, "", "</details>", "",
   ].join("\n");
 }
@@ -1135,14 +1135,14 @@ export function askText(run: RunRow, gate: GateRow, commands: boolean, base?: st
   const question = gate.choices.includes("answer");
   const id = planId(run, gate);
   const going = fast?.outcome === "given";
-  const how = going ? ["- Stop it: `/foundry cancel`"] : !commands
+  const how = going ? ["- Stop it: `/convey cancel`"] : !commands
     ? ["- Answer with the CLI or MCP: only approvers named in the project file can answer here, and none are."]
     : answers(run, gate, form);
   const unlisted = PROTECT_STEPS.includes(gate.step);
   const files = protect?.files ?? [];
   return [
     going ? goingText(fast!)
-    : question ? "Foundry has a question." : unlisted ? "Foundry stopped: the change touches protected files the plan did not list." : "Foundry needs the plan approved.",
+    : question ? "Conveyor has a question." : unlisted ? "Conveyor stopped: the change touches protected files the plan did not list." : "Conveyor needs the plan approved.",
     "",
     ...lines.slice(0, 2).map((l) => shortened(l, 300)),
     // The acceptance points and the pages to photograph are part of what the thumbs-up approves.
@@ -1150,7 +1150,7 @@ export function askText(run: RunRow, gate: GateRow, commands: boolean, base?: st
     ...(files.length ? [
       "", `Protected files this plan lists: ${files.map((f) => `\`${f}\``).join(", ")}.`,
       ...(protect!.typed
-        ? ["Approving allows them only with the allow line. Copy both lines into one new comment:", "", "```", `/foundry approve ${id}`, allowLine(files), "```"]
+        ? ["Approving allows them only with the allow line. Copy both lines into one new comment:", "", "```", `/convey approve ${id}`, allowLine(files), "```"]
         : ["Approving the plan allows exactly these files, and no others."]),
     ] : []),
     ...(fast?.outcome === "kept" ? ["", keptText(fast)] : []),
@@ -1166,7 +1166,7 @@ export function askText(run: RunRow, gate: GateRow, commands: boolean, base?: st
     `Plan: ${id}`,
     `Choices: ${gate.choices.join(", ")}`,
     `Open until: ${new Date(gate.expiresAt).toISOString()}`,
-    `CLI: \`foundry gate answer ${run.runId} ${gate.step} --choice ${gate.choices[0]}\``,
+    `CLI: \`convey gate answer ${run.runId} ${gate.step} --choice ${gate.choices[0]}\``,
     "",
     "~~~~text",
     gate.question,
@@ -1202,19 +1202,19 @@ export function reviseText(run: RunRow, events: Event[], pictures: Posted = NO_P
   const { branch: to = "the branch", oversize } = (delivery?.payload.output ?? {}) as { branch?: string; oversize?: string };
   const lines =
     run.state === "delivered" ? [
-      catchUp ? `Foundry brought ${to} up to date with its target branch. It is not counted: ${round} of ${MAX_REVISIONS} revisions are used.` : `Foundry pushed revision ${round} of ${MAX_REVISIONS} to ${to}.`,
+      catchUp ? `Conveyor brought ${to} up to date with its target branch. It is not counted: ${round} of ${MAX_REVISIONS} revisions are used.` : `Conveyor pushed revision ${round} of ${MAX_REVISIONS} to ${to}.`,
       ...(summary ? [summary.split("\n")[0]!.slice(0, 300)] : []), ...(oversize ? [oversize] : [])]
-    : run.state === "cancelled" ? [`Foundry cancelled ${named}. Nothing was pushed.`]
+    : run.state === "cancelled" ? [`Conveyor cancelled ${named}. Nothing was pushed.`]
     : run.state === "needs_person" ? [
-      `Foundry could not finish ${named} and needs a person. Nothing was pushed.`,
+      `Conveyor could not finish ${named} and needs a person. Nothing was pushed.`,
       ...(stopped?.failures?.length ? [`Failing gates: ${stopped.failures.join(", ")}`] : []),
       ...(stopped?.rules?.findings ?? []).filter((f) => f.rule === "change-size" && f.mode === "block").map((f) => `${f.reason}.`),
       ...(stopped?.too_big ? [finished.reason] : []),
       ...(stopped?.blocking ?? []).map((b) => `Blocking: ${b}`),
     ]
-    : [catchUp ? "Foundry failed at bringing the branch up to date. Nothing was pushed." : `Foundry's revision ${round} failed. Nothing was pushed.`, `Reason: ${whyFailed(finished.reason, steps)}`];
+    : [catchUp ? "Conveyor failed at bringing the branch up to date. Nothing was pushed." : `Conveyor's revision ${round} failed. Nothing was pushed.`, `Reason: ${whyFailed(finished.reason, steps)}`];
   const unread = manifest.ticket.revise?.checksUnread;
-  if (unread) lines.push(`Foundry could not read the failed checks (${unread}), so this revision was made without them.`);
+  if (unread) lines.push(`Conveyor could not read the failed checks (${unread}), so this revision was made without them.`);
   const madeUp = run.state === "delivered" ? madeUpData(steps.map((s) => s.output)) : [];
   return [
     ...lines, ...(pictures.line ? [`Browser: ${pictures.line}`] : []), ...(madeUp.length ? ["", ...madeUpText(madeUp).slice(0, -1)] : []), ...(pictures.section.length ? ["", ...pictures.section] : []),

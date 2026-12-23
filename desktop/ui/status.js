@@ -8,10 +8,10 @@ function words(outcome, host) {
   switch (outcome?.kind) {
     case "name-not-found": return ["Tailscale looks off on this computer", "Turn it on. The app checks again every 10 seconds.", "wait"];
     case "no-answer": return [`${name} is not answering`, "It may be asleep or offline. The app checks again every 10 seconds.", "wait"];
-    case "service-down": return [`The Foundry service is not running`, `${name} is on. The app checks again every 10 seconds.`, "down"];
-    case "wrong-address": return ["Foundry does not answer to this address", "Change it to the address you use in a browser.", "down"];
-    case "other": return ["Foundry could not be reached", "The app checks again every 10 seconds.", "down"];
-    case "ok": return ["Opening Foundry…", "", "checking"];
+    case "service-down": return [`The Conveyor service is not running`, `${name} is on. The app checks again every 10 seconds.`, "down"];
+    case "wrong-address": return ["Conveyor does not answer to this address", "Change it to the address you use in a browser.", "down"];
+    case "other": return ["Conveyor could not be reached", "The app checks again every 10 seconds.", "down"];
+    case "ok": return ["Opening Conveyor…", "", "checking"];
     default: return ["Checking the address…", "", "checking"];
   }
 }
@@ -22,7 +22,7 @@ async function render() {
   const { address, version, outcome, view } = await invoke("status");
   const about = view === "about";
   const editing = view === "address";
-  const [title, help, tone] = about ? ["About Foundry", "", "calm"] : editing ? ["Change address", "", "calm"] : words(outcome, new URL(address).hostname);
+  const [title, help, tone] = about ? ["About Conveyor", "", "calm"] : editing ? ["Change address", "", "calm"] : words(outcome, new URL(address).hostname);
   const beacon = document.querySelector(".beacon");
   if (!beacon.classList.contains(tone)) beacon.className = `beacon ${tone}`;
   set("title", title);
@@ -65,7 +65,7 @@ theme.onclick = () => {
   const next = root.dataset.theme === "dark" ? "light" : "dark";
   root.classList.add("theming");
   root.dataset.theme = next;
-  try { localStorage.setItem("foundry-theme", next); localStorage.removeItem("conveyor-theme"); } catch {}
+  try { localStorage.setItem("conveyor-theme", next); localStorage.removeItem("foundry-theme"); } catch {}
   showMode();
   setTimeout(() => root.classList.remove("theming"), 420);
 };

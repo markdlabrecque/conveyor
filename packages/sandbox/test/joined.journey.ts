@@ -11,7 +11,7 @@ import { existsSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { checkPng, replay } from "@foundry/kernel";
+import { checkPng, replay } from "@conveyor/kernel";
 import { commitAll, git, write } from "../../trackers/test/support.ts";
 import { internetless, keep, nothingLeft, through, timeout } from "./joined-support.ts";
 import { scratch } from "../../kernel/test/scratch.ts";

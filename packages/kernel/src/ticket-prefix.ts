@@ -29,7 +29,7 @@ export const ticketNumber = (id: string, prefix: string, legacy?: string): numbe
   return match && (match[1] === prefix || (legacy !== undefined && match[1] === legacy)) ? Number(match[2]) : null;
 };
 
-/** The prefix worked out from the id the project has by the other product name (FND, CNV); none for other projects. */
+/** The prefix worked out from the id the project has by the other product name (CNV, FND); none for other projects. */
 export const otherTicketPrefix = (project: Pick<Project, "id">): string | undefined => {
   const other = bothNames(project.id)[1];
   return other === undefined ? undefined : ticketPrefixOf({ id: other });

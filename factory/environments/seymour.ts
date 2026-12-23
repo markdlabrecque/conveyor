@@ -1,4 +1,4 @@
-import { environment } from "@foundry/kernel";
+import { environment } from "@conveyor/kernel";
 
 // Seymour's own scripts/check also runs `npm ci`, `npm audit` and the advisories of `cargo deny`, which need a network
 // the gates do not have. Setup fetches both lockfiles' packages (the only time a run reaches the network); the gates
@@ -14,7 +14,7 @@ export default environment("seymour", {
   // A run's CARGO_HOME is in the container's home, not the image's /opt/cargo, which holds only the crates of the tools.
   packages: [
     "node_modules at the repository root (npm ci has run)",
-    "/home/foundry/.cargo/registry/src/*/<crate>-<version>, the source of every Rust crate in Cargo.lock; laravel-rust's documentation is in its docs folder",
+    "/home/conveyor/.cargo/registry/src/*/<crate>-<version>, the source of every Rust crate in Cargo.lock; laravel-rust's documentation is in its docs folder",
   ],
   setup: ["cargo fetch --locked", "npm ci --ignore-scripts --no-audit --no-fund"],
   egress: ["crates", "npm"],

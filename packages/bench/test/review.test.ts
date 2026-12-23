@@ -11,16 +11,16 @@ import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { loadDefinitions } from "@foundry/kernel";
+import { loadDefinitions } from "@conveyor/kernel";
 import {
   askReviewer, catches, loadReviewSet, reviewSetDir, namesFile, namesFix, pendingReviews, formatScores, renderReview, reviewStep, runReviewBench, saturation, savedReviews, scoreModel,
   type Label, type ReviewItem,
-} from "@foundry/bench";
+} from "@conveyor/bench";
 import { commitAll, git } from "../../kernel/test/support.ts";
 import { scratch } from "../../kernel/test/scratch.ts";
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
-const CLI = fileURLToPath(new URL("../../cli/src/foundry.ts", import.meta.url));
+const CLI = fileURLToPath(new URL("../../cli/src/conveyor.ts", import.meta.url));
 const recorded = JSON.parse(readFileSync(join(ROOT, "packages/trackers/test/fixtures/reviews/fleet-77.json"), "utf8"));
 
 const DEBIAN: Label = { file: "crates/fleet/src/cves/debian.rs", kind: "bug", severity: "blocking", match: ["running image|built_by"] };
@@ -256,7 +256,7 @@ function factoryWithSet(items: ReviewItem[]): { factory: string; data: string; c
 const cli = (env: NodeJS.ProcessEnv, factory: string, data: string, ...args: string[]) =>
   spawnSync("node", [CLI, "--factory", factory, "--data", data, "bench", "review", ...args], { env: { ...env, NODE_NO_WARNINGS: "1" }, encoding: "utf8", timeout: 120_000 });
 
-test("foundry bench review runs nothing without --yes, then scores what the models answered, and a replay costs nothing", () => {
+test("convey bench review runs nothing without --yes, then scores what the models answered, and a replay costs nothing", () => {
   const { factory, data, commit } = factoryWithSet([item("revised-1"), clean("clean-1"), item("dropped-1", { b: [] })]);
   const fake = standIn();
   const plan = cli(fake.env, factory, data, "--model", "claude-opus-5-5,claude-sonnet-5-5", "--trials", "2", "--json");

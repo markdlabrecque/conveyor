@@ -1,11 +1,11 @@
 // The played trackers, in the same terms for both: a repository on disk served by the played host, an issue
-// labelled foundry:ready, people who write on it, and Foundry's intake polling it with the played model.
+// labelled conveyor:ready, people who write on it, and Conveyor's intake polling it with the played model.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { after } from "node:test";
-import { Engine, Scheduler, SqliteJournal, type Executor, type Project, type RunRow } from "@foundry/kernel";
-import { GitHubForge, GitHubTickets, GitLabForge, GitLabTickets, Intake, TicketDeliverer } from "@foundry/trackers";
+import { Engine, Scheduler, SqliteJournal, type Executor, type Project, type RunRow } from "@conveyor/kernel";
+import { GitHubForge, GitHubTickets, GitLabForge, GitLabTickets, Intake, TicketDeliverer } from "@conveyor/trackers";
 import { standIn as github } from "./github-stand-in.ts";
 import { standIn as gitlab } from "./gitlab-stand-in.ts";
 import { approvers, box, commitAll, configure, git, playedModel, write, type Play } from "./support.ts";
@@ -38,7 +38,7 @@ export async function played(kind: "github" | "gitlab", play: Play, approving: s
     : { source: new GitLabTickets({ ...(hosted as Awaited<ReturnType<typeof gitlab>>).options, ...named }), forge: new GitLabForge((hosted as Awaited<ReturnType<typeof gitlab>>).options) });
   const issue = hosted.issue(7, "Slugs keep extra spaces as dashes", "slug() should trim.");
   const prefix2 = prefix.toLowerCase();
-  const branch = `foundry/${prefix2}7-slugs-keep-extra-spaces-as-dashes`;
+  const branch = `conveyor/${prefix2}7-slugs-keep-extra-spaces-as-dashes`;
   const bare = join(made.base, "pilot.git");
   /** What a person does: a commit of their own on a branch of the repository, pushed to it. */
   const pushAs = (onBranch: string, files: { [path: string]: string }, message: string, by = { name: "Pat", email: "pat@example.com" }) => {
@@ -60,19 +60,19 @@ export async function played(kind: "github" | "gitlab", play: Play, approving: s
   const people = {
     labels: () => issue.labels.slice().sort(),
     say: (login: Login, body: string, options?: { at?: number; edited?: boolean; trusted?: boolean }) => (hosted as any).say(issue, login, body, options),
-    /** A thumbs-up on Foundry's newest comment that holds `holds`, or its newest comment; `edited` changes that comment afterwards. */
+    /** A thumbs-up on Conveyor's newest comment that holds `holds`, or its newest comment; `edited` changes that comment afterwards. */
     react: (login: Login, options: { at?: number; holds?: string; content?: string } = {}) =>
-      (hosted as any).react(issue, options.holds ?? "foundry-comment: ", login, options.content, options.at),
+      (hosted as any).react(issue, options.holds ?? "conveyor-comment: ", login, options.content, options.at),
     /** A person puts a label on the issue; the tracker's events say who. */
     label: (login: Login, name: string, at?: number) => (hosted as any).addLabel(issue, login, name, at),
-    editOurs: (holds = "foundry-comment: ") => (hosted as any).edit(issue, holds),
-    /** What Foundry itself wrote on the issue. */
-    ours: () => ("comments" in issue ? issue.comments : issue.notes).filter((c: any) => c.body.includes("<!-- foundry-")).map((c: any) => c.body as string),
-    /** What Foundry itself wrote on the change request. */
+    editOurs: (holds = "conveyor-comment: ") => (hosted as any).edit(issue, holds),
+    /** What Conveyor itself wrote on the issue. */
+    ours: () => ("comments" in issue ? issue.comments : issue.notes).filter((c: any) => c.body.includes("<!-- conveyor-")).map((c: any) => c.body as string),
+    /** What Conveyor itself wrote on the change request. */
     onChange: () => ((kind === "github" ? (hosted as any).pulls[0].comments : (hosted as any).merges[0].notes) as { body: string }[])
-      .filter((c) => c.body.includes("<!-- foundry-")).map((c) => c.body),
+      .filter((c) => c.body.includes("<!-- conveyor-")).map((c) => c.body),
     /** The plan the newest question names. */
-    plan: () => /\/foundry approve ([0-9a-f]{10})/.exec(people.ours().at(-1)!)?.[1]!,
+    plan: () => /\/convey approve ([0-9a-f]{10})/.exec(people.ours().at(-1)!)?.[1]!,
   };
   const start = () => {
     const engine = new Engine({
@@ -83,7 +83,7 @@ export async function played(kind: "github" | "gitlab", play: Play, approving: s
     const warnings: string[] = [];
     const intake = new Intake({
       engine, scheduler, root: made.factory,
-      tracker: (p: Project) => (p.id === projectId ? { ...sources(), label: "foundry:ready" } : null),
+      tracker: (p: Project) => (p.id === projectId ? { ...sources(), label: "conveyor:ready" } : null),
       owns: (id) => id.startsWith(prefix),
       warn: (message) => void warnings.push(message),
     });

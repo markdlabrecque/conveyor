@@ -1,5 +1,5 @@
 // Intent: the captain's ask, "for each real-ticket bench case FOUN-197 adds, add a planner start and an implementer start to
-// the one-role harness. The implementer's approved plan is the plan recorded in the live Foundry journal for that ticket. The
+// the one-role harness. The implementer's approved plan is the plan recorded in the live Conveyor journal for that ticket. The
 // check is the case's hidden check; client code stays in the local bench data folder." The journal is a real SQLite file read
 // the way the service's is, the repository a real git remote fetched into the data folder, and the engine, gates, forge and
 // hidden check are real; only the model under test is played.
@@ -9,8 +9,8 @@ import { join } from "node:path";
 import { before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
-import type { AgentBackend, Json } from "@foundry/kernel";
-import { approvedPlan, loadCases, loadStarts, pinStarts, runRole, writeRealStarts } from "@foundry/bench";
+import type { AgentBackend, Json } from "@conveyor/kernel";
+import { approvedPlan, loadCases, loadStarts, pinStarts, runRole, writeRealStarts } from "@conveyor/bench";
 import { missed } from "../src/role/expects.ts";
 import { commitAll, factoryWithTwoPrompts, git } from "./support.ts";
 

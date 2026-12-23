@@ -1,8 +1,8 @@
 {
-  "name": "@foundry/bench",
+  "name": "@conveyor/bench",
   "version": "0.2.0",
   "private": true,
   "type": "module",
   "exports": { ".": "./src/index.ts" },
-  "dependencies": { "@foundry/agent": "0.2.0", "@foundry/kernel": "0.2.0", "@foundry/trackers": "0.2.0" }
+  "dependencies": { "@conveyor/agent": "0.2.0", "@conveyor/kernel": "0.2.0", "@conveyor/trackers": "0.2.0" }
 }

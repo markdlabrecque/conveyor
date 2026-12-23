@@ -5,8 +5,8 @@ import { execFile } from "node:child_process";
 import {
   type ChangeCommit, type ChangeRequest, type FailedCheck, type Forge, type ReviewForge, type ReviewThread, type TicketComment,
   type CommentReactions, type ErrorClass, type TicketSource, type TrackedTicket,
-} from "@foundry/kernel";
-import { holdsMark, isFoundryCommand, isOwnText, OWN_KEY } from "./commands.ts";
+} from "@conveyor/kernel";
+import { holdsMark, isConveyorCommand, isOwnText, OWN_KEY } from "./commands.ts";
 import { updateMirror } from "./mirror.ts";
 import { ticketNumber } from "./ticket-id.ts";
 
@@ -27,8 +27,8 @@ export const DEFAULT_SERVER = "https://git.affinitybridge.com";
 export const PROJECT_PATH = /^[A-Za-z0-9_][A-Za-z0-9_.-]*(\/[A-Za-z0-9_][A-Za-z0-9_.-]*)+$/;
 /** Developer and above. Anyone else who can comment must not reach an agent's prompt. */
 const TRUSTED_LEVEL = 30;
-/** Marks what Foundry wrote, so that it is found again and never read as part of a ticket. */
-const MARK = "<!-- foundry-";
+/** Marks what Conveyor wrote, so that it is found again and never read as part of a ticket. */
+const MARK = "<!-- conveyor-";
 /** GitLab's refusal of a merge request whose branch was pushed a moment ago and is not visible to its API yet. */
 const BRANCH_NOT_VISIBLE = JSON.stringify({ source_branch: ["does not exist"] });
 /** How long, and how often, a merge waits while GitLab still works out whether a merge request can be merged. */
@@ -36,7 +36,7 @@ export const MERGE_STATUS_WAIT = { tries: 5, ms: 1000 };
 const STATUS_PENDING = new Set(["checking", "unchecked", "preparing"]);
 const STATUS_OK = new Set(["mergeable", "ci_must_pass", "ci_still_running"]);
 const LABEL_COLOR = "#1d76db";
-const LABEL_DESCRIPTION = "Foundry starts a run on this issue";
+const LABEL_DESCRIPTION = "Conveyor starts a run on this issue";
 
 export const gitlabIssueNumber = (id: string, prefix = "GL", other?: string): number | null =>
   ticketNumber(id, prefix, "GL") ?? (other ? ticketNumber(id, other) : null);
@@ -84,7 +84,7 @@ class Client {
 
   async problem(): Promise<string | null> {
     if (!PROJECT_PATH.test(this.repository)) return `"${this.repository}" is not a GitLab project path such as group/name`;
-    if (!this.#token) return "FOUNDRY_GITLAB_TOKEN is not set";
+    if (!this.#token) return "CONVEYOR_GITLAB_TOKEN is not set";
     try {
       await this.project();
       return null;
@@ -107,7 +107,7 @@ class Client {
       headers: {
         accept: "application/json",
         "private-token": this.#token,
-        "user-agent": "foundry",
+        "user-agent": "conveyor",
         ...(body !== undefined && { "content-type": "application/json" }),
       },
       ...(body !== undefined && { body: JSON.stringify(body) }),
@@ -129,7 +129,7 @@ class Client {
     const form = new FormData();
     form.append("file", new Blob([new Uint8Array(bytes)], { type: "image/png" }), name);
     const response = await fetch(`${this.#server}/api/v4/projects/${encodeURIComponent(this.repository)}/uploads`, {
-      method: "POST", redirect: "error", signal: AbortSignal.timeout(60_000), headers: { "private-token": this.#token, "user-agent": "foundry" }, body: form,
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(60_000), headers: { "private-token": this.#token, "user-agent": "conveyor" }, body: form,
     });
     const text = await response.text();
     if (!response.ok) throw new GitLabError(`GitLab POST ${this.repository}/uploads: ${response.status}`, response.status, text.slice(0, 200));
@@ -141,7 +141,7 @@ class Client {
   /** A plain-text answer, such as a job's trace. */
   async text(path: string): Promise<string> {
     const response = await fetch(`${this.#server}/api/v4/projects/${encodeURIComponent(this.repository)}${path}`, {
-      redirect: "error", signal: AbortSignal.timeout(30_000), headers: { "private-token": this.#token, "user-agent": "foundry" },
+      redirect: "error", signal: AbortSignal.timeout(30_000), headers: { "private-token": this.#token, "user-agent": "conveyor" },
     });
     if (!response.ok) throw new GitLabError(`GitLab GET ${this.repository}${path}: ${response.status}`, response.status);
     return response.text();
@@ -240,7 +240,7 @@ export class GitLabTickets implements TicketSource {
     const notes = (await this.#client.list<Note>(`/issues/${iid}/notes?sort=asc&order_by=created_at`))
       .filter((n) => !n.system && !isOwnText(n.body ?? ""));
     const comments: string[] = [];
-    for (const note of notes) if (!isFoundryCommand(note.body ?? "") && await this.#client.trusted(note.author.id)) comments.push(note.body ?? "");
+    for (const note of notes) if (!isConveyorCommand(note.body ?? "") && await this.#client.trusted(note.author.id)) comments.push(note.body ?? "");
     return {
       open: issue.state === "opened",
       ticket: { id, title: issue.title, body: issue.description ?? "", comments, labels: issue.labels, priority: 3 },
@@ -356,8 +356,8 @@ export class GitLabForge implements Forge, ReviewForge {
     const ref = `refs/heads/${branch}`;
     const listed = await this.#client.git(repository, "ls-remote", this.#client.remote, ref);
     if (!listed.trim()) return null;
-    await this.#client.git(repository, "fetch", "--quiet", "--no-tags", this.#client.remote, `+${ref}:refs/foundry/tip`);
-    return (await this.#client.git(repository, "rev-parse", "refs/foundry/tip")).trim();
+    await this.#client.git(repository, "fetch", "--quiet", "--no-tags", this.#client.remote, `+${ref}:refs/conveyor/tip`);
+    return (await this.#client.git(repository, "rev-parse", "refs/conveyor/tip")).trim();
   }
 
   async threads(request: ChangeRequest): Promise<ReviewThread[]> {
@@ -445,7 +445,7 @@ export class GitLabForge implements Forge, ReviewForge {
       title: request.title,
       source_branch: request.branch,
       target_branch: request.base ?? (await this.#client.project()).default_branch,
-      description: `${request.body}\n<!-- foundry-key: ${request.key} -->\n`,
+      description: `${request.body}\n<!-- conveyor-key: ${request.key} -->\n`,
       remove_source_branch: false,
     }).catch((error: unknown) => {
       if (error instanceof GitLabError && error.status === 400 && error.reason === BRANCH_NOT_VISIBLE) error.errorClass = "passing";

@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { hashOf, type Json } from "@foundry/kernel";
+import { hashOf, type Json } from "@conveyor/kernel";
 import { loadCases, type BenchCase } from "../cases.ts";
 import { missed, type Expects } from "./expects.ts";
 import { startsDir, type StartDef } from "./start.ts";
@@ -58,7 +58,7 @@ function startsOf(c: BenchCase, plan: { [k: string]: Json }): { planner: StartDe
 
 /**
  * Writes `starts/planner` and `starts/implementer` of every real case (or the named ones) from the journal. A start whose
- * data did not change is left as it is, pin included; one that changed loses its pin until `foundry bench pin` writes it.
+ * data did not change is left as it is, pin included; one that changed loses its pin until `convey bench pin` writes it.
  * Returns the ids of the starts written.
  */
 export async function writeRealStarts(options: { factory: string; journal: string; cases?: string[] }): Promise<string[]> {

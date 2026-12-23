@@ -7,12 +7,12 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { delimiter, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-import { lockPath } from "@foundry/kernel";
+import { lockPath } from "@conveyor/kernel";
 import { dataDirectory, defaultName, rollback, upgrade, versionDirectory, type ServiceFlags } from "../src/service.ts";
 import { commitAll, git, sandbox, write, clean } from "../../kernel/test/support.ts";
 import { scratch } from "../../kernel/test/scratch.ts";
 
-const CLI = fileURLToPath(new URL("../src/foundry.ts", import.meta.url));
+const CLI = fileURLToPath(new URL("../src/conveyor.ts", import.meta.url));
 
 function setEnv(t: TestContext, values: { [name: string]: string }): void {
   const before = Object.keys(values).map((name) => [name, process.env[name]] as const);
@@ -51,7 +51,7 @@ test("an upgrade and a rollback each start the program file that version holds",
   const data = join(base, "data");
   write(versionDirectory(data, old), { "packages/cli/src/foundry.ts": "" });
   write(data, { "service.json": JSON.stringify({ source, factory, current: old, previous: null }) });
-  mkdirSync(join(base, "run", "foundry"), { recursive: true });
+  mkdirSync(join(base, "run", "conveyor"), { recursive: true });
   writeFileSync(lockPath(factory), JSON.stringify({ pid: process.pid, start: null, since: 0, factory, data }));
 
   const flags: ServiceFlags = { name: "product", data, executor: "local", credentials: join(base, "credentials"), stopSeconds: 5, start: true, retention: [] };
@@ -68,38 +68,38 @@ test("an upgrade and a rollback each start the program file that version holds",
 test("an installed service is found under either name's folder and service name", (t) => {
   const base = scratch("installed");
   setEnv(t, { XDG_DATA_HOME: join(base, "share"), XDG_CONFIG_HOME: join(base, "config") });
-  assert.equal(defaultName(), "foundry");
-  write(base, { "share/conveyor/conveyor/service.json": "{}", "config/systemd/user/conveyor.service": "" });
-  assert.equal(dataDirectory("conveyor"), join(base, "share", "conveyor", "conveyor"));
   assert.equal(defaultName(), "conveyor");
   write(base, { "share/foundry/foundry/service.json": "{}", "config/systemd/user/foundry.service": "" });
+  assert.equal(dataDirectory("foundry"), join(base, "share", "foundry", "foundry"));
   assert.equal(defaultName(), "foundry");
+  write(base, { "share/conveyor/conveyor/service.json": "{}", "config/systemd/user/conveyor.service": "" });
+  assert.equal(defaultName(), "conveyor");
 });
 
-test("CONVEYOR_ variables are honoured, and outrank FOUNDRY_ ones", () => {
+test("the old FOUNDRY_ variables are still honoured", () => {
   const box = sandbox();
   const home = join(box.base, "moved");
-  const listed = spawnSync(process.execPath, [CLI, "gate", "list", "--factory", box.factory], { encoding: "utf8", env: { ...clean(), XDG_DATA_HOME: join(box.base, "share"), CONVEYOR_HOME: home } });
+  const listed = spawnSync(process.execPath, [CLI, "gate", "list", "--factory", box.factory], { encoding: "utf8", env: { ...clean(), XDG_DATA_HOME: join(box.base, "share"), FOUNDRY_HOME: home } });
   assert.equal(listed.status, 0, listed.stderr);
   assert.equal(existsSync(join(home, "journal.sqlite")), true);
-  const refused = box.cli(["run", "--project", "greeter", "--ticket", box.ticket("T-1")], { CONVEYOR_EXECUTOR: "neither" });
+  const refused = box.cli(["run", "--project", "greeter", "--ticket", box.ticket("T-1")], { CONVEYOR_EXECUTOR: "", FOUNDRY_EXECUTOR: "neither" });
   assert.match(refused.err, /--executor takes docker or local, not "neither"/);
 });
 
-test("a checkout whose data is in .conveyor is read there", () => {
+test("a checkout whose data is in .foundry is read there", () => {
   const box = sandbox();
-  mkdirSync(join(box.factory, ".conveyor"));
+  mkdirSync(join(box.factory, ".foundry"));
   const listed = spawnSync(process.execPath, [CLI, "gate", "list", "--factory", box.factory], { encoding: "utf8", env: { ...clean(), XDG_DATA_HOME: join(box.base, "share") } });
   assert.equal(listed.status, 0, listed.stderr);
-  assert.equal(existsSync(join(box.factory, ".conveyor", "journal.sqlite")), true);
-  assert.equal(existsSync(join(box.factory, ".foundry")), false);
+  assert.equal(existsSync(join(box.factory, ".foundry", "journal.sqlite")), true);
+  assert.equal(existsSync(join(box.factory, ".conveyor")), false);
 });
 
-test("a server given its token as CONVEYOR_MCP_TOKEN accepts it", { timeout: 60_000 }, async (t) => {
+test("a server given its token as FOUNDRY_MCP_TOKEN accepts it", { timeout: 60_000 }, async (t) => {
   const box = sandbox();
-  const token = "conveyor-test-token-0123456789";
+  const token = "foundry-test-token-0123456789";
   const child = spawn(process.execPath, [CLI, "serve", "--port", "0", "--stop-seconds", "2", "--factory", box.factory, "--data", box.data],
-    { env: { ...clean(), XDG_RUNTIME_DIR: join(box.base, "run"), CONVEYOR_MCP_TOKEN: token } });
+    { env: { ...clean(), XDG_RUNTIME_DIR: join(box.base, "run"), FOUNDRY_MCP_TOKEN: token } });
   t.after(() => void child.kill("SIGKILL"));
   let out = "";
   const url = await new Promise<string>((resolve, reject) => {

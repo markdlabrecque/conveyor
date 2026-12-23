@@ -8,17 +8,17 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { ClaudeCode } from "@foundry/agent";
-import { Engine, loadDefinitions, replay, SqliteJournal } from "@foundry/kernel";
-import { DockerExecutor } from "@foundry/sandbox";
-import { LocalForge, TicketDeliverer } from "@foundry/trackers";
+import { ClaudeCode } from "@conveyor/agent";
+import { Engine, loadDefinitions, replay, SqliteJournal } from "@conveyor/kernel";
+import { DockerExecutor } from "@conveyor/sandbox";
+import { LocalForge, TicketDeliverer } from "@conveyor/trackers";
 import { box, git, ticket } from "./support.ts";
 
 // Without the line breaks a pasted token may carry, as the executor sends it.
 const token = process.env.CLAUDE_CODE_OAUTH_TOKEN?.replace(/\s/g, "");
 /** The transcripts and the change request are kept here, ignored by git, to be read after. */
-const KEPT = fileURLToPath(new URL("../../../.foundry/live-workflow/", import.meta.url));
-const BRANCH = "foundry/sa-1-slugs-keep-extra-spaces-as-dashes";
+const KEPT = fileURLToPath(new URL("../../../.conveyor/live-workflow/", import.meta.url));
+const BRANCH = "conveyor/sa-1-slugs-keep-extra-spaces-as-dashes";
 
 test("real models take the sample ticket to a merge request", { skip: token ? false : "CLAUDE_CODE_OAUTH_TOKEN is not set", timeout: 1_800_000 }, async () => {
   const made = box();

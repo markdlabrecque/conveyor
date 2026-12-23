@@ -8,8 +8,8 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { checkProject, command, environment, formatCheck, project } from "@foundry/kernel";
-import { DockerExecutor } from "@foundry/sandbox";
+import { checkProject, command, environment, formatCheck, project } from "@conveyor/kernel";
+import { DockerExecutor } from "@conveyor/sandbox";
 import { commitAll, git, write } from "../../kernel/test/support.ts";
 import { docker, manifest, outputs, reason, runGraph, sandbox, useEnvironment } from "./support.ts";
 import { scratch } from "../../kernel/test/scratch.ts";
@@ -78,15 +78,15 @@ test("a project is not ready when a gate fails, varies or tries the network; no 
   assert.match(formatCheck(report), /not ready$/);
 });
 
-test("foundry project check exits 1 when not ready and 0 when ready", () => {
+test("convey project check exits 1 when not ready and 0 when ready", () => {
   const box = sandbox();
-  const gate = (run: string) => `import { project } from "@foundry/kernel";\nexport default project("greeter", { repo: "../greeter", environment: "node-24", gates: [{ name: "g", run: ${JSON.stringify(run)} }], workflow: "fix-and-test" });\n`;
+  const gate = (run: string) => `import { project } from "@conveyor/kernel";\nexport default project("greeter", { repo: "../greeter", environment: "node-24", gates: [{ name: "g", run: ${JSON.stringify(run)} }], workflow: "fix-and-test" });\n`;
   useEnvironment(box, { image: "node:24-slim" }, { "factory/projects/greeter.ts": gate("exit 1") });
-  const bad = box.cli(["project", "check", "greeter"], { FOUNDRY_EXECUTOR: "docker" });
+  const bad = box.cli(["project", "check", "greeter"], { CONVEYOR_EXECUTOR: "docker" });
   assert.equal(bad.code, 1, bad.err);
   assert.match(bad.out, /gate g: FAILS/);
   useEnvironment(box, { image: "node:24-slim" }, { "factory/projects/greeter.ts": gate("true") });
-  const good = box.cli(["project", "check", "greeter"], { FOUNDRY_EXECUTOR: "docker" });
+  const good = box.cli(["project", "check", "greeter"], { CONVEYOR_EXECUTOR: "docker" });
   assert.equal(good.code, 0, good.err);
   assert.match(good.out, /\nready\n$/);
 });
@@ -138,7 +138,7 @@ test("a tampered lockfile cannot send the fetch to another host: it is refused",
 test("with the stop answer, a ticket that adds a package ends needs_person and names the packages", async () => {
   const box = sandbox();
   useEnvironment(box, { image: "node:24-slim" }, {
-    "factory/projects/greeter.ts": `import { project } from "@foundry/kernel";\nexport default project("greeter", { repo: "../greeter", environment: "node-24", dependencies: "stop", gates: [{ name: "t", run: "true" }], workflow: "fix-and-test" });\n`,
+    "factory/projects/greeter.ts": `import { project } from "@conveyor/kernel";\nexport default project("greeter", { repo: "../greeter", environment: "node-24", dependencies: "stop", gates: [{ name: "t", run: "true" }], workflow: "fix-and-test" });\n`,
   });
   const run = runGraph(box, { implement: command(addPackage(), { timeout: "2m" }), never: command("echo reached", { timeout: "1m" }) });
   assert.equal(run.state, "needs_person", run.err);
@@ -159,6 +159,6 @@ test("a service's memory limit is settable, and is 2048 MiB when it is not", asy
   mkdirSync(spec.dir, { recursive: true });
   const workspace = await new DockerExecutor().prepare(spec);
   t.after(() => workspace.dispose());
-  const limit = (name: string) => Number(docker("inspect", "--format", "{{.HostConfig.Memory}}", `foundry-${runId}-${name}`));
+  const limit = (name: string) => Number(docker("inspect", "--format", "{{.HostConfig.Memory}}", `conveyor-${runId}-${name}`));
   assert.deepEqual([limit("small"), limit("plain")], [64 * 1048576, 2048 * 1048576]);
 });

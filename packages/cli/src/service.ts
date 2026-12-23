@@ -1,22 +1,22 @@
-// `foundry service`: Foundry as a systemd user unit. Nothing here needs administrator
+// `convey service`: Conveyor as a systemd user unit. Nothing here needs administrator
 // rights: the unit lives under the user's own configuration, and its credentials are
 // encrypted with systemd-creds --user, read from the unit's credentials directory.
 import { execFile, spawn } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
-import { DEFAULT_CONCURRENCY, factoryHolder, namedFolder, SqliteJournal } from "@foundry/kernel";
+import { DEFAULT_CONCURRENCY, factoryHolder, namedFolder, SqliteJournal } from "@conveyor/kernel";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
 
 /** The secrets a service can be given, each as a credential file of this name. */
 export const CREDENTIALS = {
-  "github-token": "FOUNDRY_GITHUB_TOKEN",
-  "github-app-id": "FOUNDRY_GITHUB_APP_ID",
-  "github-app-key": "FOUNDRY_GITHUB_APP_KEY",
-  "gitlab-token": "FOUNDRY_GITLAB_TOKEN",
-  "mcp-token": "FOUNDRY_MCP_TOKEN",
+  "github-token": "CONVEYOR_GITHUB_TOKEN",
+  "github-app-id": "CONVEYOR_GITHUB_APP_ID",
+  "github-app-key": "CONVEYOR_GITHUB_APP_KEY",
+  "gitlab-token": "CONVEYOR_GITLAB_TOKEN",
+  "mcp-token": "CONVEYOR_MCP_TOKEN",
   "claude-oauth-token": "CLAUDE_CODE_OAUTH_TOKEN",
   "anthropic-api-key": "ANTHROPIC_API_KEY",
 } as const;
@@ -31,7 +31,7 @@ export const dataDirectory = (name: string) => join(namedFolder(process.env.XDG_
 export const credentialsDirectory = (name: string) => join(namedFolder(config()), name, "credentials");
 
 /** The name a command without --name means: an installed service keeps being found after the product's rename. */
-export const defaultName = (): string => (!isInstalled("foundry") && isInstalled("conveyor") ? "conveyor" : "foundry");
+export const defaultName = (): string => (!isInstalled("conveyor") && isInstalled("foundry") ? "foundry" : "conveyor");
 
 /** A service name is one word of letters, digits and dashes, so it is safe in a file name and in systemctl. */
 export function serviceName(name: string): string {
@@ -71,7 +71,7 @@ export function unitText(o: UnitOptions): string {
   const exec = [o.node, o.cli, "serve", "--factory", o.factory, "--data", o.data, "--executor", o.executor, "--stop-seconds", String(o.stopSeconds), ...(o.extra ?? [])];
   return [
     "[Unit]",
-    `Description=Foundry (${o.name}): takes labelled tickets to merge requests`,
+    `Description=Conveyor (${o.name}): takes labelled tickets to merge requests`,
     "StartLimitIntervalSec=600",
     "StartLimitBurst=10",
     "",
@@ -87,7 +87,7 @@ export function unitText(o: UnitOptions): string {
     "ExecStopPost=-/usr/bin/rm -rf %t/systemd/temporary-credentials/%n",
     `Environment=${word(`PATH=${o.path}`)}`,
     // In the environment and not an argument: a version from before this setting ignores it, so going back to one still works.
-    ...(o.allowHost ? [`Environment=${word(`FOUNDRY_ALLOW_HOST=${o.allowHost}`)}`] : []),
+    ...(o.allowHost ? [`Environment=${word(`CONVEYOR_ALLOW_HOST=${o.allowHost}`)}`] : []),
     ...Object.entries(o.credentials).map(([name, file]) => `LoadCredentialEncrypted=${name}:${word(file)}`),
     "NoNewPrivileges=yes",
     "",
@@ -119,7 +119,7 @@ export function presentCredentials(dir: string): { [name: string]: string } {
 
 export interface ServiceFlags {
   name: string;
-  /** A factory outside the copy of Foundry, when one was named; otherwise the copy's own factory/ is used. */
+  /** A factory outside the copy of Conveyor, when one was named; otherwise the copy's own factory/ is used. */
   factory?: string;
   data: string;
   executor: "docker" | "local";
@@ -267,7 +267,7 @@ async function mainRef(checkout: string): Promise<string> {
   return (await gitIn(checkout, "rev-parse", "--verify", "--quiet", "refs/heads/main").then(() => "refs/heads/main", () => "HEAD"));
 }
 
-/** A copy of Foundry at `commit`, with its packages, in the data folder; refused when its definitions do not validate. */
+/** A copy of Conveyor at `commit`, with its packages, in the data folder; refused when its definitions do not validate. */
 async function prepareVersion(source: string, commit: string, data: string, factory: string | null, log: (line: string) => void): Promise<string> {
   const dir = versionDirectory(data, commit);
   if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
@@ -339,7 +339,7 @@ async function backupJournal(data: string, why: string): Promise<string | null> 
   return copy;
 }
 
-/** Moves a checkout's .foundry to the data folder, which must hold no journal yet. */
+/** Moves a checkout's .conveyor to the data folder, which must hold no journal yet. */
 export function moveExisting(from: string, data: string): string {
   if (!existsSync(from)) throw new Error(`there is no ${from} to move`);
   if (existsSync(join(data, "journal.sqlite"))) throw new Error(`${data} already holds a journal: it is not replaced by ${from}`);
@@ -417,7 +417,7 @@ export async function install(flags: ServiceFlags, options: InstallOptions, log:
   await systemctl("enable", `${flags.name}.service`);
   prune(flags.data, state);
   out.push(`unit: ${written.unit}`, ...(written.command ? [written.command] : []), `data: ${flags.data}`, `running copy: ${versionDirectory(flags.data, commit)} (${commit.slice(0, 12)})`,
-    `credentials: ${Object.keys(presentCredentials(flags.credentials)).join(", ") || "none yet (foundry service credential <name>)"}`);
+    `credentials: ${Object.keys(presentCredentials(flags.credentials)).join(", ") || "none yet (convey service credential <name>)"}`);
   if (state.allowHost) out.push(`the web page also answers to: https://${state.allowHost}`);
   if (flags.start) await systemctl("restart", `${flags.name}.service`);
   if (!(await lingering())) out.push("lingering is off, so the service starts at your login, not at boot: run `loginctl enable-linger` once to start it at boot");
@@ -428,8 +428,8 @@ export async function upgrade(flags: ServiceFlags, to: string | undefined, sourc
   const state = readState(flags.data);
   if (!state) throw new Error(`${flags.name} is not installed here (no ${statePath(flags.data)})`);
   const named = source ?? state.source;
-  if (!existsSync(named)) throw new Error(`the folder the service was installed from, ${named}, is gone (a task's worktree is removed when it ends): name a checkout of Foundry with foundry service upgrade --source <checkout>`);
-  const found = await sourceOf(named).catch(() => { throw new Error(`${named} is not a git checkout: name a checkout of Foundry with foundry service upgrade --source <checkout>`); });
+  if (!existsSync(named)) throw new Error(`the folder the service was installed from, ${named}, is gone (a task's worktree is removed when it ends): name a checkout of Conveyor with convey service upgrade --source <checkout>`);
+  const found = await sourceOf(named).catch(() => { throw new Error(`${named} is not a git checkout: name a checkout of Conveyor with convey service upgrade --source <checkout>`); });
   const commit = found.worktree && !to ? await resolveCommit(found.worktree, "HEAD") : await resolveCommit(found.checkout, to ?? (source ? "HEAD" : await mainRef(found.checkout)));
   const settings = settingsOf(flags, state);
   if (commit === state.current) {
@@ -451,7 +451,7 @@ export async function rollback(flags: ServiceFlags, log: (line: string) => void)
   return switchTo(flags, state, target, log);
 }
 
-/** Lines for `foundry status`: the commit that runs and whether the source has a newer one. */
+/** Lines for `convey status`: the commit that runs and whether the source has a newer one. */
 export async function versionLines(data: string): Promise<string[]> {
   const state = readState(data);
   if (!state) return [];
@@ -459,16 +459,16 @@ export async function versionLines(data: string): Promise<string[]> {
   const holder = existsSync(where) ? factoryHolder(where) : null;
   const running = holder ? state.current : null;
   const lines = [running ? `commit: ${running.slice(0, 12)}` : `commit: ${state.current.slice(0, 12)} installed, not running`];
-  if (state.previous) lines.push(`previous: ${state.previous.slice(0, 12)} (foundry service rollback)`);
+  if (state.previous) lines.push(`previous: ${state.previous.slice(0, 12)} (convey service rollback)`);
   if (state.allowHost) lines.push(`web page also at: https://${state.allowHost}`);
   lines.push(`runs at once: ${state.concurrency ?? `${DEFAULT_CONCURRENCY} (default)`}`);
-  if (!existsSync(state.source)) return [...lines, `source: ${state.source} is gone; foundry service upgrade --source <checkout> names another`];
+  if (!existsSync(state.source)) return [...lines, `source: ${state.source} is gone; convey service upgrade --source <checkout> names another`];
   const checkout = (await sourceOf(state.source).catch(() => null))?.checkout;
   const head = checkout ? await gitIn(checkout, "rev-parse", await mainRef(checkout)).catch(() => null) : null;
   if (!head) return [...lines, `source: ${state.source} is not a git checkout any more`];
   if (head === state.current) return [...lines, "source: no newer commit"];
   const ahead = await gitIn(checkout!, "rev-list", "--count", `${state.current}..${head}`).catch(() => "0");
-  return [...lines, Number(ahead) > 0 ? `source: ${ahead} newer commit(s), at ${head.slice(0, 12)}; foundry service upgrade` : `source: at ${head.slice(0, 12)}, which does not build on the running commit`];
+  return [...lines, Number(ahead) > 0 ? `source: ${ahead} newer commit(s), at ${head.slice(0, 12)}; convey service upgrade` : `source: at ${head.slice(0, 12)}, which does not build on the running commit`];
 }
 
 export async function uninstall(name: string, credentials: string, purge: boolean, data: string = dataDirectory(name)): Promise<string[]> {

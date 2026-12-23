@@ -1,9 +1,9 @@
-// The commands people give Foundry in ticket comments, and the one rule for who
+// The commands people give Conveyor in ticket comments, and the one rule for who
 // may: a comment counts only when its author is, by the tracker's own id, one of
-// the project's approvers, it was never edited and it is not Foundry's own.
+// the project's approvers, it was never edited and it is not Conveyor's own.
 // Reading is pure. What a command does, and what has already been used, is the
 // caller's: the review follow-up reads its own commands through the same reader.
-import type { TicketComment } from "@foundry/kernel";
+import type { TicketComment } from "@conveyor/kernel";
 
 export type Command =
   | { name: "approve"; plan: string; /** The lines after the first: they may carry `allow: path` lines. */ note?: string }
@@ -13,14 +13,14 @@ export type Command =
   /** On a delivered change request: revise it. The text, when there is any, says what to change. */
   | { name: "revise"; text: string };
 
-/** Whether Foundry wrote this text, under either product name. */
-export const isOwnText = (body: string): boolean => /<!-- (?:foundry|conveyor)-/.test(body);
+/** Whether Conveyor wrote this text, under either product name. */
+export const isOwnText = (body: string): boolean => /<!-- (?:conveyor|foundry)-/.test(body);
 
-/** The hidden mark of one of Foundry's comments, `what` being such as `comment: <key>`, as either name writes it. */
-export const holdsMark = (body: string, what: string): boolean => ["foundry", "conveyor"].some((name) => body.includes(`<!-- ${name}-${what} -->`));
+/** The hidden mark of one of Conveyor's comments, `what` being such as `comment: <key>`, as either name writes it. */
+export const holdsMark = (body: string, what: string): boolean => ["conveyor", "foundry"].some((name) => body.includes(`<!-- ${name}-${what} -->`));
 
 /** The key at the end of a change request's description, under either name. */
-export const OWN_KEY = /\n*<!-- (?:foundry|conveyor)-key: (\S+) -->\s*$/;
+export const OWN_KEY = /\n*<!-- (?:conveyor|foundry)-key: (\S+) -->\s*$/;
 
 // The new command word is convey, the name of the new command line.
 const FIRST_LINE = /^\/(?:foundry|convey)[ \t]+([a-z]+)[ \t]*([^\n]*)/;
@@ -28,8 +28,8 @@ const FIRST_LINE = /^\/(?:foundry|convey)[ \t]+([a-z]+)[ \t]*([^\n]*)/;
 /** Whether a comment is meant as a command, also one that parseCommand cannot read. */
 export const meansCommand = (body: string): boolean => /^\/(?:foundry|convey)\b/.test(body.trimStart());
 
-/** Foundry's own approve, cancel and revise commands: they are for Foundry, and an agent reading them takes their allow line as scope. */
-export const isFoundryCommand = (body: string): boolean => /^\/(?:foundry|convey)[ \t]+(approve|cancel|revise)\b/.test(body.trimStart());
+/** Conveyor's own approve, cancel and revise commands: they are for Conveyor, and an agent reading them takes their allow line as scope. */
+export const isConveyorCommand = (body: string): boolean => /^\/(?:foundry|convey)[ \t]+(approve|cancel|revise)\b/.test(body.trimStart());
 
 /** The command a comment gives, or null. It is the comment's first line, so a quote or a mention is never one. */
 export function parseCommand(body: string): Command | null {
@@ -69,7 +69,7 @@ export interface ReadOptions {
   until?: number;
   /** Ids of the comments already used. */
   used: ReadonlySet<string>;
-  /** Set to read a plain-words approval as /foundry approve of this plan. */
+  /** Set to read a plain-words approval as /convey approve of this plan. */
   plainApproval?: string;
 }
 

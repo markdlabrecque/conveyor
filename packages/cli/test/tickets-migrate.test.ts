@@ -1,11 +1,11 @@
-// Intent: GH-5 - `foundry tickets migrate` is a dry run unless --apply, backs up the journal
+// Intent: GH-5 - `convey tickets migrate` is a dry run unless --apply, backs up the journal
 // before changing it, can be run twice, is undone by --rollback --apply, and refuses to run
 // while another process holds the factory's lock.
 import assert from "node:assert/strict";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { acquire, lockPath, SqliteJournal } from "@foundry/kernel";
+import { acquire, lockPath, SqliteJournal } from "@conveyor/kernel";
 import { sandbox } from "../../kernel/test/support.ts";
 
 test("tickets migrate renames a GH-n run to its project's prefix, with a backup and a way back", async () => {
@@ -53,7 +53,7 @@ test("tickets migrate renames a GH-n run to its project's prefix, with a backup 
   try {
     const held = box.cli(["tickets", "migrate", "--apply"]);
     assert.equal(held.code, 1);
-    assert.match(held.err, /another foundry process is already serving this factory[^]*Stop it first/);
+    assert.match(held.err, /another conveyor process is already serving this factory[^]*Stop it first/);
   } finally {
     release();
   }

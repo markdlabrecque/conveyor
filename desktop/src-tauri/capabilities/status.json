@@ -1,6 +1,6 @@
 {
   "identifier": "status",
-  "description": "The app's own status screen. It names no remote URL, so Foundry's page can call nothing.",
+  "description": "The app's own status screen. It names no remote URL, so Conveyor's page can call nothing.",
   "windows": ["main"],
   "local": true,
   "permissions": ["allow-status", "allow-retry", "allow-set-address", "allow-hold", "allow-back"]

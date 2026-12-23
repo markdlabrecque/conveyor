@@ -26,7 +26,7 @@ const seconds = (ms) => `${Math.max(0, Math.round(ms / 1000))}s`;
 const plural = (n) => `${n} run${n === 1 ? "" : "s"}`;
 
 function runsPage(runs) {
-  if (!runs.length) return [el("h2", {}, "Event Log"), el("p", {}, "No runs yet. Start one with foundry run.")];
+  if (!runs.length) return [el("h2", {}, "Event Log"), el("p", {}, "No runs yet. Start one with convey run.")];
   return [el("h2", {}, "Event Log"), table(["Run", "Ticket", "Project", "Workflow", "State", "Now at", "Definitions", "Started"],
     runs.map((r) => [
       el("a", { href: `#/runs/${r.runId}` }, r.runId), r.ticket, r.project, r.workflow,
@@ -99,7 +99,7 @@ function runPage(view) {
         + `waited at gates ${totals.gateWaitMs.text}`),
     el("div", { class: "scroll" }, graph(view)),
     el("h2", {}, "Steps"),
-    el("p", { class: "muted" }, "A step that ran more than once shows the average per execution, as foundry stats does."),
+    el("p", { class: "muted" }, "A step that ran more than once shows the average per execution, as convey stats does."),
     table(["Step", "Last outcome", "Executions", "Duration", "Cost", "Input tokens", "Output tokens", "Gate wait"],
       Object.entries(view.steps).map(([id, s]) => [id, state(s.status), String(s.executions),
         ...["durationMs", "costUsd", "inputTokens", "outputTokens", "gateWaitMs"].map((m) => s.measures[m].text)])),

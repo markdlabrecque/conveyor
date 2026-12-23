@@ -5,13 +5,13 @@
 import assert from "node:assert/strict";
 import { before, describe, it } from "node:test";
 import { join } from "node:path";
-import { loadCases, loadStarts, runRole } from "@foundry/bench";
+import { loadCases, loadStarts, runRole } from "@conveyor/bench";
 import { fileURLToPath } from "node:url";
 import { factoryWithTwoPrompts } from "./support.ts";
 import { exampleBackend } from "./role-support.ts";
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
-// The checks run `node --test`, which must run its files also while Foundry's own tests run it.
+// The checks run `node --test`, which must run its files also while Conveyor's own tests run it.
 before(() => void delete process.env.NODE_TEST_CONTEXT);
 
 const starts = await loadStarts(await loadCases(ROOT));
@@ -23,7 +23,7 @@ it("the committed starts are the ones the plan names, every one pinned", () => {
   const counted: { [role: string]: number } = {};
   for (const s of starts) counted[s.role] = (counted[s.role] ?? 0) + 1;
   for (const [role, least] of Object.entries(COUNTS)) assert.equal((counted[role] ?? 0) >= least, true, `${role} has ${counted[role] ?? 0} starts, the plan asks for ${least}`);
-  assert.deepEqual(starts.filter((s) => !s.input).map((s) => s.id), [], "run foundry bench pin");
+  assert.deepEqual(starts.filter((s) => !s.input).map((s) => s.id), [], "run convey bench pin");
 });
 
 const made = factoryWithTwoPrompts();

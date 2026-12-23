@@ -8,8 +8,8 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { before, test } from "node:test";
-import { SqliteJournal } from "@foundry/kernel";
-import { answerFor, loadCases, runBench, type AnswerRule } from "@foundry/bench";
+import { SqliteJournal } from "@conveyor/kernel";
+import { answerFor, loadCases, runBench, type AnswerRule } from "@conveyor/bench";
 import { factoryWithTwoPrompts } from "./support.ts";
 import { browsingExecutor, playedRoles, type Way } from "./roles-support.ts";
 

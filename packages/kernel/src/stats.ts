@@ -27,7 +27,7 @@ export interface RunMeasures {
   mergedRate: number | null;
   /** Decided change requests that people added commits to. */
   peopleCommitRate: number | null;
-  /** Revisions Foundry made, per decided change request. */
+  /** Revisions Conveyor made, per decided change request. */
   revisions: number | null;
   /** Gates that passed on their first execution in a run. */
   verifyFirstTryRate: number | null;
@@ -68,7 +68,7 @@ export interface Stats {
   spentLast24hUsd: number;
 }
 
-/** A measure as `foundry stats` and the web page print it. */
+/** A measure as `convey stats` and the web page print it. */
 export function formatMeasure(name: string, value: number | null): string {
   if (value === null) return "-";
   if (name.endsWith("Rate")) return `${(value * 100).toFixed(0)}%`;

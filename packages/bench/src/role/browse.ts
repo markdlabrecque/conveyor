@@ -3,7 +3,7 @@
 // corrected check must pass on the right page and fail on the page as it was. Each version is a fresh workspace on the
 // case's base commit with the start's folder of files put over it, run by the executor's own browser as a run's are.
 import { join } from "node:path";
-import { acceptChecks, lostBrowser, type CheckFile, type CheckResult, type Definitions, type Executor, type Json } from "@foundry/kernel";
+import { acceptChecks, lostBrowser, type CheckFile, type CheckResult, type Definitions, type Executor, type Json } from "@conveyor/kernel";
 import type { BenchCase } from "../cases.ts";
 import { inFreshWorkspace, tailOf } from "../run.ts";
 import { writeInto } from "./played.ts";

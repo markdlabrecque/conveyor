@@ -1,20 +1,20 @@
 // Intent: the one-role harness's rules from the captain's ask. A trial whose role input does not hash to the start's pin is
 // void and never scored (and never reaches the model); results are saved under the definitions commit and the role=model,
 // keyed by the start's hash, and reused; --stop-at-usd starts no further trial; the measured model is the one asked for;
-// a measured step that fails is a failed trial; `foundry bench role` prints the most it could cost before it starts anything,
-// and `foundry bench pin` writes the pins the harness checks. The engine, git, gates and forge are real; the model is played.
+// a measured step that fails is a failed trial; `convey bench role` prints the most it could cost before it starts anything,
+// and `convey bench pin` writes the pins the harness checks. The engine, git, gates and forge are real; the model is played.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { before, test } from "node:test";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { SqliteJournal, StepError } from "@foundry/kernel";
-import { loadCases, loadStarts, roleResultsDir, runRole, savedRoleTrials, type RoleTrial } from "@foundry/bench";
+import { SqliteJournal, StepError } from "@conveyor/kernel";
+import { loadCases, loadStarts, roleResultsDir, runRole, savedRoleTrials, type RoleTrial } from "@conveyor/bench";
 import { exampleBackend } from "./role-support.ts";
 import { factoryWithTwoPrompts, withoutRealCases } from "./support.ts";
 
-const CLI = fileURLToPath(new URL("../../cli/src/foundry.ts", import.meta.url));
+const CLI = fileURLToPath(new URL("../../cli/src/conveyor.ts", import.meta.url));
 
 before(() => void delete process.env.NODE_TEST_CONTEXT);
 
@@ -154,10 +154,10 @@ test("a reviewer is scored with catches(): one finding that names the planted fa
 });
 
 const cli = (made: { factory: string; data: string }, ...args: string[]) => spawnSync(process.execPath, [CLI, ...args, "--factory", made.factory, "--data", made.data], {
-  encoding: "utf8", env: { ...process.env, OTEL_EXPORTER_OTLP_ENDPOINT: "", FOUNDRY_EXECUTOR: "local", ANTHROPIC_API_KEY: "", CLAUDE_CODE_OAUTH_TOKEN: "" },
+  encoding: "utf8", env: { ...process.env, OTEL_EXPORTER_OTLP_ENDPOINT: "", CONVEYOR_EXECUTOR: "local", ANTHROPIC_API_KEY: "", CLAUDE_CODE_OAUTH_TOKEN: "" },
 });
 
-test("foundry bench role prints the most it could cost and starts nothing without --yes; it refuses a role or start that does not exist", () => {
+test("convey bench role prints the most it could cost and starts nothing without --yes; it refuses a role or start that does not exist", () => {
   const made = factoryWithTwoPrompts();
   const text = cli(made, "bench", "role", "planner", "--trials", "2");
   assert.equal(text.status, 2, text.stderr);
@@ -174,7 +174,7 @@ test("foundry bench role prints the most it could cost and starts nothing withou
   assert.deepEqual(readdirSync(made.data), [], "nothing was written");
 });
 
-test("foundry bench pin writes the pins of every start, the ones the harness then accepts, and changes nothing on a second run", { timeout: 300_000 }, async () => {
+test("convey bench pin writes the pins of every start, the ones the harness then accepts, and changes nothing on a second run", { timeout: 300_000 }, async () => {
   // The real starts are pinned by the same command, against their remotes and Docker; the live proof runs that.
   const made = factoryWithTwoPrompts({ change: withoutRealCases });
   // The starts that need a browser are pinned on Docker (role-browser.journey.ts); the local executor leaves them as they are and says so.
@@ -236,7 +236,7 @@ test("a start with no pin is refused before any trial, and nothing is saved", as
   const model = exampleBackend(await startOf(made.factory, SMALL), "right");
   await assert.rejects(
     runRole({ factory: made.factory, data: made.data, definitions: made.a, role: "implementer", starts: [SMALL], trials: 1, agent: model.backend }),
-    /small-fix\/implementer has no pin; run foundry bench pin first/,
+    /small-fix\/implementer has no pin; run convey bench pin first/,
   );
   assert.deepEqual(model.calls, []);
   assert.deepEqual(await savedRoleTrials(made.data, made.a, "implementer", "claude-sonnet-5-5"), []);

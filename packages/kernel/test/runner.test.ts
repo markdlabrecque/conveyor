@@ -8,11 +8,11 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { command, human, Scheduler, workflow, type AgentBackend, type Workflow } from "@foundry/kernel";
+import { command, human, Scheduler, workflow, type AgentBackend, type Workflow } from "@conveyor/kernel";
 import { agentStandIn, forgeStandIn, library } from "./stand-ins.ts";
 import { appears, clean, commitAll, git, runsIn, sandbox, write, type Sandbox } from "./support.ts";
 
-const CLI = fileURLToPath(new URL("../../cli/src/foundry.ts", import.meta.url));
+const CLI = fileURLToPath(new URL("../../cli/src/conveyor.ts", import.meta.url));
 
 function graph(box: Sandbox, flow: Workflow): string {
   const path = join(box.base, `${flow.id}.json`);
@@ -90,7 +90,7 @@ test("an agent result that does not match its schema fails the run and keeps its
 test("a retried delivery finds the earlier one instead of delivering twice", async () => {
   const box = sandbox();
   write(box.factory, {
-    "factory/workflows/ship.ts": `import { deliver, workflow } from "@foundry/kernel";\nexport default workflow("ship", { title: "Ship", steps: { deliver: deliver({ timeout: "1m", retries: 1, backoff: "10ms" }) }, flow: ["deliver"] });\n`,
+    "factory/workflows/ship.ts": `import { deliver, workflow } from "@conveyor/kernel";\nexport default workflow("ship", { title: "Ship", steps: { deliver: deliver({ timeout: "1m", retries: 1, backoff: "10ms" }) }, flow: ["deliver"] });\n`,
     "factory/projects/greeter.ts": readFileSync(join(box.factory, "factory/projects/greeter.ts"), "utf8").replace('workflow: "fix-and-test"', 'workflow: "ship"'),
   });
   commitAll(box.factory, "feat: ship");
@@ -185,7 +185,7 @@ test("a project's limit leaves room for another project's run", async () => {
   const greeter = join(box.factory, "factory/projects/greeter.ts");
   write(box.factory, {
     "factory/projects/greeter.ts": readFileSync(greeter, "utf8").replace("labels:", "limits: { concurrent: 1 },\n  labels:"),
-    "factory/projects/slugs.ts": `import { project } from "@foundry/kernel";\nexport default project("slugs", { repo: "../greeter", environment: "node-24", gates: [{ name: "test", run: "env -u NODE_TEST_CONTEXT node --test" }], workflow: "agent-change" });\n`,
+    "factory/projects/slugs.ts": `import { project } from "@conveyor/kernel";\nexport default project("slugs", { repo: "../greeter", environment: "node-24", gates: [{ name: "test", run: "env -u NODE_TEST_CONTEXT node --test" }], workflow: "agent-change" });\n`,
   });
   commitAll(box.factory, "feat: a second project, and one run at a time for greeter");
   const { backend, batches } = held(2);

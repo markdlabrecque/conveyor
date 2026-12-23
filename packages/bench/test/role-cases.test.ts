@@ -18,7 +18,7 @@ function hidden(id: string, solved: boolean): number {
   const solution = SOLUTIONS[id]!;
   if (solved && "from" in solution) cpSync(join(BENCH, solution.from), dir, { recursive: true });
   else if (solved) for (const [path, text] of Object.entries(solution)) { mkdirSync(dirname(join(dir, path)), { recursive: true }); writeFileSync(join(dir, path), text); }
-  // The check runs `node --test`, which must run its files also while Foundry's own tests run it.
+  // The check runs `node --test`, which must run its files also while Conveyor's own tests run it.
   const { NODE_TEST_CONTEXT: _context, ...env } = process.env;
   return spawnSync(process.execPath, ["--test", ".bench-hidden/check.mjs"], { cwd: dir, env, encoding: "utf8" }).status ?? -1;
 }

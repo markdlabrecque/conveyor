@@ -1,12 +1,12 @@
-// Intent: FOUN-48's section of the plan - Foundry checks each picture is a PNG, uploads it to the project, and writes
+// Intent: FOUN-48's section of the plan - Conveyor checks each picture is a PNG, uploads it to the project, and writes
 // a short "Before and after" section: the first page's desktop pair open, its phone pair folded, other pages for
 // agents; a picture that cannot be posted is left out and never stops a delivery. The files are the Registry's
 // support lookup pair from merge request 289.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
-import type { BrowserOutput, Picture } from "@foundry/kernel";
-import { postPictures } from "@foundry/trackers";
+import type { BrowserOutput, Picture } from "@conveyor/kernel";
+import { postPictures } from "@conveyor/trackers";
 
 const file = (name: string) => readFileSync(new URL(`../../kernel/test/fixtures/browser/${name}.png`, import.meta.url));
 const bytes: Record<string, Buffer> = {

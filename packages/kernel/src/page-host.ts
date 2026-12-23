@@ -15,7 +15,7 @@ export function parseAllowHost(text: string | undefined): string | null | undefi
   return name;
 }
 
-/** The origin of the page when it is opened with this Host header, or null when Foundry does not answer to that name. */
+/** The origin of the page when it is opened with this Host header, or null when Conveyor does not answer to that name. */
 export function pageOrigin(hostHeader: string | undefined, allowHost?: string | null): string | null {
   const name = (hostHeader ?? "").replace(/:\d+$/, "");
   if (LOOPBACK.includes(name)) return `http://${hostHeader}`;

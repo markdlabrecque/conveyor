@@ -1,4 +1,4 @@
-// GitHub, played on this computer: the few REST routes Foundry uses, holding
+// GitHub, played on this computer: the few REST routes Conveyor uses, holding
 // issues, labels, comments and pull requests, and the repository itself served
 // by git's own HTTP backend. Both refuse a request without the token.
 import { execFileSync, spawn } from "node:child_process";
@@ -19,14 +19,14 @@ export interface StandInIssue {
   comments: { body: string; author_association: string; id?: number; user?: { id: number }; created_at?: string; updated_at?: string; reactions?: { content: string; user: { id: number }; created_at: string }[] }[];
 }
 
-/** The people of the played repository, by login. Foundry's own token belongs to the bot. */
+/** The people of the played repository, by login. Conveyor's own token belongs to the bot. */
 export const USERS = { bot: 1, alice: 11, mallory: 12, bob: 13 };
 
 export const TOKEN = "github_pat_stand_in_1234567890";
 export const REPO = "octo/pilot";
 
 /** The played app: its id, its slug and the bot user GitHub gives what it writes. */
-export const APP = { id: 424242, slug: "foundry-play", botId: 99 };
+export const APP = { id: 424242, slug: "conveyor-play", botId: 99 };
 
 export interface StandInApp {
   /** The app's public key, PEM: the played GitHub checks every JWT against it. */
@@ -90,7 +90,7 @@ export async function standIn(gitRoot: string, app?: StandInApp) {
   let url = "";
   let nextComment = 1000;
 
-  const issue = (number: number, title: string, body: string, labels: string[] = ["foundry:ready"]) => {
+  const issue = (number: number, title: string, body: string, labels: string[] = ["conveyor:ready"]) => {
     const made: StandInIssue = { number, title, body, state: "open", labels: [...labels], comments: [] };
     issues.set(number, made);
     return made;
@@ -117,7 +117,7 @@ export async function standIn(gitRoot: string, app?: StandInApp) {
   /** A read whose failure is an answer, not noise. */
   const quiet = (...args: string[]) => execFileSync("git", ["-C", bare, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
   const raw = (input: Buffer | string | undefined, ...args: string[]) =>
-    execFileSync("git", ["-C", bare, ...args], { encoding: "utf8", input, env: { ...process.env, GIT_AUTHOR_NAME: "foundry-play[bot]", GIT_AUTHOR_EMAIL: "bot@example.com", GIT_COMMITTER_NAME: "foundry-play[bot]", GIT_COMMITTER_EMAIL: "bot@example.com" } }).trim();
+    execFileSync("git", ["-C", bare, ...args], { encoding: "utf8", input, env: { ...process.env, GIT_AUTHOR_NAME: "conveyor-play[bot]", GIT_AUTHOR_EMAIL: "bot@example.com", GIT_COMMITTER_NAME: "conveyor-play[bot]", GIT_COMMITTER_EMAIL: "bot@example.com" } }).trim();
 
   /** GitHub's git data and contents routes, which hold the pictures' branch: blobs, trees, commits, refs, and a file at a ref. */
   function gitData(method: string, rest: string, query: URLSearchParams, body: any): [number, unknown] | null {

@@ -1,5 +1,5 @@
 // Intent: FOUN-92, the ask-agent part of FOUN-88's approved plan. The captain's
-// rule: the agent "should be limited to only the tools needed by Foundry" and
+// rule: the agent "should be limited to only the tools needed by Conveyor" and
 // only reads. So: exactly the eight read tools, a refusal when Claude Code
 // reports another, follow-ups in one session, a container removed with its
 // conversation, the plan's limits, a stop, a plain message at a usage limit, and
@@ -11,8 +11,8 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { after, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { costFile, settings, TOOLS, type Settings } from "@foundry/ask-agent";
-import { DockerExecutor, type Box } from "@foundry/sandbox";
+import { costFile, settings, TOOLS, type Settings } from "@conveyor/ask-agent";
+import { DockerExecutor, type Box } from "@conveyor/sandbox";
 import { OUT_OF_TURNS } from "../../ask/test/recordings.ts";
 import { serving } from "./support.ts";
 
@@ -32,8 +32,8 @@ function played(turns: Turn[], alter: (args: string[]) => string[] = (args) => a
   const env: { [name: string]: string }[] = [];
   const box = async (id: string): Promise<Box> => {
     const real = await executor.box(id);
-    const name = `foundry-stand-in-${id}`;
-    docker("run", "--detach", "--name", name, "--network", `foundry-${id}-external`, "--network-alias", "stand-in",
+    const name = `conveyor-stand-in-${id}`;
+    docker("run", "--detach", "--name", name, "--network", `conveyor-${id}-external`, "--network-alias", "stand-in",
       "--env", `SCRIPT=${JSON.stringify(turns)}`, "node:24-slim", "node", "--input-type=module", "--eval", STAND_IN);
     docker("exec", name, "node", "-e", `(async()=>{for(;;){try{await fetch("http://127.0.0.1:8080/seen");return}catch{await new Promise(r=>setTimeout(r,50))}}})()`);
     made.push(real.container);
@@ -57,7 +57,7 @@ function played(turns: Turn[], alter: (args: string[]) => string[] = (args) => a
 }
 
 const exists = (container: string) => docker("ps", "--all", "--quiet", "--filter", `name=^/${container}$`) !== "";
-const tool = (name: string, input: object = {}): Turn => ({ tool: `mcp__foundry__${name}`, input });
+const tool = (name: string, input: object = {}): Turn => ({ tool: `mcp__conveyor__${name}`, input });
 const limits = (more: Partial<Settings> = {}): Settings => ({ ...settings(), ...more });
 const costs = (dataDir: string) => readFileSync(costFile(dataDir), "utf8").trim().split("\n").map((l) => JSON.parse(l));
 
@@ -98,7 +98,7 @@ test("a question is answered through the eight tools alone, a follow-up stays in
     const request = model.asked[0]!;
     assert.equal(request.authorization, `Bearer ${CREDENTIAL}`, "the proxy added the credential");
     assert.equal(request.body.model, "claude-sonnet-5-5");
-    assert.deepEqual(request.body.tools.map((t: { name: string }) => t.name).sort(), TOOLS.map((n) => `mcp__foundry__${n}`).sort());
+    assert.deepEqual(request.body.tools.map((t: { name: string }) => t.name).sort(), TOOLS.map((n) => `mcp__conveyor__${n}`).sort());
     assert.match(JSON.stringify(request.body.system), /Answer only from what your eight tools return/);
     const history = JSON.stringify(model.asked[2]!.body.messages);
     assert.match(history, /Why did GH-84 stop\?/);
@@ -144,7 +144,7 @@ test("Claude Code reporting a tool beyond the eight is refused, and its containe
     const answer = await served.send("/api/ask", { question: "What is running?" });
     const last = answer.lines.at(-1)!;
     assert.equal(last.type, "error", answer.text);
-    assert.match(last.message, /refused to start the agent: .*only Foundry's eight read tools.* also reports Read\./);
+    assert.match(last.message, /refused to start the agent: .*only Conveyor's eight read tools.* also reports Read\./);
     assert.doesNotMatch(answer.text, /never be heard/);
     assert.equal(exists(model.made[0]!), false);
   } finally {
@@ -185,8 +185,8 @@ test("one question runs at a time; a stop or its time limit ends it, and the ses
     let session: string | undefined;
     const first = served.send("/api/ask", { question: "What is running?" });
     // Until the model has been asked, which is when the question is under way.
-    while (!model.made.length || !docker("exec", `foundry-stand-in-${model.made[0]!.slice("foundry-".length)}`, "node", "-e", `fetch("http://127.0.0.1:8080/seen").then(r=>r.json()).then(s=>process.stdout.write(s.length?"asked":""))`)) await sleep(200);
-    session = model.made[0]!.slice("foundry-ask-".length);
+    while (!model.made.length || !docker("exec", `conveyor-stand-in-${model.made[0]!.slice("conveyor-".length)}`, "node", "-e", `fetch("http://127.0.0.1:8080/seen").then(r=>r.json()).then(s=>process.stdout.write(s.length?"asked":""))`)) await sleep(200);
+    session = model.made[0]!.slice("conveyor-ask-".length);
     assert.equal((await served.send("/api/ask", { question: "And me?" })).status, 409);
     const at = Date.now();
     assert.equal((await served.send("/api/ask/stop", { session })).body.stopped, true);
@@ -217,14 +217,14 @@ test("a conversation left idle ends by itself, and a new process sweeps what a k
   // A process that opens a box and is killed: its container stays until the next one starts.
   const id = `ask-killed-${process.pid}`;
   const killed = spawnSync(process.execPath, ["--input-type=module", "--eval",
-    `import { DockerExecutor } from "@foundry/sandbox"; await new DockerExecutor().box(${JSON.stringify(id)}); process.kill(process.pid, "SIGKILL");`,
+    `import { DockerExecutor } from "@conveyor/sandbox"; await new DockerExecutor().box(${JSON.stringify(id)}); process.kill(process.pid, "SIGKILL");`,
   ], { cwd: fileURLToPath(new URL(".", import.meta.url)), encoding: "utf8" });
   assert.equal(killed.signal, "SIGKILL", killed.stderr);
-  assert.equal(exists(`foundry-${id}`), true);
+  assert.equal(exists(`conveyor-${id}`), true);
   const next = await serving({ sandbox: model.sandbox });
   try {
     await next.ask.start();
-    assert.equal(exists(`foundry-${id}`), false);
+    assert.equal(exists(`conveyor-${id}`), false);
   } finally {
     await next.close();
   }

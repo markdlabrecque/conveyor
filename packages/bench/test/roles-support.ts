@@ -4,8 +4,8 @@
 // reached the agent turns the right way into the wrong one.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { AgentBackend, BrowseRequest, Browsed, CheckResult, Executor, Json, Workspace } from "@foundry/kernel";
-import { LocalExecutor } from "@foundry/kernel";
+import type { AgentBackend, BrowseRequest, Browsed, CheckResult, Executor, Json, Workspace } from "@conveyor/kernel";
+import { LocalExecutor } from "@conveyor/kernel";
 
 export type Way = "right" | "wrong";
 

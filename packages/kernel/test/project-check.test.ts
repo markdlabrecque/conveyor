@@ -1,4 +1,4 @@
-// Intent: `foundry project check` gives each gate pass the time limit a run's gate step would. It stopped every pass at a
+// Intent: `convey project check` gives each gate pass the time limit a run's gate step would. It stopped every pass at a
 // fixed 10 minutes, so it could time out on a gate that a run with a 30-minute step accepts.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -15,7 +15,7 @@ test("project check stops a gate pass at the shortest time limit of the workflow
   assert.notEqual(after, before);
   write(box.factory, {
     [flow]: after,
-    "factory/projects/greeter.ts": `import { project } from "@foundry/kernel";\nexport default project("greeter", { repo: "../greeter", environment: "node-24", gates: [{ name: "slow", run: "sleep 5" }], workflow: "fix-and-test" });\n`,
+    "factory/projects/greeter.ts": `import { project } from "@conveyor/kernel";\nexport default project("greeter", { repo: "../greeter", environment: "node-24", gates: [{ name: "slow", run: "sleep 5" }], workflow: "fix-and-test" });\n`,
   });
   commitAll(box.factory, "chore: a slow gate and a short step");
 

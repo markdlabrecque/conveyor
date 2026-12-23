@@ -5,7 +5,7 @@ import {
   bothNames,
   healthLine, outcomeOf, parseSince, queue, readHealth, redact, ticketMatches,
   type Event, type RunRow, type StepRow,
-} from "@foundry/kernel";
+} from "@conveyor/kernel";
 import { brief } from "./page.ts";
 import type { Chat, Source } from "./source.ts";
 
@@ -34,7 +34,7 @@ export interface RunKey { run: string; project?: string }
 export async function findRun(source: Source, { run: key, project }: RunKey): Promise<{ run: RunRow; others: RunRow[] }> {
   const all = await source.store.runs();
   const byId = RUN_ID.test(key) ? all.find((r) => r.runId === key) : undefined;
-  // A ticket's runs by its id now or the one it had before `foundry tickets migrate`, with the runs of the other.
+  // A ticket's runs by its id now or the one it had before `convey tickets migrate`, with the runs of the other.
   const found = byId ? [byId] : all.filter((r) => ticketMatches(r, key) && (!project || bothNames(project).includes(r.project)));
   const same = all
     .filter((r) => found.some((f) => bothNames(f.project).includes(r.project) && (ticketMatches(r, f.ticket) || (!!f.legacyTicket && ticketMatches(r, f.legacyTicket)))))
@@ -64,7 +64,7 @@ export async function now(source: Source): Promise<string> {
     "Health",
     health
       ? `health.json written ${span(at - health.writtenAt)} ago by process ${health.pid}${at - health.writtenAt > 15 * 60_000 ? "; that is old, so the service may not be running" : ""}`
-      : "no health.json: foundry serve has not written one in this data folder",
+      : "no health.json: convey serve has not written one in this data folder",
     healthLine(await queue(store), health, at),
     "",
     `Runs not finished: ${open.length}`,

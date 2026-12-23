@@ -1,4 +1,4 @@
-// GitLab, played on this computer: the few REST v4 routes Foundry uses - issues,
+// GitLab, played on this computer: the few REST v4 routes Conveyor uses - issues,
 // notes, project members and merge requests - and the repository itself served
 // by git's own HTTP backend. Both refuse a request without the token.
 import { execFileSync, spawn } from "node:child_process";
@@ -16,7 +16,7 @@ export interface StandInIssue {
   notes: { body: string; system: boolean; author: { id: number }; id?: number; created_at?: string; updated_at?: string; awards?: { name: string; user: { id: number }; created_at: string }[] }[];
 }
 
-/** The people of the played project, by login. Foundry's own token belongs to the bot. */
+/** The people of the played project, by login. Conveyor's own token belongs to the bot. */
 export const USERS = { bot: 1, alice: 2, mallory: 3, bob: 4 };
 
 export const TOKEN = "glpat-stand-in-1234567890";
@@ -46,7 +46,7 @@ export async function standIn(gitRoot: string) {
   let url = "";
   let nextNote = 1000;
 
-  const issue = (iid: number, title: string, description: string, labels: string[] = ["foundry:ready"]) => {
+  const issue = (iid: number, title: string, description: string, labels: string[] = ["conveyor:ready"]) => {
     const made: StandInIssue = { iid, title, description, state: "opened", labels: [...labels], notes: [] };
     issues.set(iid, made);
     return made;

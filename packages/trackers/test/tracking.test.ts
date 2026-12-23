@@ -1,20 +1,20 @@
 // Intent: FOUN-39 piece 2 ("keep issues and merge requests true to the run"), on both played trackers - a
 // retried run is not cancelled by the next poll; a reaction on an approve command does not void it, a real edit
-// does; a merge or close takes foundry:review off the issue, also for an outcome recorded before that was done;
+// does; a merge or close takes conveyor:review off the issue, also for an outcome recorded before that was done;
 // a project's title pattern, stage labels and close-on-merge are followed; a restart posts and labels nothing
-// twice; replay calls no model. FOUN-47: an issue carries one stage label of Foundry's after each step, none after a
+// twice; replay calls no model. FOUN-47: an issue carries one stage label of Conveyor's after each step, none after a
 // cancel or a close, and a person's labels stay, on trackers that replace no scoped label. The factory, the engine
 // and git are the real ones; the tracker and model are played.
 import assert from "node:assert/strict";
 import { before, describe, test } from "node:test";
-import { loadDefinitions, replay, validate } from "@foundry/kernel";
-import { endText } from "@foundry/trackers";
+import { loadDefinitions, replay, validate } from "@conveyor/kernel";
+import { endText } from "@conveyor/trackers";
 import { played } from "./harness.ts";
 
 before(() => void delete process.env.NODE_TEST_CONTEXT);
 
 const TITLE = "{ pattern: \"{type}: #{number} {subject}\", types: { bug: \"fix\", feature: \"feat\" }, fallback: \"chore\" }";
-// The Registry's stages. `remove` names a label that Foundry does not set itself.
+// The Registry's stages. `remove` names a label that Conveyor does not set itself.
 const settings = (close: boolean) => `tracking: { title: ${TITLE}, closeOnMerge: ${close}, labels: {
     start: { add: ["stage::building"], remove: ["stage::triage"] }, review: { add: ["stage::review"] }, merge: { add: ["stage::ready-to-release"] } } },`;
 /** The labels people had put on Registry issue 263 when its run started. */
@@ -28,17 +28,17 @@ for (const kind of ["github", "gitlab"] as const) {
       const run = t.start();
       for (const reason of ["one", "two", "three"]) {
         await run.tick();
-        t.say("alice", `/foundry reject ${reason}`);
+        t.say("alice", `/convey reject ${reason}`);
       }
       await run.tick();
       const [ended] = await run.runs();
       assert.equal(ended!.state, "needs_person");
-      assert.deepEqual(t.labels(), ["foundry:needs-person"]);
+      assert.deepEqual(t.labels(), ["conveyor:needs-person"]);
       await run.engine.retry(ended!.runId, { from: "plan" });
       await run.tick();
       assert.notEqual((await run.runs())[0]!.state, "cancelled");
-      assert.ok(!t.labels().includes("foundry:needs-person"), `still labelled ${t.labels()}`);
-      assert.ok(t.labels().some((l) => ["foundry:running", "foundry:approval"].includes(l)), `labelled ${t.labels()}`);
+      assert.ok(!t.labels().includes("conveyor:needs-person"), `still labelled ${t.labels()}`);
+      assert.ok(t.labels().some((l) => ["conveyor:running", "conveyor:approval"].includes(l)), `labelled ${t.labels()}`);
       t.issue.state = "closed";
       await run.tick();
       assert.equal((await run.runs())[0]!.state, "cancelled");
@@ -49,32 +49,32 @@ for (const kind of ["github", "gitlab"] as const) {
       const run = reacted.start();
       await run.tick();
       const plan = reacted.plan();
-      reacted.say("alice", `/foundry approve ${plan}`);
-      reacted.react("bob", { holds: `/foundry approve ${plan}`, content: kind === "github" ? "+1" : "thumbsup" });
+      reacted.say("alice", `/convey approve ${plan}`);
+      reacted.react("bob", { holds: `/convey approve ${plan}`, content: kind === "github" ? "+1" : "thumbsup" });
       await run.tick();
       assert.equal((await run.runs())[0]!.state, "delivered");
 
       const edited = await played(kind, {});
       const second = edited.start();
       await second.tick();
-      const text = `/foundry approve ${edited.plan()}`;
+      const text = `/convey approve ${edited.plan()}`;
       edited.say("alice", text);
       (edited.hosted as any).edit(edited.issue, text);
       await second.tick();
       assert.equal((await second.runs())[0]!.state, "waiting");
     });
 
-    test("a merge takes foundry:review off, follows the project's settings, and a restart changes and posts nothing", async () => {
+    test("a merge takes conveyor:review off, follows the project's settings, and a restart changes and posts nothing", async () => {
       const t = await played(kind, {}, ["alice"], undefined, settings(true));
       t.issue.labels.push("bug", "stage::ready");
       const run = t.start();
       await run.tick();
-      assert.deepEqual(t.labels(), ["bug", "foundry:approval", "stage::building", "stage::ready"]);
-      t.say("alice", `/foundry approve ${t.plan()}`);
+      assert.deepEqual(t.labels(), ["bug", "conveyor:approval", "stage::building", "stage::ready"]);
+      t.say("alice", `/convey approve ${t.plan()}`);
       await run.tick();
       assert.equal((t.hosted.merges ?? t.hosted.pulls)[0].title, "fix: #7 Slugs keep extra spaces as dashes");
-      assert.deepEqual(t.labels(), ["bug", "foundry:review", "stage::ready", "stage::review"]);
-      assert.match(t.ours().at(-1)!, new RegExp(`^Foundry opened a ${noun(kind)}: `));
+      assert.deepEqual(t.labels(), ["bug", "conveyor:review", "stage::ready", "stage::review"]);
+      assert.match(t.ours().at(-1)!, new RegExp(`^Conveyor opened a ${noun(kind)}: `));
       t.finish("merged");
       await run.tick();
       assert.deepEqual(t.labels(), ["bug", "stage::ready", "stage::ready-to-release"]);
@@ -92,13 +92,13 @@ for (const kind of ["github", "gitlab"] as const) {
       assert.equal(t.model.calls.length, calls, "replay called the model");
     });
 
-    test("without close-on-merge the issue stays open; a close unmerged takes foundry:review off and no merge label on", async () => {
+    test("without close-on-merge the issue stays open; a close unmerged takes conveyor:review off and no merge label on", async () => {
       const kept = await played(kind, {}, ["alice"], undefined, settings(false));
       kept.issue.labels.push("stage::triage");
       const run = kept.start();
       await run.tick();
-      assert.deepEqual(kept.labels(), ["foundry:approval", "stage::building"]);
-      kept.say("alice", `/foundry approve ${kept.plan()}`);
+      assert.deepEqual(kept.labels(), ["conveyor:approval", "stage::building"]);
+      kept.say("alice", `/convey approve ${kept.plan()}`);
       await run.tick();
       kept.finish("merged");
       await run.tick();
@@ -108,7 +108,7 @@ for (const kind of ["github", "gitlab"] as const) {
       const closed = await played(kind, {}, ["alice"], undefined, settings(true));
       const second = closed.start();
       await second.tick();
-      closed.say("alice", `/foundry approve ${closed.plan()}`);
+      closed.say("alice", `/convey approve ${closed.plan()}`);
       await second.tick();
       closed.finish("closed");
       await second.tick();
@@ -122,8 +122,8 @@ for (const kind of ["github", "gitlab"] as const) {
         t.issue.labels.push(...PERSONS);
         const run = t.start();
         await run.tick();
-        assert.deepEqual(t.labels(), [...PERSONS, "foundry:approval", "stage::building"].sort());
-        if (how === "cancel") t.say("alice", "/foundry cancel");
+        assert.deepEqual(t.labels(), [...PERSONS, "conveyor:approval", "stage::building"].sort());
+        if (how === "cancel") t.say("alice", "/convey cancel");
         else t.issue.state = "closed";
         await run.tick();
         assert.equal((await run.runs())[0]!.state, "cancelled");
@@ -137,14 +137,14 @@ for (const kind of ["github", "gitlab"] as const) {
       const run = t.start();
       for (const reason of ["one", "two", "three"]) {
         await run.tick();
-        t.say("alice", `/foundry reject ${reason}`);
+        t.say("alice", `/convey reject ${reason}`);
       }
       await run.tick();
       assert.equal((await run.runs())[0]!.state, "needs_person");
-      assert.deepEqual(t.labels(), [...PERSONS, "foundry:needs-person", "stage::building"].sort());
+      assert.deepEqual(t.labels(), [...PERSONS, "conveyor:needs-person", "stage::building"].sort());
       t.issue.state = "closed";
       await run.tick();
-      assert.deepEqual(t.labels(), [...PERSONS, "foundry:needs-person"].sort());
+      assert.deepEqual(t.labels(), [...PERSONS, "conveyor:needs-person"].sort());
       t.issue.labels.push("stage::building");
       await run.tick();
       assert.ok(t.labels().includes("stage::building"));
@@ -154,9 +154,9 @@ for (const kind of ["github", "gitlab"] as const) {
       const t = await played(kind, {}, ["alice"], undefined, "tracking: { closeOnMerge: true },");
       const run = t.start();
       await run.tick();
-      t.say("alice", `/foundry approve ${t.plan()}`);
+      t.say("alice", `/convey approve ${t.plan()}`);
       await run.tick();
-      assert.deepEqual(t.labels(), ["foundry:review"]);
+      assert.deepEqual(t.labels(), ["conveyor:review"]);
       // What an earlier version left: the outcome is in the journal and the label is still on the issue.
       t.finish("merged");
       const [one] = await run.runs();
@@ -166,9 +166,9 @@ for (const kind of ["github", "gitlab"] as const) {
       assert.equal(t.issue.state, "closed");
       // A person who reopens it afterwards is not overruled.
       t.issue.state = kind === "github" ? "open" : "opened";
-      t.issue.labels.push("foundry:review");
+      t.issue.labels.push("conveyor:review");
       await run.tick();
-      assert.deepEqual(t.labels(), ["foundry:review"]);
+      assert.deepEqual(t.labels(), ["conveyor:review"]);
       assert.notEqual(t.issue.state, "closed");
     });
   });
@@ -178,13 +178,13 @@ test("a merge request is called one on GitLab and a pull request elsewhere; a Gi
   const t = await played("gitlab", {});
   const run = t.start();
   await run.tick();
-  t.say("alice", `/foundry approve ${t.plan()}`);
+  t.say("alice", `/convey approve ${t.plan()}`);
   await run.tick();
   assert.match(t.hosted.merges[0].description, /- Ticket: #7\n/);
   assert.doesNotMatch(t.hosted.merges[0].description, /GL-7/);
   const events = await run.events();
-  assert.match(endText((await run.runs())[0]!, events), /^Foundry opened a pull request: /);
-  assert.match(endText((await run.runs())[0]!, events, "merge request"), /^Foundry opened a merge request: /);
+  assert.match(endText((await run.runs())[0]!, events), /^Conveyor opened a pull request: /);
+  assert.match(endText((await run.runs())[0]!, events, "merge request"), /^Conveyor opened a merge request: /);
 });
 
 // Intent: FOUN-133's follow-up, "a stopped ticket's comment names the reason"; its report found four tickets told none.

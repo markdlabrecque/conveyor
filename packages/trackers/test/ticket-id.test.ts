@@ -2,7 +2,7 @@
 // names the issue of a project whose tracker is that forge, and GitLab issues are written #n in text a person reads.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { projectTicketNumber, sameTicket, ticketNumber } from "@foundry/trackers";
+import { projectTicketNumber, sameTicket, ticketNumber } from "@conveyor/trackers";
 import { ticketRef } from "../src/deliver.ts";
 
 const fleet = { id: "fleet", tracker: { kind: "github", repository: "octo/fleet" } };

@@ -4,8 +4,8 @@
 // calls no model. GitHub's own image upload is not used: it is documented only for a person's OAuth or classic token.
 import assert from "node:assert/strict";
 import { before, describe, test } from "node:test";
-import { checkPng, crop, decode, encode, replay } from "@foundry/kernel";
-import { GitHubForge } from "@foundry/trackers";
+import { checkPng, crop, decode, encode, replay } from "@conveyor/kernel";
+import { GitHubForge } from "@conveyor/trackers";
 import { Browsers, PAGES, SETTINGS, prepared } from "./browser-stand-in.ts";
 import seymour from "../../../factory/projects/seymour.ts";
 import { commitAll, FIXED, REVISED, write } from "./support.ts";
@@ -13,13 +13,13 @@ import { played } from "./harness.ts";
 
 before(() => void delete process.env.NODE_TEST_CONTEXT);
 
-const BRANCH = "foundry-evidence";
+const BRANCH = "conveyor-evidence";
 
 async function delivered(browsers = new Browsers()) {
   const t = await played("github", { points: ["A support person finds a user by email"], pages: PAGES }, ["alice"], undefined, SETTINGS, undefined, { executor: browsers, repo: prepared });
   const run = t.start();
   await run.tick();
-  t.say("alice", `/foundry approve ${t.plan()}`);
+  t.say("alice", `/convey approve ${t.plan()}`);
   await run.tick();
   const [row] = await run.runs();
   assert.equal(row!.state, "delivered", [row!.reason, ...run.warnings].filter(Boolean).join("\n"));
@@ -52,7 +52,7 @@ describe("the browser step on a played GitHub", () => {
     assert.ok(t.hosted.dataCommits.length >= 4 && t.hosted.dataCommits.every((c: { message: string }) => c.message.includes("[skip ci]")));
     assert.equal(t.hosted.dataCommits[0].parents.length, 0);
     // The code's branches hold no picture, and the pull request is the only thing opened.
-    assert.deepEqual(t.hosted.git("for-each-ref", "--format=%(refname)", "refs/heads").split("\n").sort(), ["refs/heads/foundry-evidence", `refs/heads/${t.branch}`, "refs/heads/main"]);
+    assert.deepEqual(t.hosted.git("for-each-ref", "--format=%(refname)", "refs/heads").split("\n").sort(), ["refs/heads/conveyor-evidence", `refs/heads/${t.branch}`, "refs/heads/main"]);
     assert.equal(t.hosted.git("ls-tree", "-r", "--name-only", t.branch).includes(".png"), false);
     assert.equal(t.hosted.pulls.length, 1);
   });
@@ -111,7 +111,7 @@ describe("the browser step on a played GitHub", () => {
   test("a revision posts its pictures in its comment, and pictures it has in common with the first are not written again", async () => {
     const { t, run } = await delivered();
     const commits = t.hosted.dataCommits.length;
-    t.say("alice", "/foundry revise Treat underscores as separators too.");
+    t.say("alice", "/convey revise Treat underscores as separators too.");
     await run.tick();
     const revision = (await run.runs()).find((r) => r.workflow.startsWith("revise"))!;
     assert.equal(revision.state, "delivered", revision.reason ?? "");
@@ -122,7 +122,7 @@ describe("the browser step on a played GitHub", () => {
   });
 });
 
-// Intent: FOUN-48 piece 3 with piece 2 present - Seymour's ticket checks run on a played GitHub with Foundry's own Playwright
+// Intent: FOUN-48 piece 3 with piece 2 present - Seymour's ticket checks run on a played GitHub with Conveyor's own Playwright
 // (Seymour's lockfile holds none that matches), are used once and kept in the run's artifacts, and one still failing after 2
 // rounds opens the pull request with "Not met" above the picture. Seymour has no browser tests, so no tests line is made.
 // The settings are Seymour's own, from factory/projects/seymour.ts.
@@ -131,7 +131,7 @@ const SEYMOUR = `browser: ${JSON.stringify({ ...browser, start: "node app.js", p
 const GOOD = (name: string) => ({
   name, point: 1, already: false, source: `import { test, expect } from "@playwright/test";\ntest("${name}", async ({ page }) => {\n  await page.goto("/admin/articles/1/edit");\n  await expect(page.getByText("Updated")).toBeVisible();\n});\n`,
 });
-/** The repository's lockfile holds another Playwright than Foundry's: Seymour has none of its own. */
+/** The repository's lockfile holds another Playwright than Conveyor's: Seymour has none of its own. */
 const otherLock = (made: { repo: string; factory: string }) => {
   prepared(made);
   write(made.repo, { "package-lock.json": JSON.stringify({ lockfileVersion: 3, packages: { "node_modules/@playwright/test": { version: "1.58.2" } } }) });
@@ -141,14 +141,14 @@ async function checked(browsers: Browsers, play: Parameters<typeof played>[1] = 
   const t = await played("github", { points: ["An editor sees an Updated date"], pages: PAGES, checks: [GOOD("shows-updated")], ...play }, ["alice"], undefined, SEYMOUR, undefined, { executor: browsers, repo: otherLock });
   const run = t.start();
   await run.tick();
-  t.say("alice", `/foundry approve ${t.plan()}`);
+  t.say("alice", `/convey approve ${t.plan()}`);
   await run.tick();
   return { t, run };
 }
 
 describe("Seymour's ticket checks on a played GitHub", () => {
   test("Seymour's settings use the checks once and open an unmet one, and name no browser tests", () => {
-    assert.deepEqual([browser.ticketChecks, browser.unmet, browser.tests, browser.foundryPlaywright], ["evidence", "open", undefined, true]);
+    assert.deepEqual([browser.ticketChecks, browser.unmet, browser.tests, browser.conveyorPlaywright], ["evidence", "open", undefined, true]);
   });
 
   test("a check that fails before and passes after is proof in the pull request line, with the pictures beside it and no tests line", async () => {

@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { commitAll, write } from "../../kernel/test/support.ts";
-import { McpSteps, writeLock } from "@foundry/mcp-steps";
+import { McpSteps, writeLock } from "@conveyor/mcp-steps";
 import { CREDENTIAL, git, run, sandbox, type AgentRun, type Turn } from "./support.ts";
 
 const structured = (input: object) => ({ tool: "mcp__pi__StructuredOutput", input });
@@ -24,9 +24,9 @@ test("a Pi agent edits the repository and returns a typed result, recorded with 
   ], {}, { box });
   assert.equal(ran.state, "delivered", ran.finished.error);
   assert.deepEqual(ran.finished.output, { summary: "Noted the change." });
-  assert.equal(git(join(box.data, "runs", ran.runId, "repo.git"), "show", "refs/foundry/steps/1:CHANGES.md"), "Titles are trimmed.");
+  assert.equal(git(join(box.data, "runs", ran.runId, "repo.git"), "show", "refs/conveyor/steps/1:CHANGES.md"), "Titles are trimmed.");
   assert.equal(ran.asked[0]!.authorization, `Bearer ${CREDENTIAL}`, "the proxy added the credential");
-  assert.match(ran.asked[0]!.userAgent ?? "", /client-app\/foundry\//, "Foundry names itself");
+  assert.match(ran.asked[0]!.userAgent ?? "", /client-app\/conveyor\//, "Conveyor names itself");
   assert.match(JSON.stringify(ran.asked[0]!.body), /Ticket AG-1: A title with two spaces/);
   assert.doesNotMatch(JSON.stringify(ran.asked.slice(1).map((a) => a.body.messages)), new RegExp(CREDENTIAL), "the token is not in anything the agent saw");
   assert.doesNotMatch(ran.transcript, new RegExp(CREDENTIAL));
@@ -100,7 +100,7 @@ test("a Claude setup token is refused for Pi's own anthropic provider before any
 test("a Pi agent's MCP server is called from this computer through the extension's relay", async () => {
   const box = sandbox();
   write(box.factory, {
-    "factory/mcp.ts": `import { mcpServer } from "@foundry/kernel";
+    "factory/mcp.ts": `import { mcpServer } from "@conveyor/kernel";
 export const tracker = mcpServer("tracker", {
   command: [process.execPath, ${JSON.stringify(new URL("../../mcp-steps/test/tracker-server.ts", import.meta.url).pathname)}],
   version: "1.2.0", tools: ["triage"],
@@ -144,7 +144,7 @@ const onImage = (box: ReturnType<typeof sandbox>, files: { [path: string]: strin
 
 test("on an image with no node, a Pi step still offers the model its tools", async () => {
   const box = onImage(sandbox(), {
-    "factory/environments/node.ts": `import { environment } from "@foundry/kernel";
+    "factory/environments/node.ts": `import { environment } from "@conveyor/kernel";
 export default environment("node-24", { image: "debian:trixie", limits: { cpus: 2, memoryMb: 2048, pids: 512 } });\n`,
   });
   const ran = await pi([bash("command -v node || echo 'no node of its own'"), structured({ summary: "Read it." })], {}, { box });
@@ -153,13 +153,13 @@ export default environment("node-24", { image: "debian:trixie", limits: { cpus: 
   // The extension's tool server offers Pi's tools under its own name, on every request.
   assert.equal(offered.length, 2);
   for (const names of offered) for (const tool of ["bash", "edit", "read", "write", "StructuredOutput"]) assert.ok(names.includes(`mcp__custom-tools__${tool}`), `${tool} in ${names}`);
-  // Foundry's node is on Pi's PATH, after the image's own, which this image does not have.
-  assert.match(JSON.stringify(ran.asked[1]!.body.messages), /\/opt\/foundry-pi\/bin\/node/);
+  // Conveyor's node is on Pi's PATH, after the image's own, which this image does not have.
+  assert.match(JSON.stringify(ran.asked[1]!.body.messages), /\/opt\/conveyor-pi\/bin\/node/);
 });
 
 test("on an image whose own node cannot run the tool server, a Pi step is refused before any request", async () => {
   const box = onImage(sandbox(), {
-    "factory/environments/node.ts": `import { environment } from "@foundry/kernel";
+    "factory/environments/node.ts": `import { environment } from "@conveyor/kernel";
 export default environment("node-24", { dockerfile: "old-node.Dockerfile", limits: { cpus: 2, memoryMb: 2048, pids: 512 } });\n`,
     "factory/environments/old-node.Dockerfile": "FROM node:8-slim AS old\nFROM debian:trixie\nCOPY --from=old /usr/local/bin/node /usr/local/bin/node\n",
   });

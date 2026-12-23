@@ -88,7 +88,7 @@ function resolveVariant(results: TrialResult[], name: string): { commit: string;
   if (!found.length) {
     const swaps = Object.entries(overrides).map(([r, m]) => ` +${r}=${m}`).join("");
     const flags = Object.entries(overrides).map(([r, m]) => ` --model ${r}=${m}`).join("");
-    throw new Error(`no bench results at definitions commit "${prefix}"${swaps ? ` with models${swaps}` : ""}; run foundry bench run --definitions ${prefix}${flags}`);
+    throw new Error(`no bench results at definitions commit "${prefix}"${swaps ? ` with models${swaps}` : ""}; run convey bench run --definitions ${prefix}${flags}`);
   }
   return { commit: found[0]!, overrides };
 }

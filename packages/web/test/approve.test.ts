@@ -1,5 +1,5 @@
 // Intent: the task that added the Approve button - "Add an Approve button for a
-// waiting plan on Foundry's Now page... Foundry must check who is asking before it
+// waiting plan on Conveyor's Now page... Conveyor must check who is asking before it
 // starts work, for example by the identity Tailscale Serve passes on, accept only
 // a listed approver of that project, refuse every other origin, and record who
 // approved and that it came from the page. Approval on the ticket keeps working as
@@ -13,8 +13,8 @@ import { readFileSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
-import { loadDefinitions, validate } from "@foundry/kernel";
-import { serveView, type Now, type ViewOptions } from "@foundry/web";
+import { loadDefinitions, validate } from "@conveyor/kernel";
+import { serveView, type Now, type ViewOptions } from "@conveyor/web";
 import { played } from "../../trackers/test/harness.ts";
 import { approvers, box, commitAll, configure, write, type Play } from "../../trackers/test/support.ts";
 // @ts-expect-error The page's own script, served as it is.

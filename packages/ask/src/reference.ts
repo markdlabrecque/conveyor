@@ -4,7 +4,7 @@ import {
   bothNames, byEitherName,
   compare, DEFAULT_LIMITS, formatMeasure, git, loadDefinitions, parseSince, stats, workflowOf, workflowsOf, workflowTitle,
   type Definitions, type Group, type Workflow,
-} from "@foundry/kernel";
+} from "@conveyor/kernel";
 import { brief } from "./page.ts";
 import { chatSpending } from "./runs.ts";
 import type { Source } from "./source.ts";
@@ -23,7 +23,7 @@ export async function measures(source: Source, args: MeasureArgs): Promise<strin
   const lines: string[] = [];
   if (args.compare) {
     const result = await compare(source.store, args.compare[0], args.compare[1], args.by, filter);
-    lines.push(`Measures as foundry stats --compare gives them. A = ${result.a.slice(0, 12)}, B = ${result.b.slice(0, 12)}. costUsd, tokens and times are means per run or step execution, never totals.`);
+    lines.push(`Measures as convey stats --compare gives them. A = ${result.a.slice(0, 12)}, B = ${result.b.slice(0, 12)}. costUsd, tokens and times are means per run or step execution, never totals.`);
     const since = filter.since ?? -Infinity;
     const tickets = (commit: string) => source.store.runs().then((runs) => new Set(runs
       .filter((r) => (r.definitions ?? "unpinned") === commit && r.createdAt >= since && (!filter.run || r.runId === filter.run)
@@ -41,7 +41,7 @@ export async function measures(source: Source, args: MeasureArgs): Promise<strin
     }
   } else {
     const result = await stats(source.store, args.by, filter);
-    lines.push("Measures as foundry stats gives them; money is list price.", "costUsd, tokens and times are the mean per run, or per execution of a step, never a total.", `spent by every run in the last 24 hours: $${result.spentLast24hUsd.toFixed(4)}`);
+    lines.push("Measures as convey stats gives them; money is list price.", "costUsd, tokens and times are the mean per run, or per execution of a step, never a total.", `spent by every run in the last 24 hours: $${result.spentLast24hUsd.toFixed(4)}`);
     for (const [title, rows] of [["runs", result.runs], ["steps", result.steps]] as const) {
       lines.push("", title);
       if (!rows.length) lines.push("  none match");
@@ -54,7 +54,7 @@ export async function measures(source: Source, args: MeasureArgs): Promise<strin
   return lines.join("\n");
 }
 
-// The README of the Foundry that is running, not of a factory repository elsewhere.
+// The README of the Conveyor that is running, not of a factory repository elsewhere.
 const README = new URL("../../../README.md", import.meta.url);
 
 export async function guide({ section }: { section?: string }): Promise<string> {
@@ -62,7 +62,7 @@ export async function guide({ section }: { section?: string }): Promise<string> 
     title: i ? text.slice(3, text.indexOf("\n")).trim() : "Introduction", text: text.trim(),
   }));
   const list = sections.map((s) => `- ${s.title} (${s.text.length} characters)`).join("\n");
-  if (!section) return `Sections of Foundry's guide; call guide with section to read one.\n${list}`;
+  if (!section) return `Sections of Conveyor's guide; call guide with section to read one.\n${list}`;
   const wanted = section.toLowerCase();
   const found = sections.find((s) => s.title.toLowerCase() === wanted) ?? sections.find((s) => s.title.toLowerCase().includes(wanted));
   return found ? found.text : `No section "${brief(section, 100)}". The sections are:\n${list}`;

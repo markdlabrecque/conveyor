@@ -7,8 +7,8 @@ import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { Artifacts, environment, parseTicket, runBrowser, runChecks, type BrowserSettings } from "@foundry/kernel";
-import { DockerExecutor } from "@foundry/sandbox";
+import { Artifacts, environment, parseTicket, runBrowser, runChecks, type BrowserSettings } from "@conveyor/kernel";
+import { DockerExecutor } from "@conveyor/sandbox";
 import { commitAll, git, write } from "../../kernel/test/support.ts";
 import { lostBrowser } from "../src/browser.ts";
 import { containers } from "./browse-support.ts";
@@ -89,7 +89,7 @@ test("tests, checks and measurements run on both versions, and nothing is left r
 test("a browser container that was refused processes, ran out of memory or stopped is known as lost, and a sound one is not", { timeout: 5 * 60_000 }, async () => {
   const names: string[] = [];
   const container = (...limits: string[]) => {
-    const name = `foundry-lost-${process.pid}-${names.length}`;
+    const name = `conveyor-lost-${process.pid}-${names.length}`;
     names.push(name);
     docker("run", "--detach", "--init", "--name", name, ...limits, "node:24-slim", "sleep", "300");
     return name;

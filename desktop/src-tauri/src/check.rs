@@ -1,4 +1,4 @@
-//! Asks the address whether Foundry is there, and sorts what comes back into
+//! Asks the address whether Conveyor is there, and sorts what comes back into
 //! the answers the status screen can say something useful about.
 
 use serde::Serialize;
@@ -128,7 +128,7 @@ mod tests {
     #[test]
     fn a_name_that_does_not_resolve_is_not_found() {
         // RFC 2606 reserves .invalid: no resolver knows it.
-        let address = parse_address("https://foundry.invalid:4680").unwrap();
+        let address = parse_address("https://conveyor.invalid:4680").unwrap();
         assert_eq!(check(&address, WAIT), Outcome::NameNotFound);
     }
 }

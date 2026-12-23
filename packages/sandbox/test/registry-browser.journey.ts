@@ -8,7 +8,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { checkPng, loadDefinitions } from "@foundry/kernel";
+import { checkPng, loadDefinitions } from "@conveyor/kernel";
 import { git } from "../../kernel/test/support.ts";
 import { browse, containers } from "./browse-support.ts";
 

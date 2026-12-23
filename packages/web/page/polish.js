@@ -16,7 +16,7 @@ theme.addEventListener("click", () => {
   const next = root.dataset.theme === "dark" ? "light" : "dark";
   root.classList.add("theming");
   root.dataset.theme = next;
-  try { localStorage.setItem("foundry-theme", next); localStorage.removeItem("conveyor-theme"); } catch {}
+  try { localStorage.setItem("conveyor-theme", next); localStorage.removeItem("foundry-theme"); } catch {}
   showMode();
   setTimeout(() => root.classList.remove("theming"), 420);
 });

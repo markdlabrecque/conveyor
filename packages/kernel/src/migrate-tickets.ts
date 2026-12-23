@@ -1,4 +1,4 @@
-// `foundry tickets migrate`: runs made before each project had its own ticket prefix keep
+// `convey tickets migrate`: runs made before each project had its own ticket prefix keep
 // GH-n or GL-n. A `run.renamed` event gives such a run its project's prefix and keeps the
 // old id as an alias, so nothing in the journal is rewritten and a rollback is one more event.
 import { byEitherName } from "./names.ts";
@@ -14,7 +14,7 @@ export interface TicketMigration {
   projects: { [project: string]: { prefix: string; renamed: number; from: string[]; done: number } };
   /** Runs of projects no longer defined, left as they are. */
   gone: { [project: string]: number };
-  /** The plan as `foundry tickets migrate` prints it, a line per project. */
+  /** The plan as `convey tickets migrate` prints it, a line per project. */
   lines: string[];
 }
 

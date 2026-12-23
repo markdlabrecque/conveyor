@@ -1,7 +1,7 @@
 // Intent: the task's "Done when", against real recorded runs: the page shows a
 // running run's position moving from step to step; a finished run's per-step
-// numbers match foundry stats; the comparison of two definitions commits matches
-// foundry stats --compare; the page works with no outside network and writes
+// numbers match convey stats; the comparison of two definitions commits matches
+// convey stats --compare; the page works with no outside network and writes
 // nothing. The runs are real engine runs; only the model and forge are stand-ins.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
@@ -10,12 +10,12 @@ import { request } from "node:http";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { after, before, test } from "node:test";
-import { SqliteJournal } from "@foundry/kernel";
-import { serveView } from "@foundry/web";
+import { SqliteJournal } from "@conveyor/kernel";
+import { serveView } from "@conveyor/web";
 import { library } from "../../kernel/test/stand-ins.ts";
 import { appears, clean, commitAll, runsIn, sandbox, steppingClock, write } from "../../kernel/test/support.ts";
 
-const CLI = join(import.meta.dirname, "../../cli/src/foundry.ts");
+const CLI = join(import.meta.dirname, "../../cli/src/conveyor.ts");
 const STEP_COLUMNS = ["durationMs", "costUsd", "inputTokens", "outputTokens", "gateWaitMs"];
 
 let box: ReturnType<typeof sandbox>;
@@ -55,7 +55,7 @@ after(() => {
   view.server.close();
 });
 
-test("a finished run's per-step numbers match foundry stats for that run", async () => {
+test("a finished run's per-step numbers match convey stats for that run", async () => {
   const printed = box.cli(["stats", "--run", finished, "--by", "step"]);
   assert.equal(printed.code, 0, printed.err);
   const stats: { [step: string]: { [name: string]: string } } = {};
@@ -79,10 +79,10 @@ test("a finished run's per-step numbers match foundry stats for that run", async
   assert.deepEqual([page.run.state, page.current], ["delivered", null]);
 });
 
-// Intent: FOUN-85's "Figures must match foundry stats" and "a comparison of two
+// Intent: FOUN-85's "Figures must match convey stats" and "a comparison of two
 // versions by number and date, defaulting to the newest two, that says what
 // changed and warns when they share no ticket".
-test("the measures page compares the two newest versions, matching foundry stats --compare", async () => {
+test("the measures page compares the two newest versions, matching convey stats --compare", async () => {
   const printed = box.cli(["stats", "--compare", first, second]);
   assert.equal(printed.code, 0, printed.err);
   const data = await get("/api/measures");
@@ -105,7 +105,7 @@ test("the measures page compares the two newest versions, matching foundry stats
   assert.deepEqual([older.measures.deliveryRate.text, newer.measures.deliveryRate.text], ["50%", "100%"]);
 });
 
-/** The blocks `foundry stats` prints under one heading: a group's line, then its measures. */
+/** The blocks `convey stats` prints under one heading: a group's line, then its measures. */
 const printedBlocks = (args: string[], heading: "runs" | "steps") => {
   const printed = box.cli(["stats", ...args]);
   assert.equal(printed.code, 0, printed.err);
@@ -124,9 +124,9 @@ const printedBlocks = (args: string[], heading: "runs" | "steps") => {
 };
 
 // Intent: FOUN-85's "The server must hand the page per-run figures, not only
-// averages. Figures must match foundry stats" and "today's per-step averages
+// averages. Figures must match convey stats" and "today's per-step averages
 // kept in a folded table".
-test("each run's own figures and the per-step averages match foundry stats", async () => {
+test("each run's own figures and the per-step averages match convey stats", async () => {
   const data = await get("/api/measures");
   assert.deepEqual(data.runs.map((r: any) => [r.ticket, r.state]), [["GR-2", "delivered"], ["GR-3", "needs_person"], ["GR-4", "delivered"]]);
   const money = (v: number) => `$${v.toFixed(4)}`;
@@ -255,7 +255,7 @@ test("reading writes nothing: no journal is made, and an open one takes no event
   await assert.rejects(reader.append(finished, { type: "run.cancel_requested" }), /readonly/);
 });
 
-test("foundry serve serves the recorded runs", { timeout: 30_000 }, async (t) => {
+test("convey serve serves the recorded runs", { timeout: 30_000 }, async (t) => {
   const serve = spawn(process.execPath, [CLI, "serve", "--port", "0", "--factory", box.factory, "--data", box.data], { env: clean() });
   t.after(() => void serve.kill());
   const [line] = await new Promise<string[]>((done) => createInterface(serve.stdout).once("line", (l) => done([l])));

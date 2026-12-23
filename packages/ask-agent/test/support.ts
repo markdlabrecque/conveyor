@@ -2,7 +2,7 @@
 import { createServer, request as httpRequest, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
-import { askService, type AskOptions, type AskService } from "@foundry/ask-agent";
+import { askService, type AskOptions, type AskService } from "@conveyor/ask-agent";
 import { ALL, recording, replayed } from "../../ask/test/recordings.ts";
 
 export const ROOT = fileURLToPath(new URL("../../..", import.meta.url));

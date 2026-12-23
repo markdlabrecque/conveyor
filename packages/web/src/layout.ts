@@ -1,5 +1,5 @@
 // Places a workflow's steps on a grid. The page only draws what this returns.
-import type { FlowNode, Workflow } from "@foundry/kernel";
+import type { FlowNode, Workflow } from "@conveyor/kernel";
 
 export interface GraphNode { id: string; kind: string; col: number; row: number }
 export interface GraphEdge { from: string; to: string; type: "next" | "fail" | "back"; label?: string }

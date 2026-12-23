@@ -3,7 +3,7 @@ import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
-import { parseTicket, type AgentBackend, type Json, type Ticket, type Workspace } from "@foundry/kernel";
+import { parseTicket, type AgentBackend, type Json, type Ticket, type Workspace } from "@conveyor/kernel";
 import { sample } from "../../../examples/setup.mjs";
 import { commitAll, git, write } from "../../kernel/test/support.ts";
 import { scratch } from "../../kernel/test/scratch.ts";
@@ -36,13 +36,13 @@ export function box(): { base: string; factory: string; data: string; repo: stri
   const factory = join(base, "factory-repo");
   const data = join(base, "data");
   mkdirSync(data);
-  const example = join(factory, ".foundry/example");
+  const example = join(factory, ".conveyor/example");
   mkdirSync(example, { recursive: true });
   cpSync(join(ROOT, "factory"), join(factory, "factory"), { recursive: true });
   // The real pilot is paused; the played trackers play it, so it is watched here.
   const pilot = join(factory, "factory/projects/pilot.ts");
   writeFileSync(pilot, readFileSync(pilot, "utf8").replace("  paused: true,\n", ""));
-  write(factory, { ".gitignore": ".foundry/\n" });
+  write(factory, { ".gitignore": ".conveyor/\n" });
   git(factory, "init", "--quiet", "--initial-branch=main");
   commitAll(factory, "chore: add the factory");
   return { base, factory, data, ...sample(example) };

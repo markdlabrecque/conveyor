@@ -1,6 +1,6 @@
 // A folder for one test process. It goes when the process ends: passed, failed or stopped by a signal. A killed
 // process's folder goes with the next one that makes its own.
-import { tempFolder } from "@foundry/kernel";
+import { tempFolder } from "@conveyor/kernel";
 
 let listening = false;
 

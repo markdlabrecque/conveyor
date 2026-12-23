@@ -18,17 +18,17 @@ export class LockHeld extends Error {
   holder: Holder;
   constructor(holder: Holder, held: "factory" | "data folder" = "factory") {
     super(
-      `another foundry process is already serving this ${held}: pid ${holder.pid}, since ${new Date(holder.since).toISOString()}, `
-      + `data in ${holder.data}. Stop it first (for the service: foundry service uninstall, or systemctl --user stop).`,
+      `another conveyor process is already serving this ${held}: pid ${holder.pid}, since ${new Date(holder.since).toISOString()}, `
+      + `data in ${holder.data}. Stop it first (for the service: convey service uninstall, or systemctl --user stop).`,
     );
     this.holder = holder;
   }
 }
 
 /** Where the lock of a factory lives: by the factory's real path, so two names for it share one lock. */
-export function lockPath(factory: string, directory = process.env.XDG_RUNTIME_DIR || join(tmpdir(), `foundry-${process.getuid?.() ?? 0}`)): string {
+export function lockPath(factory: string, directory = process.env.XDG_RUNTIME_DIR || join(tmpdir(), `conveyor-${process.getuid?.() ?? 0}`)): string {
   const real = realpathSync(factory);
-  return join(directory, "foundry", `${createHash("sha256").update(real).digest("hex").slice(0, 16)}.lock`);
+  return join(directory, "conveyor", `${createHash("sha256").update(real).digest("hex").slice(0, 16)}.lock`);
 }
 
 export function readHolder(path: string): Holder | null {
@@ -43,8 +43,8 @@ export function readHolder(path: string): Holder | null {
 /** The same factory's lock as a version under the other product name writes it. */
 function renamedLock(path: string): string {
   const directory = dirname(dirname(path));
-  const fallback = basename(directory).replace(/^foundry-(?=\d+$)/, "conveyor-");
-  return join(dirname(directory), fallback, "conveyor", basename(path));
+  const fallback = basename(directory).replace(/^conveyor-(?=\d+$)/, "foundry-");
+  return join(dirname(directory), fallback, "foundry", basename(path));
 }
 
 /** The live holder of a factory's lock, under either product name. */

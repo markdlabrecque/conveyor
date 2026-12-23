@@ -1,4 +1,4 @@
-// A GitHub App as Foundry's sign-in: a JWT signed with the app's key asks for an
+// A GitHub App as Conveyor's sign-in: a JWT signed with the app's key asks for an
 // installation token per repository, which lives an hour and is renewed before it
 // ends. The key never leaves this process; a token goes to GitHub alone.
 import { createPrivateKey, createSign } from "node:crypto";
@@ -57,7 +57,7 @@ export class GitHubApp {
     const response = await fetch(`${this.#api}${path}`, {
       method, redirect: "error", signal: AbortSignal.timeout(30_000),
       headers: {
-        accept: "application/vnd.github+json", ...(bearer !== null && { authorization: `Bearer ${bearer}` }), "user-agent": "foundry", "x-github-api-version": "2022-11-28",
+        accept: "application/vnd.github+json", ...(bearer !== null && { authorization: `Bearer ${bearer}` }), "user-agent": "conveyor", "x-github-api-version": "2022-11-28",
         ...(body !== undefined && { "content-type": "application/json" }),
       },
       ...(body !== undefined && { body: JSON.stringify(body) }),

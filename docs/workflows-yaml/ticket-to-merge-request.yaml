@@ -32,7 +32,7 @@ steps:
           type: object
           required: [files, lines, why]
           additionalProperties: false
-          description: Leave out unless Foundry gave a size limit and the whole work cannot fit in it.
+          description: Leave out unless Conveyor gave a size limit and the whole work cannot fit in it.
           properties:
             files: { type: integer, description: Files the whole change would touch. }
             lines: { type: integer, description: "Added plus removed lines of the whole change, tests included." }
@@ -41,7 +41,7 @@ steps:
           type: array
           items: { type: string }
           description: "Leave out unless the change needs packages that no lockfile in the repository holds: their names only, such as left-pad."
-  clarify: { kind: human, question: "{{ticket.id}}, {{ticket.title}}: Foundry needs an answer.\n{{plan.question}}", choices: [answer], timeout: 7d }
+  clarify: { kind: human, question: "{{ticket.id}}, {{ticket.title}}: Conveyor needs an answer.\n{{plan.question}}", choices: [answer], timeout: 7d }
   refine: { kind: agent, agent: refiner, in: [plan, clarify], out: *Plan, revises: plan, retries: 2, backoff: 30s }
   approve:
     kind: human

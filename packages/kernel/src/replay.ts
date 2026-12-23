@@ -20,14 +20,14 @@ export interface Replay {
   executions: number;
   difference: Difference | null;
   /**
-   * Set when a run differs from its own recorded definitions and ticket. Nothing but Foundry's code can then have
+   * Set when a run differs from its own recorded definitions and ticket. Nothing but Conveyor's code can then have
    * changed, so only the version that recorded the run can replay it. `commit` is the one its definitions came from.
    */
   recordedByAnother?: { commit: string | null };
 }
 
 /**
- * Parts of a step's input that Foundry began to give after runs had been recorded without them. A recording without
+ * Parts of a step's input that Conveyor began to give after runs had been recorded without them. A recording without
  * one is compared without it. `allowedProtected` repeats what a gate's and a delivery's `rules` hold, compared there.
  */
 const ADDED_INPUTS = ["allowedProtected"];

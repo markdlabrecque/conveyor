@@ -2,7 +2,7 @@
 // changes nothing. A project may name shared workflows (`workflows`) and hold custom
 // ones of its own (`projectWorkflows`); definitions that have neither list the shared
 // table's default and the workflows the project's labels pick.
-import { byEitherName, type Definitions, type Project, type Workflow } from "@foundry/kernel";
+import { byEitherName, type Definitions, type Project, type Workflow } from "@conveyor/kernel";
 
 export interface WorkflowRow {
   slug: string;

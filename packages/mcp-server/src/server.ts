@@ -1,13 +1,13 @@
-// Foundry's control tools and run resources. No tool edits a definition: a
+// Conveyor's control tools and run resources. No tool edits a definition: a
 // definition changes only through a git commit, which definitions_validate reads.
 import { fromJsonSchema, McpServer, ResourceNotFoundError, ResourceTemplate, type ServerContext } from "@modelcontextprotocol/server";
 import {
   bothNames, byEitherName,
   compare, GROUPS, loadDefinitions, parseSince, parseTraceparent, stats, validate, ValidationError, VERSION, workflowOf, workflowsOf, workflowTitle,
   type Definitions, type Group, type RunRow, type StepRow, type Ticket,
-} from "@foundry/kernel";
-import { askTools } from "@foundry/ask";
-import type { Foundry } from "./foundry.ts";
+} from "@conveyor/kernel";
+import { askTools } from "@conveyor/ask";
+import type { Conveyor } from "./conveyor.ts";
 import { mermaid, type StepNumbers } from "./mermaid.ts";
 
 type Schema = { [key: string]: unknown };
@@ -21,9 +21,9 @@ const COMMIT = string("A commit of the repository holding factory/. Default: HEA
 const RUN_STATES = ["queued", "running", "waiting", "parked", "delivered", "needs_person", "failed", "cancelled"];
 const ARTIFACT = /^[0-9a-f]{64}$/;
 
-const resources = (runId: string) => ({ manifest: `foundry://runs/${runId}/manifest`, journal: `foundry://runs/${runId}/journal` });
+const resources = (runId: string) => ({ manifest: `conveyor://runs/${runId}/manifest`, journal: `conveyor://runs/${runId}/journal` });
 // The schemes a run's resources are read by, under both product names: the first is the one the links above use.
-const SCHEMES = ["foundry", "conveyor"];
+const SCHEMES = ["conveyor", "foundry"];
 
 /** The trace context a call carries in _meta, when it is a well-formed one. */
 function traceparentOf(context: ServerContext): string | undefined {
@@ -31,10 +31,10 @@ function traceparentOf(context: ServerContext): string | undefined {
   return parseTraceparent(value) ? (value as string) : undefined;
 }
 
-export function createServer({ engine, root, scheduler, check }: Foundry): McpServer {
-  const server = new McpServer({ name: "foundry", version: VERSION }, {
+export function createServer({ engine, root, scheduler, check }: Conveyor): McpServer {
+  const server = new McpServer({ name: "conveyor", version: VERSION }, {
     instructions:
-      "Foundry runs tickets through fixed workflows. Start a run with run_start, then poll run_events with the last seq you saw "
+      "Conveyor runs tickets through fixed workflows. Start a run with run_start, then poll run_events with the last seq you saw "
       + "until finished is true. A run in state waiting needs gate_answer, and the answer should be a person's. Definitions live in "
       + "factory/ in git and change only by a commit; check one with definitions_validate.",
   });
@@ -342,7 +342,7 @@ export function createServer({ engine, root, scheduler, check }: Foundry): McpSe
     },
   );
 
-  // The read-only tools for questions about Foundry, which answer in short text.
+  // The read-only tools for questions about Conveyor, which answer in short text.
   for (const ask of askTools({ store: engine.store, artifacts: engine.artifacts, dataDir: engine.dataDir, root, ...(scheduler.dailyCapUsd !== undefined && { dailyCapUsd: scheduler.dailyCapUsd }) })) {
     server.registerTool(
       ask.name,

@@ -1,4 +1,4 @@
-// `foundry bench role`: one role, measured alone from a fixed start. Each trial is a run through the real engine, with the
+// `convey bench role`: one role, measured alone from a fixed start. Each trial is a run through the real engine, with the
 // case's gates, git, local forge and answer rules; the played backend answers every agent before the measured call, the
 // measured call goes to the model under test, and the run ends right after that step is recorded, keeping its commit.
 // A writing role is judged by the case's gates and the start's check on that commit in a fresh workspace; a reading role by
@@ -9,8 +9,8 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
   Engine, LocalExecutor, callsOf, finals, loadDefinitions, SqliteJournal, workflowOf, type AgentBackend, type Definitions, type Executor, type Json, type RunState,
-} from "@foundry/kernel";
-import { TicketDeliverer, LocalForge } from "@foundry/trackers";
+} from "@conveyor/kernel";
+import { TicketDeliverer, LocalForge } from "@conveyor/trackers";
 import type { BenchCase } from "../cases.ts";
 import { loadCases } from "../cases.ts";
 import { caseWorkflow, ticketCeiling } from "../cost.ts";
@@ -154,7 +154,7 @@ export async function runRole(options: RoleOptions): Promise<RoleRun> {
   const commit = loaded.commit;
   const starts = await startsFor(options.factory, options.role, options.starts);
   const unpinned = starts.filter((s) => s.input === undefined);
-  if (unpinned.length) throw new Error(`${unpinned.map((s) => s.id).join(", ")} ${unpinned.length > 1 ? "have" : "has"} no pin; run foundry bench pin first`);
+  if (unpinned.length) throw new Error(`${unpinned.map((s) => s.id).join(", ")} ${unpinned.length > 1 ? "have" : "has"} no pin; run convey bench pin first`);
   needBrowser(starts, options.executor);
   const model = options.model ?? agentDef(loaded.definitions, options.role).model;
   const overrides = model === agentDef(loaded.definitions, options.role).model ? {} : { [options.role]: model };
@@ -283,7 +283,7 @@ async function trial({ run, options, start, commit, model, definitions, number, 
     const rows = await run.store.steps(runId);
     const sum = (f: (r: (typeof rows)[number]) => number) => rows.reduce((t, r) => t + f(r), 0);
     const voided = (why: string, halt: boolean): VoidTrial => ({ start: start.id, trial: number, void: why, costUsd: sum((r) => r.costUsd), halt });
-    if (measured.drift) return voided(`its input no longer hashes to the pin (${measured.drift.actual.slice(0, 12)}, pinned ${measured.drift.expected.slice(0, 12)}); run foundry bench pin`, false);
+    if (measured.drift) return voided(`its input no longer hashes to the pin (${measured.drift.actual.slice(0, 12)}, pinned ${measured.drift.expected.slice(0, 12)}); run convey bench pin`, false);
     const workflow = workflowOf(played.withProject, `bench-${c.id}`, c.workflow)!;
     // Only what the model itself did scores against it: an answer that does not fit its schema, or a limit of the step's own.
     // A login that expired, a model that will not load, an outage or a refused setup says nothing of the model and is void.

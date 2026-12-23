@@ -1,14 +1,14 @@
-// Real Docker: helpers to run graphs in containers and to look at what Foundry left there.
+// Real Docker: helpers to run graphs in containers and to look at what Conveyor left there.
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
-import { command, environment, SqliteJournal, workflow, type Manifest, type RunSpec, type StepDef } from "@foundry/kernel";
+import { command, environment, SqliteJournal, workflow, type Manifest, type RunSpec, type StepDef } from "@conveyor/kernel";
 import { commitAll, git, runsIn, sandbox, write, type Sandbox } from "../../kernel/test/support.ts";
 
 export const docker = (...args: string[]) => execFileSync("docker", args, { encoding: "utf8" }).trim();
 
 /** Every container, network and volume that carries a run's label. */
 export function objects(runId: string): string[] {
-  const filter = ["--filter", `label=foundry.run=${runId}`, "--format"];
+  const filter = ["--filter", `label=conveyor.run=${runId}`, "--format"];
   return [
     docker("ps", "--all", ...filter, "container {{.Names}}"),
     docker("network", "ls", ...filter, "network {{.Name}}"),
@@ -17,9 +17,9 @@ export function objects(runId: string): string[] {
 }
 
 export { sandbox };
-export const DOCKER = { FOUNDRY_EXECUTOR: "docker" };
+export const DOCKER = { CONVEYOR_EXECUTOR: "docker" };
 
-/** A `foundry run` of a graph written here, in real containers. */
+/** A `convey run` of a graph written here, in real containers. */
 export function runGraph(box: Sandbox, steps: { [id: string]: StepDef }, env: NodeJS.ProcessEnv = {}) {
   write(box.base, { "graph.json": JSON.stringify(workflow("probe", { title: "Probe", steps, flow: Object.keys(steps) })) });
   const result = box.cli(
@@ -56,7 +56,7 @@ export const reason = (box: Sandbox, runId: string) => journal(box, async (store
 /** Replaces the fixture's `node-24` environment, as a commit of the factory. */
 export function useEnvironment(box: Sandbox, spec: Parameters<typeof environment>[1], files: { [path: string]: string } = {}): void {
   write(box.factory, {
-    "factory/environments/node.ts": `import { environment } from "@foundry/kernel";\nexport default environment("node-24", ${JSON.stringify(spec)});\n`,
+    "factory/environments/node.ts": `import { environment } from "@conveyor/kernel";\nexport default environment("node-24", ${JSON.stringify(spec)});\n`,
     ...files,
   });
   commitAll(box.factory, "chore: change the environment");
