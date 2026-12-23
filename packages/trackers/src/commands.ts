@@ -16,13 +16,23 @@ export type Command =
 /** What Foundry writes into its own comments. */
 export const OWN_MARK = "<!-- foundry-";
 
-const FIRST_LINE = /^\/foundry[ \t]+([a-z]+)[ \t]*([^\n]*)/;
+/** Whether Foundry wrote this text, under either product name. */
+export const isOwnText = (body: string): boolean => /<!-- (?:foundry|conveyor)-/.test(body);
+
+/** The hidden mark of one of Foundry's comments, `what` being such as `comment: <key>`, as either name writes it. */
+export const holdsMark = (body: string, what: string): boolean => ["foundry", "conveyor"].some((name) => body.includes(`<!-- ${name}-${what} -->`));
+
+/** The key at the end of a change request's description, under either name. */
+export const OWN_KEY = /\n*<!-- (?:foundry|conveyor)-key: (\S+) -->\s*$/;
+
+// The new command word is convey, the name of the new command line.
+const FIRST_LINE = /^\/(?:foundry|convey)[ \t]+([a-z]+)[ \t]*([^\n]*)/;
 
 /** Whether a comment is meant as a command, also one that parseCommand cannot read. */
-export const meansCommand = (body: string): boolean => /^\/foundry\b/.test(body.trimStart());
+export const meansCommand = (body: string): boolean => /^\/(?:foundry|convey)\b/.test(body.trimStart());
 
 /** Foundry's own approve, cancel and revise commands: they are for Foundry, and an agent reading them takes their allow line as scope. */
-export const isFoundryCommand = (body: string): boolean => /^\/foundry[ \t]+(approve|cancel|revise)\b/.test(body.trimStart());
+export const isFoundryCommand = (body: string): boolean => /^\/(?:foundry|convey)[ \t]+(approve|cancel|revise)\b/.test(body.trimStart());
 
 /** The command a comment gives, or null. It is the comment's first line, so a quote or a mention is never one. */
 export function parseCommand(body: string): Command | null {
@@ -74,7 +84,7 @@ export function readTrusted(comments: readonly TicketComment[], options: ReadOpt
   const from = Math.floor(options.from / 1000) * 1000;
   return comments
     .filter((c) =>
-      options.approvers.has(c.authorId) && !c.edited && !options.used.has(c.id) && !c.body.includes(OWN_MARK)
+      options.approvers.has(c.authorId) && !c.edited && !options.used.has(c.id) && !isOwnText(c.body)
       && c.createdAt >= from && (options.until === undefined || c.createdAt <= options.until))
     .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id, "en", { numeric: true }));
 }

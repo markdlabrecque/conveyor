@@ -5,7 +5,7 @@ import { execFile, spawn } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { DEFAULT_CONCURRENCY, lockPath, readHolder, SqliteJournal } from "@foundry/kernel";
+import { DEFAULT_CONCURRENCY, factoryHolder, namedFolder, SqliteJournal } from "@foundry/kernel";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
@@ -27,8 +27,11 @@ export const isCredential = (name: string): name is CredentialName => Object.has
 const config = () => process.env.XDG_CONFIG_HOME || join(homedir(), ".config");
 export const unitDirectory = () => join(config(), "systemd", "user");
 /** Where a service keeps its journal, mirrors, cache and versions: outside every checkout. */
-export const dataDirectory = (name: string) => join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "foundry", name);
-export const credentialsDirectory = (name: string) => join(config(), "foundry", name, "credentials");
+export const dataDirectory = (name: string) => join(namedFolder(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share")), name);
+export const credentialsDirectory = (name: string) => join(namedFolder(config()), name, "credentials");
+
+/** The name a command without --name means: an installed service keeps being found after the product's rename. */
+export const defaultName = (): string => (!isInstalled("foundry") && isInstalled("conveyor") ? "conveyor" : "foundry");
 
 /** A service name is one word of letters, digits and dashes, so it is safe in a file name and in systemctl. */
 export function serviceName(name: string): string {
@@ -190,13 +193,21 @@ async function servicePath(): Promise<string> {
   return [...new Set([dirname(process.execPath), ...(manager || "/usr/local/bin:/usr/bin:/bin").split(":")])].join(":");
 }
 
+/**
+ * The program file a version holds. A rollback or upgrade crosses the product's rename, so the unit
+ * names what is in that copy and not what this one calls itself.
+ */
+const programOf = (copy: string): string =>
+  ["conveyor.ts", "convey.ts"].map((file) => join(copy, "packages", "cli", "src", file)).find(existsSync)
+    ?? join(copy, "packages", "cli", "src", "foundry.ts");
+
 /** Writes the unit. A unit that is there keeps its PATH line as it is, also one a person edited. */
 async function writeUnit(flags: ServiceFlags, state: State): Promise<string> {
   const file = join(unitDirectory(), `${flags.name}.service`);
   const copy = versionDirectory(flags.data, state.current);
   const kept = existsSync(file) ? PATH_LINE.exec(readFileSync(file, "utf8"))?.[0] : undefined;
   const text = unitText({
-    name: flags.name, node: process.execPath, cli: join(copy, "packages", "cli", "src", "foundry.ts"),
+    name: flags.name, node: process.execPath, cli: programOf(copy),
     factory: state.factory ?? copy, data: flags.data, executor: flags.executor, credentials: presentCredentials(flags.credentials),
     stopSeconds: flags.stopSeconds, allowHost: state.allowHost ?? null, extra: [...flags.retention, ...(state.concurrency !== undefined ? ["--concurrency", String(state.concurrency)] : []), ...(flags.port !== undefined ? ["--port", String(flags.port)] : []), "--credentials", flags.credentials], path: kept ? "" : await servicePath(),
   });
@@ -247,7 +258,7 @@ async function prepareVersion(source: string, commit: string, data: string, fact
     log("installing its packages");
     await run("npm", ["ci", "--omit=dev", "--no-audit", "--no-fund", "--prefer-offline"], { cwd: dir, maxBuffer: 1 << 24 });
     log("validating its definitions");
-    const checked = await tryRun(process.execPath, [join(dir, "packages", "cli", "src", "foundry.ts"), "validate", "--factory", factory ?? dir]);
+    const checked = await tryRun(process.execPath, [programOf(dir), "validate", "--factory", factory ?? dir]);
     if (!checked.ok) throw new Error(`the definitions of ${commit.slice(0, 12)} do not validate:\n${checked.out}`);
   } catch (error) {
     rmSync(dir, { recursive: true, force: true });
@@ -274,7 +285,7 @@ async function healthy(name: string, factory: string, timeoutMs: number, settleM
   while (Date.now() < end) {
     const [active, main, restarts] = await Promise.all([unitProperty(name, "ActiveState"), unitProperty(name, "MainPID"), unitProperty(name, "NRestarts")]);
     if (active !== "active" || Number(restarts) > 0) return { ok: false, why: `the service is ${active}${Number(restarts) > 0 ? ` after ${restarts} restart(s)` : ""}` };
-    const holder = active === "active" && Number(main) > 0 ? readHolder(lockPath(factory)) : null;
+    const holder = active === "active" && Number(main) > 0 ? factoryHolder(factory) : null;
     if (holder && String(holder.pid) === main) {
       if (pid !== main) {
         pid = main;
@@ -364,7 +375,7 @@ export async function install(flags: ServiceFlags, options: InstallOptions, log:
   if (around && !options.force) {
     throw new Error(`${flags.data} is inside the git worktree ${around}: the service's journal would be lost with it. Choose a folder outside (--data), or --force`);
   }
-  if (options.moveExisting) out.push(moveExisting(join(flags.factory ?? options.source, ".foundry"), flags.data));
+  if (options.moveExisting) out.push(moveExisting(namedFolder(flags.factory ?? options.source, "."), flags.data));
   const from = await sourceOf(options.source);
   const commit = from.worktree ? await resolveCommit(from.worktree, options.commit ?? "HEAD") : await resolveCommit(from.checkout, options.commit ?? await mainRef(from.checkout));
   await prepareVersion(from.checkout, commit, flags.data, flags.factory ?? null, log);
@@ -417,7 +428,7 @@ export async function versionLines(data: string): Promise<string[]> {
   const state = readState(data);
   if (!state) return [];
   const where = state.factory ?? versionDirectory(data, state.current);
-  const holder = existsSync(where) ? readHolder(lockPath(where)) : null;
+  const holder = existsSync(where) ? factoryHolder(where) : null;
   const running = holder ? state.current : null;
   const lines = [running ? `commit: ${running.slice(0, 12)}` : `commit: ${state.current.slice(0, 12)} installed, not running`];
   if (state.previous) lines.push(`previous: ${state.previous.slice(0, 12)} (foundry service rollback)`);

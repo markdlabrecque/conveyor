@@ -22,7 +22,8 @@ export { allowedPaths, changeLimits, changeSize, evaluate, oversize, targetOf, t
 export type { ChangeLimits, ChangeSize, Finding, RuleInput, RuleResult } from "./rules.ts";
 export { pageOrigin, parseAllowHost } from "./page-host.ts";
 export { repoPath } from "./repo-path.ts";
-export { LEGACY_PREFIXES, projectTicketNumber, TICKET_PREFIX, ticketNumber, ticketPrefixOf } from "./ticket-prefix.ts";
+export { bothNames, byEitherName, dropEnv, hasEitherName, namedEnv, namedFolder, projectIds } from "./names.ts";
+export { LEGACY_PREFIXES, otherTicketPrefix, projectTicketNumber, TICKET_PREFIX, ticketNumber, ticketPrefixOf } from "./ticket-prefix.ts";
 export { migrateTickets, planTicketMigration, ticketMatches } from "./migrate-tickets.ts";
 export type { TicketMigration } from "./migrate-tickets.ts";
 export { replay } from "./replay.ts";
@@ -41,7 +42,7 @@ export * from "./dependencies.ts";
 export { baseWarning, checkProject, formatCheck, gateLimitMs, MERGED_LOOKED_AT } from "./check.ts";
 export type { CheckReport, GateReport } from "./check.ts";
 export { sweepTemp, tempFolder } from "./temp.ts";
-export { acquire, LockHeld, lockPath, readHolder } from "./lock.ts";
+export { acquire, factoryHolder, LockHeld, lockPath, readHolder } from "./lock.ts";
 export type { Holder } from "./lock.ts";
 export { daysLeft, TOKEN_RENEW_DAYS, TOKEN_WARN_DAYS, tokenLine, backoff, BACKOFF_FROM, diskUsed, formatBytes, healthLine, healthPath, queue, readHealth, writeHealth } from "./health.ts";
 export type { HealthFile, TokenHealth, PollHealth, Queue } from "./health.ts";

@@ -7,6 +7,7 @@ import { existsSync } from "node:fs";
 import { appendFile, chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import {
+  bothNames,
   alive, git, patch, processStart, revParse, type BrowseRequest, type Browsed, type CommandResult, type Environment, type Executor, type RunSpec, type Service,
   type Workspace,
 } from "@foundry/kernel";
@@ -103,7 +104,9 @@ async function remove(kind: Kind, id: string): Promise<void> {
 }
 
 async function removeRun(runId: string): Promise<void> {
-  for (const kind of KINDS) for (const id of await list(kind, `${RUN_LABEL}=${runId}`)) await remove(kind, id);
+  for (const kind of KINDS) {
+    for (const label of bothNames(RUN_LABEL)) for (const id of await list(kind, `${label}=${runId}`)) await remove(kind, id);
+  }
 }
 
 /**
@@ -132,9 +135,12 @@ export class DockerExecutor implements Executor {
   /** Removes what engines that no longer run left behind. A live engine's runs are left alone. */
   async sweep(): Promise<void> {
     for (const kind of KINDS) {
-      for (const id of await list(kind, RUN_LABEL)) {
-        const inspect = kind === "container" ? ["inspect", "--format", `{{index .Config.Labels "${OWNER_LABEL}"}}`, id]
-          : [kind, "inspect", "--format", `{{index .Labels "${OWNER_LABEL}"}}`, id];
+      const labelled = new Set((await Promise.all(bothNames(RUN_LABEL).map((label) => list(kind, label)))).flat());
+      for (const id of labelled) {
+        // A thing carries one owner label or the other, so the two printed together are its owner.
+        const at = kind === "container" ? ".Config.Labels" : ".Labels";
+        const format = bothNames(OWNER_LABEL).map((label) => `{{index ${at} "${label}"}}`).join("");
+        const inspect = kind === "container" ? ["inspect", "--format", format, id] : [kind, "inspect", "--format", format, id];
         const found = await tryDocker(inspect);
         if (found.code !== 0) continue;
         const [pid, start] = found.stdout.trim().split(":");
@@ -388,10 +394,10 @@ class ContainerWorkspace implements SandboxWorkspace {
 
   async cloneIn(): Promise<void> {
     const bundle = join(this.#run.dir, "in.bundle");
-    await git(this.hostRepo, "bundle", "create", bundle, "--glob=refs/foundry/*");
+    await git(this.hostRepo, "bundle", "create", bundle, "--glob=refs/foundry/*", "--glob=refs/conveyor/*");
     try {
       await this.#shell(
-        'cat > /tmp/in.bundle && git init --quiet /workspace && git fetch --quiet /tmp/in.bundle "refs/foundry/*:refs/foundry/*" ' +
+        'cat > /tmp/in.bundle && git init --quiet /workspace && git fetch --quiet /tmp/in.bundle "refs/foundry/*:refs/foundry/*" "refs/conveyor/*:refs/conveyor/*" ' +
         '&& git checkout --quiet --detach "$1" && rm /tmp/in.bundle',
         [this.#run.baseCommit], { input: await readFile(bundle) },
       );

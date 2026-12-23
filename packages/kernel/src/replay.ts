@@ -1,5 +1,6 @@
 // Walks a workflow feeding each step its recorded output. Nothing is executed:
 // it reads the journal and the definitions, and reports the first difference.
+import { byEitherName } from "./names.ts";
 import { canonical, hashOf } from "./canonical.ts";
 import { history, workflowOf, type Engine } from "./engine.ts";
 import { stepInput } from "./input.ts";
@@ -37,7 +38,7 @@ export async function replay(engine: Engine, runId: string, definitions?: Defini
   const bundle = await engine.bundle(runId);
   const records = history(events);
   const flow = definitions ? workflowOf(definitions, manifest.project, manifest.workflow) : bundle.workflow;
-  const project = definitions ? definitions.projects[manifest.project] : bundle.project;
+  const project = definitions ? byEitherName(definitions.projects, manifest.project) : bundle.project;
   const done = (difference: Difference | null): Replay => ({
     runId, executions: records.length, difference,
     ...(difference && !definitions && { recordedByAnother: { commit: manifest.definitions.commit } }),

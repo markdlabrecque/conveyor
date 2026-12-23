@@ -129,6 +129,7 @@ export interface BrowserSettings {
   playwright: string;
   /** The project has no Playwright of its own, so its lockfile is not compared and Foundry's `playwright` is used as it is. */
   foundryPlaywright?: boolean;
+  conveyorPlaywright?: boolean;
   /** Text that a page shows when an outside service was not reachable, as regular expressions. */
   offline?: string[];
   /** Outside hosts that a page asks for without needing them, such as a font host: a request to one that fails does not make the page an offline state. */

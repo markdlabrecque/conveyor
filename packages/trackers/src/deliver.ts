@@ -4,7 +4,7 @@
 import { execFile } from "node:child_process";
 import { NO_PICTURES, postPictures, type Posted } from "./pictures.ts";
 import {
-  changeSize, dependencyChanges, describeChanges, git, noDependencyChanges, oversize, targetOf, type DependencyChanges, type BrowserOutput, type ChangeRequest, type ChecksOutput, type Deliverer, type Delivery, type DeliveryRequest, type Forge, type Json, type Project, type Ticket,
+  bothNames, changeSize, dependencyChanges, describeChanges, git, noDependencyChanges, oversize, targetOf, type DependencyChanges, type BrowserOutput, type ChangeRequest, type ChecksOutput, type Deliverer, type Delivery, type DeliveryRequest, type Forge, type Json, type Project, type Ticket,
 } from "@foundry/kernel";
 import { changeTitle } from "./title.ts";
 import { workflowRefusal } from "./workflow-files.ts";
@@ -18,6 +18,15 @@ export function branchName(ticket: { id: string; title: string }): string {
 
 /** The branch a ticket is delivered to: the one it was given, or the one its id and title name. */
 export const branchOf = (ticket: { id: string; title: string; branch?: string }): string => ticket.branch ?? branchName(ticket);
+
+/** The change request on this branch, or on the one whose start is the other product name. */
+export async function changeOf(forge: Forge, branch: string): Promise<ChangeRequest | null> {
+  for (const name of bothNames(branch)) {
+    const found = await forge.findChangeRequest(name);
+    if (found) return found;
+  }
+  return null;
+}
 
 type Named = { gate: string; test: string };
 interface Check {
@@ -180,6 +189,9 @@ async function commitOf(repository: string, tree: string, parents: string[], mes
 /** The author of every commit Foundry makes. A commit by anyone else was added by a person. */
 export const FOUNDRY_EMAIL = "foundry@localhost";
 
+/** Whether a commit is Foundry's own, under either product name. */
+export const isOwnEmail = (email: string): boolean => email === FOUNDRY_EMAIL || email === "conveyor@localhost";
+
 const treeOf = async (repository: string, commit: string) => (await git(repository, "rev-parse", `${commit}^{tree}`)).trim();
 const dateOf = async (repository: string, commit: string) => (await git(repository, "show", "--no-patch", "--format=%cI", commit)).trim();
 
@@ -223,11 +235,11 @@ export class TicketDeliverer implements Deliverer {
       // A revision is a commit that carries its key, so that a resumed run finds it already pushed.
       const { repository } = request.workspace;
       if (!(await forge.fetchBranch(repository, branch))) return null;
-      const found = (await git(repository, "log", "--fixed-strings", `--grep=Foundry-Key: ${request.key}`, "--format=%H", "-1", `${request.baseCommit}..refs/foundry/tip`)).trim();
+      const found = (await git(repository, "log", "--fixed-strings", `--grep=Foundry-Key: ${request.key}`, `--grep=Conveyor-Key: ${request.key}`, "--format=%H", "-1", `${request.baseCommit}..refs/foundry/tip`)).trim();
       const change = found ? await forge.findChangeRequest(branch) : null;
       return change ? { url: change.url, branch, text: found, ...(await this.#oversize(request, forge, change, found)) } : null;
     }
-    const found = await forge.findChangeRequest(branch);
+    const found = await changeOf(forge, branch);
     if (found?.key !== request.key) return null;
     return { url: found.url, branch: found.branch, text: `# ${found.title}\n\n${found.body}` };
   }
@@ -237,7 +249,7 @@ export class TicketDeliverer implements Deliverer {
     const forge = this.#forge(project);
     const branch = branchOf(ticket);
     if (ticket.revise) return this.#revise(request, forge, branch);
-    if (await forge.findChangeRequest(branch)) {
+    if (await changeOf(forge, branch)) {
       throw new Error(`${branch} already has a change request from another run`);
     }
     const title = changeTitle(project, ticket);

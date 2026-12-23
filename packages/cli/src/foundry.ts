@@ -11,7 +11,7 @@ import {
 } from "@foundry/bench";
 import {
   acquire, Artifacts, checkProject, MERGED_LOOKED_AT, clean as cleanUp, compare, diskUsed, durationMs, Engine, formatCheck, formatMeasure, gateLimitMs, GROUPS, healthLine, loadDefinitions, lockPath, LocalExecutor, migrateTickets,
-  DEFAULT_CONCURRENCY, parseAllowHost, parseSince, parseTicket, queue, readHealth, readHolder, type TokenHealth, replay, repoPath, Scheduler, SqliteJournal, stats, ticketPrefixOf, validate, ValidationError, VERSION, workflowOf, writeHealth,
+  DEFAULT_CONCURRENCY, parseAllowHost, parseSince, parseTicket, queue, readHealth, type TokenHealth, replay, repoPath, Scheduler, SqliteJournal, stats, ticketPrefixOf, byEitherName, dropEnv, factoryHolder, namedEnv, namedFolder, otherTicketPrefix, validate, ValidationError, VERSION, workflowOf, writeHealth,
   type Executor, type Group, type PollHealth, type Project, type Workflow,
 } from "@foundry/kernel";
 import { McpSteps, writeLock } from "@foundry/mcp-steps";
@@ -150,13 +150,14 @@ const { values: flags, positionals } = parseArgs({
 
 const root = resolve(flags.factory ?? ".");
 // The service keeps its data outside every checkout. `status` finds it when this name has a service installed.
-const serviceName = /^[a-z][a-z0-9-]{0,62}$/.test(flags.name ?? "foundry") ? flags.name ?? "foundry" : "foundry";
+const askedName = flags.name ?? service.defaultName();
+const serviceName = /^[a-z][a-z0-9-]{0,62}$/.test(askedName) ? askedName : "foundry";
 const serviceData = service.dataDirectory(serviceName);
 // So do the commands that only read runs. Those that start, change or remove a run keep to the checkout's folder.
 const readsRuns = ["stats", "replay"].includes(positionals[0] ?? "") || (positionals[0] === "gate" && positionals[1] === "list");
-const readsService = !flags.help && flags.data === undefined && process.env.FOUNDRY_HOME === undefined && readsRuns && service.isInstalled(serviceName);
-const dataDir = resolve(flags.data ?? process.env.FOUNDRY_HOME
-  ?? (positionals[0] === "service" || readsService || (positionals[0] === "status" && service.readState(serviceData)) ? serviceData : join(root, ".foundry")));
+const readsService = !flags.help && flags.data === undefined && namedEnv("HOME") === undefined && readsRuns && service.isInstalled(serviceName);
+const dataDir = resolve(flags.data ?? namedEnv("HOME")
+  ?? (positionals[0] === "service" || readsService || (positionals[0] === "status" && service.readState(serviceData)) ? serviceData : namedFolder(root, ".")));
 if (readsService) console.error(`reading the installed service's data: ${dataDir} (--data names another folder)`);
 const source = { ...(flags.commit && { commit: flags.commit }), ...(flags.dirty && { dirty: true }) };
 const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
@@ -169,26 +170,28 @@ const fromFile = (name: string): string | undefined => {
   return path && existsSync(path) ? readFileSync(path, "utf8").trim() || undefined : undefined;
 };
 function secret(name: service.CredentialName, take = false): string | undefined {
-  const variable = service.CREDENTIALS[name];
-  const value = process.env[variable] || fromFile(name);
-  if (take) delete process.env[variable];
+  const variable: string = service.CREDENTIALS[name];
+  const own = variable.startsWith("FOUNDRY_") ? variable.slice("FOUNDRY_".length) : null;
+  const value = (own ? namedEnv(own) : process.env[variable]) || fromFile(name);
+  if (take && own) dropEnv(own);
+  else if (take) delete process.env[variable];
   return value;
 }
 const githubToken = secret("github-token", true);
 const githubAppId = secret("github-app-id", true);
 const githubAppKey = secret("github-app-key", true);
-const githubApp = githubAppId && githubAppKey ? new GitHubApp({ appId: githubAppId, privateKey: githubAppKey, ...(process.env.FOUNDRY_GITHUB_API && { api: process.env.FOUNDRY_GITHUB_API }) }) : undefined;
-delete process.env.FOUNDRY_GITHUB_API;
+const githubApp = githubAppId && githubAppKey ? new GitHubApp({ appId: githubAppId, privateKey: githubAppKey, ...(namedEnv("GITHUB_API") && { api: namedEnv("GITHUB_API")! }) }) : undefined;
+dropEnv("GITHUB_API");
 /** Whether Foundry can sign in to GitHub: as its app, or with a personal token. */
 const githubSignedIn = !!(githubApp || githubToken);
 const gitlabToken = secret("gitlab-token", true);
 /** The GitLab token in use. A renewal replaces it, and every client reads it afresh. */
 let gitlabLive = gitlabToken ?? "";
-const gitlabServer = process.env.FOUNDRY_GITLAB_URL || DEFAULT_SERVER;
-delete process.env.FOUNDRY_GITLAB_URL;
+const gitlabServer = namedEnv("GITLAB_URL") || DEFAULT_SERVER;
+dropEnv("GITLAB_URL");
 
 function executor(): Executor {
-  const name = flags.executor ?? (process.env.FOUNDRY_EXECUTOR || "docker");
+  const name = flags.executor ?? (namedEnv("EXECUTOR") || "docker");
   if (name === "local") return new LocalExecutor();
   if (name !== "docker") throw new Error(`--executor takes docker or local, not "${name}"`);
   return docker();
@@ -217,26 +220,28 @@ function docker(): DockerExecutor {
 const warn = (message: string) => console.error(`warning: ${message}`);
 
 /** A GitHub project's repository, or null when its tracker is another kind. */
-function github(project: Project): { repository: string; label: string; prefix: string; token?: string; app?: GitHubApp; api?: string } | null {
+function github(project: Project): { repository: string; label: string; prefix: string; otherPrefix?: string; token?: string; app?: GitHubApp; api?: string } | null {
   const { kind, repository, label } = project.tracker ?? {};
   if (kind !== "github") return null;
   return {
     repository: typeof repository === "string" ? repository : "",
     label: typeof label === "string" && label ? label : INTAKE_LABEL,
     prefix: ticketPrefixOf(project),
+    ...(otherTicketPrefix(project) && { otherPrefix: otherTicketPrefix(project)! }),
     // The app, when there is one, signs in; a personal token keeps working without it.
     ...(githubApp ? { app: githubApp } : githubToken ? { token: githubToken } : {}),
   };
 }
 
 /** A GitLab project's path, or null when its tracker is another kind. */
-function gitlab(project: Project): { repository: string; label: string; prefix: string; token?: () => string; server: string } | null {
+function gitlab(project: Project): { repository: string; label: string; prefix: string; otherPrefix?: string; token?: () => string; server: string } | null {
   const { kind, repository, label } = project.tracker ?? {};
   if (kind !== "gitlab") return null;
   return {
     repository: typeof repository === "string" ? repository : "",
     label: typeof label === "string" && label ? label : INTAKE_LABEL,
     prefix: ticketPrefixOf(project),
+    ...(otherTicketPrefix(project) && { otherPrefix: otherTicketPrefix(project)! }),
     server: gitlabServer,
     ...(gitlabToken && { token: () => gitlabLive }),
   };
@@ -277,8 +282,8 @@ async function updateCopy(project: Project): Promise<void> {
 
 /** The settings of the opt-in Pi backend. Claude Code runs every agent that does not say `backend: pi`. */
 function piSettings(): PiOptions {
-  const provider = flags["pi-provider"] ?? process.env.FOUNDRY_PI_PROVIDER;
-  const thinking = flags["pi-thinking"] ?? process.env.FOUNDRY_PI_THINKING;
+  const provider = flags["pi-provider"] ?? namedEnv("PI_PROVIDER");
+  const thinking = flags["pi-thinking"] ?? namedEnv("PI_THINKING");
   if (provider && !(PI_PROVIDERS as readonly string[]).includes(provider)) throw new Error(`--pi-provider takes ${PI_PROVIDERS.join(" or ")}, not "${provider}"`);
   const levels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
   if (thinking && !levels.includes(thinking)) throw new Error(`--pi-thinking takes ${levels.join(", ")}, not "${thinking}"`);
@@ -309,7 +314,7 @@ function concurrency(): number {
 
 /** The cap in list-price dollars, or undefined for none. */
 function dailyCap(): number | undefined {
-  const text = flags["daily-cap"] ?? process.env.FOUNDRY_DAILY_CAP ?? "none";
+  const text = flags["daily-cap"] ?? namedEnv("DAILY_CAP") ?? "none";
   if (text === "none" || text === "") return undefined;
   const value = Number(text);
   if (!Number.isFinite(value) || value <= 0) throw new Error('--daily-cap takes a number of dollars above 0, or "none"');
@@ -657,7 +662,7 @@ async function serveCommand(): Promise<void> {
     if (flags.port !== undefined) throw new Error("--port does not go with --stdio");
     if (flags["allow-host"] !== undefined) throw new Error("--allow-host does not go with --stdio");
   }
-  const allowHost = flags.stdio ? null : parseAllowHost(flags["allow-host"] ?? process.env.FOUNDRY_ALLOW_HOST);
+  const allowHost = flags.stdio ? null : parseAllowHost(flags["allow-host"] ?? namedEnv("ALLOW_HOST"));
   // Only one process polls a factory: a second would start a second run of every ticket.
   const release = flags.stdio ? () => {} : acquire(lockPath(root), root, dataDir);
   await backupBeforeUpgrade();
@@ -765,7 +770,7 @@ async function serveCommand(): Promise<void> {
 
   const daily = async () => {
     try {
-      const done = await cleanUp({ store, dataDir, retention: retention(), ...(flags.executor !== "local" && process.env.FOUNDRY_EXECUTOR !== "local" && { images: foundryImages }) });
+      const done = await cleanUp({ store, dataDir, retention: retention(), ...(flags.executor !== "local" && namedEnv("EXECUTOR") !== "local" && { images: foundryImages }) });
       const count = done.workspaces.length + done.artifacts.length + done.images.length;
       if (count) console.log(`cleaned ${done.workspaces.length} workspaces, ${done.artifacts.length} runs' files, ${done.images.length} images`);
     } catch (error) {
@@ -814,7 +819,7 @@ async function poll(served: { engine: Engine; scheduler: Scheduler }, onHealth: 
 async function statusCommand(): Promise<number> {
   const installed = service.readState(dataDir);
   const where = installed ? installed.factory ?? service.versionDirectory(dataDir, installed.current) : root;
-  const holder = existsSync(where) ? readHolder(lockPath(where)) : null;
+  const holder = existsSync(where) ? factoryHolder(where) : null;
   const health = readHealth(dataDir);
   const journal = join(dataDir, "journal.sqlite");
   const counts = existsSync(journal) ? await queue(new SqliteJournal(journal, Date.now, { readOnly: true })) : { queued: 0, running: 0, waiting: 0 };
@@ -833,7 +838,7 @@ async function cleanCommand(): Promise<void> {
   const store = new SqliteJournal(journal);
   try {
     const dry = flags["dry-run"] === true;
-    const done = await cleanUp({ store, dataDir, retention: retention(), dryRun: dry, ...(flags.executor !== "local" && process.env.FOUNDRY_EXECUTOR !== "local" && { images: foundryImages }) });
+    const done = await cleanUp({ store, dataDir, retention: retention(), dryRun: dry, ...(flags.executor !== "local" && namedEnv("EXECUTOR") !== "local" && { images: foundryImages }) });
     const verb = dry ? "would remove" : "removed";
     console.log(`${verb} workspaces of ${done.workspaces.length} runs, all files of ${done.artifacts.length} runs, ${done.images.length} images`);
     for (const id of [...done.workspaces, ...done.artifacts, ...done.images]) console.log(`  ${id}`);
@@ -860,7 +865,7 @@ async function renewCredential(name: string, credential: service.CredentialName,
 }
 
 async function serviceCommand(action: string | undefined, argument: string | undefined): Promise<number> {
-  const name = service.serviceName(flags.name ?? "foundry");
+  const name = service.serviceName(flags.name ?? service.defaultName());
   const credentials = resolve(flags.credentials ?? service.credentialsDirectory(name));
   const settings = (): service.ServiceFlags => ({
     name, ...(flags.factory && { factory: root }), data: dataDir, credentials, stopSeconds: stopLimitMs() / 1000,
@@ -911,7 +916,7 @@ async function serviceCommand(action: string | undefined, argument: string | und
 /** `github connect`: registers Foundry's GitHub App and keeps its id and key as the service's encrypted credentials. */
 async function githubCommand(action: string | undefined): Promise<number> {
   if (action !== "connect") throw new Error("github takes: connect");
-  const name = service.serviceName(flags.name ?? "foundry");
+  const name = service.serviceName(flags.name ?? service.defaultName());
   const credentials = resolve(flags.credentials ?? service.credentialsDirectory(name));
   const made = await connect({
     show: (url) => console.log(`open this address in your browser, signed in to GitHub: ${url}`),
@@ -950,7 +955,7 @@ async function main(): Promise<number> {
       const errors = validate(definitions);
       if (errors.length) throw new ValidationError(errors);
       if (!first) return print(definitions), 0;
-      if (flags.project && !definitions.projects[flags.project]) throw new Error(`project "${flags.project}" does not exist`);
+      if (flags.project && !byEitherName(definitions.projects, flags.project)) throw new Error(`project "${flags.project}" does not exist`);
       const flow = flags.project ? workflowOf(definitions, flags.project, first) : definitions.workflows[first];
       if (!flow) throw new Error(`workflow "${first}" does not exist`);
       return print(flow), 0;
@@ -1009,7 +1014,7 @@ async function main(): Promise<number> {
       const { definitions } = await loadDefinitions(root, source);
       const errors = validate(definitions);
       if (errors.length) throw new ValidationError(errors);
-      const found = definitions.projects[second];
+      const found = byEitherName(definitions.projects, second);
       if (!found) throw new Error(`project "${second}" does not exist`);
       const project = { ...found, repo: repoPath(root, dataDir, found.repo) };
       await updateCopy(project);
@@ -1018,7 +1023,7 @@ async function main(): Promise<number> {
       const reader = hosted?.token ? new GitHubForge(hosted) : lab?.token ? new GitLabForge(lab) : null;
       const report = await checkProject({
         ...(reader?.recentMergedBases && { mergedBases: () => reader.recentMergedBases!(MERGED_LOOKED_AT) }),
-        executor: executor(), project, environment: definitions.environments[project.environment]!,
+        executor: executor(), project, environment: byEitherName(definitions.environments, project.environment)!,
         dir: join(dataDir, "checks"), id: `check-${Date.now().toString(36)}`, log: (line) => console.error(line),
         gateMs: gateLimitMs(definitions, found),
       });

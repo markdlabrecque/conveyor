@@ -1,6 +1,7 @@
 // `foundry tickets migrate`: runs made before each project had its own ticket prefix keep
 // GH-n or GL-n. A `run.renamed` event gives such a run its project's prefix and keeps the
 // old id as an alias, so nothing in the journal is rewritten and a rollback is one more event.
+import { byEitherName } from "./names.ts";
 import type { JournalStore, RunRow } from "./journal.ts";
 import { LEGACY_PREFIXES, ticketPrefixOf } from "./ticket-prefix.ts";
 import type { Project } from "./types.ts";
@@ -29,7 +30,7 @@ export const ticketMatches = (run: Pick<RunRow, "ticket" | "legacyTicket">, id: 
 export function planTicketMigration(runs: RunRow[], projects: Projects, rollback = false): TicketMigration {
   const plan: TicketMigration = { changes: [], projects: {}, gone: {}, lines: [] };
   for (const run of runs) {
-    const project = projects[run.project];
+    const project = byEitherName(projects, run.project);
     if (!project) {
       plan.gone[run.project] = (plan.gone[run.project] ?? 0) + 1;
       continue;

@@ -1,4 +1,5 @@
 // The measures, computed from the journal's projections.
+import { bothNames } from "./names.ts";
 import { CAP_REASON } from "./scheduler.ts";
 import type { Event, GateRow, JournalStore, RunRow, StepRow } from "./journal.ts";
 
@@ -213,7 +214,7 @@ export async function stats(store: JournalStore, by: Group[] = ["workflow"], fil
   const runs = (await store.runs()).filter((r) =>
     (filter.since === undefined || r.createdAt >= filter.since) &&
     (filter.run === undefined || r.runId === filter.run) &&
-    (filter.project === undefined || r.project === filter.project) &&
+    (filter.project === undefined || bothNames(filter.project).includes(r.project)) &&
     (filter.workflow === undefined || r.workflow === filter.workflow) &&
     (filter.where === undefined || filter.where(r)));
   const byId = new Map(runs.map((r) => [r.runId, r]));

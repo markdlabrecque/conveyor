@@ -4,11 +4,11 @@
 // restarted process neither starts nor tells anything twice.
 import { resolve } from "node:path";
 import {
-  BACKOFF_FROM, backoff, git, pagesOf, type BrowserOutput, type Json, hashOf, history, loadDefinitions, protectedFiles, redact, repoPath, type ChangeRequest, type Engine, type Event, type Forge, type GateRow,
+  BACKOFF_FROM, backoff, bothNames, byEitherName, git, hasEitherName, projectIds, pagesOf, type BrowserOutput, type Json, hashOf, history, loadDefinitions, protectedFiles, redact, repoPath, type ChangeRequest, type Engine, type Event, type Forge, type GateRow,
   type PollHealth, type Project, type ReviewForge, type RuleResult, type RunRow, type Scheduler, type Ticket, type TicketComment, type TicketSource,
 } from "@foundry/kernel";
 import { meansCommand, parseCommand, readCommands, readTrusted, type Given } from "./commands.ts";
-import { branchName, captureText, FOUNDRY_EMAIL, madeUpData, madeUpText } from "./deliver.ts";
+import { branchName, captureText, changeOf, isOwnEmail, madeUpData, madeUpText } from "./deliver.ts";
 import { postPictures, NO_PICTURES, type Posted } from "./pictures.ts";
 import { workflowFiles, workflowRefusal } from "./workflow-files.ts";
 import { sameTicket } from "./ticket-id.ts";
@@ -85,6 +85,9 @@ const told = (events: { type: string }[]): boolean => {
   const end = events.findLastIndex((e) => e.type === "run.finished");
   return end >= 0 && events.slice(end).some((e) => e.type === "ticket.reported");
 };
+
+/** The labels of `list`, under either product name, that the ticket carries: what there is to take off it. */
+const carried = (labels: readonly string[], list: readonly string[]): string[] => [...new Set(list.flatMap(bothNames))].filter((l) => labels.includes(l));
 
 /** What a scoped label is one of: `stage` for `stage::review`. Null for a label without a scope. */
 const scopeOf = (label: string): string | null => (label.includes("::") ? label.slice(0, label.lastIndexOf("::")) : null);
@@ -237,7 +240,7 @@ export class Intake {
     if (plan !== planId(run, gate)) return stale("That plan is no longer the one waiting; reload the page.");
     // The ticket may have been closed, or taken back from Foundry, since the last poll.
     const ticket = await tracker.source.get(run.ticket);
-    if (!ticket?.open || ![tracker.label, LABELS.running, LABELS.approval].some((l) => ticket.ticket.labels.includes(l))) {
+    if (!ticket?.open || ![tracker.label, LABELS.running, LABELS.approval].some((l) => hasEitherName(ticket.ticket.labels, l))) {
       return stale("The ticket is closed or no longer Foundry's.");
     }
     try {
@@ -259,7 +262,7 @@ export class Intake {
     const no = (refused: 403 | 409, reason: string): PageRefusal => ({ refused, reason });
     const run = (await engine.store.runs()).find((r) => r.runId === runId);
     if (!run) return no(409, "There is no such run.");
-    const project = Object.values(loaded.definitions.projects).find((p) => p.id === run.project);
+    const project = byEitherName(loaded.definitions.projects, run.project);
     const named = Object.entries(project?.pageApprovers ?? {}).find(([login]) => login.toLowerCase() === identity.toLowerCase())?.[1];
     const approver = project?.approvers?.find((a) => a.toLowerCase() === named?.toLowerCase());
     if (!project || !approver) return no(403, `${identity} is not an approver of this project.`);
@@ -294,7 +297,8 @@ export class Intake {
 
   async #project(project: Project, tracker: Tracker, loaded: Awaited<ReturnType<typeof loadDefinitions>>): Promise<void> {
     const { engine, owns } = this.#options;
-    const runs = async () => (await engine.store.runs()).filter((r) => r.project === project.id && owns(r.ticket, project));
+    const ids = projectIds(loaded.definitions.projects, project.id);
+    const runs = async () => (await engine.store.runs()).filter((r) => ids.includes(r.project) && owns(r.ticket, project));
     const each = async (list: Iterable<string | RunRow>, work: (item: any) => Promise<void>) => {
       for (const item of list) {
         try {
@@ -324,7 +328,9 @@ export class Intake {
     await each((await runs()).filter((r) => r.state === "delivered" && !isRevision(r.workflow)), (run: RunRow) => this.#settle(run, project, tracker));
     const latest = new Map((await runs()).filter((r) => !isRevision(r.workflow)).sort((a, b) => a.createdAt - b.createdAt).map((r) => [r.ticket, r]));
     await each([...latest.values()].filter((r) => r.state === "needs_person" || r.state === "failed"), (run: RunRow) => this.#closed(run, project, tracker));
-    await each(await tracker.source.listReady(tracker.label), (id: string) => this.#take(id, project, tracker, loaded));
+    const ready: string[] = [];
+    for (const label of bothNames(tracker.label)) ready.push(...await tracker.source.listReady(label));
+    await each(new Set(ready), (id: string) => this.#take(id, project, tracker, loaded));
   }
 
   /**
@@ -360,7 +366,7 @@ export class Intake {
     // A run a person retried is live while its ticket still shows the end it had; the next label it gets replaces that.
     const retried = (await engine.store.events(run.runId)).some((e) => e.type === "run.retried");
     const live = [tracker.label, LABELS.running, LABELS.approval, ...(retried ? [LABELS.needsPerson] : [])];
-    if (!found?.open || !live.some((l) => labels.includes(l))) {
+    if (!found?.open || !live.some((l) => hasEitherName(labels, l))) {
       await engine.cancel(run.runId);
       return;
     }
@@ -435,8 +441,9 @@ export class Intake {
     if (!decision) {
       if (!tracker.source.labeledBy) return;
       const found = await tracker.source.get(run.ticket);
-      if (!found?.ticket.labels.includes(label)) return;
-      const by = await tracker.source.labeledBy(run.ticket, label);
+      const on = bothNames(label).find((l) => found?.ticket.labels.includes(l));
+      if (!on) return;
+      const by = await tracker.source.labeledBy(run.ticket, on);
       const asked = (await engine.store.gates(run.runId)).some((g) => g.step === "clarify");
       const unlisted = plannedProtected(project, events);
       const reason =
@@ -449,7 +456,7 @@ export class Intake {
         : unlisted.length ? `this plan lists protected files (${unlisted.join(", ")}), which always ask`
         : undefined;
       const login = by ? [...this.#ids].find(([, id]) => id === by.userId)?.[0] : undefined;
-      decision = { outcome: reason ? "kept" : "given", label, ...(reason && { reason }), ...(login && { by: login }), ...(by && { userId: by.userId, at: by.createdAt }) };
+      decision = { outcome: reason ? "kept" : "given", label: on, ...(reason && { reason }), ...(login && { by: login }), ...(by && { userId: by.userId, at: by.createdAt }) };
       if (events.some((e) => e.type === "ticket.asked" && e.step === gate.step && e.payload.visit === gate.visit)) {
         // Posted first, so that a failed post is tried again; the key keeps it to one.
         await tracker.source.comment(run.ticket, lateText(run, gate, decision), `${run.runId}:${gate.step}:${gate.visit}:label`);
@@ -619,8 +626,10 @@ export class Intake {
   /** Applies a project's own label change for a moment of the run. */
   async #moment(id: string, moment: "start" | "review", labels: string[], project: Project, tracker: Tracker): Promise<void> {
     const change = project.tracking?.labels?.[moment];
-    const add = change?.add ?? [];
-    const remove = [...new Set([...(change?.remove ?? []), ...replacedBy(project, add)])].filter((l) => labels.includes(l) && !add.includes(l));
+    // A label the ticket already carries under the other name is not added a second time.
+    const add = (change?.add ?? []).filter((l) => labels.includes(l) || !hasEitherName(labels, l));
+    const remove = carried(labels, [...(change?.remove ?? []), ...replacedBy(project, change?.add ?? [])])
+      .filter((l) => !(change?.add ?? []).some((wanted) => bothNames(wanted).includes(l)));
     if (add.length || remove.length) await tracker.source.setLabels(id, { add, remove });
   }
 
@@ -637,11 +646,11 @@ export class Intake {
     const found = await tracker.source.get(run.ticket);
     if (found) {
       const merged = outcome.payload.state === "merged";
-      const has = (l: string) => found.ticket.labels.includes(l);
       const change = merged ? project.tracking?.labels?.merge : undefined;
       const wanted = change?.add ?? [];
-      const add = wanted.filter((l) => !has(l));
-      const remove = [...new Set([LABELS.review, ...(change?.remove ?? []), ...replacedBy(project, wanted)])].filter((l) => has(l) && !wanted.includes(l));
+      const add = wanted.filter((l) => !hasEitherName(found.ticket.labels, l));
+      const remove = carried(found.ticket.labels, [LABELS.review, ...(change?.remove ?? []), ...replacedBy(project, wanted)])
+        .filter((l) => !wanted.some((w) => bothNames(w).includes(l)));
       if (add.length || remove.length) await tracker.source.setLabels(run.ticket, { add, remove });
       if (merged && found.open && project.tracking?.closeOnMerge) await tracker.source.close?.(run.ticket);
     }
@@ -658,20 +667,20 @@ export class Intake {
     if (!told(events) || events.slice(events.findLastIndex((e) => e.type === "run.finished")).some((e) => e.type === "ticket.closed")) return;
     const found = await tracker.source.get(run.ticket);
     if (found?.open) return;
-    const remove = startStages(project).filter((l) => found?.ticket.labels.includes(l));
+    const remove = carried(found?.ticket.labels ?? [], startStages(project));
     if (remove.length) await tracker.source.setLabels(run.ticket, { add: [], remove });
     await engine.store.append(run.runId, { type: "ticket.closed", payload: { state: run.state } });
   }
 
   async #markWaiting(id: string, labels: string[], tracker: Tracker): Promise<void> {
-    const add = [LABELS.approval].filter((l) => !labels.includes(l));
-    const remove = [tracker.label, LABELS.running, LABELS.review, LABELS.needsPerson].filter((l) => labels.includes(l));
+    const add = [LABELS.approval].filter((l) => !hasEitherName(labels, l));
+    const remove = carried(labels, [tracker.label, LABELS.running, LABELS.review, LABELS.needsPerson]);
     if (add.length || remove.length) await tracker.source.setLabels(id, { add, remove });
   }
 
   async #markRunning(id: string, labels: string[], tracker: Tracker): Promise<void> {
-    const add = [LABELS.running].filter((l) => !labels.includes(l));
-    const remove = [tracker.label, LABELS.review, LABELS.needsPerson, LABELS.approval].filter((l) => labels.includes(l));
+    const add = [LABELS.running].filter((l) => !hasEitherName(labels, l));
+    const remove = carried(labels, [tracker.label, LABELS.review, LABELS.needsPerson, LABELS.approval]);
     if (add.length || remove.length) await tracker.source.setLabels(id, { add, remove });
   }
 
@@ -704,11 +713,10 @@ export class Intake {
       }
       await tracker.source.comment(run.ticket, endText(run, events, tracker.forge.noun) + mention(project), key);
       const end = run.state === "delivered" ? LABELS.review : run.state === "cancelled" && !refusedPlan(events) ? null : LABELS.needsPerson;
-      const has = (l: string) => found.ticket.labels.includes(l);
       await tracker.source.setLabels(run.ticket, {
-        add: end && !has(end) ? [end] : [],
-        remove: [tracker.label, LABELS.running, LABELS.review, LABELS.needsPerson, LABELS.approval, ...(run.state === "cancelled" ? startStages(project) : [])]
-          .filter((l) => l !== end && has(l)),
+        add: end && !hasEitherName(found.ticket.labels, end) ? [end] : [],
+        remove: carried(found.ticket.labels, [tracker.label, LABELS.running, LABELS.review, LABELS.needsPerson, LABELS.approval, ...(run.state === "cancelled" ? startStages(project) : [])])
+          .filter((l) => !(end && bothNames(end).includes(l))),
       });
       if (run.state === "delivered") await this.#moment(run.ticket, "review", found.ticket.labels, project, tracker);
     }
@@ -719,7 +727,7 @@ export class Intake {
     const { engine } = this.#options;
     const had: Revisions = { used: 0, active: false, runs: [] };
     for (const run of await engine.store.runs()) {
-      if (run.project !== project.id || run.ticket !== ticket || !isRevision(run.workflow)) continue;
+      if (!projectIds(this.#loaded?.definitions.projects ?? {}, project.id).includes(run.project) || run.ticket !== ticket || !isRevision(run.workflow)) continue;
       const ticketOf = (await engine.manifest(run.runId)).ticket;
       if (ticketOf.branch !== branch || !ticketOf.revise) continue;
       had.runs.push({ run, revise: ticketOf.revise });
@@ -755,7 +763,7 @@ export class Intake {
     const had = await this.#revisions(project, run.ticket, branch);
 
     if ((change.state ?? "open") !== "open") {
-      const people = (await forge.commits(change)).filter((c) => c.authorEmail !== FOUNDRY_EMAIL).length;
+      const people = (await forge.commits(change)).filter((c) => !isOwnEmail(c.authorEmail)).length;
       const seen = Math.max(0, ...events.filter((e) => e.type === "change.observed").map((e) => Number(e.payload.peopleCommits)));
       await engine.store.append(run.runId, {
         type: "change.outcome",
@@ -764,7 +772,7 @@ export class Intake {
       return;
     }
 
-    const commits = (await forge.commits(change)).filter((c) => c.authorEmail !== FOUNDRY_EMAIL).length;
+    const commits = (await forge.commits(change)).filter((c) => !isOwnEmail(c.authorEmail)).length;
     const seen = Math.max(0, ...events.filter((e) => e.type === "change.observed").map((e) => Number(e.payload.peopleCommits)));
     if (commits > seen) await engine.store.append(run.runId, { type: "change.observed", payload: { peopleCommits: commits } });
 
@@ -917,7 +925,7 @@ export class Intake {
   async #revisionOf(project: Project, ticket: string, branch: string, command: string): Promise<string | null> {
     const { engine } = this.#options;
     for (const run of await engine.store.runs()) {
-      if (run.project !== project.id || run.ticket !== ticket || !isRevision(run.workflow)) continue;
+      if (!projectIds(this.#loaded?.definitions.projects ?? {}, project.id).includes(run.project) || run.ticket !== ticket || !isRevision(run.workflow)) continue;
       const m = (await engine.manifest(run.runId)).ticket;
       if (m.branch === branch && m.revise?.command === command) return run.runId;
     }
@@ -962,19 +970,19 @@ export class Intake {
   async #take(id: string, project: Project, tracker: Tracker, loaded: Awaited<ReturnType<typeof loadDefinitions>>): Promise<void> {
     const { engine, scheduler, root } = this.#options;
     for (const run of await engine.store.runs()) {
-      if (run.project !== project.id || !sameTicket(run.ticket, id, project)) continue;
+      if (!projectIds(this.#loaded?.definitions.projects ?? {}, project.id).includes(run.project) || !sameTicket(run.ticket, id, project)) continue;
       // Under way, or ended and not yet told: the ready label is not a new request.
       if (run.finishedAt === null || !told(await engine.store.events(run.runId))) return;
     }
     // A list can lag behind a label that was just removed; the ticket itself does not.
     const found = await tracker.source.get(id);
-    if (!found?.open || !found.ticket.labels.includes(tracker.label)) return;
+    if (!found?.open || !hasEitherName(found.ticket.labels, tracker.label)) return;
 
     const refused = await workflowRefusal(tracker.forge, found.ticket);
     if (refused) {
       // Keyed by the words, so that the same ticket labelled again is not told twice and a reworded one is told anew.
       await tracker.source.comment(id, refusedText(refused.why, refused.words) + mention(project), `workflows:${hashOf(refused.words).slice(0, 16)}`);
-      await tracker.source.setLabels(id, { add: [LABELS.needsPerson], remove: [tracker.label] });
+      await tracker.source.setLabels(id, { add: [LABELS.needsPerson], remove: carried(found.ticket.labels, [tracker.label]) });
       return;
     }
 
@@ -983,14 +991,15 @@ export class Intake {
     const first = branchName(found.ticket);
     let branch = first;
     for (let n = 2; ; n++) {
-      const earlier = await tracker.forge.findChangeRequest(branch);
-      if (!earlier && !(await branchExists(repoPath(root, engine.dataDir, project.repo), branch))) break;
+      const earlier = await changeOf(tracker.forge, branch);
+      const mirror = repoPath(root, engine.dataDir, project.repo);
+      if (!earlier && !(await Promise.all(bothNames(branch).map((name) => branchExists(mirror, name)))).includes(true)) break;
       if (earlier && (earlier.state ?? "open") !== "closed") {
         // Another run of it would be refused at delivery, after its model calls were spent.
         const noun = tracker.forge.noun ?? "pull request";
         const said = earlier.state === "merged" ? `a merged ${noun}` : `a ${noun}`;
         await tracker.source.comment(id, `Not started: branch \`${branch}\` already has ${said}: ${earlier.url}`, branch);
-        await tracker.source.setLabels(id, { add: [LABELS.review], remove: [tracker.label] });
+        await tracker.source.setLabels(id, { add: [LABELS.review], remove: carried(found.ticket.labels, [tracker.label]) });
         return;
       }
       branch = `${first}-${n}`;

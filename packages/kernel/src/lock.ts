@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { linkSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { alive, processStart } from "./process.ts";
 
 export interface Holder {
@@ -16,9 +16,9 @@ export interface Holder {
 
 export class LockHeld extends Error {
   holder: Holder;
-  constructor(holder: Holder) {
+  constructor(holder: Holder, held: "factory" | "data folder" = "factory") {
     super(
-      `another foundry process is already serving this factory: pid ${holder.pid}, since ${new Date(holder.since).toISOString()}, `
+      `another foundry process is already serving this ${held}: pid ${holder.pid}, since ${new Date(holder.since).toISOString()}, `
       + `data in ${holder.data}. Stop it first (for the service: foundry service uninstall, or systemctl --user stop).`,
     );
     this.holder = holder;
@@ -40,10 +40,41 @@ export function readHolder(path: string): Holder | null {
   }
 }
 
-/** Takes the lock, or throws LockHeld naming the live holder. The returned function releases it. */
+/** The same factory's lock as a version under the other product name writes it. */
+function renamedLock(path: string): string {
+  const directory = dirname(dirname(path));
+  const fallback = basename(directory).replace(/^foundry-(?=\d+$)/, "conveyor-");
+  return join(dirname(directory), fallback, "conveyor", basename(path));
+}
+
+/** The live holder of a factory's lock, under either product name. */
+export const factoryHolder = (factory: string): Holder | null => readHolder(lockPath(factory)) ?? readHolder(renamedLock(lockPath(factory)));
+
+/**
+ * Takes the factory's lock and the data folder's, or throws LockHeld naming the live holder. The data folder's
+ * lock is for two installs under different names, whose factories differ and whose journal would be one.
+ * The returned function releases both.
+ */
 export function acquire(path: string, factory: string, data: string): () => void {
-  mkdirSync(join(path, ".."), { recursive: true, mode: 0o700 });
+  const other = readHolder(renamedLock(path));
+  if (other) throw new LockHeld(other);
   const me: Holder = { pid: process.pid, start: processStart(process.pid), since: Date.now(), factory: realpathSync(factory), data };
+  const releaseFactory = take(path, me, "factory");
+  try {
+    mkdirSync(data, { recursive: true });
+    const releaseData = take(join(data, "serve.lock"), me, "data folder");
+    return () => {
+      releaseData();
+      releaseFactory();
+    };
+  } catch (error) {
+    releaseFactory();
+    throw error;
+  }
+}
+
+function take(path: string, me: Holder, held: "factory" | "data folder"): () => void {
+  mkdirSync(join(path, ".."), { recursive: true, mode: 0o700 });
   const mine = `${path}.${process.pid}`;
   writeFileSync(mine, JSON.stringify(me), { mode: 0o600 });
   try {
@@ -54,7 +85,7 @@ export function acquire(path: string, factory: string, data: string): () => void
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
         const holder = readHolder(path);
-        if (holder) throw new LockHeld(holder);
+        if (holder) throw new LockHeld(holder, held);
         // The holder is gone (a crash or a kill): its lock is stale. Another process may take it first.
         if (attempt > 5) throw new Error(`could not take the lock ${path}`);
         try { unlinkSync(path); } catch { /* taken meanwhile */ }

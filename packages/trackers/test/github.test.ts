@@ -271,7 +271,7 @@ test("a failing poll backs off, stays visible, and clears when the tracker answe
   broken = false;
   t.mock.timers.tick(1);
   await intake.tick();
-  assert.equal(asked, 3);
+  assert.equal(asked, 4, "the due tick asks once under each of the label's two names");
   const [ok] = intake.health();
   assert.equal(ok!.lastError, null);
   assert.equal(ok!.failures, 0);

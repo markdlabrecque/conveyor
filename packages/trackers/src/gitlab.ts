@@ -6,7 +6,7 @@ import {
   type ChangeCommit, type ChangeRequest, type FailedCheck, type Forge, type ReviewForge, type ReviewThread, type TicketComment,
   type CommentReactions, type ErrorClass, type TicketSource, type TrackedTicket,
 } from "@foundry/kernel";
-import { isFoundryCommand } from "./commands.ts";
+import { holdsMark, isFoundryCommand, isOwnText, OWN_KEY } from "./commands.ts";
 import { updateMirror } from "./mirror.ts";
 import { ticketNumber } from "./ticket-id.ts";
 
@@ -19,6 +19,8 @@ export interface GitLabOptions {
   server?: string;
   /** What starts the project's ticket ids, such as RGS in RGS-12. Default: GL. Old GL-n ids are read either way. */
   prefix?: string;
+  /** The prefix of the project's id under the other product name, so tickets stored with it are still found. */
+  otherPrefix?: string;
 }
 
 export const DEFAULT_SERVER = "https://git.affinitybridge.com";
@@ -36,7 +38,8 @@ const STATUS_OK = new Set(["mergeable", "ci_must_pass", "ci_still_running"]);
 const LABEL_COLOR = "#1d76db";
 const LABEL_DESCRIPTION = "Foundry starts a run on this issue";
 
-export const gitlabIssueNumber = (id: string, prefix = "GL"): number | null => ticketNumber(id, prefix, "GL");
+export const gitlabIssueNumber = (id: string, prefix = "GL", other?: string): number | null =>
+  ticketNumber(id, prefix, "GL") ?? (other ? ticketNumber(id, other) : null);
 
 export class GitLabError extends Error {
   status: number;
@@ -193,7 +196,8 @@ class Client {
 export class GitLabTickets implements TicketSource {
   #client: Client;
   #prefix: string;
-  constructor(options: GitLabOptions) { this.#client = new Client(options); this.#prefix = options.prefix ?? "GL"; }
+  #other: string | undefined;
+  constructor(options: GitLabOptions) { this.#client = new Client(options); this.#prefix = options.prefix ?? "GL"; this.#other = options.otherPrefix; }
 
   async reachable(): Promise<boolean> {
     return this.#client.project().then(() => true, (error) => {
@@ -221,7 +225,7 @@ export class GitLabTickets implements TicketSource {
   }
 
   async get(id: string): Promise<TrackedTicket | null> {
-    const iid = gitlabIssueNumber(id, this.#prefix);
+    const iid = gitlabIssueNumber(id, this.#prefix, this.#other);
     if (iid === null) return null;
     let issue: Issue;
     try {
@@ -233,7 +237,7 @@ export class GitLabTickets implements TicketSource {
       return null;
     }
     const notes = (await this.#client.list<Note>(`/issues/${iid}/notes?sort=asc&order_by=created_at`))
-      .filter((n) => !n.system && !n.body?.includes(MARK));
+      .filter((n) => !n.system && !isOwnText(n.body ?? ""));
     const comments: string[] = [];
     for (const note of notes) if (!isFoundryCommand(note.body ?? "") && await this.#client.trusted(note.author.id)) comments.push(note.body ?? "");
     return {
@@ -243,17 +247,17 @@ export class GitLabTickets implements TicketSource {
   }
 
   async comment(id: string, body: string, key: string): Promise<void> {
-    await post(this.#client, `/issues/${gitlabIssueNumber(id, this.#prefix)}/notes`, body, key);
+    await post(this.#client, `/issues/${gitlabIssueNumber(id, this.#prefix, this.#other)}/notes`, body, key);
   }
 
   async comments(id: string): Promise<TicketComment[]> {
-    const path = `/issues/${gitlabIssueNumber(id, this.#prefix)}/notes`;
+    const path = `/issues/${gitlabIssueNumber(id, this.#prefix, this.#other)}/notes`;
     return notesOf(this.#client, path, await this.#client.list<Note>(`${path}?sort=asc&order_by=created_at`));
   }
 
   async reactions(id: string, key: string): Promise<CommentReactions | null> {
-    const iid = gitlabIssueNumber(id, this.#prefix);
-    const own = (await this.#client.list<Note>(`/issues/${iid}/notes?sort=asc&order_by=created_at`)).find((n) => n.id !== undefined && n.body?.includes(`${MARK}comment: ${key} -->`));
+    const iid = gitlabIssueNumber(id, this.#prefix, this.#other);
+    const own = (await this.#client.list<Note>(`/issues/${iid}/notes?sort=asc&order_by=created_at`)).find((n) => n.id !== undefined && holdsMark(n.body ?? "", `comment: ${key}`));
     if (!own) return null;
     const all = await this.#client.list<{ name: string; user?: { id: number } | null; created_at?: string }>(`/issues/${iid}/notes/${own.id}/award_emoji`);
     return {
@@ -263,7 +267,7 @@ export class GitLabTickets implements TicketSource {
   }
 
   async labeledBy(id: string, label: string): Promise<{ userId: string; createdAt: number } | null> {
-    const events = await this.#client.list<{ action: string; label?: { name: string } | null; user?: { id: number } | null; created_at?: string }>(`/issues/${gitlabIssueNumber(id, this.#prefix)}/resource_label_events`);
+    const events = await this.#client.list<{ action: string; label?: { name: string } | null; user?: { id: number } | null; created_at?: string }>(`/issues/${gitlabIssueNumber(id, this.#prefix, this.#other)}/resource_label_events`);
     const added = events.filter((e) => e.action === "add" && e.label?.name === label && e.user && e.created_at)
       .map((e) => ({ userId: String(e.user!.id), createdAt: Date.parse(e.created_at!) })).sort((a, b) => a.createdAt - b.createdAt);
     return added.at(-1) ?? null;
@@ -276,13 +280,13 @@ export class GitLabTickets implements TicketSource {
   }
 
   async close(id: string): Promise<void> {
-    await this.#client.request("PUT", `/issues/${gitlabIssueNumber(id, this.#prefix)}`, { state_event: "close" });
+    await this.#client.request("PUT", `/issues/${gitlabIssueNumber(id, this.#prefix, this.#other)}`, { state_event: "close" });
   }
 
   async setLabels(id: string, change: { add: string[]; remove: string[] }): Promise<void> {
     if (!change.add.length && !change.remove.length) return;
     // One write: GitLab adds and removes together, and a label that is not there is no error.
-    await this.#client.request("PUT", `/issues/${gitlabIssueNumber(id, this.#prefix)}`, {
+    await this.#client.request("PUT", `/issues/${gitlabIssueNumber(id, this.#prefix, this.#other)}`, {
       add_labels: change.add.join(","),
       remove_labels: change.remove.join(","),
     });
@@ -303,7 +307,7 @@ function editedAfter(note: Note, awards: { created_at?: string }[]): boolean {
 async function notesOf(client: Client, path: string, notes: Note[]): Promise<TicketComment[]> {
   const out: TicketComment[] = [];
   for (const n of notes) {
-    if (n.system || n.id === undefined || !n.created_at || n.body?.includes(MARK)) continue;
+    if (n.system || n.id === undefined || !n.created_at || isOwnText(n.body ?? "")) continue;
     // Only a note that changed after it was made can be edited; the others need no read of their reactions.
     const edited = n.updated_at !== n.created_at && editedAfter(n, await client.list<{ created_at?: string }>(`${path}/${n.id}/award_emoji`));
     out.push({ id: String(n.id), authorId: String(n.author.id), body: n.body ?? "", createdAt: Date.parse(n.created_at), edited });
@@ -313,11 +317,9 @@ async function notesOf(client: Client, path: string, notes: Note[]): Promise<Tic
 
 async function post(client: Client, path: string, body: string, key: string): Promise<void> {
   const mark = `${MARK}comment: ${key} -->`;
-  if ((await client.list<Note>(path)).some((n) => n.body?.includes(mark))) return;
+  if ((await client.list<Note>(path)).some((n) => holdsMark(n.body ?? "", `comment: ${key}`))) return;
   await client.request("POST", path, { body: `${body}\n${mark}\n` });
 }
-
-const KEY = /\n*<!-- foundry-key: (\S+) -->\s*$/;
 
 export class GitLabForge implements Forge, ReviewForge {
   readonly noun = "merge request";
@@ -361,7 +363,7 @@ export class GitLabForge implements Forge, ReviewForge {
     const found = await this.#client.list<Discussion>(`/merge_requests/${request.id}/discussions`);
     const out: ReviewThread[] = [];
     for (const discussion of found) {
-      const notes = discussion.notes.filter((n) => !n.system && !n.body?.includes(MARK));
+      const notes = discussion.notes.filter((n) => !n.system && !isOwnText(n.body ?? ""));
       if (!discussion.notes.some((n) => n.resolvable && !n.resolved)) continue;
       const said: ReviewThread["comments"] = [];
       for (const note of notes) {
@@ -462,7 +464,7 @@ function change(merge: Merge): ChangeRequest {
     branch: merge.source_branch,
     base: merge.target_branch,
     title: merge.title,
-    body: body.replace(KEY, "\n"),
-    key: KEY.exec(body)?.[1] ?? "",
+    body: body.replace(OWN_KEY, "\n"),
+    key: OWN_KEY.exec(body)?.[1] ?? "",
   };
 }

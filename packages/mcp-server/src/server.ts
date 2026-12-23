@@ -2,6 +2,7 @@
 // definition changes only through a git commit, which definitions_validate reads.
 import { fromJsonSchema, McpServer, ResourceNotFoundError, ResourceTemplate, type ServerContext } from "@modelcontextprotocol/server";
 import {
+  bothNames, byEitherName,
   compare, GROUPS, loadDefinitions, parseSince, parseTraceparent, stats, validate, ValidationError, VERSION, workflowOf, workflowsOf, workflowTitle,
   type Definitions, type Group, type RunRow, type StepRow, type Ticket,
 } from "@foundry/kernel";
@@ -135,7 +136,7 @@ export function createServer({ engine, root, scheduler, check }: Foundry): McpSe
     true,
     async ({ project, state, limit = 50 }) => {
       const runs = (await engine.store.runs())
-        .filter((r) => (!project || r.project === project) && (!state || r.state === state))
+        .filter((r) => (!project || bothNames(project).includes(r.project)) && (!state || r.state === state))
         .reverse();
       // The cap is why a queued run may be held; its reason is on the run.
       const spent = await engine.store.spent(Date.now() - 86_400_000);
@@ -282,7 +283,7 @@ export function createServer({ engine, root, scheduler, check }: Foundry): McpSe
       }
       if (!args.workflow) throw new Error("give a workflow id or a run_id");
       const { definitions, commit } = await valid(args.commit);
-      if (args.project !== undefined && !Object.hasOwn(definitions.projects, args.project)) throw new Error(`project "${args.project}" does not exist`);
+      if (args.project !== undefined && !byEitherName(definitions.projects, args.project)) throw new Error(`project "${args.project}" does not exist`);
       const workflow = args.project !== undefined ? workflowOf(definitions, args.project, args.workflow)
         : Object.hasOwn(definitions.workflows, args.workflow) ? definitions.workflows[args.workflow] : undefined;
       if (!workflow) throw new Error(`workflow "${args.workflow}" does not exist`);

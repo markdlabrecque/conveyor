@@ -78,7 +78,8 @@ export class LocalExecutor implements Executor {
   async prepare(run: RunSpec): Promise<Workspace> {
     const dir = join(run.dir, "workspace");
     const ready = join(dir, ".git", "foundry-ready");
-    if (!existsSync(ready)) {
+    // A workspace a run is part-way through is never cloned again, whichever name marked it.
+    if (!existsSync(ready) && !existsSync(join(dir, ".git", "conveyor-ready"))) {
       await rm(dir, { recursive: true, force: true });
       await git(run.repo, "clone", "--quiet", "--no-hardlinks", "--no-checkout", run.repo, dir);
       await git(dir, "checkout", "--quiet", "--detach", run.baseCommit);
@@ -133,11 +134,13 @@ class LocalWorkspace implements Workspace {
 
   /** Stops a command left running by an engine that was killed. */
   async #stopLeftover(): Promise<void> {
-    const text = await readFile(this.#pidFile, "utf8").catch(() => null);
-    if (!text) return;
-    const [pid, start] = text.split(" ");
-    if (start && alive(Number(pid), start)) killGroup(Number(pid));
-    await rm(this.#pidFile, { force: true });
+    for (const file of [this.#pidFile, join(this.dir, ".git", "conveyor-command")]) {
+      const text = await readFile(file, "utf8").catch(() => null);
+      if (!text) continue;
+      const [pid, start] = text.split(" ");
+      if (start && alive(Number(pid), start)) killGroup(Number(pid));
+      await rm(file, { force: true });
+    }
   }
 
   async checkpoint(n: number): Promise<string> {

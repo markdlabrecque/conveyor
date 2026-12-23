@@ -1,4 +1,5 @@
 import { canonical, durationMs } from "./canonical.ts";
+import { byEitherName } from "./names.ts";
 import { isOptional, stepReferences, templatePaths } from "./refs.ts";
 import { workflowOf, workflowsOf } from "./engine.ts";
 import { MODES, RULES } from "./rules.ts";
@@ -87,7 +88,7 @@ export function validate(definitions: Definitions): string[] {
     errors.push(...validateRules(at, project.rules));
     errors.push(...validateBrowser(at, project.browser));
     for (const problem of gateProblems(project.gates ?? [])) errors.push(`${at}: ${problem}`);
-    if (!definitions.environments[project.environment]) errors.push(`${at}: environment "${project.environment}" does not exist`);
+    if (!byEitherName(definitions.environments, project.environment)) errors.push(`${at}: environment "${project.environment}" does not exist`);
     const listed: unknown = project.workflows;
     if (listed !== undefined && (!Array.isArray(listed) || !listed.length || listed.some((w) => typeof w !== "string") || new Set(listed).size !== listed.length)) {
       errors.push(`${at}: workflows must be a list of workflow ids, not empty and without repeats`);
@@ -449,7 +450,7 @@ function validateTracking(at: string, tracking: unknown): string[] {
   return errors;
 }
 
-const BROWSER_KEYS = ["start", "prepare", "port", "ready", "startTimeout", "signIn", "visible", "image", "playwright", "foundryPlaywright", "offline", "optionalHosts", "tests", "ticketChecks", "suite", "unmet"];
+const BROWSER_KEYS = ["start", "prepare", "port", "ready", "startTimeout", "signIn", "visible", "image", "playwright", "foundryPlaywright", "conveyorPlaywright", "offline", "optionalHosts", "tests", "ticketChecks", "suite", "unmet"];
 const STRINGS = (v: unknown) => Array.isArray(v) && v.every((t) => typeof t === "string" && t);
 
 /** The browser step's settings. The image is named by its digest, and its tag must carry the version in `playwright`: the lockfile's, unless `foundryPlaywright` is set. */
@@ -470,7 +471,7 @@ function validateBrowser(at: string, browser: unknown): string[] {
   else if (typeof b.image !== "string" || !b.image.includes(`:v${b.playwright}`) || !/@sha256:[0-9a-f]{64}$/.test(b.image)) {
     error(`image must name the Playwright ${b.playwright} image by its digest (...:v${b.playwright}-...@sha256:...)`);
   }
-  if (b.foundryPlaywright !== undefined && typeof b.foundryPlaywright !== "boolean") error("foundryPlaywright is true or false");
+  if ([b.foundryPlaywright, b.conveyorPlaywright].some((v) => v !== undefined && typeof v !== "boolean")) error("foundryPlaywright is true or false");
   if (b.optionalHosts !== undefined && !STRINGS(b.optionalHosts)) error("optionalHosts must be a list of host names");
   if (b.offline !== undefined) {
     if (!STRINGS(b.offline)) error("offline must be a list of regular expressions");

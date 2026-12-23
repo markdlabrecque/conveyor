@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { tempFolder, type Environment, type ImageStore } from "@foundry/kernel";
+import { bothNames, tempFolder, type Environment, type ImageStore } from "@foundry/kernel";
 import { docker, tryDocker } from "./docker.ts";
 
 /** On every image Foundry builds: the only images a cleanup may remove. */
@@ -107,7 +107,11 @@ export async function runImage(environment: Environment): Promise<string> {
 /** The images Foundry built, as retention reads and removes them. An image a container uses is not removed. */
 export const foundryImages: ImageStore = {
   async list() {
-    const ids = (await docker(["image", "ls", "--all", "--quiet", "--no-trunc", "--filter", `label=${IMAGE_LABEL}`])).split("\n").filter(Boolean);
+    // Two --filter label arguments would ask for images that carry both marks, so each name is asked by itself.
+    const ids: string[] = [];
+    for (const label of bothNames(IMAGE_LABEL)) {
+      ids.push(...(await docker(["image", "ls", "--all", "--quiet", "--no-trunc", "--filter", `label=${label}`])).split("\n").filter(Boolean));
+    }
     if (!ids.length) return [];
     const text = await docker(["image", "inspect", "--format", "{{json .}}", ...new Set(ids)]);
     return text.split("\n").filter(Boolean).map((line) => {

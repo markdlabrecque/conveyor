@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { namedFolder } from "@foundry/kernel";
 
 export interface BenchPlaces {
   /** Results, stops, the journal and each run's transcripts: kept for good. */
@@ -16,8 +17,8 @@ export interface BenchPlaces {
 /** The lasting folder and its cache, from the XDG folders (`~/.local/share/foundry/bench`, `~/.cache/foundry/bench`). */
 export function lastingPlaces(env: { XDG_DATA_HOME?: string | undefined; XDG_CACHE_HOME?: string | undefined } = process.env): BenchPlaces {
   return {
-    data: join(env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "foundry", "bench"),
-    scratch: join(env.XDG_CACHE_HOME || join(homedir(), ".cache"), "foundry", "bench"),
+    data: join(namedFolder(env.XDG_DATA_HOME || join(homedir(), ".local", "share")), "bench"),
+    scratch: join(namedFolder(env.XDG_CACHE_HOME || join(homedir(), ".cache")), "bench"),
   };
 }
 

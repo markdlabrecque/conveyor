@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { FIXED_ENV } from "../../../agent/src/claude.ts";
 import { renderPrompt } from "../../../agent/src/prompt.ts";
-import { tempFolder, type Definitions, type Json } from "@foundry/kernel";
+import { namedEnv, tempFolder, type Definitions, type Json } from "@foundry/kernel";
 
 export interface ReviewInput {
   ticket: { id: string; title: string; body: string; comments?: Json };
@@ -87,7 +87,7 @@ export async function askReviewer(input: { command?: string; model: string; prom
  */
 export async function askReviewerPi(input: { model: string; prompt: string; system: string; schema: Json; env?: NodeJS.ProcessEnv; timeoutMs?: number }): Promise<ReviewAnswer> {
   const env = input.env ?? reviewerEnv();
-  const extension = process.env.FOUNDRY_PI_EXTENSION;
+  const extension = namedEnv("PI_EXTENSION");
   if (!extension) throw new Error("a reviewer on Pi needs FOUNDRY_PI_EXTENSION, the path of pi-claude-subscription's index.ts");
   const dir = tempFolder("review-pi");
   const started = Date.now();
@@ -98,7 +98,7 @@ export async function askReviewerPi(input: { model: string; prompt: string; syst
       "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-themes", "--no-context-files", "--no-approve", "--no-mcp", "--offline",
       "--extension", extension, "--extension", fileURLToPath(new URL("../../../agent/pi/foundry-extension.mjs", import.meta.url)),
       "--tools", "StructuredOutput", ...(input.system ? ["--append-system-prompt", join(dir, "system.md")] : [])];
-    const child = spawn(process.env.FOUNDRY_PI ?? "pi", args, {
+    const child = spawn(namedEnv("PI") || "pi", args, {
       cwd: dir, env: { ...env, HOME: dir, TMPDIR: dir, FOUNDRY_PI_CONFIG: join(dir, "config.json"), PI_OFFLINE: "1" }, stdio: ["pipe", "pipe", "pipe"],
     });
     let result: { blocking?: unknown; notes?: unknown } | undefined;

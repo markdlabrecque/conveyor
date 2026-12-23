@@ -33,13 +33,13 @@ export async function played(kind: "github" | "gitlab", play: Play, approving: s
   const branch = `foundry/${prefix2}7-slugs-keep-extra-spaces-as-dashes`;
   const bare = join(made.base, "pilot.git");
   /** What a person does: a commit of their own on a branch of the repository, pushed to it. */
-  const pushAs = (onBranch: string, files: { [path: string]: string }, message: string) => {
+  const pushAs = (onBranch: string, files: { [path: string]: string }, message: string, by = { name: "Pat", email: "pat@example.com" }) => {
     const dir = join(made.base, `person-${Math.random().toString(36).slice(2)}`);
     git(made.base, "clone", "--quiet", bare, dir);
     git(dir, "checkout", "--quiet", onBranch);
     write(dir, files);
     git(dir, "add", "--all");
-    git(dir, "-c", "user.name=Pat", "-c", "user.email=pat@example.com", "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", message);
+    git(dir, "-c", `user.name=${by.name}`, "-c", `user.email=${by.email}`, "-c", "commit.gpgsign=false", "commit", "--quiet", `--author=${by.name} <${by.email}>`, "-m", message);
     git(dir, "push", "--quiet", "origin", `HEAD:refs/heads/${onBranch}`);
   };
   /** What a person's "Update branch" does: merges one branch of the repository into another. */
@@ -105,7 +105,12 @@ export async function played(kind: "github" | "gitlab", play: Play, approving: s
   };
   const h = hosted as any;
   const change = () => (kind === "github" ? h.pulls[0].number : h.merges[0].iid) as number;
-  return { ...people, issue, made, model, start, hosted: h, branch, pushAs, pullInto, change,
+  /** A change request someone else opened from a branch of the repository. */
+  const openByHand = (from: string) => {
+    if (kind === "github") h.pulls.push({ number: 3, title: "By hand", body: "By hand.", head: from, base: "main", state: "open", merged: false, comments: [], threads: [] });
+    else h.merges.push({ iid: 3, title: "By hand", description: "By hand.", source_branch: from, target_branch: "main", state: "opened", notes: [], discussions: [] });
+  };
+  return { ...people, openByHand, source: () => sources().source, forge: () => sources().forge, issue, made, model, start, hosted: h, branch, pushAs, pullInto, change,
     thread: (thread: { login: "bob" | "mallory"; body: string; path?: string; line?: number; resolved?: boolean }) => h.thread(change(), thread),
     sayOnChange: (login: Login, body: string) => h.sayOnChange(change(), login, body),
     finish: (how: "merged" | "closed") => h.finish(change(), how),

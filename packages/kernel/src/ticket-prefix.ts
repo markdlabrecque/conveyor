@@ -1,4 +1,5 @@
 // The short form of a project's name that starts its ticket ids, such as FLT in FLT-12.
+import { bothNames } from "./names.ts";
 import type { Project } from "./types.ts";
 
 /** The prefixes ticket ids had before each project had its own; old runs keep them, so no project may take one. */
@@ -28,9 +29,19 @@ export const ticketNumber = (id: string, prefix: string, legacy?: string): numbe
   return match && (match[1] === prefix || (legacy !== undefined && match[1] === legacy)) ? Number(match[2]) : null;
 };
 
-/** The issue number a ticket id names in the project's tracker: its own prefix, or the old one of its forge (GH-n, GL-n). */
+/** The prefix worked out from the id the project has by the other product name (FND, CNV); none for other projects. */
+export const otherTicketPrefix = (project: Pick<Project, "id">): string | undefined => {
+  const other = bothNames(project.id)[1];
+  return other === undefined ? undefined : ticketPrefixOf({ id: other });
+};
+
+/**
+ * The issue number a ticket id names in the project's tracker: its own prefix, the old one of its forge (GH-n, GL-n),
+ * or the one of the project's other name.
+ */
 export const projectTicketNumber = (id: string, project: Pick<Project, "id" | "ticketPrefix" | "tracker">): number | null => {
   const kind = project.tracker?.kind;
   const legacy = kind === "github" || kind === "gitlab" ? LEGACY_PREFIXES[kind] : undefined;
-  return ticketNumber(id, ticketPrefixOf(project), legacy);
+  const other = otherTicketPrefix(project);
+  return ticketNumber(id, ticketPrefixOf(project), legacy) ?? (other ? ticketNumber(id, other) : null);
 };

@@ -11,6 +11,7 @@ import type { AddressInfo } from "node:net";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import {
+  bothNames,
   Artifacts, formatMeasure, healthLine, loadDefinitions, pageOrigin, queue, readHealth, revParse, runFigures, SqliteJournal, stats, ticketMatches,
   type Bundle, type Manifest, type RunRow, type StepRow,
 } from "@foundry/kernel";
@@ -153,7 +154,7 @@ async function measures(store: SqliteJournal, factory: string | undefined, asked
     return given;
   };
   const [older, newer] = [pick(asked.older, -2), pick(asked.newer, -1)];
-  const where = (run: RunRow) => (!asked.project || run.project === asked.project) && kindOf(run.workflow) === asked.kind;
+  const where = (run: RunRow) => (!asked.project || bothNames(asked.project).includes(run.project)) && kindOf(run.workflow) === asked.kind;
   const over = async (filter: (run: RunRow) => boolean) => cells(RUN_MEASURES, (await stats(store, [], { where: filter })).runs[0]?.measures ?? null);
   const side = async (commit: string | null) => {
     const ran = all.filter((r) => where(r) && commitOf(r) === commit);

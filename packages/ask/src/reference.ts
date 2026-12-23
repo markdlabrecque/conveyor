@@ -1,6 +1,7 @@
 // The measures, the README and the committed definitions.
 import { readFile } from "node:fs/promises";
 import {
+  bothNames, byEitherName,
   compare, DEFAULT_LIMITS, formatMeasure, git, loadDefinitions, parseSince, stats, workflowOf, workflowsOf, workflowTitle,
   type Definitions, type Group, type Workflow,
 } from "@foundry/kernel";
@@ -26,7 +27,7 @@ export async function measures(source: Source, args: MeasureArgs): Promise<strin
     const since = filter.since ?? -Infinity;
     const tickets = (commit: string) => source.store.runs().then((runs) => new Set(runs
       .filter((r) => (r.definitions ?? "unpinned") === commit && r.createdAt >= since && (!filter.run || r.runId === filter.run)
-        && (!filter.project || r.project === filter.project) && (!filter.workflow || r.workflow === filter.workflow))
+        && (!filter.project || bothNames(filter.project).includes(r.project)) && (!filter.workflow || r.workflow === filter.workflow))
       .map((r) => `${r.project} ${r.ticket}`)));
     const [a, b] = [await tickets(result.a), await tickets(result.b)];
     if (![...a].some((t) => b.has(t))) lines.push("Warning: the two versions share no ticket, so a difference between them says nothing about the versions.");
@@ -85,10 +86,11 @@ const stepsOf = (workflow: Workflow) => Object.entries(workflow.steps)
 export async function settings(source: Source, { project }: { project?: string }): Promise<string> {
   const { definitions, commit } = await committed(source.root);
   const projects = sorted(definitions.projects);
-  if (project && !Object.hasOwn(definitions.projects, project)) {
+  const found = project ? byEitherName(definitions.projects, project) : undefined;
+  if (project && !found) {
     throw new Error(`no project "${brief(project, 100)}"; there are ${projects.map((p) => p.id).join(", ")}`);
   }
-  const chosen = project ? [definitions.projects[project]!] : projects;
+  const chosen = found ? [found] : projects;
   const workflows = project ? workflowsOf(chosen[0]!) : Object.keys(definitions.workflows).sort();
   const agents = sorted(definitions.agents);
   const chat = await source.chat?.();

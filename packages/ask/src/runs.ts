@@ -2,6 +2,7 @@
 // run did, one step of it, and the text it left behind. Everything is read from
 // the journal, the run's artifacts and health.json.
 import {
+  bothNames,
   healthLine, outcomeOf, parseSince, queue, readHealth, redact, ticketMatches,
   type Event, type RunRow, type StepRow,
 } from "@foundry/kernel";
@@ -34,7 +35,7 @@ export async function findRun(source: Source, { run: key, project }: RunKey): Pr
   const all = await source.store.runs();
   const byId = RUN_ID.test(key) ? all.find((r) => r.runId === key) : undefined;
   // A ticket's runs by its id now or the one it had before `foundry tickets migrate`, with the runs of the other.
-  const found = byId ? [byId] : all.filter((r) => ticketMatches(r, key) && (!project || r.project === project));
+  const found = byId ? [byId] : all.filter((r) => ticketMatches(r, key) && (!project || bothNames(project).includes(r.project)));
   const same = all
     .filter((r) => found.some((f) => f.project === r.project && (ticketMatches(r, f.ticket) || (!!f.legacyTicket && ticketMatches(r, f.legacyTicket)))))
     .sort((a, b) => b.createdAt - a.createdAt);
@@ -88,7 +89,7 @@ export async function findRuns(source: Source, args: { project?: string; state?:
   const since = args.since === undefined ? undefined : parseSince(args.since);
   const runs = (await source.store.runs())
     .filter((r) =>
-      (!args.project || r.project === args.project) && (!args.state || r.state === args.state) &&
+      (!args.project || bothNames(args.project).includes(r.project)) && (!args.state || r.state === args.state) &&
       (!args.ticket || ticketMatches(r, args.ticket)) && (since === undefined || r.createdAt >= since))
     .sort((a, b) => b.createdAt - a.createdAt);
   const steps = await source.store.steps();

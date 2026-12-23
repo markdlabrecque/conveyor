@@ -65,13 +65,13 @@ theme.onclick = () => {
   const next = root.dataset.theme === "dark" ? "light" : "dark";
   root.classList.add("theming");
   root.dataset.theme = next;
-  try { localStorage.setItem("foundry-theme", next); } catch {}
+  try { localStorage.setItem("foundry-theme", next); localStorage.removeItem("conveyor-theme"); } catch {}
   showMode();
   setTimeout(() => root.classList.remove("theming"), 420);
 };
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (event) => {
   let chose = null;
-  try { chose = localStorage.getItem("foundry-theme"); } catch {}
+  try { chose = localStorage.getItem("conveyor-theme") ?? localStorage.getItem("foundry-theme"); } catch {}
   if (chose) return;
   root.dataset.theme = event.matches ? "dark" : "light";
   showMode();

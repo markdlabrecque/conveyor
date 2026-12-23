@@ -6,6 +6,7 @@ import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
+  byEitherName,
   Engine, git, loadDefinitions, LocalExecutor, protectedFiles, SqliteJournal, stats, validate, ValidationError,
   type AgentBackend, type Definitions, type EndState, type Executor, type Project, type RunState, type Ticket, type Workspace,
 } from "@foundry/kernel";
@@ -355,7 +356,7 @@ export async function inFreshWorkspace<T>(input: {
   await git(tree, "add", "--all", "--force");
   await git(tree, "-c", "user.name=Foundry bench", "-c", "user.email=bench@localhost", "commit", "--quiet", "--allow-empty", "--no-verify", "--message", "bench: hidden checks");
   const baseCommit = (await git(tree, "rev-parse", "HEAD")).trim();
-  const environment = input.definitions.environments[input.environment]!;
+  const environment = byEitherName(input.definitions.environments, input.environment)!;
   const executor: Executor = input.executor ?? new LocalExecutor();
   const described = (await executor.describe?.(environment)) ?? { image: null, claudeCode: null };
   const workspace = await executor.prepare({ runId: input.runId, dir: input.dir, repo: tree, baseCommit, environment, image: described.image });
