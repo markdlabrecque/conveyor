@@ -47,10 +47,12 @@ test("the thirty cases are pinned, small and cover the kinds of ticket the plan 
   }
 });
 
-test("each case's own hidden checks pass on the right change and fail on one that only passes the visible tests", async () => {
+test("each delivered case's hidden checks pass the right change and fail a shallow one, and the other two wait for a person", async () => {
   const made = factoryWithTwoPrompts();
   const run = async (commit: string) => runBench({
     factory: made.factory, data: join(made.data, commit.slice(0, 7)), definitions: commit, trials: 1, agent: playedBench(),
+    // Only the cases asserted below: some others fetch their repository from the internet, which a test gate cannot reach.
+    cases: [...DELIVERED, "cannot-be-met", "needs-question"],
   });
   const wrong = await run(made.a);
   const right = await run(made.b);

@@ -27,7 +27,7 @@ steps:
             files: { type: integer, description: Files the whole change would touch. }
             lines: { type: integer, description: "Added plus removed lines of the whole change, tests included." }
             why: { type: string, description: "Which parts take the room, and how the work could be split into smaller tickets." }
-  verify: { kind: gate, gates: project, timeout: 10m }
+  verify: { kind: gate, gates: project, timeout: 30m }
   fix: { kind: agent, agent: fixer, in: [revise, verify], out: *Change }
   review:
     kind: agent
@@ -35,7 +35,7 @@ steps:
     in: [diff, rework.made_up?]
     out: { type: object, required: [blocking, notes, made_up], additionalProperties: false, properties: { blocking: *texts, notes: *texts, made_up: *MadeUp } }
   rework: { kind: agent, agent: fixer, in: [revise, review], out: *Change }
-  recheck: { kind: gate, gates: project, timeout: 10m }
+  recheck: { kind: gate, gates: project, timeout: 30m }
   deliver: { kind: deliver, in: [revise, review], timeout: 5m }
 flow:
   - revise
@@ -82,6 +82,6 @@ id: revise-catch-up
 title: Catch up with the base branch
 steps:
   merge: { kind: command, run: "git merge --no-commit --no-ff {{ticket.revise.merge}}", timeout: 2m }
-  verify: { kind: gate, gates: project, timeout: 10m }
+  verify: { kind: gate, gates: project, timeout: 30m }
   deliver: { kind: deliver, timeout: 5m }
 flow: [merge, verify, deliver]

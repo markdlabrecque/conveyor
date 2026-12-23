@@ -2,7 +2,7 @@
 id: quick-merge-request
 title: Quick merge request
 steps:
-  baseline: { kind: gate, gates: project, record: baseline, timeout: 10m }
+  baseline: { kind: gate, gates: project, record: baseline, timeout: 30m }
   plan:
     kind: agent
     agent: planner
@@ -67,7 +67,7 @@ steps:
             properties: { file: *text, stands_for: *text, capture: *text }
         pages: *Pages
         too_big: *TooBig
-  verify: { kind: gate, gates: project, timeout: 10m }
+  verify: { kind: gate, gates: project, timeout: 30m }
   fix: { kind: agent, agent: fixer, in: [plan, verify], out: *Change, retries: 2, backoff: 30s }
   deliver: { kind: deliver, in: [plan, implement, fix?], timeout: 5m, retries: 2, backoff: 30s }
 flow:

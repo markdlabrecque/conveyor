@@ -3,7 +3,7 @@
 id: ticket-to-merge-request
 title: Ticket to merge request
 steps:
-  baseline: { kind: gate, gates: project, record: baseline, timeout: 10m }
+  baseline: { kind: gate, gates: project, record: baseline, timeout: 30m }
   plan:
     kind: agent
     agent: planner
@@ -74,7 +74,7 @@ steps:
             properties: { file: *text, stands_for: *text, capture: *text }
         pages: *Pages
         too_big: *TooBig
-  verify: { kind: gate, gates: project, timeout: 10m }
+  verify: { kind: gate, gates: project, timeout: 30m }
   fix: { kind: agent, agent: fixer, in: [plan, verify], out: *Change, retries: 2, backoff: 30s }
   review:
     kind: agent
@@ -88,9 +88,9 @@ steps:
       additionalProperties: false
       properties: { blocking: *texts, notes: *texts, made_up: *MadeUp }
   rework: { kind: agent, agent: fixer, in: [plan, review], out: *Change, retries: 2, backoff: 30s }
-  recheck: { kind: gate, gates: project, timeout: 10m }
+  recheck: { kind: gate, gates: project, timeout: 30m }
   update: { kind: update, timeout: 5m, retries: 2, backoff: 30s }
-  remerged: { kind: gate, gates: project, timeout: 10m }
+  remerged: { kind: gate, gates: project, timeout: 30m }
   mend:
     kind: agent
     agent: mender
