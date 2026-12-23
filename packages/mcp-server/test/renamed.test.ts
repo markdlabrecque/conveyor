@@ -25,3 +25,18 @@ test("workflow_list names the project of a workflow folder that carries its olde
   const { workflows } = (await client.callTool({ name: "workflow_list", arguments: {} })).structuredContent as { workflows: { id: string; projects: string[] }[] };
   assert.deepEqual(workflows.find((w) => w.id === "careful")!.projects, ["conveyor"]);
 });
+
+// Intent: the rename of Foundry to Conveyor - the resource addresses are written under one scheme and read under both.
+test("a run's resources are linked under the written scheme and read under either", { timeout: 60_000 }, async (t) => {
+  const box = sandbox();
+  const client = new Client({ name: "test", version: "1" });
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: [CLI, "serve", "--factory", box.factory, "--data", box.data, "--executor", "local", "--stdio"], env: clean() as { [name: string]: string }, stderr: "pipe" }));
+  t.after(() => client.close());
+  const started = await client.callTool({ name: "run_start", arguments: { project: "greeter", ticket: JSON.parse(readFileSync(box.ticket("T-1"), "utf8")) } });
+  const { run_id: runId, resources } = started.structuredContent as { run_id: string; resources: { manifest: string } };
+  assert.equal(resources.manifest, `foundry://runs/${runId}/manifest`);
+  for (const scheme of ["foundry", "conveyor"]) {
+    const read = await client.readResource({ uri: `${scheme}://runs/${runId}/manifest` });
+    assert.equal(JSON.parse((read.contents[0] as { text: string }).text).ticket.id, "T-1");
+  }
+});

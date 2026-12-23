@@ -890,7 +890,7 @@ async function serviceCommand(action: string | undefined, argument: string | und
     }
     case "upgrade": return report(await service.upgrade(settings(), flags.to, flags.source && resolve(flags.source), say));
     case "rollback": return report(await service.rollback(settings(), say));
-    case "uninstall": for (const line of await service.uninstall(name, credentials, flags["purge-credentials"] === true)) console.log(line); return 0;
+    case "uninstall": for (const line of await service.uninstall(name, credentials, flags["purge-credentials"] === true, dataDir)) console.log(line); return 0;
     case "status": for (const line of await service.status(name, credentials, dataDir)) console.log(line); return 0;
     case "logs": return service.logs(name, flags.follow === true, Number(flags.lines ?? 100));
     case "credential": {

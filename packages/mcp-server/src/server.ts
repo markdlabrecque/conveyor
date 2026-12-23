@@ -22,6 +22,8 @@ const RUN_STATES = ["queued", "running", "waiting", "parked", "delivered", "need
 const ARTIFACT = /^[0-9a-f]{64}$/;
 
 const resources = (runId: string) => ({ manifest: `foundry://runs/${runId}/manifest`, journal: `foundry://runs/${runId}/journal` });
+// The schemes a run's resources are read by, under both product names: the first is the one the links above use.
+const SCHEMES = ["foundry", "conveyor"];
 
 /** The trace context a call carries in _meta, when it is a well-formed one. */
 function traceparentOf(context: ServerContext): string | undefined {
@@ -350,8 +352,8 @@ export function createServer({ engine, root, scheduler, check }: Foundry): McpSe
   }
 
   // Every run id and artifact name is checked before it becomes part of a path.
-  const resource = (name: string, template: string, description: string, mimeType: string, read: (runId: string, artifact: string) => Promise<string>) => {
-    server.registerResource(name, new ResourceTemplate(template, { list: undefined }), { description, mimeType }, async (uri, variables) => {
+  const resource = (name: string, path: string, description: string, mimeType: string, read: (runId: string, artifact: string) => Promise<string>) => {
+    for (const [i, scheme] of SCHEMES.entries()) server.registerResource(i ? `${name}-${scheme}` : name, new ResourceTemplate(`${scheme}://${path}`, { list: undefined }), { description, mimeType }, async (uri, variables) => {
       const runId = String(variables.run_id);
       const artifact = String(variables.name);
       if (!(await engine.store.run(runId)) || (variables.name !== undefined && !ARTIFACT.test(artifact))) throw new ResourceNotFoundError(uri.href);
@@ -363,11 +365,11 @@ export function createServer({ engine, root, scheduler, check }: Foundry): McpSe
       }
     });
   };
-  resource("run-manifest", "foundry://runs/{run_id}/manifest", "The inputs a run was pinned to.", "application/json",
+  resource("run-manifest", "runs/{run_id}/manifest", "The inputs a run was pinned to.", "application/json",
     async (runId) => JSON.stringify(await engine.manifest(runId), null, 2));
-  resource("run-journal", "foundry://runs/{run_id}/journal", "Every event of a run.", "application/json",
+  resource("run-journal", "runs/{run_id}/journal", "Every event of a run.", "application/json",
     async (runId) => JSON.stringify(await engine.store.events(runId), null, 2));
-  resource("run-artifact", "foundry://runs/{run_id}/artifacts/{name}", "A log, transcript or input of a run, named in its journal.", "text/plain",
+  resource("run-artifact", "runs/{run_id}/artifacts/{name}", "A log, transcript or input of a run, named in its journal.", "text/plain",
     (runId, name) => engine.artifacts.read(runId, name));
 
   return server;
