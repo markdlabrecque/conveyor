@@ -6,7 +6,7 @@ import { registerHooks } from "node:module";
 import { dirname, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { assertPlain, canonical } from "./canonical.ts";
-import { git, revParse } from "./git.ts";
+import { git, readBlobs, revParse } from "./git.ts";
 import { tempFolder } from "./temp.ts";
 import type { AgentDef, Definitions, McpLock, StepDef, Workflow } from "./types.ts";
 import { yamlDocuments, yamlWorkflow } from "./yaml-workflow.ts";
@@ -42,6 +42,7 @@ export async function loadDefinitions(root: string, options: { commit?: string; 
       const listed = await git(root, "ls-tree", "-r", "-z", "--full-tree", commit, "--", "factory");
       const entries = listed.split("\0").filter(Boolean);
       if (!entries.length) throw new Error(`no factory/ folder at commit ${commit.slice(0, 12)} of ${root}`);
+      const blobs = await readBlobs(root, entries.map((entry) => entry.split("\t")[0]!.split(" ")[2]!));
       for (const entry of entries) {
         const [meta, path] = entry.split("\t") as [string, string];
         const [mode, type, object] = meta.split(" ") as [string, string, string];
@@ -49,7 +50,7 @@ export async function loadDefinitions(root: string, options: { commit?: string; 
         const target = resolve(temp, path);
         if (!target.startsWith(temp + sep)) throw new Error(`${path}: outside factory/`);
         await mkdir(dirname(target), { recursive: true });
-        await writeFile(target, await git(root, "cat-file", "blob", object));
+        await writeFile(target, blobs.get(object) ?? await git(root, "cat-file", "blob", object));
       }
     }
     await writeFile(join(temp, "package.json"), '{"type":"module"}');
