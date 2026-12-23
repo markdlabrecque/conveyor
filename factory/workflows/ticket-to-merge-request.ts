@@ -33,7 +33,7 @@ const Mend = object({ summary: text, tests_added: texts, notes: texts, made_up: 
 export default workflow("ticket-to-merge-request", {
   title: "Ticket to merge request",
   steps: {
-    baseline: gate(projectGates, { record: "baseline", timeout: "10m" }),
+    baseline: gate(projectGates, { record: "baseline", timeout: "30m" }),
     // A model that is briefly overloaded, a network blip or a failed push passes by itself: those errors, and only those,
     // are tried again, twice, with a fixed wait. A usage limit parks the run instead; see the README.
     plan: agent(planner, { out: Plan, retries: 2, backoff: "30s" }),
@@ -53,15 +53,15 @@ export default workflow("ticket-to-merge-request", {
     protectCheck: human("{{ticket.id}}, {{ticket.title}}: after the fixes the change touches protected files the plan did not list: {{recheck.askProtected}}\nAllow them?", { timeout: "7d" }),
     // Out of turns, the work goes on from its files in a new session, at most 2 times.
     implement: agent(implementer, { in: ["plan"], out: Change, continues: 2, retries: 2, backoff: "30s" }),
-    verify: gate(projectGates, { timeout: "10m" }),
+    verify: gate(projectGates, { timeout: "30m" }),
     fix: agent(fixer, { in: ["plan", "verify"], out: Change, retries: 2, backoff: "30s" }),
     review: agent(reviewer, { in: ["diff", "rework.made_up?"], out: Review, retries: 2, backoff: "30s" }),
     // A blocking finding gets one fix, and the gates run again on what it left.
     rework: agent(fixer, { in: ["plan", "review"], out: Change, retries: 2, backoff: "30s" }),
-    recheck: gate(projectGates, { timeout: "10m" }),
+    recheck: gate(projectGates, { timeout: "30m" }),
     // The newest target branch is merged in before the delivery, so that the change request opens fitting it.
     update: update({ timeout: "5m", retries: 2, backoff: "30s" }),
-    remerged: gate(projectGates, { timeout: "10m" }),
+    remerged: gate(projectGates, { timeout: "30m" }),
     mend: agent(mender, { in: ["plan", "update", "remerged?", "rereview?"], out: Mend, continues: 2, retries: 2, backoff: "30s" }),
     rereview: agent(reviewer, { in: ["diff", "rework.made_up?"], out: Review, retries: 2, backoff: "30s" }),
     // The fixers are read for the made-up data they list.

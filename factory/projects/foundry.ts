@@ -17,13 +17,14 @@ export default project("foundry", {
   tracking: { closeOnMerge: true },
   // The code that installs and upgrades the running service is the owner's to change: a plan that needs one says so in an `allow:` line.
   rules: { protectedPaths: ["packages/cli/src/service.ts", "packages/cli/src/service*.ts"] },
-  // The test gate runs `npm test` (node --test) with a JUnit report. The Docker suites (test:workflow, test:agent,
+  // The test gate runs the files `npm test` runs and adds a JUnit report. It calls node itself because Node ignores options
+  // after the file pattern, which is where `npm test --` puts them. The Docker suites (test:workflow, test:agent,
   // test:sandbox) cannot run inside a run container and are not gates.
   gates: [
     { name: "typecheck", run: "npm run typecheck" },
     {
       name: "test",
-      run: 'mkdir -p node_modules/.foundry && npm test -- --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=node_modules/.foundry/junit.xml',
+      run: 'mkdir -p node_modules/.foundry && node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=node_modules/.foundry/junit.xml "packages/*/test/*.test.ts"',
       report: { format: "junit", path: "node_modules/.foundry/junit.xml" },
     },
   ],

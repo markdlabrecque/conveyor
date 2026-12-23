@@ -7,7 +7,7 @@ import { Change, Plan } from "./ticket-to-merge-request.ts";
 export default workflow("quick-merge-request", {
   title: "Quick merge request",
   steps: {
-    baseline: gate(projectGates, { record: "baseline", timeout: "10m" }),
+    baseline: gate(projectGates, { record: "baseline", timeout: "30m" }),
     plan: agent(planner, { out: Plan, retries: 2, backoff: "30s" }),
     // A question still waits for its answer: a quick run never guesses one.
     clarify: human("{{ticket.id}}, {{ticket.title}}: Foundry needs an answer.\n{{plan.question}}", { choices: ["answer"], timeout: "7d" }),
@@ -15,7 +15,7 @@ export default workflow("quick-merge-request", {
     // With no plan approval, a protected file is only caught here, when the gate asks.
     protect: human("{{ticket.id}}, {{ticket.title}}: the change touches protected files the plan did not list: {{verify.askProtected}}\nAllow them?", { timeout: "7d" }),
     implement: agent(implementer, { in: ["plan"], out: Change, continues: 2, retries: 2, backoff: "30s" }),
-    verify: gate(projectGates, { timeout: "10m" }),
+    verify: gate(projectGates, { timeout: "30m" }),
     fix: agent(fixer, { in: ["plan", "verify"], out: Change, retries: 2, backoff: "30s" }),
     deliver: deliver({ in: ["plan", "implement", "fix?"], timeout: "5m", retries: 2, backoff: "30s" }),
   },
