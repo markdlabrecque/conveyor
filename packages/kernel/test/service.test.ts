@@ -176,6 +176,9 @@ test("the journal is copied before a different version of Conveyor first starts"
   writeFileSync(join(box.data, "engine-version"), "0.0.1\n");
   const served = serve(t, box);
   await until(() => served.out().includes("mcp:"), "the server starts");
+  // serve swaps its signal handlers just after printing its address, and a signal sent in between is lost.
+  // It answers a request only once that is over.
+  await fetch(/runs: (\S+)/.exec(served.out())![1]!);
   const [copy] = readdirSync(join(box.data, "backups"));
   assert.match(copy!, /^journal-0\.0\.1-to-/);
   const events = await journal(box, async (store) => (await store.runs()).length);
