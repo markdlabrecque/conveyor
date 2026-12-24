@@ -1,9 +1,9 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Foundry",
-  "mainBinaryName": "foundry-desktop",
+  "productName": "Conveyor",
+  "mainBinaryName": "conveyor-desktop",
   "version": "../../packages/cli/package.json",
-  "identifier": "dev.foundry.desktop",
+  "identifier": "dev.conveyor.desktop",
   "build": { "frontendDist": "../ui" },
   "app": {
     "withGlobalTauri": true,

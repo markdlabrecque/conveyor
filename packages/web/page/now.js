@@ -144,7 +144,7 @@ export function nowPage({ tickets, usual, lastMerged }) {
     ? `The last ticket, ${named(lastMerged.project)} ${lastMerged.ticket}, was merged ${duration(Date.now() - lastMerged.at)} ago. ` : "";
   const lead = tickets.length
     ? `${count(tickets.length, "ticket")} in ${count(new Set(tickets.map((t) => t.project)).size, "project")}. The orange stops are yours; a merged ticket leaves the line.`
-    : `${merged}A ticket appears here as soon as Foundry takes it.`;
+    : `${merged}A ticket appears here as soon as Conveyor takes it.`;
   const stations = STATIONS.map((name, station) => {
     // The longest wait first.
     const here = tickets.filter((t) => t.station === station).sort((a, b) => a.since - b.since);

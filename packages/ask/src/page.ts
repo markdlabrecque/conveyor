@@ -1,6 +1,6 @@
 // How every answer is cut: redacted first, then at most MAX_ANSWER characters,
 // with what was left out and how to ask for it.
-import { redact } from "@foundry/kernel";
+import { redact } from "@conveyor/kernel";
 
 export const MAX_ANSWER = 8000;
 /** Room kept for the two notes around a cut answer. */

@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Json } from "@foundry/kernel";
+import type { Json } from "@conveyor/kernel";
 import type { ReviewInput } from "./ask.ts";
 
 /** The five kinds the plan plants, and `bug` for a real fault that is none of them (a wrong result, an exposed secret). */

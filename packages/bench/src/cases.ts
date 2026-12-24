@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join, relative } from "node:path";
-import { parseTicket, type BrowserSettings, type EndState, type GateCommand, type Ticket } from "@foundry/kernel";
+import { parseTicket, type BrowserSettings, type EndState, type GateCommand, type Ticket } from "@conveyor/kernel";
 
 /**
  * The answer a case gives a human gate: the first rule for the step whose pattern matches the question.
@@ -33,7 +33,7 @@ export interface BenchCase {
   /** The commit the case's repository is made at. It is the same on every computer. */
   base: string;
   /**
-   * A case made from a real delivered ticket has no `repo` folder: the repository stays outside Foundry's own, and this
+   * A case made from a real delivered ticket has no `repo` folder: the repository stays outside Conveyor's own, and this
    * names where its base commit is fetched from. `solution` is the commit the delivered change ended as, which is what the
    * hidden check was written from, and `leaveOut` the files of it that a wrong solution lacks.
    */
@@ -216,7 +216,7 @@ export async function fetchSource(c: Pick<BenchCase, "id" | "source">, data: str
 export async function materialize(c: BenchCase, dest: string, data?: string): Promise<string> {
   if (!c.source) {
     const made = await makeRepository(c, dest);
-    if (made !== c.base) throw new Error(`case ${c.id}: its repository makes commit ${made.slice(0, 12)}, not the pinned ${c.base.slice(0, 12) || "(none)"}; run foundry bench pin`);
+    if (made !== c.base) throw new Error(`case ${c.id}: its repository makes commit ${made.slice(0, 12)}, not the pinned ${c.base.slice(0, 12) || "(none)"}; run convey bench pin`);
     return made;
   }
   if (!data) throw new Error(`case ${c.id}: its repository is fetched into the bench data folder, which was not given`);

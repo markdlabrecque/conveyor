@@ -1,5 +1,5 @@
-// The role benchmark, replayed by `foundry bench roles`. Edit a round, the margin or the cap here and run it again.
-import type { RoleSuite } from "@foundry/bench";
+// The role benchmark, replayed by `convey bench roles`. Edit a round, the margin or the cap here and run it again.
+import type { RoleSuite } from "@conveyor/bench";
 
 const suite: RoleSuite = {
   baseline: "claude-opus-5-5",

@@ -1,4 +1,5 @@
 import { canonical, durationMs } from "./canonical.ts";
+import { bothNames, byEitherName } from "./names.ts";
 import { isOptional, stepReferences, templatePaths } from "./refs.ts";
 import { workflowOf, workflowsOf } from "./engine.ts";
 import { MODES, RULES } from "./rules.ts";
@@ -22,8 +23,15 @@ const TICKET_FIELDS = ["id", "title", "body", "comments", "labels", "priority"];
 export function validate(definitions: Definitions): string[] {
   const errors = [...definitions.loadErrors];
   for (const flow of Object.values(definitions.workflows)) errors.push(...validateWorkflow(flow, definitions));
+  // Everything that looks up by id takes either product name, so two entries that differ only by it would be read as one.
+  for (const [what, table] of [["project", definitions.projects], ["environment", definitions.environments], ["workflow folder", definitions.projectWorkflows ?? {}]] as const) {
+    for (const id of Object.keys(table)) {
+      const other = bothNames(id)[1];
+      if (other && id.startsWith("conveyor") && Object.hasOwn(table, other)) errors.push(`${what} "${id}" and ${what} "${other}" are one ${what} under the two product names; keep one`);
+    }
+  }
   for (const [folder, flows] of Object.entries(definitions.projectWorkflows ?? {})) {
-    if (!Object.hasOwn(definitions.projects, folder)) errors.push(`factory/workflows/${folder}/: names no project`);
+    if (!byEitherName(definitions.projects, folder)) errors.push(`factory/workflows/${folder}/: names no project`);
     for (const flow of Object.values(flows)) errors.push(...validateWorkflow(flow, definitions));
   }
 
@@ -34,7 +42,7 @@ export function validate(definitions: Definitions): string[] {
     if (!Array.isArray(server.tools)) errors.push(`${at}: has no list of allowed tools`);
   }
   for (const name of Object.keys(definitions.lock?.servers ?? {})) {
-    if (!definitions.mcp[name]) errors.push(`factory/mcp.lock.json: server "${name}" is not in factory/mcp.ts; run foundry mcp lock`);
+    if (!definitions.mcp[name]) errors.push(`factory/mcp.lock.json: server "${name}" is not in factory/mcp.ts; run convey mcp lock`);
   }
   const egress = (at: string, list: string[] | undefined) => {
     for (const entry of list ?? []) {
@@ -87,7 +95,7 @@ export function validate(definitions: Definitions): string[] {
     errors.push(...validateRules(at, project.rules));
     errors.push(...validateBrowser(at, project.browser));
     for (const problem of gateProblems(project.gates ?? [])) errors.push(`${at}: ${problem}`);
-    if (!definitions.environments[project.environment]) errors.push(`${at}: environment "${project.environment}" does not exist`);
+    if (!byEitherName(definitions.environments, project.environment)) errors.push(`${at}: environment "${project.environment}" does not exist`);
     const listed: unknown = project.workflows;
     if (listed !== undefined && (!Array.isArray(listed) || !listed.length || listed.some((w) => typeof w !== "string") || new Set(listed).size !== listed.length)) {
       errors.push(`${at}: workflows must be a list of workflow ids, not empty and without repeats`);
@@ -408,7 +416,7 @@ function validateMerge(at: string, merge: unknown, branch: unknown): string[] {
   for (const key of Object.keys(m)) if (!["enabled", "method"].includes(key)) errors.push(`${at}: merge has no setting "${key}"`);
   if (typeof m.enabled !== "boolean") errors.push(`${at}: merge.enabled must be true or false`);
   if (m.method !== undefined && !["squash", "merge"].includes(m.method as string)) errors.push(`${at}: merge.method is "squash" or "merge"`);
-  if (m.enabled === true && (typeof branch !== "string" || !branch)) errors.push(`${at}: merge needs branch, the only branch Foundry merges into`);
+  if (m.enabled === true && (typeof branch !== "string" || !branch)) errors.push(`${at}: merge needs branch, the only branch Conveyor merges into`);
   else if (m.enabled === true && branch === "main") errors.push(`${at}: merge never goes into main; set branch to another, such as develop`);
   return errors;
 }
@@ -449,10 +457,10 @@ function validateTracking(at: string, tracking: unknown): string[] {
   return errors;
 }
 
-const BROWSER_KEYS = ["start", "prepare", "port", "ready", "startTimeout", "signIn", "visible", "image", "playwright", "foundryPlaywright", "offline", "optionalHosts", "tests", "ticketChecks", "suite", "unmet"];
+const BROWSER_KEYS = ["start", "prepare", "port", "ready", "startTimeout", "signIn", "visible", "image", "playwright", "conveyorPlaywright", "foundryPlaywright", "offline", "optionalHosts", "tests", "ticketChecks", "suite", "unmet"];
 const STRINGS = (v: unknown) => Array.isArray(v) && v.every((t) => typeof t === "string" && t);
 
-/** The browser step's settings. The image is named by its digest, and its tag must carry the version in `playwright`: the lockfile's, unless `foundryPlaywright` is set. */
+/** The browser step's settings. The image is named by its digest, and its tag must carry the version in `playwright`: the lockfile's, unless `conveyorPlaywright` is set. */
 function validateBrowser(at: string, browser: unknown): string[] {
   if (browser === undefined) return [];
   const errors: string[] = [];
@@ -466,11 +474,11 @@ function validateBrowser(at: string, browser: unknown): string[] {
   if (typeof b.ready !== "string" || !b.ready.startsWith("/") || b.ready.startsWith("//")) error("ready must be a path below the app, such as /login");
   if (b.startTimeout !== undefined && durationMs(b.startTimeout) === null) error("startTimeout is not a duration");
   if (!STRINGS(b.visible) || !b.visible.length) error("needs a list of visible paths");
-  if (typeof b.playwright !== "string" || !/^\d+\.\d+\.\d+$/.test(b.playwright)) error("playwright is a version such as 1.59.1: the lockfile's, unless foundryPlaywright is set");
+  if (typeof b.playwright !== "string" || !/^\d+\.\d+\.\d+$/.test(b.playwright)) error("playwright is a version such as 1.59.1: the lockfile's, unless conveyorPlaywright is set");
   else if (typeof b.image !== "string" || !b.image.includes(`:v${b.playwright}`) || !/@sha256:[0-9a-f]{64}$/.test(b.image)) {
     error(`image must name the Playwright ${b.playwright} image by its digest (...:v${b.playwright}-...@sha256:...)`);
   }
-  if (b.foundryPlaywright !== undefined && typeof b.foundryPlaywright !== "boolean") error("foundryPlaywright is true or false");
+  if ([b.conveyorPlaywright, b.foundryPlaywright].some((v) => v !== undefined && typeof v !== "boolean")) error("conveyorPlaywright is true or false");
   if (b.optionalHosts !== undefined && !STRINGS(b.optionalHosts)) error("optionalHosts must be a list of host names");
   if (b.offline !== undefined) {
     if (!STRINGS(b.offline)) error("offline must be a list of regular expressions");

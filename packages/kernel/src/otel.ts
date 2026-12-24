@@ -32,7 +32,7 @@ export function tracePayload(events: Event[]) {
   const based = events.findLast((e) => e.type === "run.based")?.payload.baseCommit;
   const manifest = { ...first.payload.manifest, ...(based && { baseCommit: based }) };
   const runId = first.runId;
-  // A rename by `foundry tickets migrate` comes long after the run, so it does not end it.
+  // A rename by `convey tickets migrate` comes long after the run, so it does not end it.
   const end = events.findLast((e) => e.type !== "run.renamed") ?? first;
   const finished = events.findLast((e) => e.type === "run.finished");
   const spans = new Map<string, { started: Event; last: Event; attempts: number; usage: { [k: string]: number }; events: object[] }>();
@@ -47,7 +47,7 @@ export function tracePayload(events: Event[]) {
     }
     span.last = event;
     if (event.type === "step.started") span.attempts = event.attempt!;
-    else span.events.push({ name: event.type, timeUnixNano: nanos(event.at), attributes: attributes({ "foundry.attempt": event.attempt, "foundry.status": event.payload.status }) });
+    else span.events.push({ name: event.type, timeUnixNano: nanos(event.at), attributes: attributes({ "conveyor.attempt": event.attempt, "conveyor.status": event.payload.status }) });
     for (const [name, value] of Object.entries((event.payload.usage ?? {}) as { [k: string]: number })) {
       span.usage[name] = (span.usage[name] ?? 0) + value;
     }
@@ -69,19 +69,19 @@ export function tracePayload(events: Event[]) {
     startTimeUnixNano: nanos(first.at),
     endTimeUnixNano: nanos(end.at),
     attributes: attributes({
-      "foundry.run.id": runId,
-      "foundry.project": manifest.project,
-      "foundry.workflow": manifest.workflow,
-      "foundry.definitions.commit": manifest.definitions.commit,
-      "foundry.definitions.hash": manifest.definitions.hash,
-      "foundry.definitions.pinned": manifest.definitions.pinned,
-      "foundry.base.commit": manifest.baseCommit,
-      "foundry.image.digest": manifest.image,
-      "foundry.mcp.lock.hash": manifest.mcpLockHash,
-      "foundry.ticket.id": manifest.ticket.id,
-      "foundry.ticket.hash": manifest.ticketHash,
-      "foundry.engine.version": manifest.engine,
-      "foundry.run.state": finished?.payload.state,
+      "conveyor.run.id": runId,
+      "conveyor.project": manifest.project,
+      "conveyor.workflow": manifest.workflow,
+      "conveyor.definitions.commit": manifest.definitions.commit,
+      "conveyor.definitions.hash": manifest.definitions.hash,
+      "conveyor.definitions.pinned": manifest.definitions.pinned,
+      "conveyor.base.commit": manifest.baseCommit,
+      "conveyor.image.digest": manifest.image,
+      "conveyor.mcp.lock.hash": manifest.mcpLockHash,
+      "conveyor.ticket.id": manifest.ticket.id,
+      "conveyor.ticket.hash": manifest.ticketHash,
+      "conveyor.engine.version": manifest.engine,
+      "conveyor.run.state": finished?.payload.state,
     }),
     status: { code: finished?.payload.state === "delivered" ? 1 : finished?.payload.state === "failed" ? 2 : 0 },
   };
@@ -98,18 +98,18 @@ export function tracePayload(events: Event[]) {
       startTimeUnixNano: nanos(started.at),
       endTimeUnixNano: nanos(last.at),
       attributes: attributes({
-        "foundry.step.id": started.step,
-        "foundry.step.kind": started.payload.kind,
-        "foundry.step.visit": started.payload.visit,
-        "foundry.step.attempts": span.attempts,
-        "foundry.step.status": done?.status,
-        "foundry.step.exit_code": exitCode,
-        "foundry.gate.exit_codes": results?.map((r) => `${r.name}=${r.exitCode}`).join(","),
+        "conveyor.step.id": started.step,
+        "conveyor.step.kind": started.payload.kind,
+        "conveyor.step.visit": started.payload.visit,
+        "conveyor.step.attempts": span.attempts,
+        "conveyor.step.status": done?.status,
+        "conveyor.step.exit_code": exitCode,
+        "conveyor.gate.exit_codes": results?.map((r) => `${r.name}=${r.exitCode}`).join(","),
         "gen_ai.request.model": started.payload.model,
         "gen_ai.usage.input_tokens": span.usage.inputTokens,
         "gen_ai.usage.output_tokens": span.usage.outputTokens,
-        "foundry.cost.usd": span.usage.costUsd,
-        "foundry.turns": span.usage.turns,
+        "conveyor.cost.usd": span.usage.costUsd,
+        "conveyor.turns": span.usage.turns,
       }),
       events: span.events,
       status: { code: done?.status === "succeeded" ? 1 : done?.status === "error" ? 2 : 0 },
@@ -118,8 +118,8 @@ export function tracePayload(events: Event[]) {
 
   return {
     resourceSpans: [{
-      resource: { attributes: attributes({ "service.name": "foundry", "service.version": manifest.engine }) },
-      scopeSpans: [{ scope: { name: "@foundry/kernel" }, spans: [root, ...steps] }],
+      resource: { attributes: attributes({ "service.name": "conveyor", "service.version": manifest.engine }) },
+      scopeSpans: [{ scope: { name: "@conveyor/kernel" }, spans: [root, ...steps] }],
     }],
   };
 }

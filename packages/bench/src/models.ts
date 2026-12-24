@@ -1,7 +1,7 @@
 // A bench variant is a definitions commit plus the models swapped in for some agents. The swap is made on the loaded
 // definitions, so no commit is needed to try another model for one role.
 import { createHash } from "node:crypto";
-import { MODEL_ID, type AgentDef, type Definitions, type Workflow } from "@foundry/kernel";
+import { MODEL_ID, type AgentDef, type Definitions, type Workflow } from "@conveyor/kernel";
 
 /** Agent name to the full model id that replaces its defined model. */
 export type ModelOverrides = { [role: string]: string };

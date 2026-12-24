@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { answerClass, Lines, providerProblem, PI_PROVIDERS } from "../src/pi.ts";
 
-const token = { ANTHROPIC_BASE_URL: "http://foundry-proxy:3128", CLAUDE_CODE_OAUTH_TOKEN: "foundry-route-x" };
-const key = { ANTHROPIC_BASE_URL: "http://foundry-proxy:3128", ANTHROPIC_API_KEY: "foundry-route-x" };
+const token = { ANTHROPIC_BASE_URL: "http://conveyor-proxy:3128", CLAUDE_CODE_OAUTH_TOKEN: "conveyor-route-x" };
+const key = { ANTHROPIC_BASE_URL: "http://conveyor-proxy:3128", ANTHROPIC_API_KEY: "conveyor-route-x" };
 
 test("a setup token is allowed through the captain's extension and refused for Pi's anthropic provider and any other", () => {
   assert.equal(providerProblem("pi-claude-subscription", token), null);

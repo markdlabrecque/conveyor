@@ -2,7 +2,7 @@
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import type { Definitions } from "@foundry/kernel";
+import type { Definitions } from "@conveyor/kernel";
 import { askReviewer, askReviewerPi, renderReview, reviewStep, type ReviewAnswer } from "./ask.ts";
 import type { ReviewTrial } from "./score.ts";
 import { itemClass, type LoadedItem } from "./set.ts";

@@ -7,9 +7,9 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import { ClaudeCode } from "@foundry/agent";
-import { Engine, loadDefinitions, replay, SqliteJournal, type Executor } from "@foundry/kernel";
-import { DockerExecutor, type SandboxWorkspace } from "@foundry/sandbox";
+import { ClaudeCode } from "@conveyor/agent";
+import { Engine, loadDefinitions, replay, SqliteJournal, type Executor } from "@conveyor/kernel";
+import { DockerExecutor, type SandboxWorkspace } from "@conveyor/sandbox";
 import { commitAll, write } from "../../kernel/test/support.ts";
 import { git, graph, sandbox, type AgentRun } from "./support.ts";
 
@@ -17,7 +17,7 @@ import { git, graph, sandbox, type AgentRun } from "./support.ts";
 const token = process.env.CLAUDE_CODE_OAUTH_TOKEN?.replace(/\s/g, "");
 let spent = 0;
 /** Each step's transcript is kept here, ignored by git, to be read after a run. */
-const KEPT = fileURLToPath(new URL("../../../.foundry/live/", import.meta.url));
+const KEPT = fileURLToPath(new URL("../../../.conveyor/live/", import.meta.url));
 
 /** Looks through the run's container, while it still stands, for the credential. */
 function inspected(executor: DockerExecutor, found: string[]): Executor {
@@ -83,7 +83,7 @@ test("a real model edits a file, follows the repository's instructions and retur
   );
   assert.equal(ran.state, "delivered", ran.finished.error);
   assert.equal(typeof (ran.finished.output as { summary: string }).summary, "string");
-  assert.match(git(join(box.data, "runs", ran.runId, "repo.git"), "show", "refs/foundry/steps/1:CHANGES.md"), /\(greeter\)/);
+  assert.match(git(join(box.data, "runs", ran.runId, "repo.git"), "show", "refs/conveyor/steps/1:CHANGES.md"), /\(greeter\)/);
   assert.ok(ran.finished.usage.costUsd > 0 && ran.finished.usage.inputTokens > 0 && ran.finished.usage.outputTokens > 0);
   assert.deepEqual((await replay(ran.engine, ran.runId)).difference, null);
 });

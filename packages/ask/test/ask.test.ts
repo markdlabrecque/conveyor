@@ -1,18 +1,18 @@
 // Intent: FOUN-91, the read-tools part of FOUN-88's approved plan - eight
-// read-only tools over Foundry's records, each answer at most 8,000 characters,
+// read-only tools over Conveyor's records, each answer at most 8,000 characters,
 // saying what was left out and how to ask for it, redacted; definitions read
-// only as committed; figures that match foundry stats.
+// only as committed; figures that match convey stats.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { migrateTickets, writeHealth } from "@foundry/kernel";
-import { askTools, MAX_ANSWER, type Source } from "@foundry/ask";
+import { migrateTickets, writeHealth } from "@conveyor/kernel";
+import { askTools, MAX_ANSWER, type Source } from "@conveyor/ask";
 import { clean, sandbox, write } from "../../kernel/test/support.ts";
 import { ALL, FIRST_46, OUT_OF_TURNS, recording, replayed, RETRIED, REVISION, SECOND_46, type Recording } from "./recordings.ts";
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
-const CLI = fileURLToPath(new URL("../../cli/src/foundry.ts", import.meta.url));
+const CLI = fileURLToPath(new URL("../../cli/src/conveyor.ts", import.meta.url));
 
 async function asking(recordings: Recording[] = ALL.map(recording), more: Partial<Source> = {}) {
   const records = await replayed(recordings);
@@ -21,7 +21,7 @@ async function asking(recordings: Recording[] = ALL.map(recording), more: Partia
   return { ...records, tools, ask };
 }
 
-/** What `foundry stats` prints for the same journal, each measure as `name value`. */
+/** What `convey stats` prints for the same journal, each measure as `name value`. */
 function cliStats(dataDir: string, ...args: string[]): string[] {
   const run = spawnSync(process.execPath, [CLI, "stats", "--data", dataDir, ...args], { encoding: "utf8", env: clean() });
   assert.equal(run.status, 0, run.stderr);
@@ -69,7 +69,7 @@ test("a ticket with several runs gives its newest run and names the others", asy
   await assert.rejects(ask("run_story", { run: "GH-9999" }), /no run or ticket "GH-9999"; find_runs lists them/);
 });
 
-// Intent: GH-5's "old ids and links keep resolving": after `foundry tickets migrate` the
+// Intent: GH-5's "old ids and links keep resolving": after `convey tickets migrate` the
 // recorded Seymour runs are found by their GH-n ids and by their new SYM-n ones.
 test("after the ticket migration the runs answer to their old and new ids", async () => {
   const { ask, store } = await asking();
@@ -96,7 +96,7 @@ test("step_detail gives a step's error, its failing tests and the plan", async (
   await assert.rejects(ask("step_detail", { run: RETRIED, step: "nope" }), /has no step "nope"; it has .*implement/);
 });
 
-test("measures gives the figures of foundry stats, for one run and for everything", async () => {
+test("measures gives the figures of convey stats, for one run and for everything", async () => {
   const { ask, dataDir } = await asking();
   assert.deepEqual(measured(await ask("measures", { run: RETRIED })), cliStats(dataDir, "--run", RETRIED));
   const everything = (await pages(ask, "measures", { by: ["project"] })).join("\n");
@@ -175,7 +175,7 @@ test("now and settings give the chat's limit and spending apart from the runs', 
 
 test("settings reads the committed definitions, and takes no commit", async () => {
   const box = sandbox();
-  write(box.factory, { "factory/projects/uncommitted.ts": 'import { project } from "@foundry/kernel";\nexport default project("uncommitted", { repo: "x", environment: "node", gates: [], workflow: "docs-change" });\n' });
+  write(box.factory, { "factory/projects/uncommitted.ts": 'import { project } from "@conveyor/kernel";\nexport default project("uncommitted", { repo: "x", environment: "node", gates: [], workflow: "docs-change" });\n' });
   const { ask, tools } = await asking([], { root: box.factory });
   const answer = await ask("settings");
   assert.match(answer, /^greeter: workflow /m);
@@ -191,5 +191,5 @@ test("settings reads the committed definitions, and takes no commit", async () =
 test("guide lists the README's sections and gives the one asked for", async () => {
   const { ask } = await asking([]);
   assert.match(await ask("guide"), /- Recovery \(\d+ characters\)/);
-  assert.match(await ask("guide", { section: "recovery" }), /^## Recovery\n[^]*foundry retry <run>/);
+  assert.match(await ask("guide", { section: "recovery" }), /^## Recovery\n[^]*convey retry <run>/);
 });

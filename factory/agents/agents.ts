@@ -1,6 +1,6 @@
 // The agents of the standard workflow. The planner and the reviewer can
 // only read; each step has its own session and sees only what its prompt names.
-import { defineAgent, file } from "@foundry/kernel";
+import { defineAgent, file } from "@conveyor/kernel";
 
 const read = ["Read", "Grep", "Glob"];
 const write = ["Read", "Edit", "Write", "Bash", "Grep", "Glob"];

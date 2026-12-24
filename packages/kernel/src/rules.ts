@@ -63,7 +63,7 @@ export function oversize(settings: RuleSettings, size: ChangeSize): string | nul
  */
 export const TooBig: Schema = {
   type: "object", required: ["files", "lines", "why"], additionalProperties: false,
-  description: "Leave out unless Foundry gave a size limit and the whole work cannot fit in it.",
+  description: "Leave out unless Conveyor gave a size limit and the whole work cannot fit in it.",
   properties: {
     files: { type: "integer", description: "Files the whole change would touch." },
     lines: { type: "integer", description: "Added plus removed lines of the whole change, tests included." },

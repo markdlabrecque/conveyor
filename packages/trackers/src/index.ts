@@ -1,10 +1,10 @@
-export { branchName, branchOf, changeText, FOUNDRY_EMAIL, TicketDeliverer } from "./deliver.ts";
+export { branchName, branchOf, changeText, CONVEYOR_EMAIL, TicketDeliverer } from "./deliver.ts";
 export { changeTitle } from "./title.ts";
 export { AppError, GitHubApp, RENEW_BEFORE_MS } from "./github-app.ts";
 export type { AppOptions } from "./github-app.ts";
 export { GitHubError, GitHubForge, GitHubTickets, issueNumber, REPOSITORY } from "./github.ts";
 export type { GitHubOptions } from "./github.ts";
-export { isFoundryCommand, isPlainApproval, OWN_MARK, parseCommand, readCommands } from "./commands.ts";
+export { isConveyorCommand, isPlainApproval, parseCommand, readCommands } from "./commands.ts";
 export type { Command, Given, ReadOptions } from "./commands.ts";
 export { askText, endText, Intake, mention, RECHECK_MS, reviseText, INTAKE_LABEL, LABELS, planId } from "./intake.ts";
 export type { IntakeOptions, Tracker } from "./intake.ts";

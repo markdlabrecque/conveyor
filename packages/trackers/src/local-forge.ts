@@ -3,7 +3,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { git, type ChangeRequest, type Forge } from "@foundry/kernel";
+import { git, type ChangeRequest, type Forge } from "@conveyor/kernel";
 
 export class LocalForge implements Forge {
   dir: string;
@@ -22,8 +22,8 @@ export class LocalForge implements Forge {
 
   async fetchBranch(repository: string, branch: string): Promise<string | null> {
     if (!(await git(this.dir, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`).catch(() => ""))) return null;
-    await git(repository, "fetch", "--quiet", "--no-tags", this.dir, `+refs/heads/${branch}:refs/foundry/tip`);
-    return (await git(repository, "rev-parse", "refs/foundry/tip")).trim();
+    await git(repository, "fetch", "--quiet", "--no-tags", this.dir, `+refs/heads/${branch}:refs/conveyor/tip`);
+    return (await git(repository, "rev-parse", "refs/conveyor/tip")).trim();
   }
 
   #file(branch: string, extension: "json" | "md"): string {

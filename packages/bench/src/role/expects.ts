@@ -1,4 +1,4 @@
-import type { Json } from "@foundry/kernel";
+import type { Json } from "@conveyor/kernel";
 
 /**
  * What a planning role's answer must hold, as data in the start. A `files` entry ending in `/` is met by any listed

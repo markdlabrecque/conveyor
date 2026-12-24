@@ -1,4 +1,4 @@
-// `foundry bench roles`: the replayable role benchmark. A committed suite names the all-Opus baseline, the roles in rounds,
+// `convey bench roles`: the replayable role benchmark. A committed suite names the all-Opus baseline, the roles in rounds,
 // the trials, the margin and the spend cap. Each role is scored alone with the one-role harness: its starts run on the
 // baseline model and on the swapped one, and the reviewer's reviews of the labelled faults are scored too. The rounds of
 // whole-run swaps run beside those scores and their verdicts are set next to them, as the captain chose.
@@ -6,7 +6,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { loadDefinitions, MODEL_ID, type AgentBackend, type Definitions, type Executor } from "@foundry/kernel";
+import { loadDefinitions, MODEL_ID, type AgentBackend, type Definitions, type Executor } from "@conveyor/kernel";
 import type { BenchCase } from "./cases.ts";
 import { loadCases } from "./cases.ts";
 import { compareBench, type Side } from "./compare.ts";
@@ -398,7 +398,7 @@ export async function runRoleBench(options: RoleBenchOptions): Promise<RoleRepor
   return report;
 }
 
-/** What `foundry bench roles` prints without --yes. */
+/** What `convey bench roles` prints without --yes. */
 export function formatRolePlan(plan: Awaited<ReturnType<typeof planRoleBench>>, suite: RoleSuite, capUsd: number): string {
   const toRun = (r: (typeof plan.oneRole)[number]) => r.models.reduce((t, m) => t + m.starts.reduce((n, s) => n + s.missing, 0), 0);
   return [

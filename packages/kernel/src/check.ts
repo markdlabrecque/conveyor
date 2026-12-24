@@ -1,4 +1,4 @@
-// `foundry project check`: is this project ready for runs? No model is called.
+// `convey project check`: is this project ready for runs? No model is called.
 // It builds the image, runs setup, then runs every gate on the base commit
 // several times and says what it saw.
 import { join } from "node:path";

@@ -9,7 +9,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { SqliteJournal } from "@foundry/kernel";
+import { SqliteJournal } from "@conveyor/kernel";
 import { commitAll, git, runsIn, sandbox, SLUG_BROKEN, SLUG_FIXED, write, type Sandbox } from "./support.ts";
 
 async function journal<T>(box: Sandbox, read: (store: SqliteJournal) => Promise<T>): Promise<T> {
@@ -53,8 +53,8 @@ test("two projects run two different workflows, one built with extend", async ()
 
   // Each step that changed the tree left a ref to start the next one from.
   const workspace = join(box.data, "runs", greeter.id, "workspace");
-  assert.equal(git(workspace, "show", "refs/foundry/steps/3:slug.js"), SLUG_FIXED.trim());
-  assert.notEqual(git(workspace, "rev-parse", "refs/foundry/steps/3"), git(workspace, "rev-parse", "refs/foundry/steps/2"));
+  assert.equal(git(workspace, "show", "refs/conveyor/steps/3:slug.js"), SLUG_FIXED.trim());
+  assert.notEqual(git(workspace, "rev-parse", "refs/conveyor/steps/3"), git(workspace, "rev-parse", "refs/conveyor/steps/2"));
 });
 
 test("a ticket label picks the project's other workflow, and a rejected gate cancels", async () => {
@@ -140,7 +140,7 @@ test("a replay that differs from the run's own definitions says the version that
   box.scripts("true");
   const run = start(box, "greeter", box.ticket("GR-11"));
   const commit = git(box.factory, "rev-parse", "HEAD");
-  // As another version of Foundry would have recorded it: one part of the input that this version does not give.
+  // As another version of Conveyor would have recorded it: one part of the input that this version does not give.
   const db = new DatabaseSync(join(box.data, "journal.sqlite"));
   db.exec("DROP TRIGGER events_no_update");
   db.prepare(`UPDATE events SET payload = json_set(payload, '$.input.older', 1, '$.inputHash', 'older')

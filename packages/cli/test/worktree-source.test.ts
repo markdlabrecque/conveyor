@@ -47,7 +47,7 @@ test("a linked worktree names its main checkout, which outlives it; status compa
 
     // A recorded source that is gone is said, with how to set another.
     rmSync(main, { recursive: true, force: true });
-    assert.match((await versionLines(data)).join("\n"), /is gone; foundry service upgrade --source <checkout>/);
+    assert.match((await versionLines(data)).join("\n"), /is gone; convey service upgrade --source <checkout>/);
   } finally {
     rmSync(base, { recursive: true, force: true });
   }

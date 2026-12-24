@@ -1,13 +1,13 @@
-// Foundry's own code: issues labelled foundry:ready on markdlabrecque/foundry become pull requests into develop.
-// Only the owner approves a plan. Merge is opted in: Foundry squash-merges its own pull request into develop once the run's gates
+// Conveyor's own code: issues labelled conveyor:ready on markdlabrecque/conveyor become pull requests into develop.
+// Only the owner approves a plan. Merge is opted in: Conveyor squash-merges its own pull request into develop once the run's gates
 // passed and GitHub says it has no conflicts, and never into main, because release to main stays the captain's decision.
-import { project } from "@foundry/kernel";
+import { project } from "@conveyor/kernel";
 
-export default project("foundry", {
-  repo: "./.foundry/mirrors/foundry.git",
-  tracker: { kind: "github", repository: "markdlabrecque/foundry" },
+export default project("conveyor", {
+  repo: "./.conveyor/mirrors/conveyor.git",
+  tracker: { kind: "github", repository: "markdlabrecque/conveyor" },
   branch: "develop",
-  environment: "foundry",
+  environment: "conveyor",
   approvers: ["markdlabrecque"],
   pageApprovers: { "markdlabrecque@github": "markdlabrecque" },
   approval: "thumbs-up",
@@ -24,8 +24,8 @@ export default project("foundry", {
     { name: "typecheck", run: "npm run typecheck" },
     {
       name: "test",
-      run: 'mkdir -p node_modules/.foundry && node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=node_modules/.foundry/junit.xml "packages/*/test/*.test.ts"',
-      report: { format: "junit", path: "node_modules/.foundry/junit.xml" },
+      run: 'mkdir -p node_modules/.conveyor && node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=node_modules/.conveyor/junit.xml "packages/*/test/*.test.ts"',
+      report: { format: "junit", path: "node_modules/.conveyor/junit.xml" },
     },
   ],
   workflow: "ticket-to-merge-request",

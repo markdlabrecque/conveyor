@@ -18,20 +18,20 @@ holds a YAML twin of every shipped workflow; a test proves each loads to the sam
 - YAML workflows load after the TypeScript ones, so they may extend either.
 
 Mind the types: `on`, `yes` and `no` are strings, `true`/`false` are booleans and `10` is a number. A value of the wrong
-type is not changed; `foundry validate` reports it. Quote strings that hold `{{…}}`, `: ` or `#`.
+type is not changed; `convey validate` reports it. Quote strings that hold `{{…}}`, `: ` or `#`.
 
 ## Copied into a project
 
-`foundry project setup <id> --repo <path>` copies the careful and quick defaults, `ticket-to-merge-request.yaml` and
+`convey project setup <id> --repo <path>` copies the careful and quick defaults, `ticket-to-merge-request.yaml` and
 `quick-merge-request.yaml` from [workflows-yaml/](workflows-yaml/), into `factory/workflows/<id>/`. They are copied as
 YAML, not TypeScript. It also writes `factory/projects/<id>.ts`, which names both copies, with the quick copy used for the
-`foundry:quick` label.
+`conveyor:quick` label.
 
 - Each copy's `id` gets the project id in front (`shop-ticket-to-merge-request`). A project's own workflow may not
   take a shared id, and the shared defaults are still loaded.
 - The project owns its copies: edit them freely. Setup never overwrites a file. Run again, it lists the files it kept
   and writes only the ones missing.
-- The browser and revise variants are not copied and stay Foundry's shared ones. Revise runs pick fixed workflow ids,
+- The browser and revise variants are not copied and stay Conveyor's shared ones. Revise runs pick fixed workflow ids,
   so a renamed copy would never run, and the browser variant needs `browser` settings that setup cannot fill in.
 
 ## A workflow
@@ -160,4 +160,4 @@ browser: { reads: [revise], fix: { kind: agent, agent: fixer, in: [revise, brows
 Every error names its file, and the document when the file has several: `factory/workflows/x.yaml: document 2: step
 "plan": agent "planner2" is not defined`. A parse error gives its line and column. An unknown key, step kind or agent,
 `type` other than `workflow`, an `extends` of a workflow that does not exist, and a change `extend` refuses are load
-errors; a flow that names a missing step, and wrong types, are reported by `foundry validate`, as for TypeScript.
+errors; a flow that names a missing step, and wrong types, are reported by `convey validate`, as for TypeScript.

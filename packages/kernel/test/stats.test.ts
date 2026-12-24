@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { before, test } from "node:test";
-import { compare, stats, type SqliteJournal } from "@foundry/kernel";
+import { compare, stats, type SqliteJournal } from "@conveyor/kernel";
 import { library } from "./stand-ins.ts";
 import { commitAll, sandbox, steppingClock, write } from "./support.ts";
 

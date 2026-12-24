@@ -24,7 +24,7 @@ export interface Workspace {
   resetServices?(): Promise<void>;
   /** What changed between two commits of the run, as a patch. */
   diff(from: string, to: string): Promise<string>;
-  /** Commits the tree to refs/foundry/steps/<n> and returns the commit. */
+  /** Commits the tree to refs/conveyor/steps/<n> and returns the commit. */
   checkpoint(n: number): Promise<string>;
   /** Returns the tree to a checkpoint. Ignored files, such as installed dependencies, stay. */
   reset(ref: string): Promise<void>;
@@ -77,8 +77,9 @@ export interface Executor {
 export class LocalExecutor implements Executor {
   async prepare(run: RunSpec): Promise<Workspace> {
     const dir = join(run.dir, "workspace");
-    const ready = join(dir, ".git", "foundry-ready");
-    if (!existsSync(ready)) {
+    const ready = join(dir, ".git", "conveyor-ready");
+    // A workspace a run is part-way through is never cloned again, whichever name marked it.
+    if (!existsSync(ready) && !existsSync(join(dir, ".git", "foundry-ready"))) {
       await rm(dir, { recursive: true, force: true });
       await git(run.repo, "clone", "--quiet", "--no-hardlinks", "--no-checkout", run.repo, dir);
       await git(dir, "checkout", "--quiet", "--detach", run.baseCommit);
@@ -101,7 +102,7 @@ class LocalWorkspace implements Workspace {
 
   diff(from: string, to: string) { return patch(this.dir, from, to); }
 
-  get #pidFile() { return join(this.dir, ".git", "foundry-command"); }
+  get #pidFile() { return join(this.dir, ".git", "conveyor-command"); }
 
   async run(command: string, signal: AbortSignal): Promise<CommandResult> {
     signal.throwIfAborted();
@@ -133,20 +134,22 @@ class LocalWorkspace implements Workspace {
 
   /** Stops a command left running by an engine that was killed. */
   async #stopLeftover(): Promise<void> {
-    const text = await readFile(this.#pidFile, "utf8").catch(() => null);
-    if (!text) return;
-    const [pid, start] = text.split(" ");
-    if (start && alive(Number(pid), start)) killGroup(Number(pid));
-    await rm(this.#pidFile, { force: true });
+    for (const file of [this.#pidFile, join(this.dir, ".git", "foundry-command")]) {
+      const text = await readFile(file, "utf8").catch(() => null);
+      if (!text) continue;
+      const [pid, start] = text.split(" ");
+      if (start && alive(Number(pid), start)) killGroup(Number(pid));
+      await rm(file, { force: true });
+    }
   }
 
   async checkpoint(n: number): Promise<string> {
     await git(this.dir, "add", "--all");
     if ((await git(this.dir, "status", "--porcelain")).trim()) {
-      await git(this.dir, "commit", "--quiet", "--no-verify", "--message", `foundry: step ${n}`);
+      await git(this.dir, "commit", "--quiet", "--no-verify", "--message", `conveyor: step ${n}`);
     }
     const commit = await revParse(this.dir, "HEAD");
-    await git(this.dir, "update-ref", `refs/foundry/steps/${n}`, commit);
+    await git(this.dir, "update-ref", `refs/conveyor/steps/${n}`, commit);
     return commit;
   }
 

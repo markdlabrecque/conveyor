@@ -6,7 +6,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { traceId } from "@foundry/kernel";
+import { traceId } from "@conveyor/kernel";
 import { runsIn, sandbox } from "./support.ts";
 
 const IMAGE = "otel/opentelemetry-collector@sha256:5aa3a4501ec3748a48ec7bc1558ce8803d8250f3f859cd8fbc789f3f771dac83";
@@ -48,7 +48,7 @@ test("a real collector receives one trace with a span per step", { timeout: 120_
   const box = sandbox();
   const config = join(box.base, "collector.yaml");
   writeFileSync(config, CONFIG, { mode: 0o644 });
-  const name = `foundry-collector-${process.pid}`;
+  const name = `conveyor-collector-${process.pid}`;
   docker("run", "--detach", "--name", name, "--publish", "127.0.0.1::4318", "--volume", `${config}:/etc/otelcol/config.yaml:ro`, IMAGE);
   t.after(() => void docker("rm", "--force", name));
   await logged(name, /Everything is ready/);
@@ -63,7 +63,7 @@ test("a real collector receives one trace with a span per step", { timeout: 120_
   const received = logs(name);
   const spans = [...received.matchAll(/Trace ID +: (\w+)[\s\S]*?Name +: (.+)/g)].map((m) => [m[1], m[2]!.trim()]);
   assert.deepEqual(spans, ["run fix-and-test", "setup", "baseline", "implement", "verify"].map((span) => [traceId(run!.id), span]));
-  assert.match(received, /foundry\.definitions\.commit: Str\([0-9a-f]{40}\)/);
-  assert.match(received, /foundry\.run\.state: Str\(delivered\)/);
-  if (process.env.FOUNDRY_COLLECTOR_LOG) writeFileSync(process.env.FOUNDRY_COLLECTOR_LOG, received);
+  assert.match(received, /conveyor\.definitions\.commit: Str\([0-9a-f]{40}\)/);
+  assert.match(received, /conveyor\.run\.state: Str\(delivered\)/);
+  if (process.env.CONVEYOR_COLLECTOR_LOG) writeFileSync(process.env.CONVEYOR_COLLECTOR_LOG, received);
 });

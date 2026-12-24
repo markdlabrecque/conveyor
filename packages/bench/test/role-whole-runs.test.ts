@@ -5,7 +5,7 @@
 // The two browser cases are played whole in role-browser.journey.ts on real Docker.
 import assert from "node:assert/strict";
 import { before, describe, it } from "node:test";
-import { loadCases, loadStarts, runBench } from "@foundry/bench";
+import { loadCases, loadStarts, runBench } from "@conveyor/bench";
 import { factoryWithTwoPrompts } from "./support.ts";
 import { wholeRunBackend } from "./role-support.ts";
 

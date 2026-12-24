@@ -1,6 +1,6 @@
-// Seymour, a CMS on Laravel for Rust: issues labelled foundry:ready on markdlabrecque/seymour become pull requests.
-// Only the owner approves a plan. Foundry does not merge (merge is not opted in).
-import { project } from "@foundry/kernel";
+// Seymour, a CMS on Laravel for Rust: issues labelled conveyor:ready on markdlabrecque/seymour become pull requests.
+// Only the owner approves a plan. Conveyor does not merge (merge is not opted in).
+import { project } from "@conveyor/kernel";
 
 const db = "DATABASE_URL=postgres://postgres:password@db:5432/laravel";
 // The browser step's app: the run's own db service, and a local environment, since .env.example's APP_ENV is local.
@@ -9,7 +9,7 @@ const app = `${db} APP_ENV=local APP_DEBUG=false`;
 const seymour = "target/debug/seymour";
 
 export default project("seymour", {
-  repo: "./.foundry/mirrors/seymour.git",
+  repo: "./.conveyor/mirrors/seymour.git",
   tracker: { kind: "github", repository: "markdlabrecque/seymour" },
   // Its work merges into develop (its last 14 merged pull requests did), and main lacks 14 of develop's commits.
   branch: "develop",
@@ -35,7 +35,7 @@ export default project("seymour", {
     { name: "shear", run: "cargo shear --deny-warnings --locked" },
     { name: "deny", run: "cargo deny --locked --offline check bans licenses sources" },
     {
-      name: "test", run: `${db} cargo nextest run --locked --offline --config-file /opt/foundry/nextest.toml`,
+      name: "test", run: `${db} cargo nextest run --locked --offline --config-file /opt/conveyor/nextest.toml`,
       report: { format: "junit", path: "target/nextest/default/junit.xml" },
     },
     { name: "doctest", run: "cargo test --doc --locked --offline" },
@@ -44,7 +44,7 @@ export default project("seymour", {
   // The change is looked at in a browser. Each version runs in a run container of its own, so its db service is fresh;
   // migrate:fresh and the default seeder, which gives the same demo content every time (no network, no random text),
   // make the old and the new version comparable. The test account is the seeded one. Seymour has no browser tests and no
-  // Playwright in its lockfile, so Foundry's own Playwright 1.59.1 is used. Pictures go to the foundry-evidence branch
+  // Playwright in its lockfile, so Conveyor's own Playwright 1.59.1 is used. Pictures go to the conveyor-evidence branch
   // of the repository (see GitHubForge.upload), so they are public where the repository is.
   browser: {
     prepare: [
@@ -67,11 +67,11 @@ export default project("seymour", {
     visible: ["resources/**", "public/**", "src/**"],
     image: "mcr.microsoft.com/playwright:v1.59.1-noble@sha256:b0ab6f3cb99aa7803adbc14d9027ec1785fc6e433b97e134e0f8fe61683b6b53",
     playwright: "1.59.1",
-    foundryPlaywright: true,
+    conveyorPlaywright: true,
     // Its layout asks the font host for fonts; the page is whole without them, so a failed request is no offline state.
     optionalHosts: ["fonts.bunny.net"],
     // Ticket checks are used once, as evidence, and one still failing after 2 rounds opens the pull request with "Not
-    // met". There is no `tests`: Seymour has no browser tests, and none is added to it. The checks run in Foundry's own
+    // met". There is no `tests`: Seymour has no browser tests, and none is added to it. The checks run in Conveyor's own
     // Playwright, which the browser container carries at the pinned version.
     ticketChecks: "evidence",
     unmet: "open",

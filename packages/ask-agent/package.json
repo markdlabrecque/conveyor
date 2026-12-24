@@ -1,12 +1,12 @@
 {
-  "name": "@foundry/ask-agent",
+  "name": "@conveyor/ask-agent",
   "private": true,
   "type": "module",
   "exports": "./src/index.ts",
   "dependencies": {
-    "@foundry/agent": "0.2.0",
-    "@foundry/ask": "*",
-    "@foundry/kernel": "0.2.0",
-    "@foundry/sandbox": "0.2.0"
+    "@conveyor/agent": "0.3.0",
+    "@conveyor/ask": "*",
+    "@conveyor/kernel": "0.3.0",
+    "@conveyor/sandbox": "0.3.0"
   }
 }

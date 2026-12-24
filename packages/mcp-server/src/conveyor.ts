@@ -1,7 +1,7 @@
 // What every MCP connection of one server process shares: the engine, the queue
 // that drives its runs, and the factory repository. The MCP server objects are
 // made per connection or per request and keep nothing of their own.
-import { Scheduler, type Definitions, type Engine } from "@foundry/kernel";
+import { Scheduler, type Definitions, type Engine } from "@conveyor/kernel";
 
 export interface Options {
   engine: Engine;
@@ -16,14 +16,14 @@ export interface Options {
   warn?: (message: string) => void;
 }
 
-export interface Foundry {
+export interface Conveyor {
   engine: Engine;
   root: string;
   scheduler: Scheduler;
   check: (definitions: Definitions) => Promise<string[]>;
 }
 
-export function foundry(options: Options): Foundry {
+export function conveyor(options: Options): Conveyor {
   const warn = options.warn ?? ((message: string) => console.error(`warning: ${message}`));
   return {
     engine: options.engine,

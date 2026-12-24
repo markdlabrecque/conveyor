@@ -1,5 +1,5 @@
 // Intent: the third plan's piece 1. Seymour's project took the default branch (main) while its work merged into
-// develop, and `foundry project check` said nothing. It now warns when most recently merged change requests went
+// develop, and `convey project check` said nothing. It now warns when most recently merged change requests went
 // into another branch than the project's.
 import assert from "node:assert/strict";
 import { test } from "node:test";

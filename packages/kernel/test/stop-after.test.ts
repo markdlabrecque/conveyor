@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { finals } from "@foundry/kernel";
+import { finals } from "@conveyor/kernel";
 import { agentStandIn, forgeStandIn, library } from "./stand-ins.ts";
 import { commitAll, git, sandbox, write, type Sandbox } from "./support.ts";
 

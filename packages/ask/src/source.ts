@@ -1,4 +1,4 @@
-import type { Artifacts, JournalStore } from "@foundry/kernel";
+import type { Artifacts, JournalStore } from "@conveyor/kernel";
 
 /** The Ask panel's own limits and spending, counted apart from the runs'. */
 export interface Chat {

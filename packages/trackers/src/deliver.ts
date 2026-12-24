@@ -1,11 +1,11 @@
-// The deliver step: one commit on the run's base, pushed as foundry/<ticket>-<slug>,
+// The deliver step: one commit on the run's base, pushed as conveyor/<ticket>-<slug>,
 // and a change request with a short summary for people and the run's record,
 // collapsed, for agents. It runs on this computer; the run's container cannot push.
 import { execFile } from "node:child_process";
 import { NO_PICTURES, postPictures, type Posted } from "./pictures.ts";
 import {
-  changeSize, dependencyChanges, describeChanges, git, noDependencyChanges, oversize, targetOf, type DependencyChanges, type BrowserOutput, type ChangeRequest, type ChecksOutput, type Deliverer, type Delivery, type DeliveryRequest, type Forge, type Json, type Project, type Ticket,
-} from "@foundry/kernel";
+  bothNames, changeSize, dependencyChanges, describeChanges, git, noDependencyChanges, oversize, targetOf, type DependencyChanges, type BrowserOutput, type ChangeRequest, type ChecksOutput, type Deliverer, type Delivery, type DeliveryRequest, type Forge, type Json, type Project, type Ticket,
+} from "@conveyor/kernel";
 import { changeTitle } from "./title.ts";
 import { workflowRefusal } from "./workflow-files.ts";
 
@@ -13,11 +13,20 @@ const slug = (text: string, length: number) =>
   text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, length).replace(/^-+|-+$/g, "");
 
 export function branchName(ticket: { id: string; title: string }): string {
-  return `foundry/${[slug(ticket.id, 40) || "ticket", slug(ticket.title, 40)].filter(Boolean).join("-")}`;
+  return `conveyor/${[slug(ticket.id, 40) || "ticket", slug(ticket.title, 40)].filter(Boolean).join("-")}`;
 }
 
 /** The branch a ticket is delivered to: the one it was given, or the one its id and title name. */
 export const branchOf = (ticket: { id: string; title: string; branch?: string }): string => ticket.branch ?? branchName(ticket);
+
+/** The change request on this branch, or on the one whose start is the other product name. */
+async function changeOf(forge: Forge, branch: string): Promise<ChangeRequest | null> {
+  for (const name of bothNames(branch)) {
+    const found = await forge.findChangeRequest(name);
+    if (found) return found;
+  }
+  return null;
+}
 
 type Named = { gate: string; test: string };
 interface Check {
@@ -167,8 +176,8 @@ export function changeText(runId: string, ticket: { id: string }, input: { [k: s
 async function commitOf(repository: string, tree: string, parents: string[], message: string, date: string): Promise<string> {
   const env = {
     ...process.env,
-    GIT_AUTHOR_NAME: "Foundry", GIT_AUTHOR_EMAIL: FOUNDRY_EMAIL, GIT_AUTHOR_DATE: date,
-    GIT_COMMITTER_NAME: "Foundry", GIT_COMMITTER_EMAIL: FOUNDRY_EMAIL, GIT_COMMITTER_DATE: date,
+    GIT_AUTHOR_NAME: "Conveyor", GIT_AUTHOR_EMAIL: CONVEYOR_EMAIL, GIT_AUTHOR_DATE: date,
+    GIT_COMMITTER_NAME: "Conveyor", GIT_COMMITTER_EMAIL: CONVEYOR_EMAIL, GIT_COMMITTER_DATE: date,
   };
   for (const name of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR"]) delete (env as NodeJS.ProcessEnv)[name];
   return new Promise((resolve, reject) => {
@@ -177,8 +186,11 @@ async function commitOf(repository: string, tree: string, parents: string[], mes
   });
 }
 
-/** The author of every commit Foundry makes. A commit by anyone else was added by a person. */
-export const FOUNDRY_EMAIL = "foundry@localhost";
+/** The author of every commit Conveyor makes. A commit by anyone else was added by a person. */
+export const CONVEYOR_EMAIL = "conveyor@localhost";
+
+/** Whether a commit is Conveyor's own, under either product name. */
+export const isOwnEmail = (email: string): boolean => email === CONVEYOR_EMAIL || email === "foundry@localhost";
 
 const treeOf = async (repository: string, commit: string) => (await git(repository, "rev-parse", `${commit}^{tree}`)).trim();
 const dateOf = async (repository: string, commit: string) => (await git(repository, "show", "--no-patch", "--format=%cI", commit)).trim();
@@ -223,12 +235,13 @@ export class TicketDeliverer implements Deliverer {
       // A revision is a commit that carries its key, so that a resumed run finds it already pushed.
       const { repository } = request.workspace;
       if (!(await forge.fetchBranch(repository, branch))) return null;
-      const found = (await git(repository, "log", "--fixed-strings", `--grep=Foundry-Key: ${request.key}`, "--format=%H", "-1", `${request.baseCommit}..refs/foundry/tip`)).trim();
+      const trailers = bothNames(request.key).flatMap((key) => [`--grep=Conveyor-Key: ${key}`, `--grep=Foundry-Key: ${key}`]);
+      const found = (await git(repository, "log", "--fixed-strings", ...trailers, "--format=%H", "-1", `${request.baseCommit}..refs/conveyor/tip`)).trim();
       const change = found ? await forge.findChangeRequest(branch) : null;
       return change ? { url: change.url, branch, text: found, ...(await this.#oversize(request, forge, change, found)) } : null;
     }
-    const found = await forge.findChangeRequest(branch);
-    if (found?.key !== request.key) return null;
+    const found = await changeOf(forge, branch);
+    if (!found || !bothNames(request.key).includes(found.key)) return null;
     return { url: found.url, branch: found.branch, text: `# ${found.title}\n\n${found.body}` };
   }
 
@@ -237,7 +250,7 @@ export class TicketDeliverer implements Deliverer {
     const forge = this.#forge(project);
     const branch = branchOf(ticket);
     if (ticket.revise) return this.#revise(request, forge, branch);
-    if (await forge.findChangeRequest(branch)) {
+    if (await changeOf(forge, branch)) {
       throw new Error(`${branch} already has a change request from another run`);
     }
     const title = changeTitle(project, ticket);
@@ -259,7 +272,7 @@ export class TicketDeliverer implements Deliverer {
     const open = (reason: string) => ({ merged: `left open: ${reason}` });
     const base = project.branch;
     if (!gatesPassed(input)) return open("the run's gates did not all pass");
-    if (!base || base === "main") return open("Foundry merges only into the project's branch, never into main");
+    if (!base || base === "main") return open("Conveyor merges only into the project's branch, never into main");
     if (change.base !== base) return open(`it targets ${change.base}, not ${base}`);
     if (!forge.merge) return open("this forge cannot merge");
     try {
@@ -301,7 +314,7 @@ export class TicketDeliverer implements Deliverer {
       try {
         await git(repository, "merge-base", "--is-ancestor", baseCommit, tip);
       } catch {
-        throw new Error(`${branch} was rewritten while the run worked; Foundry does not build on that`);
+        throw new Error(`${branch} was rewritten while the run worked; Conveyor does not build on that`);
       }
       try {
         tree = (await git(repository, "merge-tree", "--write-tree", `--merge-base=${baseCommit}`, tip, head)).split("\n")[0]!.trim();
@@ -314,7 +327,7 @@ export class TicketDeliverer implements Deliverer {
     const title = ticket.title.replace(/\s+/g, " ").trim() || ticket.id;
     const subject = revise.catchUp === "merge" ? `Merge ${change.base} into ${branch}` : `Revise: ${title}`;
     const what = revise.catchUp ? `Brings ${ticketRef(ticket.id, project)} up to date with ${change.base}` : `Revision ${revise.round} of ${ticketRef(ticket.id, project)}`;
-    const message = `${subject}\n\n${what}, run ${runId}.\n\nFoundry-Key: ${key}`;
+    const message = `${subject}\n\n${what}, run ${runId}.\n\nConveyor-Key: ${key}`;
     const commit = await commitOf(repository, tree, parents, message, await dateOf(repository, head));
     const size = await this.#oversize(request, forge, change, commit);
     await forge.pushBranch({ repository, commit, branch });

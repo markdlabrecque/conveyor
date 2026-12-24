@@ -1,10 +1,10 @@
-// Intent: FND-17. "Merge only after the run's gates pass and the PR has no conflicts", "into the project's base branch
+// Intent: CNV-17. "Merge only after the run's gates pass and the PR has no conflicts", "into the project's base branch
 // only", on GitHub and GitLab. A request the forge calls unmergeable is left open with a reason, and the merge endpoint
 // is never called for it. The answers below are hand-written stand-ins of the forges' JSON, not answers from GitHub or GitLab.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { test } from "node:test";
-import type { ChangeRequest } from "@foundry/kernel";
+import type { ChangeRequest } from "@conveyor/kernel";
 import { GitHubForge } from "../src/github.ts";
 import { GitLabForge } from "../src/gitlab.ts";
 
@@ -27,11 +27,11 @@ async function serve(routes: { [route: string]: Answer }) {
   return { url: `http://127.0.0.1:${port}`, calls, close: () => server.close() };
 }
 
-const change: ChangeRequest = { url: "u", id: "7", branch: "foundry/t-1", base: "develop", title: "t", body: "", key: "k" };
+const change: ChangeRequest = { url: "u", id: "7", branch: "conveyor/t-1", base: "develop", title: "t", body: "", key: "k" };
 const options = { base: "develop", method: "squash" as const, headSha: "abc123" };
 
 const pull = (over: object) => ({
-  number: 7, html_url: "u", title: "t", body: "", head: { ref: "foundry/t-1", sha: "abc123" }, base: { ref: "develop" },
+  number: 7, html_url: "u", title: "t", body: "", head: { ref: "conveyor/t-1", sha: "abc123" }, base: { ref: "develop" },
   state: "open", merged_at: null, mergeable: true, mergeable_state: "clean", ...over,
 });
 
@@ -72,7 +72,7 @@ test("GitHub: a 405 from the merge endpoint becomes a reason, quoting GitHub", a
 });
 
 const mr = (over: object) => ({
-  iid: 7, web_url: "u", title: "t", description: "", source_branch: "foundry/t-1", target_branch: "develop", state: "opened",
+  iid: 7, web_url: "u", title: "t", description: "", source_branch: "conveyor/t-1", target_branch: "develop", state: "opened",
   sha: "abc123", has_conflicts: false, detailed_merge_status: "mergeable", ...over,
 });
 

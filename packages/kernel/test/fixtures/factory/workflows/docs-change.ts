@@ -1,4 +1,4 @@
-import { branch, command, extend, human, stop } from "@foundry/kernel";
+import { branch, command, extend, human, stop } from "@conveyor/kernel";
 import fixAndTest from "./fix-and-test.ts";
 
 const trimmed = extend("docs-change", fixAndTest, {

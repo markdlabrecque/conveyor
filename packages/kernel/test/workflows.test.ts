@@ -7,18 +7,18 @@ import { fileURLToPath } from "node:url";
 import { before, test } from "node:test";
 import {
   Engine, loadDefinitions, selectWorkflow, SqliteJournal, validate, workflowOf, workflowsOf, type Definitions, type Ticket,
-} from "@foundry/kernel";
+} from "@conveyor/kernel";
 import { commitAll, sandbox, write } from "./support.ts";
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 const ticket = (labels: string[] = []): Ticket => ({ id: "WF-1", title: "Trim", body: "", comments: [], labels, priority: 3 });
 
-const CAREFUL = `import { extend } from "@foundry/kernel";
+const CAREFUL = `import { extend } from "@conveyor/kernel";
 import fixAndTest from "../fix-and-test.ts";
 
 export default extend("greeter-careful", fixAndTest, {});
 `;
-const GREETER = `import { project } from "@foundry/kernel";
+const GREETER = `import { project } from "@conveyor/kernel";
 
 export default project("greeter", {
   repo: "../greeter",
@@ -86,8 +86,8 @@ test("a project's workflows list is checked against its labels and itself", () =
 test("a project's own workflow may not take a shared id, and its folder holds only workflows", async () => {
   const other = sandbox();
   write(other.factory, {
-    "factory/workflows/greeter/clash.ts": `import { extend } from "@foundry/kernel";\nimport base from "../fix-and-test.ts";\nexport default extend("docs-change", base, {});\n`,
-    "factory/workflows/handbook/env.ts": `import { environment } from "@foundry/kernel";\nexport default environment("other", { image: "node:24" });\n`,
+    "factory/workflows/greeter/clash.ts": `import { extend } from "@conveyor/kernel";\nimport base from "../fix-and-test.ts";\nexport default extend("docs-change", base, {});\n`,
+    "factory/workflows/handbook/env.ts": `import { environment } from "@conveyor/kernel";\nexport default environment("other", { image: "node:24" });\n`,
   });
   commitAll(other.factory, "test: a clash");
   const errors = validate((await loadDefinitions(other.factory)).definitions).join("\n");
@@ -95,7 +95,7 @@ test("a project's own workflow may not take a shared id, and its folder holds on
   assert.match(errors, /factory\/workflows\/handbook\/env\.ts: only workflows belong in a project's workflow folder/);
 });
 
-test("foundry export shows a project's own workflow only with that project", () => {
+test("convey export shows a project's own workflow only with that project", () => {
   const own = box.cli(["export", "greeter-careful", "--project", "greeter"]);
   assert.equal(own.code, 0, own.err);
   assert.equal(JSON.parse(own.out).id, "greeter-careful");
@@ -121,7 +121,7 @@ test("the repository's sample project offers the quick workflow by label", async
   assert.deepEqual(validate(definitions).filter((e) => /workflow/.test(e)), []);
   const sample = definitions.projects.sample!;
   assert.ok(workflowsOf(sample).includes("quick-merge-request"));
-  assert.equal(selectWorkflow(sample, ticket(["foundry:quick"])), "quick-merge-request");
+  assert.equal(selectWorkflow(sample, ticket(["conveyor:quick"])), "quick-merge-request");
   assert.equal(selectWorkflow(sample, ticket()), "ticket-to-merge-request");
   const quick = definitions.workflows["quick-merge-request"]!;
   for (const step of ["approve", "review", "browse"]) assert.equal(Object.hasOwn(quick.steps, step), false, step);

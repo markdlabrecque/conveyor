@@ -1,4 +1,4 @@
-// Intent: piece 6 of Foundry's second plan - the unit restarts on failure, starts
+// Intent: piece 6 of Conveyor's second plan - the unit restarts on failure, starts
 // at boot where lingering is on, needs no administrator rights, and holds no token:
 // it names credential files and nothing else.
 import assert from "node:assert/strict";
@@ -6,15 +6,15 @@ import { test } from "node:test";
 import { CREDENTIALS, presentCredentials, unitText, word } from "../src/service.ts";
 
 const options = {
-  name: "foundry-test", node: "/usr/bin/node", cli: "/opt/foundry/packages/cli/src/foundry.ts", factory: "/srv/my factory", data: "/srv/data",
-  executor: "docker" as const, stopSeconds: 60, path: "/usr/bin:/bin", credentials: { "github-token": "/home/sam/.config/foundry/credentials/github-token.cred" },
+  name: "conveyor-test", node: "/usr/bin/node", cli: "/opt/conveyor/packages/cli/src/conveyor.ts", factory: "/srv/my factory", data: "/srv/data",
+  executor: "docker" as const, stopSeconds: 60, path: "/usr/bin:/bin", credentials: { "github-token": "/home/sam/.config/conveyor/credentials/github-token.cred" },
 };
 
 test("the unit restarts on failure, starts with the user's manager, and loads encrypted credentials by file", () => {
   const text = unitText(options);
   assert.match(text, /^Restart=on-failure$/m);
   assert.match(text, /^WantedBy=default\.target$/m);
-  assert.match(text, /^LoadCredentialEncrypted=github-token:\/home\/sam\/\.config\/foundry\/credentials\/github-token\.cred$/m);
+  assert.match(text, /^LoadCredentialEncrypted=github-token:\/home\/sam\/\.config\/conveyor\/credentials\/github-token\.cred$/m);
   assert.match(text, /^TimeoutStopSec=90$/m, "systemd waits for the stop limit plus the teardown before it kills");
   assert.doesNotMatch(text, /^(User|Group)=|^AmbientCapabilities/m, "a user unit needs no administrator rights");
   const environment = text.split("\n").filter((line) => line.startsWith("Environment="));
@@ -29,61 +29,74 @@ test("a path with a space, a dollar or a percent is quoted for systemd", () => {
   assert.match(unitText(options), /--factory "\/srv\/my factory"/);
 });
 
+// Intent: FOUN-294 - on NixOS, which has no /usr/bin/rm, the unit could not remove a leftover credentials folder.
+test("the unit runs no program but the Node it was given", () => {
+  const programs = unitText(options).split("\n").flatMap((line) => /^Exec\w+=-?(\S+)/.exec(line)?.[1] ?? []);
+  assert.deepEqual(programs, ["/usr/bin/node", "/usr/bin/node"], "one starts the service, one cleans up after it");
+});
+
 test("only the named credentials are read", () => {
   assert.deepEqual(Object.keys(CREDENTIALS), ["github-token", "github-app-id", "github-app-key", "gitlab-token", "mcp-token", "claude-oauth-token", "anthropic-api-key"]);
   assert.deepEqual(presentCredentials("/nonexistent-folder"), {});
 });
 
-// Intent: piece 4 of Foundry's third plan - the data folder is outside any checkout,
-// install refuses one inside a git worktree, and moves an existing .foundry when asked.
+// Intent: piece 4 of Conveyor's third plan - the data folder is outside any checkout,
+// install refuses one inside a git worktree, and moves an existing .conveyor when asked.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
-import { parseAllowHost, repoPath } from "@foundry/kernel";
+import { parseAllowHost, repoPath } from "@conveyor/kernel";
 import { dataDirectory, install, moveExisting, refreshUnit, worktreeAround } from "../src/service.ts";
 import { scratch } from "../../kernel/test/scratch.ts";
 
-test("the data folder is under XDG_DATA_HOME, or ~/.local/share", () => {
-  const before = process.env.XDG_DATA_HOME;
+test("the data folder is under XDG_DATA_HOME, or ~/.local/share", (t) => {
+  const before = { HOME: process.env.HOME, XDG_DATA_HOME: process.env.XDG_DATA_HOME };
+  t.after(() => {
+    for (const [name, value] of Object.entries(before)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
   process.env.XDG_DATA_HOME = "/srv/share";
-  assert.equal(dataDirectory("foundry"), "/srv/share/foundry/foundry");
+  assert.equal(dataDirectory("conveyor"), "/srv/share/conveyor/conveyor");
   delete process.env.XDG_DATA_HOME;
-  assert.match(dataDirectory("scratch"), /\/\.local\/share\/foundry\/scratch$/);
-  if (before) process.env.XDG_DATA_HOME = before;
+  // A home of its own: an install under either product name on this computer would change the folder.
+  process.env.HOME = "/home/sam";
+  assert.equal(dataDirectory("scratch"), "/home/sam/.local/share/conveyor/scratch");
 });
 
-test("a project path under ./.foundry/mirrors/ lives in the data folder, any other is the factory's", () => {
-  assert.equal(repoPath("/src/foundry", "/home/sam/.local/share/foundry/foundry", "./.foundry/mirrors/seymour.git"), "/home/sam/.local/share/foundry/foundry/mirrors/seymour.git");
-  assert.equal(repoPath("/src/foundry", "/data", ".foundry/example/sample-app"), "/src/foundry/.foundry/example/sample-app", "only the mirrors move");
-  assert.equal(repoPath("/src/foundry", "/data", "../repos/app"), "/src/repos/app");
-  assert.equal(repoPath("/src/foundry", "/src/foundry/.foundry", "./.foundry/mirrors/a.git"), "/src/foundry/.foundry/mirrors/a.git");
+test("a project path under ./.conveyor/mirrors/ lives in the data folder, any other is the factory's", () => {
+  assert.equal(repoPath("/src/conveyor", "/home/sam/.local/share/conveyor/conveyor", "./.conveyor/mirrors/seymour.git"), "/home/sam/.local/share/conveyor/conveyor/mirrors/seymour.git");
+  assert.equal(repoPath("/src/conveyor", "/data", ".conveyor/example/sample-app"), "/src/conveyor/.conveyor/example/sample-app", "only the mirrors move");
+  assert.equal(repoPath("/src/conveyor", "/data", "../repos/app"), "/src/repos/app");
+  assert.equal(repoPath("/src/conveyor", "/src/conveyor/.conveyor", "./.conveyor/mirrors/a.git"), "/src/conveyor/.conveyor/mirrors/a.git");
 });
 
 test("install refuses a data folder inside a git worktree before it changes anything", async () => {
   const checkout = scratch("wt");
   try {
     execFileSync("git", ["init", "--quiet"], { cwd: checkout });
-    const data = join(checkout, ".foundry");
+    const data = join(checkout, ".conveyor");
     assert.equal(await worktreeAround(data), checkout);
-    const flags = { name: "foundry-test-never", data, executor: "local" as const, credentials: join(checkout, "c"), stopSeconds: 3, start: false, retention: [] };
+    const flags = { name: "conveyor-test-never", data, executor: "local" as const, credentials: join(checkout, "c"), stopSeconds: 3, start: false, retention: [] };
     await assert.rejects(install(flags, { source: checkout, force: false, moveExisting: false }), /inside the git worktree .*lost with it/);
     assert.equal(existsSync(join(data, "versions")), false);
-    assert.equal(await worktreeAround(join(tmpdir(), "foundry-wt-none", "x")), null);
+    assert.equal(await worktreeAround(join(tmpdir(), "conveyor-wt-none", "x")), null);
   } finally {
     rmSync(checkout, { recursive: true, force: true });
   }
 });
 
-test("an existing .foundry moves to the data folder, and never over a journal", () => {
+test("an existing .conveyor moves to the data folder, and never over a journal", () => {
   const base = scratch("move");
   try {
-    mkdirSync(join(base, "old", ".foundry"), { recursive: true });
-    writeFileSync(join(base, "old", ".foundry", "journal.sqlite"), "journal");
-    const data = join(base, "share", "foundry");
-    moveExisting(join(base, "old", ".foundry"), data);
+    mkdirSync(join(base, "old", ".conveyor"), { recursive: true });
+    writeFileSync(join(base, "old", ".conveyor", "journal.sqlite"), "journal");
+    const data = join(base, "share", "conveyor");
+    moveExisting(join(base, "old", ".conveyor"), data);
     assert.equal(readFileSync(join(data, "journal.sqlite"), "utf8"), "journal");
-    assert.equal(existsSync(join(base, "old", ".foundry")), false);
+    assert.equal(existsSync(join(base, "old", ".conveyor")), false);
     mkdirSync(join(base, "again"));
     assert.throws(() => moveExisting(join(base, "again"), data), /already holds a journal/);
     assert.throws(() => moveExisting(join(base, "none"), join(base, "fresh")), /no .* to move/);
@@ -102,14 +115,14 @@ test("the extra host name goes into the unit's environment, from the state every
   try {
     process.env.XDG_CONFIG_HOME = join(base, "config");
     const state = { source: base, factory: null, current: "e96a6d6884d3", previous: null };
-    const flags = { name: "foundry-test-host", data: base, executor: "local" as const, credentials: join(base, "c"), stopSeconds: 3, start: false, retention: [] };
+    const flags = { name: "conveyor-test-host", data: base, executor: "local" as const, credentials: join(base, "c"), stopSeconds: 3, start: false, retention: [] };
     const unit = async (more: object) => {
       writeFileSync(join(base, "service.json"), JSON.stringify({ ...state, ...more }));
       await refreshUnit(flags);
-      return readFileSync(join(base, "config", "systemd", "user", "foundry-test-host.service"), "utf8");
+      return readFileSync(join(base, "config", "systemd", "user", "conveyor-test-host.service"), "utf8");
     };
     const named = await unit({ allowHost: "machine.example.ts.net" });
-    assert.match(named, /^Environment=FOUNDRY_ALLOW_HOST=machine\.example\.ts\.net$/m);
+    assert.match(named, /^Environment=CONVEYOR_ALLOW_HOST=machine\.example\.ts\.net$/m);
     assert.doesNotMatch(named, /allow-host/, "a version from before the setting would refuse an argument it does not know");
     assert.doesNotMatch(await unit({}), /ALLOW_HOST/);
   } finally {
@@ -137,19 +150,21 @@ test("the unit's PATH is not the calling shell's, and a unit that is there keeps
     mkdirSync(data);
     writeFileSync(join(data, "service.json"), JSON.stringify({ source: base, factory: null, current: "e96a6d6884d3", previous: null }));
     process.env.XDG_CONFIG_HOME = join(base, "config");
-    process.env.PATH = [join(base, "session-bin"), before.PATH].join(delimiter);
-    const flags = { name: "foundry-test-path", data, executor: "local" as const, credentials: join(base, "c"), stopSeconds: 3, start: false, retention: [] };
-    const file = join(base, "config", "systemd", "user", "foundry-test-path.service");
+    const session = join(base, "session-bin");
+    process.env.PATH = [session, before.PATH].join(delimiter);
+    // The user manager is stood in: what a real one holds is the computer's own, and NixOS's has no /usr/bin.
+    mkdirSync(session);
+    writeFileSync(join(session, "systemctl"), `#!/bin/sh\necho '{"PATH":"/run/wrappers/bin:/run/current-system/sw/bin"}'\n`, { mode: 0o755 });
+    const flags = { name: "conveyor-test-path", data, executor: "local" as const, credentials: join(base, "c"), stopSeconds: 3, start: false, retention: [] };
+    const file = join(base, "config", "systemd", "user", "conveyor-test-path.service");
     const line = () => readFileSync(file, "utf8").split("\n").filter((l) => l.includes("PATH="));
 
     await refreshUnit(flags);
     const [written] = line();
-    assert.ok(written?.includes(`PATH=${dirname(process.execPath)}:`), `Node's folder comes first: ${written}`);
-    assert.ok(written.split(/[:"]/).includes("/usr/bin"), written);
-    assert.ok(!written.includes("session-bin"), written);
+    assert.equal(written, `Environment=PATH=${dirname(process.execPath)}:/run/wrappers/bin:/run/current-system/sw/bin`);
 
     const edited = 'Environment="PATH=%h/my tools:/usr/bin"';
-    writeFileSync(file, readFileSync(file, "utf8").replace(written, () => edited).replace("RestartSec=5", "RestartSec=6"));
+    writeFileSync(file, readFileSync(file, "utf8").replace(written!, () => edited).replace("RestartSec=5", "RestartSec=6"));
     await refreshUnit(flags);
     assert.deepEqual(line(), [edited]);
     assert.match(readFileSync(file, "utf8"), /^RestartSec=5$/m, "the rest of the unit is written again");

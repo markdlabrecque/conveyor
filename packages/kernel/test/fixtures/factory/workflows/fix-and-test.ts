@@ -1,4 +1,4 @@
-import { command, gate, loop, projectGates, workflow } from "@foundry/kernel";
+import { command, gate, loop, projectGates, workflow } from "@conveyor/kernel";
 
 export default workflow("fix-and-test", {
   title: "Fix and test",

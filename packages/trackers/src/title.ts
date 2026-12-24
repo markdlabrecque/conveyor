@@ -1,5 +1,5 @@
 // The title of a ticket's change request. Code reads the form from the ticket's words or the project's rule, never a model.
-import type { Ticket, TrackingSettings } from "@foundry/kernel";
+import type { Ticket, TrackingSettings } from "@conveyor/kernel";
 
 type Titled = Pick<Ticket, "id" | "title"> & Partial<Pick<Ticket, "body" | "comments" | "labels">>;
 

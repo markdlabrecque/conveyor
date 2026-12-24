@@ -2,7 +2,7 @@
 // workspace; only the model and the forge are replaced.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Engine, loadDefinitions, SqliteJournal, type AgentBackend, type Backends, type Deliverer, type Delivery, type Ticket } from "@foundry/kernel";
+import { Engine, loadDefinitions, SqliteJournal, type AgentBackend, type Backends, type Deliverer, type Delivery, type Ticket } from "@conveyor/kernel";
 import { SLUG_BROKEN, SLUG_FIXED, type Sandbox } from "./support.ts";
 
 const USAGE = {
@@ -40,7 +40,7 @@ export function forgeStandIn(): Deliverer & { delivered: Map<string, Delivery> }
     delivered,
     find: async ({ key }) => delivered.get(key) ?? null,
     async deliver({ key, ticket }) {
-      const delivery = { url: `file:///forge/changes/${delivered.size + 1}`, branch: `foundry/${ticket.id.toLowerCase()}` };
+      const delivery = { url: `file:///forge/changes/${delivered.size + 1}`, branch: `conveyor/${ticket.id.toLowerCase()}` };
       delivered.set(key, delivery);
       return delivery;
     },

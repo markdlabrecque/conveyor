@@ -5,8 +5,8 @@
 // start is told apart from an old one that does.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkPng, environment, type BrowserSettings } from "@foundry/kernel";
-import { DockerExecutor } from "@foundry/sandbox";
+import { checkPng, environment, type BrowserSettings } from "@conveyor/kernel";
+import { DockerExecutor } from "@conveyor/sandbox";
 import { commitAll, git, write } from "../../kernel/test/support.ts";
 import { browse, containers } from "./browse-support.ts";
 import { scratch } from "../../kernel/test/scratch.ts";

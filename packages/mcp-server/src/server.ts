@@ -1,12 +1,13 @@
-// Foundry's control tools and run resources. No tool edits a definition: a
+// Conveyor's control tools and run resources. No tool edits a definition: a
 // definition changes only through a git commit, which definitions_validate reads.
 import { fromJsonSchema, McpServer, ResourceNotFoundError, ResourceTemplate, type ServerContext } from "@modelcontextprotocol/server";
 import {
+  bothNames, byEitherName,
   compare, GROUPS, loadDefinitions, parseSince, parseTraceparent, stats, validate, ValidationError, VERSION, workflowOf, workflowsOf, workflowTitle,
   type Definitions, type Group, type RunRow, type StepRow, type Ticket,
-} from "@foundry/kernel";
-import { askTools } from "@foundry/ask";
-import type { Foundry } from "./foundry.ts";
+} from "@conveyor/kernel";
+import { askTools } from "@conveyor/ask";
+import type { Conveyor } from "./conveyor.ts";
 import { mermaid, type StepNumbers } from "./mermaid.ts";
 
 type Schema = { [key: string]: unknown };
@@ -20,7 +21,9 @@ const COMMIT = string("A commit of the repository holding factory/. Default: HEA
 const RUN_STATES = ["queued", "running", "waiting", "parked", "delivered", "needs_person", "failed", "cancelled"];
 const ARTIFACT = /^[0-9a-f]{64}$/;
 
-const resources = (runId: string) => ({ manifest: `foundry://runs/${runId}/manifest`, journal: `foundry://runs/${runId}/journal` });
+const resources = (runId: string) => ({ manifest: `conveyor://runs/${runId}/manifest`, journal: `conveyor://runs/${runId}/journal` });
+// The schemes a run's resources are read by, under both product names: the first is the one the links above use.
+const SCHEMES = ["conveyor", "foundry"];
 
 /** The trace context a call carries in _meta, when it is a well-formed one. */
 function traceparentOf(context: ServerContext): string | undefined {
@@ -28,10 +31,10 @@ function traceparentOf(context: ServerContext): string | undefined {
   return parseTraceparent(value) ? (value as string) : undefined;
 }
 
-export function createServer({ engine, root, scheduler, check }: Foundry): McpServer {
-  const server = new McpServer({ name: "foundry", version: VERSION }, {
+export function createServer({ engine, root, scheduler, check }: Conveyor): McpServer {
+  const server = new McpServer({ name: "conveyor", version: VERSION }, {
     instructions:
-      "Foundry runs tickets through fixed workflows. Start a run with run_start, then poll run_events with the last seq you saw "
+      "Conveyor runs tickets through fixed workflows. Start a run with run_start, then poll run_events with the last seq you saw "
       + "until finished is true. A run in state waiting needs gate_answer, and the answer should be a person's. Definitions live in "
       + "factory/ in git and change only by a commit; check one with definitions_validate.",
   });
@@ -135,7 +138,7 @@ export function createServer({ engine, root, scheduler, check }: Foundry): McpSe
     true,
     async ({ project, state, limit = 50 }) => {
       const runs = (await engine.store.runs())
-        .filter((r) => (!project || r.project === project) && (!state || r.state === state))
+        .filter((r) => (!project || bothNames(project).includes(r.project)) && (!state || r.state === state))
         .reverse();
       // The cap is why a queued run may be held; its reason is on the run.
       const spent = await engine.store.spent(Date.now() - 86_400_000);
@@ -238,7 +241,7 @@ export function createServer({ engine, root, scheduler, check }: Foundry): McpSe
           ...(owner && { project: owner }),
           steps: Object.entries(w.steps).map(([id, s]) => ({ id, kind: s.kind })),
           projects: Object.values(definitions.projects)
-            .filter((p) => (!owner || p.id === owner) && workflowsOf(p).includes(w.id)).map((p) => p.id).sort(),
+            .filter((p) => (!owner || bothNames(owner).includes(p.id)) && workflowsOf(p).includes(w.id)).map((p) => p.id).sort(),
         })),
       };
     },
@@ -282,7 +285,7 @@ export function createServer({ engine, root, scheduler, check }: Foundry): McpSe
       }
       if (!args.workflow) throw new Error("give a workflow id or a run_id");
       const { definitions, commit } = await valid(args.commit);
-      if (args.project !== undefined && !Object.hasOwn(definitions.projects, args.project)) throw new Error(`project "${args.project}" does not exist`);
+      if (args.project !== undefined && !byEitherName(definitions.projects, args.project)) throw new Error(`project "${args.project}" does not exist`);
       const workflow = args.project !== undefined ? workflowOf(definitions, args.project, args.workflow)
         : Object.hasOwn(definitions.workflows, args.workflow) ? definitions.workflows[args.workflow] : undefined;
       if (!workflow) throw new Error(`workflow "${args.workflow}" does not exist`);
@@ -339,7 +342,7 @@ export function createServer({ engine, root, scheduler, check }: Foundry): McpSe
     },
   );
 
-  // The read-only tools for questions about Foundry, which answer in short text.
+  // The read-only tools for questions about Conveyor, which answer in short text.
   for (const ask of askTools({ store: engine.store, artifacts: engine.artifacts, dataDir: engine.dataDir, root, ...(scheduler.dailyCapUsd !== undefined && { dailyCapUsd: scheduler.dailyCapUsd }) })) {
     server.registerTool(
       ask.name,
@@ -349,8 +352,8 @@ export function createServer({ engine, root, scheduler, check }: Foundry): McpSe
   }
 
   // Every run id and artifact name is checked before it becomes part of a path.
-  const resource = (name: string, template: string, description: string, mimeType: string, read: (runId: string, artifact: string) => Promise<string>) => {
-    server.registerResource(name, new ResourceTemplate(template, { list: undefined }), { description, mimeType }, async (uri, variables) => {
+  const resource = (name: string, path: string, description: string, mimeType: string, read: (runId: string, artifact: string) => Promise<string>) => {
+    for (const [i, scheme] of SCHEMES.entries()) server.registerResource(i ? `${name}-${scheme}` : name, new ResourceTemplate(`${scheme}://${path}`, { list: undefined }), { description, mimeType }, async (uri, variables) => {
       const runId = String(variables.run_id);
       const artifact = String(variables.name);
       if (!(await engine.store.run(runId)) || (variables.name !== undefined && !ARTIFACT.test(artifact))) throw new ResourceNotFoundError(uri.href);
@@ -362,11 +365,11 @@ export function createServer({ engine, root, scheduler, check }: Foundry): McpSe
       }
     });
   };
-  resource("run-manifest", "foundry://runs/{run_id}/manifest", "The inputs a run was pinned to.", "application/json",
+  resource("run-manifest", "runs/{run_id}/manifest", "The inputs a run was pinned to.", "application/json",
     async (runId) => JSON.stringify(await engine.manifest(runId), null, 2));
-  resource("run-journal", "foundry://runs/{run_id}/journal", "Every event of a run.", "application/json",
+  resource("run-journal", "runs/{run_id}/journal", "Every event of a run.", "application/json",
     async (runId) => JSON.stringify(await engine.store.events(runId), null, 2));
-  resource("run-artifact", "foundry://runs/{run_id}/artifacts/{name}", "A log, transcript or input of a run, named in its journal.", "text/plain",
+  resource("run-artifact", "runs/{run_id}/artifacts/{name}", "A log, transcript or input of a run, named in its journal.", "text/plain",
     (runId, name) => engine.artifacts.read(runId, name));
 
   return server;

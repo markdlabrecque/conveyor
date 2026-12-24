@@ -2,7 +2,7 @@
 // first model request, and the step failed without saying why.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DockerExecutor } from "@foundry/sandbox";
+import { DockerExecutor } from "@conveyor/sandbox";
 
 const executor = (value: string) => new DockerExecutor({ model: { upstream: "https://api.anthropic.com", header: "authorization", value } });
 

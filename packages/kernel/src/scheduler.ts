@@ -1,5 +1,6 @@
 // Starts waiting runs: the most urgent ticket first; at one priority a revision of a
 // delivered change before a new ticket, then the oldest; within a global limit and each project's own.
+import { bothNames } from "./names.ts";
 import type { Engine } from "./engine.ts";
 import type { RunRow } from "./journal.ts";
 import type { RunState } from "./types.ts";
@@ -175,7 +176,7 @@ export class Scheduler {
         if (this.#engine.stopping) break;
         if (active.size >= this.#concurrency) break;
         const limit = (await this.#engine.bundle(run.runId)).project.limits?.concurrent ?? this.#concurrency;
-        if ([...active.values()].filter((a) => a.project === run.project).length >= limit) continue;
+        if ([...active.values()].filter((a) => bothNames(run.project).includes(a.project)).length >= limit) continue;
         tried.add(run.runId);
         const done = this.#engine.drive(run.runId).then((state) => {
           states.set(run.runId, state);

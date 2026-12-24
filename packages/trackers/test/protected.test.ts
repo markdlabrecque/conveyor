@@ -3,12 +3,12 @@
 // in the journal with the approval, and the run delivers with no fix round; a stranger's reaction allows nothing; with
 // protectedOk "typed" the comment gives the line to copy and a thumbs-up gets one reply and starts nothing. (3) A protected
 // file the plan did not list stops the run to ask an approver, naming the files, and spends no fix round: yes allows them,
-// no sends the fixer to undo them. (4) Foundry's approve command is not given to the agents in ticket.comments.
+// no sends the fixer to undo them. (4) Conveyor's approve command is not given to the agents in ticket.comments.
 // Replay calls no model. The factory, engine, git and gates are real; tracker and model are played.
 import assert from "node:assert/strict";
 import { before, describe, test } from "node:test";
-import { hashOf, replay } from "@foundry/kernel";
-import { isFoundryCommand } from "@foundry/trackers";
+import { hashOf, replay } from "@conveyor/kernel";
+import { isConveyorCommand } from "@conveyor/trackers";
 import { played } from "./harness.ts";
 
 before(() => void delete process.env.NODE_TEST_CONTEXT);
@@ -20,9 +20,9 @@ const applied = (events: { type: string; payload: any }[]) =>
   events.filter((e) => e.type === "ticket.command" && e.payload.outcome === "applied").map((e) => [e.payload.command, e.payload.via ?? null, e.payload.allowed ?? null]);
 const LISTED = { planFiles: ["src/slug.js", "LICENSE"], alsoWrites: [{ LICENSE: "MIT\n" }] };
 
-test("only approve, cancel and revise commands are Foundry's own, and are kept from the agents", () => {
-  for (const yes of ["/foundry approve abcdef1234\nallow: LICENSE", "  /foundry cancel", "/foundry revise change it"]) assert.equal(isFoundryCommand(yes), true, yes);
-  for (const no of ["please /foundry approve", "/foundry reject too big", "/foundry answer yes", "tabs, not spaces"]) assert.equal(isFoundryCommand(no), false, no);
+test("only approve, cancel and revise commands are Conveyor's own, and are kept from the agents", () => {
+  for (const yes of ["/convey approve abcdef1234\nallow: LICENSE", "  /convey cancel", "/convey revise change it"]) assert.equal(isConveyorCommand(yes), true, yes);
+  for (const no of ["please /convey approve", "/convey reject too big", "/convey answer yes", "tabs, not spaces"]) assert.equal(isConveyorCommand(no), false, no);
 });
 
 for (const kind of ["github", "gitlab"] as const) {
@@ -81,7 +81,7 @@ for (const kind of ["github", "gitlab"] as const) {
       const t = await played(kind, { ...LISTED, planFiles: ["src/slug.js", "LICENSE", "CLAUDE.md"], alsoWrites: [{ LICENSE: "MIT\n", "CLAUDE.md": "# c\n" }] }, ["alice"]);
       const run = t.start();
       await run.tick();
-      t.say("alice", `/foundry approve ${t.plan()}\nallow: CLAUDE.md`);
+      t.say("alice", `/convey approve ${t.plan()}\nallow: CLAUDE.md`);
       await run.tick();
       assert.deepEqual(await states(run), ["delivered"]);
       assert.deepEqual(applied(await run.events()), [["approve", null, ["LICENSE", "CLAUDE.md"]]]);
@@ -92,14 +92,14 @@ for (const kind of ["github", "gitlab"] as const) {
       const run = t.start();
       await run.tick();
       const id = t.plan();
-      assert.match(open(t.ours().at(-1)!), new RegExp(`/foundry approve ${id}\\nallow: LICENSE`));
+      assert.match(open(t.ours().at(-1)!), new RegExp(`/convey approve ${id}\\nallow: LICENSE`));
       t.react("alice");
       await run.tick();
       await run.tick();
       assert.deepEqual(await states(run), ["waiting"]);
       assert.equal(t.ours().filter((c) => /does not approve this plan/.test(c)).length, 1, "told once");
       assert.deepEqual(applied(await run.events()), []);
-      t.say("alice", `/foundry approve ${id}\nallow: LICENSE`);
+      t.say("alice", `/convey approve ${id}\nallow: LICENSE`);
       await run.tick();
       assert.deepEqual(await states(run), ["delivered"]);
     });
@@ -133,16 +133,16 @@ for (const kind of ["github", "gitlab"] as const) {
       await run.tick();
       t.react("alice");
       await run.tick();
-      t.say("alice", "/foundry reject undo the licence change");
+      t.say("alice", "/convey reject undo the licence change");
       await run.tick();
       assert.deepEqual(await states(run), ["delivered"]);
       assert.deepEqual(agents(t), ["planner", "implementer", "fixer", "reviewer"]);
     });
 
-    test("Foundry's approve command is not in ticket.comments, so an agent never reads its allow line as scope", async () => {
+    test("Conveyor's approve command is not in ticket.comments, so an agent never reads its allow line as scope", async () => {
       const t = await played(kind, {}, ["alice"]);
-      // A member of the project is trusted as ticket text; Foundry's own commands are left out of it all the same.
-      t.say("bob", "/foundry approve abcdef1234\nallow: LICENSE", { trusted: true });
+      // A member of the project is trusted as ticket text; Conveyor's own commands are left out of it all the same.
+      t.say("bob", "/convey approve abcdef1234\nallow: LICENSE", { trusted: true });
       t.say("bob", "Mind the tabs.", { trusted: true });
       const run = t.start();
       await run.tick();

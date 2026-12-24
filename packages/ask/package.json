@@ -1,9 +1,9 @@
 {
-  "name": "@foundry/ask",
+  "name": "@conveyor/ask",
   "private": true,
   "type": "module",
   "exports": "./src/index.ts",
   "dependencies": {
-    "@foundry/kernel": "*"
+    "@conveyor/kernel": "*"
   }
 }

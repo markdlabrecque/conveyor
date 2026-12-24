@@ -4,28 +4,28 @@ import { readFile, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { Agents, PI_PROVIDERS, type PiOptions } from "@foundry/agent";
-import { askService } from "@foundry/ask-agent";
+import { Agents, PI_PROVIDERS, type PiOptions } from "@conveyor/agent";
+import { askService } from "@conveyor/ask-agent";
 import {
   ceiling, checkCases, formatChecks, formatRolePlan, formatRoleReport, formatRoleScores, loadSuite, pinStarts, planRole, runRole, savedRoleTrials, startsFor, planRoleBench, runRoleBench, compareBench, describePlan, formatCeiling, formatComparison, formatScores, formatTrials, keepReadme, lastingPlaces, loadCases, loadReviewSet, parseModelFlags, pendingReviews, pinCases, reviewSetDir, writeRealStarts, reviewStep, runBench, runReviewBench, savedResults, savedReviews, scoreModel, withModels,
-} from "@foundry/bench";
+} from "@conveyor/bench";
 import {
   acquire, Artifacts, checkProject, MERGED_LOOKED_AT, clean as cleanUp, compare, diskUsed, durationMs, Engine, formatCheck, formatMeasure, gateLimitMs, GROUPS, healthLine, loadDefinitions, lockPath, LocalExecutor, migrateTickets,
-  DEFAULT_CONCURRENCY, parseAllowHost, parseSince, parseTicket, queue, readHealth, readHolder, type TokenHealth, replay, repoPath, Scheduler, SqliteJournal, stats, ticketPrefixOf, validate, ValidationError, VERSION, workflowOf, writeHealth,
+  DEFAULT_CONCURRENCY, parseAllowHost, parseSince, parseTicket, queue, readHealth, type TokenHealth, replay, repoPath, Scheduler, SqliteJournal, stats, ticketPrefixOf, byEitherName, dropEnv, factoryHolder, namedEnv, namedFolder, otherTicketPrefix, validate, ValidationError, VERSION, workflowOf, writeHealth,
   type Executor, type Group, type PollHealth, type Project, type Workflow,
-} from "@foundry/kernel";
-import { McpSteps, writeLock } from "@foundry/mcp-steps";
-import { DockerExecutor, foundryImages } from "@foundry/sandbox";
+} from "@conveyor/kernel";
+import { McpSteps, writeLock } from "@conveyor/mcp-steps";
+import { DockerExecutor, conveyorImages } from "@conveyor/sandbox";
 import {
   DEFAULT_SERVER, foreignCopy, GitHubApp, GitHubForge, GitHubTickets, GitLabForge, GitLabTickets, Intake, INTAKE_LABEL, LocalForge, projectTicketNumber, TicketDeliverer,
-} from "@foundry/trackers";
-import { viewHandler } from "@foundry/web";
+} from "@conveyor/trackers";
+import { viewHandler } from "@conveyor/web";
 import { connect } from "./github-connect.ts";
 import { setupProject } from "./project-setup.ts";
 import * as service from "./service.ts";
 import { renewToken, TokenWatch } from "./token-renewal.ts";
 
-const USAGE = `foundry <command> [options]
+const USAGE = `convey <command> [options]
 
   validate [--commit <c> | --dirty]    also lists each MCP server's tools and compares them with the lock file
   mcp lock                             write factory/mcp.lock.json from the servers in the working factory/mcp.ts
@@ -38,9 +38,9 @@ const USAGE = `foundry <command> [options]
   serve [--port <n>]                   on 127.0.0.1 (default port 4680): the web page of runs with its Ask panel, and the MCP
                                        server at /mcp, which asks for a bearer token; and the intake of GitHub
                                        and GitLab projects, every 30 seconds, with the tokens in
-                                       FOUNDRY_GITHUB_TOKEN and FOUNDRY_GITLAB_TOKEN (server: FOUNDRY_GITLAB_URL)
+                                       CONVEYOR_GITHUB_TOKEN and CONVEYOR_GITLAB_TOKEN (server: CONVEYOR_GITLAB_URL)
                                        --allow-host <name> is one more host name the page and its Ask panel answer to, over https
-                                       through a proxy on this computer such as Tailscale Serve (default: FOUNDRY_ALLOW_HOST, or
+                                       through a proxy on this computer such as Tailscale Serve (default: CONVEYOR_ALLOW_HOST, or
                                        none); /mcp stays on loopback names
   serve --stdio                        the MCP server alone, on stdin and stdout
   bench list                           the cases in factory/bench
@@ -88,12 +88,12 @@ const USAGE = `foundry <command> [options]
                                        never overwrites a file
   status                               the service's last poll per project, its errors, queue and disk used
   clean [--workspaces 14d] [--artifacts 90d] [--images 30d] [--dry-run]
-                                       removes what Foundry made and no longer needs; never the journal or a run not ended
-  service install|uninstall|status|logs [--name foundry]
-                                       Foundry as a systemd user unit (Linux): restarts on failure, starts at boot where lingering is on.
-                                       Install copies Foundry at --commit (default HEAD) of --source (default: this checkout) to
-                                       <data>/versions and runs the copy; data is $XDG_DATA_HOME/foundry/<name> (~/.local/share), refused
-                                       inside a git worktree unless --force; --move-existing moves the checkout's .foundry there
+                                       removes what Conveyor made and no longer needs; never the journal or a run not ended
+  service install|uninstall|status|logs [--name conveyor]
+                                       Conveyor as a systemd user unit (Linux): restarts on failure, starts at boot where lingering is on.
+                                       Install copies Conveyor at --commit (default HEAD) of --source (default: this checkout) to
+                                       <data>/versions and runs the copy; data is $XDG_DATA_HOME/conveyor/<name> (~/.local/share), refused
+                                       inside a git worktree unless --force; --move-existing moves the checkout's .conveyor there
                                        --port <n> is the port it serves on (default 4680; 0 takes a free one at each start)
                                        --allow-host <name|none> is serve's; install, upgrade and rollback keep the one set before
   service upgrade [--to <commit>] [--source <checkout>]
@@ -101,7 +101,7 @@ const USAGE = `foundry <command> [options]
                                        checks health, and goes back by itself when it does not start; keeps the last two versions
   service rollback                     the same switch, to the previous version
   github connect [--app-name <n>] [--organization <org>]
-                                       registers Foundry's GitHub App (manifest flow on a loopback address) and keeps its
+                                       registers Conveyor's GitHub App (manifest flow on a loopback address) and keeps its
                                        id and key as encrypted credentials; then install the app on the repositories
   service credential gitlab-token --renew  rotates the stored GitLab token with itself and keeps the new one (the service also does it from 10 days before expiry)
   service credential <name>            reads the value on stdin, encrypts it with systemd-creds --user for the unit
@@ -119,20 +119,20 @@ const USAGE = `foundry <command> [options]
                                        that reached its own limit goes on from its files; --from <step> starts it over
 
   --factory <dir>        git repository holding factory/ (default: the current directory)
-  --data <dir>           journal, artifacts and workspaces (default: FOUNDRY_HOME, or <factory>/.foundry; the service: $XDG_DATA_HOME/foundry/<name>,
+  --data <dir>           journal, artifacts and workspaces (default: CONVEYOR_HOME, or <factory>/.conveyor; the service: $XDG_DATA_HOME/conveyor/<name>,
                          which stats, replay, gate list and status read too when a service of that --name is installed)
-                         The bench keeps its results in $XDG_DATA_HOME/foundry/bench (~/.local/share), its fetched repositories
-                         and working copies in $XDG_CACHE_HOME/foundry/bench (~/.cache); FOUNDRY_HOME moves neither, --data
+                         The bench keeps its results in $XDG_DATA_HOME/conveyor/bench (~/.local/share), its fetched repositories
+                         and working copies in $XDG_CACHE_HOME/conveyor/bench (~/.cache); CONVEYOR_HOME moves neither, --data
                          puts both in <data>/bench
-  --executor docker|local  where steps run (default: FOUNDRY_EXECUTOR, or docker); local isolates nothing
+  --executor docker|local  where steps run (default: CONVEYOR_EXECUTOR, or docker); local isolates nothing
   --concurrency <n>      runs at once (default 2); service install, upgrade and rollback keep it
   --stop-seconds <n>     how long a step may finish after the service is asked to stop (default 60)
   --daily-cap <usd|none> start no new run once the last 24 hours cost this much at list price (default:
-                         FOUNDRY_DAILY_CAP, or none); runs that have started finish
+                         CONVEYOR_DAILY_CAP, or none); runs that have started finish
   --otlp-endpoint <url>  send each finished run's trace (default: OTEL_EXPORTER_OTLP_ENDPOINT; off when unset)
   --pi-provider <name>   the provider an agent that says \`backend: pi\` runs on: pi-claude-subscription (default; Claude through the
-                         extension, on the Claude setup token) or anthropic (Pi's own provider, on an API key). FOUNDRY_PI_PROVIDER too.
-  --pi-thinking <level>  Pi's thinking level: off, minimal, low, medium (default), high, xhigh or max. FOUNDRY_PI_THINKING too.`;
+                         extension, on the Claude setup token) or anthropic (Pi's own provider, on an API key). CONVEYOR_PI_PROVIDER too.
+  --pi-thinking <level>  Pi's thinking level: off, minimal, low, medium (default), high, xhigh or max. CONVEYOR_PI_THINKING too.`;
 
 const { values: flags, positionals } = parseArgs({
   allowPositionals: true,
@@ -150,13 +150,14 @@ const { values: flags, positionals } = parseArgs({
 
 const root = resolve(flags.factory ?? ".");
 // The service keeps its data outside every checkout. `status` finds it when this name has a service installed.
-const serviceName = /^[a-z][a-z0-9-]{0,62}$/.test(flags.name ?? "foundry") ? flags.name ?? "foundry" : "foundry";
+const askedName = flags.name ?? service.defaultName();
+const serviceName = /^[a-z][a-z0-9-]{0,62}$/.test(askedName) ? askedName : "conveyor";
 const serviceData = service.dataDirectory(serviceName);
 // So do the commands that only read runs. Those that start, change or remove a run keep to the checkout's folder.
 const readsRuns = ["stats", "replay"].includes(positionals[0] ?? "") || (positionals[0] === "gate" && positionals[1] === "list");
-const readsService = !flags.help && flags.data === undefined && process.env.FOUNDRY_HOME === undefined && readsRuns && service.isInstalled(serviceName);
-const dataDir = resolve(flags.data ?? process.env.FOUNDRY_HOME
-  ?? (positionals[0] === "service" || readsService || (positionals[0] === "status" && service.readState(serviceData)) ? serviceData : join(root, ".foundry")));
+const readsService = !flags.help && flags.data === undefined && namedEnv("HOME") === undefined && readsRuns && service.isInstalled(serviceName);
+const dataDir = resolve(flags.data ?? namedEnv("HOME")
+  ?? (positionals[0] === "service" || readsService || (positionals[0] === "status" && service.readState(serviceData)) ? serviceData : namedFolder(root, ".")));
 if (readsService) console.error(`reading the installed service's data: ${dataDir} (--data names another folder)`);
 const source = { ...(flags.commit && { commit: flags.commit }), ...(flags.dirty && { dirty: true }) };
 const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
@@ -169,26 +170,28 @@ const fromFile = (name: string): string | undefined => {
   return path && existsSync(path) ? readFileSync(path, "utf8").trim() || undefined : undefined;
 };
 function secret(name: service.CredentialName, take = false): string | undefined {
-  const variable = service.CREDENTIALS[name];
-  const value = process.env[variable] || fromFile(name);
-  if (take) delete process.env[variable];
+  const variable: string = service.CREDENTIALS[name];
+  const own = variable.startsWith("CONVEYOR_") ? variable.slice("CONVEYOR_".length) : null;
+  const value = (own ? namedEnv(own) : process.env[variable]) || fromFile(name);
+  if (take && own) dropEnv(own);
+  else if (take) delete process.env[variable];
   return value;
 }
 const githubToken = secret("github-token", true);
 const githubAppId = secret("github-app-id", true);
 const githubAppKey = secret("github-app-key", true);
-const githubApp = githubAppId && githubAppKey ? new GitHubApp({ appId: githubAppId, privateKey: githubAppKey, ...(process.env.FOUNDRY_GITHUB_API && { api: process.env.FOUNDRY_GITHUB_API }) }) : undefined;
-delete process.env.FOUNDRY_GITHUB_API;
-/** Whether Foundry can sign in to GitHub: as its app, or with a personal token. */
+const githubApp = githubAppId && githubAppKey ? new GitHubApp({ appId: githubAppId, privateKey: githubAppKey, ...(namedEnv("GITHUB_API") && { api: namedEnv("GITHUB_API")! }) }) : undefined;
+dropEnv("GITHUB_API");
+/** Whether Conveyor can sign in to GitHub: as its app, or with a personal token. */
 const githubSignedIn = !!(githubApp || githubToken);
 const gitlabToken = secret("gitlab-token", true);
 /** The GitLab token in use. A renewal replaces it, and every client reads it afresh. */
 let gitlabLive = gitlabToken ?? "";
-const gitlabServer = process.env.FOUNDRY_GITLAB_URL || DEFAULT_SERVER;
-delete process.env.FOUNDRY_GITLAB_URL;
+const gitlabServer = namedEnv("GITLAB_URL") || DEFAULT_SERVER;
+dropEnv("GITLAB_URL");
 
 function executor(): Executor {
-  const name = flags.executor ?? (process.env.FOUNDRY_EXECUTOR || "docker");
+  const name = flags.executor ?? (namedEnv("EXECUTOR") || "docker");
   if (name === "local") return new LocalExecutor();
   if (name !== "docker") throw new Error(`--executor takes docker or local, not "${name}"`);
   return docker();
@@ -217,26 +220,28 @@ function docker(): DockerExecutor {
 const warn = (message: string) => console.error(`warning: ${message}`);
 
 /** A GitHub project's repository, or null when its tracker is another kind. */
-function github(project: Project): { repository: string; label: string; prefix: string; token?: string; app?: GitHubApp; api?: string } | null {
+function github(project: Project): { repository: string; label: string; prefix: string; otherPrefix?: string; token?: string; app?: GitHubApp; api?: string } | null {
   const { kind, repository, label } = project.tracker ?? {};
   if (kind !== "github") return null;
   return {
     repository: typeof repository === "string" ? repository : "",
     label: typeof label === "string" && label ? label : INTAKE_LABEL,
     prefix: ticketPrefixOf(project),
+    ...(otherTicketPrefix(project) && { otherPrefix: otherTicketPrefix(project)! }),
     // The app, when there is one, signs in; a personal token keeps working without it.
     ...(githubApp ? { app: githubApp } : githubToken ? { token: githubToken } : {}),
   };
 }
 
 /** A GitLab project's path, or null when its tracker is another kind. */
-function gitlab(project: Project): { repository: string; label: string; prefix: string; token?: () => string; server: string } | null {
+function gitlab(project: Project): { repository: string; label: string; prefix: string; otherPrefix?: string; token?: () => string; server: string } | null {
   const { kind, repository, label } = project.tracker ?? {};
   if (kind !== "gitlab") return null;
   return {
     repository: typeof repository === "string" ? repository : "",
     label: typeof label === "string" && label ? label : INTAKE_LABEL,
     prefix: ticketPrefixOf(project),
+    ...(otherTicketPrefix(project) && { otherPrefix: otherTicketPrefix(project)! }),
     server: gitlabServer,
     ...(gitlabToken && { token: () => gitlabLive }),
   };
@@ -277,8 +282,8 @@ async function updateCopy(project: Project): Promise<void> {
 
 /** The settings of the opt-in Pi backend. Claude Code runs every agent that does not say `backend: pi`. */
 function piSettings(): PiOptions {
-  const provider = flags["pi-provider"] ?? process.env.FOUNDRY_PI_PROVIDER;
-  const thinking = flags["pi-thinking"] ?? process.env.FOUNDRY_PI_THINKING;
+  const provider = flags["pi-provider"] ?? namedEnv("PI_PROVIDER");
+  const thinking = flags["pi-thinking"] ?? namedEnv("PI_THINKING");
   if (provider && !(PI_PROVIDERS as readonly string[]).includes(provider)) throw new Error(`--pi-provider takes ${PI_PROVIDERS.join(" or ")}, not "${provider}"`);
   const levels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
   if (thinking && !levels.includes(thinking)) throw new Error(`--pi-thinking takes ${levels.join(", ")}, not "${thinking}"`);
@@ -309,29 +314,29 @@ function concurrency(): number {
 
 /** The cap in list-price dollars, or undefined for none. */
 function dailyCap(): number | undefined {
-  const text = flags["daily-cap"] ?? process.env.FOUNDRY_DAILY_CAP ?? "none";
+  const text = flags["daily-cap"] ?? namedEnv("DAILY_CAP") ?? "none";
   if (text === "none" || text === "") return undefined;
   const value = Number(text);
   if (!Number.isFinite(value) || value <= 0) throw new Error('--daily-cap takes a number of dollars above 0, or "none"');
   return value;
 }
 
-const scheduler = (foundry: Engine) => new Scheduler(foundry, { concurrency: concurrency(), ...(dailyCap() !== undefined && { dailyCapUsd: dailyCap()! }) });
+const scheduler = (conveyor: Engine) => new Scheduler(conveyor, { concurrency: concurrency(), ...(dailyCap() !== undefined && { dailyCapUsd: dailyCap()! }) });
 
-async function drain(foundry: Engine, only?: string[]): Promise<number> {
-  const states = await scheduler(foundry).drain(only);
+async function drain(conveyor: Engine, only?: string[]): Promise<number> {
+  const states = await scheduler(conveyor).drain(only);
   // A run the scheduler did not start, such as one held by the daily cap or parked until its limit lifts, says why.
   for (const runId of only ?? []) {
-    const run = await foundry.store.run(runId);
+    const run = await conveyor.store.run(runId);
     if (run && !states.has(runId)) console.log(`${runId}  ${run.ticket}  ${run.workflow}  ${run.state}${run.reason ? `  ${run.reason}` : ""}`);
   }
   for (const [runId, state] of states) {
-    const run = (await foundry.store.run(runId))!;
+    const run = (await conveyor.store.run(runId))!;
     console.log(`${runId}  ${run.ticket}  ${run.workflow}  ${state}${run.reason ? `  ${run.reason}` : ""}`);
-    if (state === "failed" || state === "needs_person") console.log(`  goes on with: foundry retry ${runId}`);
-    if (state === "needs_person") await printStopped(foundry, runId);
+    if (state === "failed" || state === "needs_person") console.log(`  goes on with: convey retry ${runId}`);
+    if (state === "needs_person") await printStopped(conveyor, runId);
     if (state === "delivered") {
-      for (const step of await foundry.store.steps(runId)) {
+      for (const step of await conveyor.store.steps(runId)) {
         if (step.kind !== "deliver") continue;
         const { url, branch } = step.output as { url: string; branch: string };
         console.log(`  ${branch}  ${url}`);
@@ -343,8 +348,8 @@ async function drain(foundry: Engine, only?: string[]): Promise<number> {
 
 
 /** What a run that needs a person stopped on: the failed gates with their output, or the blocking findings. */
-async function printStopped(foundry: Engine, runId: string): Promise<void> {
-  const finished = (await foundry.store.events(runId)).findLast((e) => e.type === "run.finished");
+async function printStopped(conveyor: Engine, runId: string): Promise<void> {
+  const finished = (await conveyor.store.events(runId)).findLast((e) => e.type === "run.finished");
   const output = finished?.payload.stopped?.output;
   const indent = (text: string) => text.replace(/^/gm, "    ");
   for (const result of output?.results ?? []) {
@@ -362,7 +367,7 @@ async function printStopped(foundry: Engine, runId: string): Promise<void> {
 const heading = (group: { [k: string]: string }) =>
   Object.entries(group).map(([k, v]) => `${k}=${k === "commit" ? v.slice(0, 12) : v}`).join(" ") || "all";
 
-async function statsCommand(foundry: Engine) {
+async function statsCommand(conveyor: Engine) {
   const by = (flags.by ?? "workflow").split(",") as Group[];
   const unknown = by.filter((k) => !GROUPS.includes(k));
   if (unknown.length) throw new Error(`--by takes ${GROUPS.join(", ")}; not ${unknown.join(", ")}`);
@@ -375,7 +380,7 @@ async function statsCommand(foundry: Engine) {
   if (flags.compare) {
     const [second] = positionals.slice(1);
     if (!second) throw new Error("--compare takes two commits");
-    const result = await compare(foundry.store, flags.compare, second, by, filter);
+    const result = await compare(conveyor.store, flags.compare, second, by, filter);
     if (flags.json) return print(result);
     console.log(`A = ${result.a.slice(0, 12)}  B = ${result.b.slice(0, 12)}`);
     for (const [title, rows] of [["runs", result.runs], ["steps", result.steps]] as const) {
@@ -391,7 +396,7 @@ async function statsCommand(foundry: Engine) {
     }
     return;
   }
-  const result = await stats(foundry.store, by, filter);
+  const result = await stats(conveyor.store, by, filter);
   if (flags.json) return print(result);
   for (const [title, rows] of [["runs", result.runs], ["steps", result.steps]] as const) {
     console.log(title);
@@ -404,7 +409,7 @@ async function statsCommand(foundry: Engine) {
 
 async function benchCommand(sub: string | undefined, a: string | undefined, b: string | undefined): Promise<number> {
   // Results cost money to make, so they live in one lasting folder that a task ending, a reinstall or a new version
-  // never removes, and FOUNDRY_HOME never moves; what can be fetched again goes to the cache. Only --data moves both.
+  // never removes, and CONVEYOR_HOME never moves; what can be fetched again goes to the cache. Only --data moves both.
   const { data, scratch } = flags.data ? { data: join(dataDir, "bench"), scratch: join(dataDir, "bench") } : lastingPlaces();
   if (!flags.data) await keepReadme(data);
   if (sub === "list") {
@@ -417,7 +422,7 @@ async function benchCommand(sub: string | undefined, a: string | undefined, b: s
   if (sub === "real-starts") {
     const only = flags.case?.split(",").map((id) => id.trim()).filter(Boolean);
     const written = await writeRealStarts({ factory: root, journal: flags.journal ?? join(serviceData, "journal.sqlite"), ...(only && { cases: only }) });
-    console.log(written.length ? `wrote: ${written.join(", ")}\nrun foundry bench pin to pin them` : "every real start is as the journal records it");
+    console.log(written.length ? `wrote: ${written.join(", ")}\nrun convey bench pin to pin them` : "every real start is as the journal records it");
     return 0;
   }
   if (sub === "pin") {
@@ -603,7 +608,7 @@ const stopLimitMs = () => {
   return seconds * 1000;
 };
 
-/** The journal is copied before the first start of a different version of Foundry. */
+/** The journal is copied before the first start of a different version of Conveyor. */
 async function backupBeforeUpgrade(): Promise<void> {
   const file = join(dataDir, "engine-version");
   const previous = existsSync(file) ? readFileSync(file, "utf8").trim() : null;
@@ -618,7 +623,7 @@ async function backupBeforeUpgrade(): Promise<void> {
   writeFileSync(file, `${VERSION}\n`);
 }
 
-/** `foundry tickets migrate`: a dry run unless --apply, which backs up the journal first. Holds the factory's lock throughout. */
+/** `convey tickets migrate`: a dry run unless --apply, which backs up the journal first. Holds the factory's lock throughout. */
 async function ticketsMigrate(): Promise<number> {
   const release = acquire(lockPath(root), root, dataDir);
   const store = new SqliteJournal(join(dataDir, "journal.sqlite"));
@@ -652,18 +657,18 @@ function portFlag(): number | undefined {
 }
 
 async function serveCommand(): Promise<void> {
-  const server = await import("@foundry/mcp-server");
+  const server = await import("@conveyor/mcp-server");
   if (flags.stdio) {
     if (flags.port !== undefined) throw new Error("--port does not go with --stdio");
     if (flags["allow-host"] !== undefined) throw new Error("--allow-host does not go with --stdio");
   }
-  const allowHost = flags.stdio ? null : parseAllowHost(flags["allow-host"] ?? process.env.FOUNDRY_ALLOW_HOST);
+  const allowHost = flags.stdio ? null : parseAllowHost(flags["allow-host"] ?? namedEnv("ALLOW_HOST"));
   // Only one process polls a factory: a second would start a second run of every ticket.
   const release = flags.stdio ? () => {} : acquire(lockPath(root), root, dataDir);
   await backupBeforeUpgrade();
-  const foundry = engine();
-  const served = server.foundry({
-    engine: foundry, root, concurrency: concurrency(), ...(dailyCap() !== undefined && { dailyCapUsd: dailyCap()! }),
+  const conveyor = engine();
+  const served = server.conveyor({
+    engine: conveyor, root, concurrency: concurrency(), ...(dailyCap() !== undefined && { dailyCapUsd: dailyCap()! }),
     check: (definitions) => mcp.check(Object.values(definitions.mcp), definitions.lock),
   });
   // A server that was killed may have left containers; they go now, not at the first run.
@@ -688,7 +693,7 @@ async function serveCommand(): Promise<void> {
     // The intake starts after the page does, and holds who may approve what.
     approvals: {
       offer: async (runId, identity) => intake?.pageOffer(runId, identity) ?? null,
-      approve: async (runId, plan, identity) => intake ? intake.approveFromPage(runId, plan, identity) : { refused: 409, reason: "Foundry is not watching tickets." },
+      approve: async (runId, plan, identity) => intake ? intake.approveFromPage(runId, plan, identity) : { refused: 409, reason: "Conveyor is not watching tickets." },
     },
   });
   const listening = await server.serveOverHttp(served, {
@@ -714,7 +719,6 @@ async function serveCommand(): Promise<void> {
   const hard = { SIGINT: process.listeners("SIGINT"), SIGTERM: process.listeners("SIGTERM") };
   let stopping = false;
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
-    process.removeAllListeners(signal);
     process.on(signal, () => {
       if (stopping) return void hard[signal].forEach((listener) => listener(signal));
       stopping = true;
@@ -723,21 +727,23 @@ async function serveCommand(): Promise<void> {
       void (async () => {
         await ask.close();
         await intake?.stop();
-        await foundry.stop(stopLimitMs());
+        await conveyor.stop(stopLimitMs());
         listening.close();
         release();
         console.log("stopped");
         process.exit(0);
       })();
     });
+    // Only now: Node drops a signal it has received and not yet delivered when its last listener goes.
+    for (const listener of hard[signal]) process.removeListener(signal, listener);
   }
 
-
   // Every run that has not ended goes on: those a tracker started, those MCP started, those a person started.
-  const store = foundry.store;
+  const store = conveyor.store;
   for (const run of await store.runs()) {
     if (run.finishedAt !== null) continue;
-    const project = (await foundry.bundle(run.runId)).project;
+    const project = (await conveyor.bundle(run.runId)).project;
+    if (stopping) return;
     if ((github(project) && !githubToken) || (gitlab(project) && !gitlabToken)) {
       warn(`${run.runId} is left for a process that has the tracker's token`);
       continue;
@@ -745,7 +751,8 @@ async function serveCommand(): Promise<void> {
     served.scheduler.submit(run.runId);
   }
 
-  intake = await poll(served, (health) => { polls = health; flush(); });
+  intake = await poll(served, (health) => { polls = health; flush(); }, () => stopping);
+  if (stopping) return;
 
   if (gitlabToken) {
     // Only a token the service was given as a credential can be renewed: there is a file to keep the new one in.
@@ -765,7 +772,7 @@ async function serveCommand(): Promise<void> {
 
   const daily = async () => {
     try {
-      const done = await cleanUp({ store, dataDir, retention: retention(), ...(flags.executor !== "local" && process.env.FOUNDRY_EXECUTOR !== "local" && { images: foundryImages }) });
+      const done = await cleanUp({ store, dataDir, retention: retention(), ...(flags.executor !== "local" && namedEnv("EXECUTOR") !== "local" && { images: conveyorImages }) });
       const count = done.workspaces.length + done.artifacts.length + done.images.length;
       if (count) console.log(`cleaned ${done.workspaces.length} workspaces, ${done.artifacts.length} runs' files, ${done.images.length} images`);
     } catch (error) {
@@ -777,8 +784,9 @@ async function serveCommand(): Promise<void> {
 }
 
 /** Watches the GitHub and GitLab projects of the committed definitions, when there is a token for them. */
-async function poll(served: { engine: Engine; scheduler: Scheduler }, onHealth: (health: PollHealth[]) => void): Promise<Intake | null> {
+async function poll(served: { engine: Engine; scheduler: Scheduler }, onHealth: (health: PollHealth[]) => void, stopping: () => boolean): Promise<Intake | null> {
   const loaded = await loadDefinitions(root).catch((error) => void warn(`no intake: ${(error as Error).message}`));
+  if (stopping()) return null;
   const projects = Object.values(loaded?.definitions.projects ?? {});
   const watching = (kind: string, token: string | boolean | undefined, variable: string) => {
     const found = projects.filter((p) => (kind === "github" ? github(p) : gitlab(p)));
@@ -786,7 +794,7 @@ async function poll(served: { engine: Engine; scheduler: Scheduler }, onHealth: 
     if (unpaused.length && !token) warn(`no intake for ${unpaused.map((p) => p.id).join(", ")}: ${variable} is not set`);
     return token ? found : [];
   };
-  const watched = [...watching("github", githubSignedIn, "FOUNDRY_GITHUB_TOKEN or a GitHub App"), ...watching("gitlab", gitlabToken, "FOUNDRY_GITLAB_TOKEN")];
+  const watched = [...watching("github", githubSignedIn, "CONVEYOR_GITHUB_TOKEN or a GitHub App"), ...watching("gitlab", gitlabToken, "CONVEYOR_GITLAB_TOKEN")];
   if (!watched.length) return null;
   const intake = new Intake({
     engine: served.engine,
@@ -814,7 +822,7 @@ async function poll(served: { engine: Engine; scheduler: Scheduler }, onHealth: 
 async function statusCommand(): Promise<number> {
   const installed = service.readState(dataDir);
   const where = installed ? installed.factory ?? service.versionDirectory(dataDir, installed.current) : root;
-  const holder = existsSync(where) ? readHolder(lockPath(where)) : null;
+  const holder = existsSync(where) ? factoryHolder(where) : null;
   const health = readHealth(dataDir);
   const journal = join(dataDir, "journal.sqlite");
   const counts = existsSync(journal) ? await queue(new SqliteJournal(journal, Date.now, { readOnly: true })) : { queued: 0, running: 0, waiting: 0 };
@@ -833,7 +841,7 @@ async function cleanCommand(): Promise<void> {
   const store = new SqliteJournal(journal);
   try {
     const dry = flags["dry-run"] === true;
-    const done = await cleanUp({ store, dataDir, retention: retention(), dryRun: dry, ...(flags.executor !== "local" && process.env.FOUNDRY_EXECUTOR !== "local" && { images: foundryImages }) });
+    const done = await cleanUp({ store, dataDir, retention: retention(), dryRun: dry, ...(flags.executor !== "local" && namedEnv("EXECUTOR") !== "local" && { images: conveyorImages }) });
     const verb = dry ? "would remove" : "removed";
     console.log(`${verb} workspaces of ${done.workspaces.length} runs, all files of ${done.artifacts.length} runs, ${done.images.length} images`);
     for (const id of [...done.workspaces, ...done.artifacts, ...done.images]) console.log(`  ${id}`);
@@ -860,7 +868,7 @@ async function renewCredential(name: string, credential: service.CredentialName,
 }
 
 async function serviceCommand(action: string | undefined, argument: string | undefined): Promise<number> {
-  const name = service.serviceName(flags.name ?? "foundry");
+  const name = service.serviceName(flags.name ?? service.defaultName());
   const credentials = resolve(flags.credentials ?? service.credentialsDirectory(name));
   const settings = (): service.ServiceFlags => ({
     name, ...(flags.factory && { factory: root }), data: dataDir, credentials, stopSeconds: stopLimitMs() / 1000,
@@ -885,7 +893,7 @@ async function serviceCommand(action: string | undefined, argument: string | und
     }
     case "upgrade": return report(await service.upgrade(settings(), flags.to, flags.source && resolve(flags.source), say));
     case "rollback": return report(await service.rollback(settings(), say));
-    case "uninstall": for (const line of await service.uninstall(name, credentials, flags["purge-credentials"] === true)) console.log(line); return 0;
+    case "uninstall": for (const line of await service.uninstall(name, credentials, flags["purge-credentials"] === true, dataDir)) console.log(line); return 0;
     case "status": for (const line of await service.status(name, credentials, dataDir)) console.log(line); return 0;
     case "logs": return service.logs(name, flags.follow === true, Number(flags.lines ?? 100));
     case "credential": {
@@ -908,10 +916,10 @@ async function serviceCommand(action: string | undefined, argument: string | und
   }
 }
 
-/** `github connect`: registers Foundry's GitHub App and keeps its id and key as the service's encrypted credentials. */
+/** `github connect`: registers Conveyor's GitHub App and keeps its id and key as the service's encrypted credentials. */
 async function githubCommand(action: string | undefined): Promise<number> {
   if (action !== "connect") throw new Error("github takes: connect");
-  const name = service.serviceName(flags.name ?? "foundry");
+  const name = service.serviceName(flags.name ?? service.defaultName());
   const credentials = resolve(flags.credentials ?? service.credentialsDirectory(name));
   const made = await connect({
     show: (url) => console.log(`open this address in your browser, signed in to GitHub: ${url}`),
@@ -921,7 +929,7 @@ async function githubCommand(action: string | undefined): Promise<number> {
   });
   console.log(`registered ${made.slug}; its id and key are kept as encrypted credentials`);
   console.log(`install it on the repositories to watch: ${made.install}`);
-  console.log(`then load the credentials: foundry service install, and restart ${name}.service`);
+  console.log(`then load the credentials: convey service install, and restart ${name}.service`);
   return 0;
 }
 
@@ -950,23 +958,23 @@ async function main(): Promise<number> {
       const errors = validate(definitions);
       if (errors.length) throw new ValidationError(errors);
       if (!first) return print(definitions), 0;
-      if (flags.project && !definitions.projects[flags.project]) throw new Error(`project "${flags.project}" does not exist`);
+      if (flags.project && !byEitherName(definitions.projects, flags.project)) throw new Error(`project "${flags.project}" does not exist`);
       const flow = flags.project ? workflowOf(definitions, flags.project, first) : definitions.workflows[first];
       if (!flow) throw new Error(`workflow "${first}" does not exist`);
       return print(flow), 0;
     }
     case "run": {
-      const foundry = engine();
-      if (flags.resume) return drain(foundry);
+      const conveyor = engine();
+      if (flags.resume) return drain(conveyor);
       if (!flags.project || !flags.ticket) throw new Error("run takes --project and --ticket, or --resume");
       const tickets = await Promise.all(flags.ticket.map(async (path) => parseTicket(JSON.parse(await readFile(path, "utf8")))));
       const loaded = await loadDefinitions(root, source);
       const graph = flags.graph ? (JSON.parse(await readFile(flags.graph, "utf8")) as Workflow) : undefined;
       const runs: string[] = [];
       for (const ticket of tickets) {
-        runs.push(await foundry.createRun({ loaded, root, project: flags.project, ticket, ...(graph && { graph }) }));
+        runs.push(await conveyor.createRun({ loaded, root, project: flags.project, ticket, ...(graph && { graph }) }));
       }
-      return drain(foundry, runs);
+      return drain(conveyor, runs);
     }
     case "replay": {
       if (!first) throw new Error("replay takes a run id");
@@ -986,7 +994,7 @@ async function main(): Promise<number> {
       console.log(`${first}: differs at execution ${execution}: ${reason}${changed.length ? ` (${changed.join(", ")})` : ""}`);
       if (result.recordedByAnother) {
         const { commit } = result.recordedByAnother;
-        console.log(`${first}: compared with its own recorded definitions, so Foundry itself has changed since; replaying it needs the version that recorded it${commit ? ` (its definitions are from commit ${commit})` : ""}`);
+        console.log(`${first}: compared with its own recorded definitions, so Conveyor itself has changed since; replaying it needs the version that recorded it${commit ? ` (its definitions are from commit ${commit})` : ""}`);
       }
       return 1;
     }
@@ -1009,7 +1017,7 @@ async function main(): Promise<number> {
       const { definitions } = await loadDefinitions(root, source);
       const errors = validate(definitions);
       if (errors.length) throw new ValidationError(errors);
-      const found = definitions.projects[second];
+      const found = byEitherName(definitions.projects, second);
       if (!found) throw new Error(`project "${second}" does not exist`);
       const project = { ...found, repo: repoPath(root, dataDir, found.repo) };
       await updateCopy(project);
@@ -1018,7 +1026,7 @@ async function main(): Promise<number> {
       const reader = hosted?.token ? new GitHubForge(hosted) : lab?.token ? new GitLabForge(lab) : null;
       const report = await checkProject({
         ...(reader?.recentMergedBases && { mergedBases: () => reader.recentMergedBases!(MERGED_LOOKED_AT) }),
-        executor: executor(), project, environment: definitions.environments[project.environment]!,
+        executor: executor(), project, environment: byEitherName(definitions.environments, project.environment)!,
         dir: join(dataDir, "checks"), id: `check-${Date.now().toString(36)}`, log: (line) => console.error(line),
         gateMs: gateLimitMs(definitions, found),
       });
@@ -1047,30 +1055,30 @@ async function main(): Promise<number> {
       if (first !== "migrate") throw new Error("tickets takes: migrate");
       return ticketsMigrate();
     case "gate": {
-      const foundry = engine();
+      const conveyor = engine();
       if (first === "list") {
-        for (const gate of await foundry.store.gates()) {
-          if (gate.answeredAt !== null || (await foundry.store.run(gate.runId))?.finishedAt) continue;
+        for (const gate of await conveyor.store.gates()) {
+          if (gate.answeredAt !== null || (await conveyor.store.run(gate.runId))?.finishedAt) continue;
           console.log(`${gate.runId}  ${gate.step}  [${gate.choices.join("|")}]  ${gate.question}`);
         }
         return 0;
       }
       if (first !== "answer" || !second || !third || !flags.choice) throw new Error("gate answer <run> <step> --choice <value>");
-      await foundry.answerGate(second, third, flags.choice, flags.comment);
+      await conveyor.answerGate(second, third, flags.choice, flags.comment);
       // Without the token this process could not deliver: the one polling goes on with the run.
-      const answered = (await foundry.bundle(second)).project;
+      const answered = (await conveyor.bundle(second)).project;
       if ((!githubSignedIn && github(answered)) || (!gitlabToken && gitlab(answered))) {
         console.log(`${second}: answered; the process polling the tracker goes on with it`);
         return 0;
       }
-      return drain(foundry, [second]);
+      return drain(conveyor, [second]);
     }
     case "retry": {
       if (!first) throw new Error("retry takes a run id");
-      const foundry = engine();
-      const { keep, from, continues } = await foundry.retry(first, flags.from ? { from: flags.from } : {});
+      const conveyor = engine();
+      const { keep, from, continues } = await conveyor.retry(first, flags.from ? { from: flags.from } : {});
       console.log(`retry ${first}: goes on from ${from ? `"${from}"` : "the end"}${continues ? ", with the files it left when it reached its limit" : ""}, reusing ${keep} finished step${keep === 1 ? "" : "s"}`);
-      return drain(foundry, [first]);
+      return drain(conveyor, [first]);
     }
     case "cancel": {
       if (!first) throw new Error("cancel takes a run id");

@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { before, describe, test } from "node:test";
-import { parseJunit, replay, StepError, type CheckResult, type Measure, type TestRun } from "@foundry/kernel";
+import { parseJunit, replay, StepError, type CheckResult, type Measure, type TestRun } from "@conveyor/kernel";
 import { Browsers, PAGES, SETTINGS, prepared } from "./browser-stand-in.ts";
 import { played } from "./harness.ts";
 import { BROKEN, FIXED, REVISED } from "./support.ts";
@@ -32,7 +32,7 @@ describe("the browser step on a played GitLab", () => {
     const plan = t.ours().at(-1)!;
     assert.match(plan, /Acceptance points: .*A support person finds a user by email/);
     assert.match(plan, /Pages to look at in a browser: .*\/support/);
-    t.say("alice", `/foundry approve ${t.plan()}`);
+    t.say("alice", `/convey approve ${t.plan()}`);
     await run.tick();
 
     const [first] = await run.runs();
@@ -58,7 +58,7 @@ describe("the browser step on a played GitLab", () => {
   test("the implementer's pages replace the planner's", async () => {
     const browsers = new Browsers();
     const { t, run } = await delivered(browsers, { implementPages: [{ address: "/support/lookup", name: "lookup", signIn: false }] });
-    t.say("alice", `/foundry approve ${t.plan()}`);
+    t.say("alice", `/convey approve ${t.plan()}`);
     await run.tick();
     assert.deepEqual(browsers.requests[0]!.pages.map((p) => p.address), ["/support/lookup"]);
     assert.match(t.hosted.merges[0].description, /\/support\/lookup/);
@@ -67,7 +67,7 @@ describe("the browser step on a played GitLab", () => {
   test("a new version that does not start goes to the fixer for 2 rounds, then to a person", async () => {
     const browsers = new Browsers(() => false);
     const { t, run } = await delivered(browsers);
-    t.say("alice", `/foundry approve ${t.plan()}`);
+    t.say("alice", `/convey approve ${t.plan()}`);
     await run.tick();
     assert.equal((await run.runs())[0]!.state, "needs_person");
     assert.equal(t.model.calls.filter((c) => c.agent === "fixer").length, 2);
@@ -78,7 +78,7 @@ describe("the browser step on a played GitLab", () => {
   test("a fixer's round that makes the app start continues to review and delivery", async () => {
     const browsers = new Browsers((source) => source === FIXED);
     const { t, run } = await delivered(browsers, { writes: [BROKEN, FIXED] });
-    t.say("alice", `/foundry approve ${t.plan()}`);
+    t.say("alice", `/convey approve ${t.plan()}`);
     await run.tick();
     assert.equal((await run.runs())[0]!.state, "delivered");
     assert.equal(t.model.calls.filter((c) => c.agent === "fixer").length, 1);
@@ -90,7 +90,7 @@ describe("the browser step on a played GitLab", () => {
     // The first look shows nothing different; only the look after the rework shows the change.
     browsers.looks = (nth) => (nth === 1 ? "before" : "after");
     const { t, run } = await delivered(browsers, { blocking: [["The slug is not trimmed."]], writes: [FIXED, REVISED] });
-    t.say("alice", `/foundry approve ${t.plan()}`);
+    t.say("alice", `/convey approve ${t.plan()}`);
     await run.tick();
     assert.equal((await run.runs())[0]!.state, "delivered");
     assert.deepEqual(browsers.started, ["old:true", "new:true", "old:true", "new:true"], "the step ran again after the rework");
@@ -103,7 +103,7 @@ describe("the browser step on a played GitLab", () => {
   test("a new version that does not start after a rework goes to the fixer for 2 rounds, then to a person", async () => {
     const browsers = new Browsers((_, nth) => nth === 1);
     const { t, run } = await delivered(browsers, { blocking: [["The slug is not trimmed."]], writes: [FIXED, REVISED] });
-    t.say("alice", `/foundry approve ${t.plan()}`);
+    t.say("alice", `/convey approve ${t.plan()}`);
     await run.tick();
     assert.equal((await run.runs())[0]!.state, "needs_person");
     assert.equal(t.model.calls.filter((c) => c.agent === "fixer").length, 3, "the rework, then 2 rounds for the app that did not start");
@@ -113,7 +113,7 @@ describe("the browser step on a played GitLab", () => {
   test("a change to no visible file is not photographed and the delivery says so in one line", async () => {
     const browsers = new Browsers();
     const { t, run } = await delivered(browsers, {}, SETTINGS.replace('["src/**"]', '["app/**"]'));
-    t.say("alice", `/foundry approve ${t.plan()}`);
+    t.say("alice", `/convey approve ${t.plan()}`);
     await run.tick();
     assert.equal((await run.runs())[0]!.state, "delivered");
     assert.deepEqual(browsers.started, []);
@@ -125,7 +125,7 @@ describe("the browser step on a played GitLab", () => {
   test("an app that starts in neither version is not verified, and the change is delivered with one line", async () => {
     const browsers = new Browsers(() => false, false);
     const { t, run } = await delivered(browsers);
-    t.say("alice", `/foundry approve ${t.plan()}`);
+    t.say("alice", `/convey approve ${t.plan()}`);
     await run.tick();
     assert.equal((await run.runs())[0]!.state, "delivered");
     assert.match(t.hosted.merges[0].description, /Browser: Not verified in a browser: neither the old nor the new version started\./);
@@ -135,11 +135,11 @@ describe("the browser step on a played GitLab", () => {
   test("a revision posts fresh pictures, compared with the newest target branch", async () => {
     const browsers = new Browsers();
     const { t, run } = await delivered(browsers);
-    t.say("alice", `/foundry approve ${t.plan()}`);
+    t.say("alice", `/convey approve ${t.plan()}`);
     await run.tick();
     t.pushAs("main", { "NOTES.md": "Newer.\n" }, "docs: add a note");
     const before = t.hosted.uploads.size;
-    t.say("alice", "/foundry revise Treat underscores as separators too.");
+    t.say("alice", "/convey revise Treat underscores as separators too.");
     await run.tick();
     const revision = (await run.runs()).find((r) => r.workflow.startsWith("revise"))!;
     assert.equal(revision.workflow, "revise-and-merge-base-browser");
@@ -175,7 +175,7 @@ const SECRET_NOTE = "Slugs no longer keep extra spaces.";
 const TESTS = 'tests: { run: "npx playwright test --retries=0 --reporter=junit", report: { format: "junit", path: "results/junit.xml" } }';
 const withSettings = (extra: string) => SETTINGS.replace('playwright: "1.59.1" }', `playwright: "1.59.1", ${extra} }`);
 const approve = async (t: { say: (l: "alice", b: string) => void; plan: () => string }, run: { tick: () => Promise<void> }) => {
-  t.say("alice", `/foundry approve ${t.plan()}`);
+  t.say("alice", `/convey approve ${t.plan()}`);
   await run.tick();
 };
 

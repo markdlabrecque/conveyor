@@ -1,4 +1,4 @@
-// Intent: FND-17. A project that opted in has its change request merged after delivery, only when the run's gates passed,
+// Intent: CNV-17. A project that opted in has its change request merged after delivery, only when the run's gates passed,
 // only into its branch and never into main; otherwise, and when the forge refuses or fails, the request stays open, the
 // delivery stands, and `merged` says why.
 import assert from "node:assert/strict";
@@ -7,7 +7,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import type { ChangeRequest, DeliveryRequest, Forge, Json, Project } from "@foundry/kernel";
+import type { ChangeRequest, DeliveryRequest, Forge, Json, Project } from "@conveyor/kernel";
 import { gatesPassed, TicketDeliverer } from "../src/deliver.ts";
 
 const PASSED = { checks: { baseline: { results: [{ name: "test", exitCode: 1 }], preexisting: [] }, verify: { results: [{ name: "test", exitCode: 0 }], preexisting: [] } } };
@@ -49,10 +49,10 @@ function stub(answer: () => Promise<{ merged: true } | { merged: false; reason: 
 async function deliver(project: Partial<Project>, input: { [k: string]: Json } = PASSED as never, answer = async () => ({ merged: true as const })) {
   const repo = repository();
   const made = stub(answer);
-  const full = { type: "project", id: "foundry", repo: repo.dir, environment: "node-24", gates: [], workflow: "w", branch: "develop", ...project } as Project;
+  const full = { type: "project", id: "conveyor", repo: repo.dir, environment: "node-24", gates: [], workflow: "w", branch: "develop", ...project } as Project;
   const request = {
     runId: "r-1", key: "k-1", signal: new AbortController().signal, traceparent: "", workspace: { repository: repo.dir } as never,
-    input, ticket: { id: "FND-1", title: "Do it", body: "", comments: [], labels: [], priority: 3 }, project: full,
+    input, ticket: { id: "CNV-1", title: "Do it", body: "", comments: [], labels: [], priority: 3 }, project: full,
     baseCommit: repo.base, head: repo.head, picture: async () => Buffer.alloc(0),
   } as DeliveryRequest;
   const delivery = await new TicketDeliverer(() => made.forge).deliver(request);

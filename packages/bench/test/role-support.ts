@@ -3,7 +3,7 @@
 // fresh-workspace checks. A stand-in proves the harness and the checks, never what a real model would answer.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { AgentBackend, Json, Workspace } from "@foundry/kernel";
+import type { AgentBackend, Json, Workspace } from "@conveyor/kernel";
 import { writeInto } from "../src/role/played.ts";
 import { WRITING_ROLES, type Start } from "../src/role/start.ts";
 import { SOLUTIONS } from "./case-solutions.ts";

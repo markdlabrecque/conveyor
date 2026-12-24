@@ -10,10 +10,10 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { ClaudeCode } from "@foundry/agent";
-import { Engine, loadDefinitions, replay, Scheduler, SqliteJournal, type Forge, type Workflow } from "@foundry/kernel";
-import { DockerExecutor } from "@foundry/sandbox";
-import { LocalForge, TicketDeliverer } from "@foundry/trackers";
+import { ClaudeCode } from "@conveyor/agent";
+import { Engine, loadDefinitions, replay, Scheduler, SqliteJournal, type Forge, type Workflow } from "@conveyor/kernel";
+import { DockerExecutor } from "@conveyor/sandbox";
+import { LocalForge, TicketDeliverer } from "@conveyor/trackers";
 import { CREDENTIAL, withStandIn, type Asked, type Turn } from "../../agent/test/support.ts";
 import { box, FIXED, git, ticket } from "./support.ts";
 
@@ -25,7 +25,7 @@ const REVIEW = structured({ blocking: [], notes: [], made_up: [] });
 const OVERLOADED: Turn = { status: 529, type: "overloaded_error", message: "Overloaded" };
 /** Claude Code tries a 529 once more by itself, so the engine sees an error only after two of them. */
 const OVERLOADED_TWICE = [OVERLOADED, OVERLOADED];
-const BRANCH = "foundry/sa-1-slugs-keep-extra-spaces-as-dashes";
+const BRANCH = "conveyor/sa-1-slugs-keep-extra-spaces-as-dashes";
 
 const containers = (runId: string) =>
   execFileSync("docker", ["ps", "--all", "--format", "{{.Names}}", "--filter", `name=${runId}`], { encoding: "utf8" }).trim();
@@ -44,7 +44,7 @@ function start(options: { push?: () => void } = {}) {
   const asked: Asked[] = [];
   /** A forge whose push can be made to fail, as a network does. */
   const forge = (): Forge => {
-    const real = new LocalForge(join(made.factory, ".foundry/example/forge.git"));
+    const real = new LocalForge(join(made.factory, ".conveyor/example/forge.git"));
     return {
       pushBranch: async (push) => {
         options.push?.();
@@ -62,59 +62,59 @@ function start(options: { push?: () => void } = {}) {
     executor: withStandIn(new DockerExecutor({ model: { upstream: "http://stand-in:8080", header: "authorization", value: CREDENTIAL } }), turns, asked),
     backends: { agent: new ClaudeCode({ resumeMarginMs: 0 }), deliver: new TicketDeliverer(forge) },
   });
-  const create = async (foundry: Engine) => {
+  const create = async (conveyor: Engine) => {
     const { loaded, graph } = await standard(made.factory);
-    return foundry.createRun({ loaded, root: made.factory, project: "sample", ticket: ticket("slug-spaces"), graph });
+    return conveyor.createRun({ loaded, root: made.factory, project: "sample", ticket: ticket("slug-spaces"), graph });
   };
   return { made, turns, asked, engine, create };
 }
 
 /** Plans, then approves, and drives the rest with the model saying `rest`. */
-async function approved(foundry: Engine, runId: string, turns: Turn[], rest: Turn[]) {
-  assert.equal(await foundry.drive(runId), "waiting");
+async function approved(conveyor: Engine, runId: string, turns: Turn[], rest: Turn[]) {
+  assert.equal(await conveyor.drive(runId), "waiting");
   turns.splice(0, turns.length, ...rest);
-  await foundry.answerGate(runId, "approve", "approve");
-  return foundry.drive(runId);
+  await conveyor.answerGate(runId, "approve", "approve");
+  return conveyor.drive(runId);
 }
 
-const attempts = async (foundry: Engine, runId: string, step: string) =>
-  (await foundry.store.events(runId)).filter((e) => e.type === "step.finished" && e.step === step)
+const attempts = async (conveyor: Engine, runId: string, step: string) =>
+  (await conveyor.store.events(runId)).filter((e) => e.type === "step.finished" && e.step === step)
     .map((e) => [e.payload.status, e.payload.final, e.payload.errorClass ?? null]);
 
 test("one 529 from the model, then success, delivers", { timeout: 300_000 }, async () => {
   const { made, turns, asked, engine, create } = start();
-  const foundry = engine();
-  const runId = await create(foundry);
-  const state = await approved(foundry, runId, turns, [...OVERLOADED_TWICE, writes(FIXED), CHANGE, REVIEW]);
+  const conveyor = engine();
+  const runId = await create(conveyor);
+  const state = await approved(conveyor, runId, turns, [...OVERLOADED_TWICE, writes(FIXED), CHANGE, REVIEW]);
   assert.equal(state, "delivered");
-  assert.deepEqual(await attempts(foundry, runId, "implement"), [["error", false, "passing"], ["succeeded", true, null]]);
+  assert.deepEqual(await attempts(conveyor, runId, "implement"), [["error", false, "passing"], ["succeeded", true, null]]);
   assert.equal(git(made.forge, "show", `${BRANCH}:src/slug.js`), FIXED.trim());
 
   const calls = asked.length;
-  assert.deepEqual((await replay(foundry, runId)).difference, null);
+  assert.deepEqual((await replay(conveyor, runId)).difference, null);
   assert.equal(asked.length, calls, "replay called the model");
-  await foundry.store.close();
+  await conveyor.store.close();
 });
 
 test("one failed push, then success, makes one change request", { timeout: 300_000 }, async () => {
   let pushes = 0;
   const { made, turns, engine, create, asked } = start({
     push: () => {
-      if (++pushes === 1) throw new Error("git push foundry: fatal: unable to access 'https://forge.example/repo.git/': Could not resolve host: forge.example");
+      if (++pushes === 1) throw new Error("git push conveyor: fatal: unable to access 'https://forge.example/repo.git/': Could not resolve host: forge.example");
     },
   });
-  const foundry = engine();
-  const runId = await create(foundry);
-  assert.equal(await approved(foundry, runId, turns, [writes(FIXED), CHANGE, REVIEW]), "delivered");
+  const conveyor = engine();
+  const runId = await create(conveyor);
+  assert.equal(await approved(conveyor, runId, turns, [writes(FIXED), CHANGE, REVIEW]), "delivered");
   assert.equal(pushes, 2);
-  assert.deepEqual(await attempts(foundry, runId, "deliver"), [["error", false, "passing"], ["succeeded", true, null]]);
+  assert.deepEqual(await attempts(conveyor, runId, "deliver"), [["error", false, "passing"], ["succeeded", true, null]]);
   assert.deepEqual(readdirSync(join(made.forge, "change-requests")).filter((f) => f.endsWith(".md")), [`${BRANCH.replace("/", "--")}.md`], "one change request");
   assert.equal(git(made.forge, "rev-list", "--count", `main..${BRANCH}`), "1");
 
   const calls = asked.length;
-  assert.deepEqual((await replay(foundry, runId)).difference, null);
+  assert.deepEqual((await replay(conveyor, runId)).difference, null);
   assert.equal(asked.length, calls, "replay called the model");
-  await foundry.store.close();
+  await conveyor.store.close();
 });
 
 // Intent: also "the run goes on from the files already written instead of starting that step over and paying for it twice".
@@ -161,49 +161,49 @@ test("a usage limit parks the run and frees its container, and a restarted engin
 
 test("retry from implement pays for no second plan", { timeout: 300_000 }, async () => {
   const { made, turns, asked, engine, create } = start();
-  const foundry = engine();
-  const runId = await create(foundry);
+  const conveyor = engine();
+  const runId = await create(conveyor);
   const invalid = structured({ nope: 1 });
-  assert.equal(await approved(foundry, runId, turns, [writes(FIXED), invalid, invalid]), "failed");
-  const plan = (await foundry.store.steps(runId)).find((s) => s.step === "plan")!;
-  const before = await foundry.store.events(runId);
+  assert.equal(await approved(conveyor, runId, turns, [writes(FIXED), invalid, invalid]), "failed");
+  const plan = (await conveyor.store.steps(runId)).find((s) => s.step === "plan")!;
+  const before = await conveyor.store.events(runId);
   const requests = asked.length;
 
   turns.splice(0, turns.length, writes(FIXED), CHANGE, REVIEW);
-  assert.deepEqual(await foundry.retry(runId, { from: "implement" }), { keep: 3, from: "implement" });
-  assert.equal(await foundry.drive(runId), "delivered");
-  const after = await foundry.store.events(runId);
+  assert.deepEqual(await conveyor.retry(runId, { from: "implement" }), { keep: 3, from: "implement" });
+  assert.equal(await conveyor.drive(runId), "delivered");
+  const after = await conveyor.store.events(runId);
   assert.deepEqual(after.slice(0, before.length), before, "nothing before the retry is rewritten");
-  assert.deepEqual((await foundry.store.steps(runId)).find((s) => s.step === "plan"), plan, "the plan was not run again, or paid for again");
+  assert.deepEqual((await conveyor.store.steps(runId)).find((s) => s.step === "plan"), plan, "the plan was not run again, or paid for again");
   assert.equal(asked.length - requests, 3, "an implementer's two requests and the review; no planner");
   assert.equal(git(made.forge, "show", `${BRANCH}:src/slug.js`), FIXED.trim());
 
   const calls = asked.length;
-  assert.deepEqual((await replay(foundry, runId)).difference, null);
+  assert.deepEqual((await replay(conveyor, runId)).difference, null);
   assert.equal(asked.length, calls, "replay called the model");
-  await foundry.store.close();
+  await conveyor.store.close();
 });
 
 test("the daily cap holds the next run while the first one finishes", { timeout: 300_000 }, async () => {
   const { turns, asked, engine, create } = start();
-  const foundry = engine();
-  const [first, second] = [await create(foundry), await create(foundry)];
+  const conveyor = engine();
+  const [first, second] = [await create(conveyor), await create(conveyor)];
   // One dollar cent is below what a plan costs, so the second run is held once the first has spent.
-  const states = await new Scheduler(foundry, { concurrency: 1, dailyCapUsd: 0.0001 }).drain();
+  const states = await new Scheduler(conveyor, { concurrency: 1, dailyCapUsd: 0.0001 }).drain();
   assert.deepEqual([...states], [[first, "waiting"]]);
-  const held = (await foundry.store.run(second))!;
+  const held = (await conveyor.store.run(second))!;
   assert.equal(held.state, "queued");
   assert.match(held.reason!, /^daily cap \$0\.0001 reached: \$0\.\d+ spent in the last 24 hours at list price/);
 
   // The first is at its plan gate, and answered, it finishes although the cap is reached.
   turns.splice(0, turns.length, writes(FIXED), CHANGE, REVIEW);
-  await foundry.answerGate(first, "approve", "approve");
-  const finished = await new Scheduler(foundry, { concurrency: 1, dailyCapUsd: 0.0001 }).drain([first]);
+  await conveyor.answerGate(first, "approve", "approve");
+  const finished = await new Scheduler(conveyor, { concurrency: 1, dailyCapUsd: 0.0001 }).drain([first]);
   assert.deepEqual([...finished], [[first, "delivered"]]);
-  assert.equal((await foundry.store.run(second))!.state, "queued", "still held");
+  assert.equal((await conveyor.store.run(second))!.state, "queued", "still held");
 
   const calls = asked.length;
-  assert.deepEqual((await replay(foundry, first)).difference, null);
+  assert.deepEqual((await replay(conveyor, first)).difference, null);
   assert.equal(asked.length, calls, "replay called the model");
-  await foundry.store.close();
+  await conveyor.store.close();
 });

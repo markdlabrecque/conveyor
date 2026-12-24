@@ -1,5 +1,6 @@
 // Walks a workflow feeding each step its recorded output. Nothing is executed:
 // it reads the journal and the definitions, and reports the first difference.
+import { byEitherName } from "./names.ts";
 import { canonical, hashOf } from "./canonical.ts";
 import { history, workflowOf, type Engine } from "./engine.ts";
 import { stepInput } from "./input.ts";
@@ -19,14 +20,14 @@ export interface Replay {
   executions: number;
   difference: Difference | null;
   /**
-   * Set when a run differs from its own recorded definitions and ticket. Nothing but Foundry's code can then have
+   * Set when a run differs from its own recorded definitions and ticket. Nothing but Conveyor's code can then have
    * changed, so only the version that recorded the run can replay it. `commit` is the one its definitions came from.
    */
   recordedByAnother?: { commit: string | null };
 }
 
 /**
- * Parts of a step's input that Foundry began to give after runs had been recorded without them. A recording without
+ * Parts of a step's input that Conveyor began to give after runs had been recorded without them. A recording without
  * one is compared without it. `allowedProtected` repeats what a gate's and a delivery's `rules` hold, compared there.
  */
 const ADDED_INPUTS = ["allowedProtected"];
@@ -37,7 +38,7 @@ export async function replay(engine: Engine, runId: string, definitions?: Defini
   const bundle = await engine.bundle(runId);
   const records = history(events);
   const flow = definitions ? workflowOf(definitions, manifest.project, manifest.workflow) : bundle.workflow;
-  const project = definitions ? definitions.projects[manifest.project] : bundle.project;
+  const project = definitions ? byEitherName(definitions.projects, manifest.project) : bundle.project;
   const done = (difference: Difference | null): Replay => ({
     runId, executions: records.length, difference,
     ...(difference && !definitions && { recordedByAnother: { commit: manifest.definitions.commit } }),

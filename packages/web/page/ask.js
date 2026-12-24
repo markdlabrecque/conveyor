@@ -8,7 +8,7 @@ const toggle = document.getElementById("ask-toggle");
 
 const READS = {
   now: "what is happening now", find_runs: "the list of runs", run_story: "the story of a run", step_detail: "one step of a run",
-  search_log: "a run's log", measures: "the measures", guide: "Foundry's guide", settings: "project settings",
+  search_log: "a run's log", measures: "the measures", guide: "Conveyor's guide", settings: "project settings",
 };
 
 function h(tag, attributes = {}, ...children) {
@@ -30,10 +30,10 @@ const about = h("p", { class: "muted" });
 const input = h("textarea", { id: "ask-question", rows: "3", maxlength: "4000", placeholder: "Ask a question" });
 const send = h("button", { type: "submit" }, "Ask");
 const stop = h("button", { type: "button" }, "Stop");
-const form = h("form", {}, h("label", { for: "ask-question", class: "unseen" }, "Question about Foundry"), input,
+const form = h("form", {}, h("label", { for: "ask-question", class: "unseen" }, "Question about Conveyor"), input,
   h("div", { class: "ask-buttons" }, send, stop, fresh), about);
 
-panel.append(h("div", { class: "ask-head" }, h("h2", { id: "ask-title" }, "Ask about Foundry"), fold), examples, log, form, spent, spoken);
+panel.append(h("div", { class: "ask-head" }, h("h2", { id: "ask-title" }, "Ask about Conveyor"), fold), examples, log, form, spent, spoken);
 
 let session = null;
 /** The question under way: its `AbortController`, or null. */
@@ -74,7 +74,7 @@ async function readState() {
     runs = await readRuns();
     drawExamples();
   } catch {
-    spent.textContent = "Chat spending unknown: Foundry did not answer.";
+    spent.textContent = "Chat spending unknown: Conveyor did not answer.";
   }
 }
 
@@ -150,7 +150,7 @@ async function ask(question) {
       response = await post("/api/ask", { ...body, session: undefined }, abort.signal);
     }
     if (!response.ok) {
-      const refused = await response.json().catch(() => ({ error: `Foundry answered ${response.status}.` }));
+      const refused = await response.json().catch(() => ({ error: `Conveyor answered ${response.status}.` }));
       if (refused.spentUsd !== undefined) showSpent(refused);
       throw new Error(refused.error);
     }
@@ -181,7 +181,7 @@ async function ask(question) {
         }
       }
     }
-    if (!ended) throw new Error("The answer was cut off: the connection to Foundry ended.");
+    if (!ended) throw new Error("The answer was cut off: the connection to Conveyor ended.");
   } catch (error) {
     const message = abort.signal.aborted ? "Stopped." : error.message;
     note(entry, message, abort.signal.aborted ? "muted" : "bad");

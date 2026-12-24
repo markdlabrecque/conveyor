@@ -6,7 +6,7 @@
 import { readFile } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
 import type { Socket } from "node:net";
-import { pageOrigin } from "@foundry/kernel";
+import { pageOrigin } from "@conveyor/kernel";
 
 /** 127.0.0.1 and a port, as /proc/net/tcp writes them. */
 const loopback = (port: number) => `0100007F:${port.toString(16).toUpperCase().padStart(4, "0")}`;

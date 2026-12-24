@@ -29,7 +29,7 @@ export class StepError extends Error {
 }
 
 /** What the sandbox's proxy says, before the connection's error, when it gets no answer from the model. proxy.mjs says it too. */
-export const UNREACHABLE = "Foundry could not reach the model";
+export const UNREACHABLE = "Conveyor could not reach the model";
 const USAGE_LIMIT = /usage limit|hit your (?:\w+ )?limit|limit (?:reached|will reset)|out of extra usage/i;
 const PASSING = [
   /\b(?:status|error|answered|HTTP|API Error:?)\s*:?\s*(?:429|529|5\d\d)\b/i,

@@ -1,7 +1,7 @@
 // GitHub refuses a push that changes a file under .github/workflows from an app without the workflows permission, so a
 // run whose change needs one would be paid for and then fail at delivery. Code finds the need, never a model: first in
 // the ticket's own words, before a run is made, then in the files a plan lists, before anything is built.
-import { matchesPaths, protectedFiles, type Forge, type Ticket } from "@foundry/kernel";
+import { matchesPaths, protectedFiles, type Forge, type Ticket } from "@conveyor/kernel";
 
 const VERB = "(?:add|create|write|change|edit|update|modify|extend|rename|remove|delete|fix|pin|bump|set up|introduce)";
 const ACTIONS = "(?:github actions?\\b|(?:github|ci|actions) (?:workflow|job|pipeline|config\\w*)s?\\b|workflow files?\\b)";

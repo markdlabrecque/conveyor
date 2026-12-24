@@ -1,9 +1,9 @@
-import { environment } from "@foundry/kernel";
+import { environment } from "@conveyor/kernel";
 
-// Foundry's own code on Node 24 with git and a git name (see foundry.Dockerfile). Setup runs `npm ci`, the only time a
+// Conveyor's own code on Node 24 with git and a git name (see conveyor.Dockerfile). Setup runs `npm ci`, the only time a
 // run reaches the network; the gates then run offline.
-export default environment("foundry", {
-  dockerfile: "foundry.Dockerfile",
+export default environment("conveyor", {
+  dockerfile: "conveyor.Dockerfile",
   packages: ["node_modules at the repository root and in packages/* (npm ci has run)"],
   setup: ["npm ci --prefer-offline --no-audit --no-fund"],
   egress: ["npm"],

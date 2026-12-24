@@ -2,13 +2,13 @@
 // container, and the step is run as the engine runs it.
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { Artifacts, runBrowser, parseTicket, type BrowserOutput, type BrowserSettings, type BrowsePage, type Environment } from "@foundry/kernel";
-import { DockerExecutor } from "@foundry/sandbox";
+import { Artifacts, runBrowser, parseTicket, type BrowserOutput, type BrowserSettings, type BrowsePage, type Environment } from "@conveyor/kernel";
+import { DockerExecutor } from "@conveyor/sandbox";
 import { docker } from "./support.ts";
 import { scratch } from "../../kernel/test/scratch.ts";
 
 /** The containers a run left, which are those labelled with its id or `<id>-before`: another engine on this computer has runs of its own. */
-export const containers = (runId: string) => docker("ps", "--all", "--filter", "label=foundry.run", "--format", '{{.Names}} {{.Label "foundry.run"}}')
+export const containers = (runId: string) => docker("ps", "--all", "--filter", "label=conveyor.run", "--format", '{{.Names}} {{.Label "conveyor.run"}}')
   .split("\n").filter(Boolean).map((line) => line.split(" ") as [string, string])
   .filter(([, label]) => label === runId || label.startsWith(`${runId}-`)).map(([name]) => name);
 

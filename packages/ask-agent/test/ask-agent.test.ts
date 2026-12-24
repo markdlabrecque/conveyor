@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { appendFileSync } from "node:fs";
 import { test } from "node:test";
-import { costFile, fixedTools, refusal, settings, spentLast24h, TOOLS } from "@foundry/ask-agent";
+import { costFile, fixedTools, refusal, settings, spentLast24h, TOOLS } from "@conveyor/ask-agent";
 import { replayed } from "../../ask/test/recordings.ts";
 import { ROOT, serving } from "./support.ts";
 
@@ -24,11 +24,11 @@ test("the agent's tools are the eight read tools and no other", async () => {
 });
 
 test("any tool beyond the eight is refused, as is a missing one, another server or another model", () => {
-  const init = { model: "claude-sonnet-5-5", tools: EIGHT.map((t) => `mcp__foundry__${t}`), mcp_servers: [{ name: "foundry", status: "connected" }] };
+  const init = { model: "claude-sonnet-5-5", tools: EIGHT.map((t) => `mcp__conveyor__${t}`), mcp_servers: [{ name: "conveyor", status: "connected" }] };
   const check = (more: object) => refusal({ ...init, ...more }, "claude-sonnet-5-5");
   assert.equal(check({}), null);
-  for (const tool of ["Bash", "Read", "mcp__foundry__run_start", "mcp__other__now"]) assert.match(check({ tools: [...init.tools, tool] })!, new RegExp(`also reports ${tool}$`));
-  assert.match(check({ tools: init.tools.slice(1) })!, /no tool mcp__foundry__now/);
+  for (const tool of ["Bash", "Read", "mcp__conveyor__run_start", "mcp__other__now"]) assert.match(check({ tools: [...init.tools, tool] })!, new RegExp(`also reports ${tool}$`));
+  assert.match(check({ tools: init.tools.slice(1) })!, /no tool mcp__conveyor__now/);
   assert.match(check({ mcp_servers: [...init.mcp_servers, { name: "other", status: "connected" }] })!, /tools alone/);
   assert.match(check({ model: "claude-opus-5-5" })!, /would use model "claude-opus-5-5"/);
 });
@@ -37,7 +37,7 @@ test("the settings are the plan's model and limits, with no spending limit", () 
   assert.deepEqual(settings(), { model: "claude-sonnet-5-5", turns: 12, usd: 0.5, minutes: 2, idleMinutes: 30, dailyUsd: null });
 });
 
-test("a question is taken only from Foundry's own page on this computer, as JSON", async () => {
+test("a question is taken only from Conveyor's own page on this computer, as JSON", async () => {
   const box = unused();
   const served = await serving({ sandbox: box.sandbox });
   try {

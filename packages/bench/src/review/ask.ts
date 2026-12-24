@@ -1,12 +1,12 @@
 // The one place the reviewer's prompt is rendered and sent to a model for a recorded change. review.journey.ts and
-// `foundry bench review` both go through it, so a score is for the prompt that journey checks.
+// `convey bench review` both go through it, so a score is for the prompt that journey checks.
 import { spawn } from "node:child_process";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { FIXED_ENV } from "../../../agent/src/claude.ts";
 import { renderPrompt } from "../../../agent/src/prompt.ts";
-import { tempFolder, type Definitions, type Json } from "@foundry/kernel";
+import { namedEnv, tempFolder, type Definitions, type Json } from "@conveyor/kernel";
 
 export interface ReviewInput {
   ticket: { id: string; title: string; body: string; comments?: Json };
@@ -82,13 +82,13 @@ export async function askReviewer(input: { command?: string; model: string; prom
 
 /**
  * The same review on Pi, for a reviewer that says `backend: pi`: `pi --mode rpc` on this computer with no tools and no
- * repository, the captain's pi-claude-subscription extension (FOUNDRY_PI_EXTENSION names its index.ts) and Foundry's own,
+ * repository, the captain's pi-claude-subscription extension (CONVEYOR_PI_EXTENSION names its index.ts) and Conveyor's own,
  * which holds the review schema. The Claude setup token is the caller's, as `claude` reads it above.
  */
 export async function askReviewerPi(input: { model: string; prompt: string; system: string; schema: Json; env?: NodeJS.ProcessEnv; timeoutMs?: number }): Promise<ReviewAnswer> {
   const env = input.env ?? reviewerEnv();
-  const extension = process.env.FOUNDRY_PI_EXTENSION;
-  if (!extension) throw new Error("a reviewer on Pi needs FOUNDRY_PI_EXTENSION, the path of pi-claude-subscription's index.ts");
+  const extension = namedEnv("PI_EXTENSION");
+  if (!extension) throw new Error("a reviewer on Pi needs CONVEYOR_PI_EXTENSION, the path of pi-claude-subscription's index.ts");
   const dir = tempFolder("review-pi");
   const started = Date.now();
   try {
@@ -96,10 +96,10 @@ export async function askReviewerPi(input: { model: string; prompt: string; syst
     writeFileSync(join(dir, "system.md"), input.system);
     const args = ["--mode", "rpc", "--agent-dir", join(dir, "pi"), "--session-dir", join(dir, "sessions"), "--model", `pi-claude-subscription/${input.model}`, "--thinking", "medium",
       "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-themes", "--no-context-files", "--no-approve", "--no-mcp", "--offline",
-      "--extension", extension, "--extension", fileURLToPath(new URL("../../../agent/pi/foundry-extension.mjs", import.meta.url)),
+      "--extension", extension, "--extension", fileURLToPath(new URL("../../../agent/pi/conveyor-extension.mjs", import.meta.url)),
       "--tools", "StructuredOutput", ...(input.system ? ["--append-system-prompt", join(dir, "system.md")] : [])];
-    const child = spawn(process.env.FOUNDRY_PI ?? "pi", args, {
-      cwd: dir, env: { ...env, HOME: dir, TMPDIR: dir, FOUNDRY_PI_CONFIG: join(dir, "config.json"), PI_OFFLINE: "1" }, stdio: ["pipe", "pipe", "pipe"],
+    const child = spawn(namedEnv("PI") || "pi", args, {
+      cwd: dir, env: { ...env, HOME: dir, TMPDIR: dir, CONVEYOR_PI_CONFIG: join(dir, "config.json"), PI_OFFLINE: "1" }, stdio: ["pipe", "pipe", "pipe"],
     });
     let result: { blocking?: unknown; notes?: unknown } | undefined;
     let cost = 0;

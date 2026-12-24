@@ -12,7 +12,7 @@ export type EventType =
   | "run.retried"
   /** The scheduler holds a queued run back; payload: reason, capUsd, spentUsd. */
   | "run.held"
-  /** The run's ticket id was renamed by `foundry tickets migrate`; payload: ticket, legacy (the old id, or null when undone). */
+  /** The run's ticket id was renamed by `convey tickets migrate`; payload: ticket, legacy (the old id, or null when undone). */
   | "run.renamed"
   | "step.started" | "step.finished" | "step.interrupted"
   | "stage.started" | "stage.finished"
@@ -68,7 +68,7 @@ export interface RunRow {
   finishedAt: number | null;
   /** When a parked run goes on. */
   resumeAt?: number | null;
-  /** The id the ticket had before `foundry tickets migrate`, such as GH-85; it still finds the run. */
+  /** The id the ticket had before `convey tickets migrate`, such as GH-85; it still finds the run. */
   legacyTicket?: string | null;
 }
 

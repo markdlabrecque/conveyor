@@ -2,7 +2,7 @@
 // branches on its typed result; a changed tool schema without a new lock is
 // refused by validation; a tool outside the allowed list is refused", with a
 // small server kept here and one published server - and its rules: a version
-// pin, `foundry mcp lock`, and the lock file's hash in the run manifest.
+// pin, `convey mcp lock`, and the lock file's hash in the run manifest.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -10,8 +10,8 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { hashOf, loadDefinitions, SqliteJournal, type McpServer } from "@foundry/kernel";
-import { McpSteps } from "@foundry/mcp-steps";
+import { hashOf, loadDefinitions, SqliteJournal, type McpServer } from "@conveyor/kernel";
+import { McpSteps } from "@conveyor/mcp-steps";
 import { commitAll, runsIn, sandbox, write, type Sandbox } from "../../kernel/test/support.ts";
 
 const TRACKER = fileURLToPath(new URL("tracker-server.ts", import.meta.url));
@@ -23,16 +23,16 @@ const tracker = (extra: string[] = [], allowed = ["triage"], version = "1.2.0") 
 const everything = `export const everything = mcpServer("everything", ${JSON.stringify({
   command: ["node", EVERYTHING], version: "2.0.0", tools: ["get-structured-content", "echo"],
 })});\n`;
-const registry = (...servers: string[]) => `import { mcpServer } from "@foundry/kernel";\n${servers.join("")}`;
+const registry = (...servers: string[]) => `import { mcpServer } from "@conveyor/kernel";\n${servers.join("")}`;
 
 const workflow = (id: string, steps: string, flow: string) =>
-  `import { branch, command, mcpTool, stop, workflow } from "@foundry/kernel";\nexport default workflow("${id}", { steps: ${steps}, flow: ${flow} });\n`;
+  `import { branch, command, mcpTool, stop, workflow } from "@conveyor/kernel";\nexport default workflow("${id}", { steps: ${steps}, flow: ${flow} });\n`;
 
 /** The greeter project, with its workflow replaced by one that calls MCP tools. */
 function factory(files: { [path: string]: string }): Sandbox {
   const box = sandbox();
   write(box.factory, {
-    "factory/projects/greeter.ts": `import { project } from "@foundry/kernel";\nexport default project("greeter", { repo: "../greeter", environment: "node-24", gates: [{ name: "test", run: "true" }], workflow: "triaged" });\n`,
+    "factory/projects/greeter.ts": `import { project } from "@conveyor/kernel";\nexport default project("greeter", { repo: "../greeter", environment: "node-24", gates: [{ name: "test", run: "true" }], workflow: "triaged" });\n`,
     ...files,
   });
   return box;

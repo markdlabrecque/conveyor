@@ -9,9 +9,9 @@ import assert from "node:assert/strict";
 import { before, describe, it, type TestContext } from "node:test";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { SqliteJournal } from "@foundry/kernel";
-import { loadCases, loadStarts, runBench, runRole } from "@foundry/bench";
-import { DockerExecutor } from "@foundry/sandbox";
+import { SqliteJournal } from "@conveyor/kernel";
+import { loadCases, loadStarts, runBench, runRole } from "@conveyor/bench";
+import { DockerExecutor } from "@conveyor/sandbox";
 import { factoryWithTwoPrompts } from "./support.ts";
 import { exampleBackend, wholeRunBackend } from "./role-support.ts";
 import { scratch } from "../../kernel/test/scratch.ts";
@@ -28,7 +28,7 @@ it("the cases with a browser hold three checker starts and three judge starts, e
     "browser-checks/checker", "browser-checks/judge-check-wrong", "browser-checks/judge-page-wrong",
     "signup-form/checker", "sold-out-badge/checker", "sold-out-badge/judge-mixed",
   ]);
-  assert.deepEqual(starts.filter((s) => !s.input).map((s) => s.id), [], "run foundry bench pin with the Docker executor");
+  assert.deepEqual(starts.filter((s) => !s.input).map((s) => s.id), [], "run convey bench pin with the Docker executor");
 });
 
 /** Each trial's verdict and the check's own account, in the run's output, so a reader sees a wrong answer fail and why. */

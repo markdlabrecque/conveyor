@@ -2,7 +2,7 @@
 // changes nothing. A project may name shared workflows (`workflows`) and hold custom
 // ones of its own (`projectWorkflows`); definitions that have neither list the shared
 // table's default and the workflows the project's labels pick.
-import type { Definitions, Project, Workflow } from "@foundry/kernel";
+import { byEitherName, type Definitions, type Project, type Workflow } from "@conveyor/kernel";
 
 export interface WorkflowRow {
   slug: string;
@@ -34,7 +34,7 @@ export function workflowList(defs: Definitions): WorkflowList {
   const tables = defs as Tables;
   const projects = Object.values(defs.projects).sort((a, b) => a.id.localeCompare(b.id)).map((p) => {
     const project = p as Shared;
-    const custom = tables.projectWorkflows?.[project.id] ?? {};
+    const custom = byEitherName(tables.projectWorkflows ?? {}, project.id) ?? {};
     const slugs = new Set([project.workflow, ...(project.workflows ?? []), ...Object.keys(custom), ...Object.values(project.labels ?? {})]);
     const workflows = [...slugs].map((slug): WorkflowRow => {
       const own = Object.hasOwn(custom, slug) ? custom[slug] : undefined;

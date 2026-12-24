@@ -1,4 +1,4 @@
-// Intent: "When setting up a project with Foundry, it should copy in the default workflows." Setup copies the careful
+// Intent: "When setting up a project with Conveyor, it should copy in the default workflows." Setup copies the careful
 // and quick defaults into the project's own folder as YAML; the project owns them, and setup never overwrites them.
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
@@ -7,10 +7,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { loadDefinitions, parseTicket, selectWorkflow, validate } from "@foundry/kernel";
+import { loadDefinitions, parseTicket, selectWorkflow, validate } from "@conveyor/kernel";
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
-const CLI = join(ROOT, "packages/cli/src/foundry.ts");
+const CLI = join(ROOT, "packages/cli/src/conveyor.ts");
 
 function scratch(t: { after: (fn: () => void) => void }): string {
   const tmp = mkdtempSync(join(tmpdir(), "project-setup-"));
@@ -21,7 +21,7 @@ function scratch(t: { after: (fn: () => void) => void }): string {
 }
 
 const setup = (tmp: string, id = "shop") => new Promise<{ code: number; out: string }>((resolve) => {
-  const env = { ...process.env, FOUNDRY_HOME: "", NODE_TEST_CONTEXT: "" };
+  const env = { ...process.env, CONVEYOR_HOME: "", NODE_TEST_CONTEXT: "" };
   execFile(process.execPath, [CLI, "project", "setup", id, "--repo", "../shop", "--factory", tmp, "--data", join(tmp, "data")], { env },
     (error, stdout, stderr) => resolve({ code: error ? Number(error.code) : 0, out: stdout + stderr }));
 });
@@ -52,7 +52,7 @@ test("project setup copies the default workflows in as YAML the project owns", a
   const shop = defs.projects.shop!;
   assert.equal(shop.repo, "../shop");
   assert.equal(selectWorkflow(shop, parseTicket({ id: "T-1", title: "x" })), "shop-ticket-to-merge-request");
-  assert.equal(selectWorkflow(shop, parseTicket({ id: "T-2", title: "x", labels: ["foundry:quick"] })), "shop-quick-merge-request");
+  assert.equal(selectWorkflow(shop, parseTicket({ id: "T-2", title: "x", labels: ["conveyor:quick"] })), "shop-quick-merge-request");
 
   // The project owns its copies: an edit survives setup run again.
   const quick = join(own, "quick-merge-request.yaml");

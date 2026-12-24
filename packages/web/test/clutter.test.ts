@@ -1,4 +1,4 @@
-// Intent: the task "Streamline the Foundry web UI so it is less cluttered when there are
+// Intent: the task "Streamline the Conveyor web UI so it is less cluttered when there are
 // many runs": one count and a proportion bar per outcome, tickets shown by default only for
 // exceptions (failed, cancelled, stuck), delivered runs folded into a single count, and bar
 // charts that start with the newest 10-15 runs with a way to show more.

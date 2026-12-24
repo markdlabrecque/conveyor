@@ -26,7 +26,7 @@ function hookKernelImport(): void {
   const url = new URL("./index.ts", import.meta.url).href;
   registerHooks({
     resolve: (specifier, context, next) =>
-      specifier === "@foundry/kernel" ? { url, shortCircuit: true } : next(specifier, context),
+      specifier === "@conveyor/kernel" || specifier === "@foundry/kernel" ? { url, shortCircuit: true } : next(specifier, context),
   });
 }
 

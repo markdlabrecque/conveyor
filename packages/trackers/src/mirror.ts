@@ -1,7 +1,7 @@
 // The bare copy of a hosted repository that runs take their base commit from.
-// The poll and `foundry project check` make it, and bring it up to date, the same way.
+// The poll and `convey project check` make it, and bring it up to date, the same way.
 import { mkdir, stat } from "node:fs/promises";
-import { git } from "@foundry/kernel";
+import { bothNames, git } from "@conveyor/kernel";
 
 export interface MirrorSource {
   repository: string;
@@ -13,13 +13,15 @@ export interface MirrorSource {
 
 /**
  * Why `dir` cannot be brought up to date as the copy of `repository`, or null. The fetch overwrites and removes
- * branches, so only a copy Foundry made is touched. Null too when there is nothing at `dir` yet.
+ * branches, so only a copy Conveyor made is touched. Null too when there is nothing at `dir` yet.
  */
 export async function foreignCopy(dir: string, repository: string): Promise<string | null> {
   if (!(await stat(dir).catch(() => null))) return null;
-  const made = await git(dir, "config", "--local", "--get", "foundry.mirror").catch(() => "");
-  if (made.trim() === repository) return null;
-  return `${dir} is not Foundry's copy of ${repository}. Move it away: Foundry makes its own there`;
+  for (const mark of bothNames("conveyor.mirror")) {
+    const made = await git(dir, "config", "--local", "--get", mark).catch(() => "");
+    if (made.trim() === repository) return null;
+  }
+  return `${dir} is not Conveyor's copy of ${repository}. Move it away: Conveyor makes its own there`;
 }
 
 const updating = new Map<string, Promise<unknown>>();
@@ -42,7 +44,7 @@ async function fetchInto(dir: string, source: MirrorSource): Promise<void> {
   if (!(await stat(dir).catch(() => null))) {
     await mkdir(dir, { recursive: true });
     await source.git(dir, "init", "--quiet", "--bare");
-    await source.git(dir, "config", "foundry.mirror", source.repository);
+    await source.git(dir, "config", "conveyor.mirror", source.repository);
   }
   await source.git(dir, "fetch", "--quiet", "--prune", "--no-tags", source.remote, "+refs/heads/*:refs/heads/*");
   await source.git(dir, "symbolic-ref", "HEAD", `refs/heads/${branch}`);

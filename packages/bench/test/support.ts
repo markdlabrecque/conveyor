@@ -5,8 +5,8 @@
 import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { AgentBackend, Executor, Json, RunSpec, Workspace } from "@foundry/kernel";
-import { LocalExecutor } from "@foundry/kernel";
+import type { AgentBackend, Executor, Json, RunSpec, Workspace } from "@conveyor/kernel";
+import { LocalExecutor } from "@conveyor/kernel";
 import { commitAll, git } from "../../kernel/test/support.ts";
 import { scratch } from "../../kernel/test/scratch.ts";
 

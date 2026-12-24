@@ -1,4 +1,4 @@
-// The Ask agent's addresses, behind `foundry serve`:
+// The Ask agent's addresses, behind `convey serve`:
 //   GET  /api/ask       the last 24 hours' spending, its limit, and whether a question is running
 //   POST /api/ask       {question, session?, run?}; streams one JSON object a line
 //   POST /api/ask/stop  {session}; ends the question under way
@@ -7,9 +7,9 @@
 import { randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { readFileSync } from "node:fs";
-import { pageOrigin } from "@foundry/kernel";
-import type { AskTool, Source } from "@foundry/ask";
-import type { Box } from "@foundry/sandbox";
+import { pageOrigin } from "@conveyor/kernel";
+import type { AskTool, Source } from "@conveyor/ask";
+import type { Box } from "@conveyor/sandbox";
 import { ask, fixedTools, type Answered, type Conversation, type Settings } from "./agent.ts";
 import { record, spentLast24h } from "./costs.ts";
 
@@ -153,7 +153,7 @@ export function askService(options: AskOptions): AskService {
           return json(response, 200, { spentUsd, limitUsd, busy });
         }
         if (request.method !== "POST") return json(response, 405, { error: "POST only" });
-        if (request.headers.origin !== origin) return json(response, 403, { error: "only Foundry's own page may ask" });
+        if (request.headers.origin !== origin) return json(response, 403, { error: "only Conveyor's own page may ask" });
         if ((request.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase() !== "application/json") return json(response, 415, { error: "the body must be JSON" });
         const text = await read(request);
         if (text === null) return json(response, 413, { error: "the body is too large" });

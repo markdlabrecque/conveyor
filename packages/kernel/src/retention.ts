@@ -1,11 +1,11 @@
-// Removes what Foundry made and no longer needs: the workspace and the files of
-// a run that ended long ago, and Foundry's own images that no unfinished run
+// Removes what Conveyor made and no longer needs: the workspace and the files of
+// a run that ended long ago, and Conveyor's own images that no unfinished run
 // uses. The journal is never touched, nor is anything of a run that has not ended.
 import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { JournalStore } from "./journal.ts";
 
-/** A Docker image Foundry labelled. */
+/** A Docker image Conveyor labelled. */
 export interface ImageInfo {
   id: string;
   createdAt: number;
@@ -22,7 +22,7 @@ export interface Retention {
   workspacesMs: number;
   /** The rest of its files, its artifacts, go this long after it ended. */
   artifactsMs: number;
-  /** An image Foundry built goes this long after it was made, when no unfinished run uses it. */
+  /** An image Conveyor built goes this long after it was made, when no unfinished run uses it. */
   imagesMs: number;
 }
 

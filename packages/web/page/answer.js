@@ -18,7 +18,7 @@ export function pieces(text, runs) {
   const pages = new Map(runs.map((run) => [run.runId, run.runId]));
   for (const ticket of new Set(runs.map((run) => run.ticket))) {
     const of = runs.filter((run) => run.ticket === ticket);
-    if (TICKET.test(ticket) && new Set(of.map((run) => run.project)).size === 1) pages.set(ticket, of[0].runId);
+    if (TICKET.test(ticket) && new Set(of.map((run) => run.project.replace(/^foundry$/, "conveyor"))).size === 1) pages.set(ticket, of[0].runId);
   }
   const out = [];
   let plain = "";

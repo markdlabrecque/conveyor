@@ -6,10 +6,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { ClaudeCode } from "@foundry/agent";
-import { Engine, loadDefinitions, replay, SqliteJournal, type Ticket } from "@foundry/kernel";
-import { DockerExecutor } from "@foundry/sandbox";
-import { LocalForge, TicketDeliverer } from "@foundry/trackers";
+import { ClaudeCode } from "@conveyor/agent";
+import { Engine, loadDefinitions, replay, SqliteJournal, type Ticket } from "@conveyor/kernel";
+import { DockerExecutor } from "@conveyor/sandbox";
+import { LocalForge, TicketDeliverer } from "@conveyor/trackers";
 import { CREDENTIAL, withStandIn, type Asked, type Turn } from "../../agent/test/support.ts";
 import { played } from "./harness.ts";
 import { box, BROKEN, FIXED, git, ticket } from "./support.ts";
@@ -48,7 +48,7 @@ async function through(work: Ticket, rest: Turn[]) {
 test("a ticket becomes a branch and a merge request from steps run in containers", async () => {
   const run = await through(ticket("slug-spaces"), [writes(FIXED), CHANGE, structured({ blocking: [], notes: [], made_up: [] })]);
   assert.equal(run.state, "delivered", run.errors.join("\n"));
-  const branch = "foundry/sa-1-slugs-keep-extra-spaces-as-dashes";
+  const branch = "conveyor/sa-1-slugs-keep-extra-spaces-as-dashes";
   assert.equal(git(run.made.forge, "show", `${branch}:src/slug.js`), FIXED.trim());
   const text = readFileSync(join(run.made.forge, "change-requests", `${branch.replace("/", "--")}.md`), "utf8");
   assert.match(text, /- Gates passed: test, style\n/);
@@ -65,7 +65,7 @@ test("a ticket whose tests cannot pass needs a person after two fix rounds, from
   const end = run.events.findLast((e) => e.type === "run.finished")!;
   assert.match(end.payload.reason, /"verify" still fails after 2 rounds/);
   assert.match(end.payload.stopped.output.results[0].output, /Release Notes/);
-  assert.equal(git(run.made.forge, "branch", "--list", "foundry/*"), "");
+  assert.equal(git(run.made.forge, "branch", "--list", "conveyor/*"), "");
 });
 
 // Defect found by the Registry's merge request !288: its revision failed at the merge step with "not something we can
@@ -75,12 +75,12 @@ test("a conflicting merge request is merged with its base branch in a container,
   const t = await played("gitlab", { revises: [both] }, ["alice"], undefined, undefined, undefined, { executor: new DockerExecutor({}), waitMs: 5 * 60_000 });
   const run = t.start();
   await run.tick();
-  t.say("alice", `/foundry approve ${t.plan()}`);
+  t.say("alice", `/convey approve ${t.plan()}`);
   await run.tick();
   const first = t.head();
   t.pushAs("main", { "src/slug.js": 'export function slug(title = "") {\n  return title.toLowerCase().replaceAll(" ", "-");\n}\n' }, "fix: default the title");
   const base = t.head("main");
-  t.say("alice", "/foundry revise");
+  t.say("alice", "/convey revise");
   await run.tick();
   const revision = (await run.runs()).find((r) => r.workflow === "revise-and-merge-base");
   assert.equal(revision?.state, "delivered", revision?.reason ?? "no revision ran");

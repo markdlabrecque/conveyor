@@ -1,4 +1,4 @@
-// The Foundry desktop app: one window that shows Foundry's page once the
+// The Conveyor desktop app: one window that shows Conveyor's page once the
 // address answers, and the app's own status screen while it does not.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -29,7 +29,7 @@ struct Inner {
     showing_page: bool,
     /// Set while the person reads About or types an address.
     view: Option<&'static str>,
-    /// Where in Foundry's page the person was, to go back there.
+    /// Where in Conveyor's page the person was, to go back there.
     last_page: Option<Url>,
 }
 
@@ -54,7 +54,7 @@ struct Status {
 fn log(app: &AppHandle, line: &str) {
     eprintln!("{line}");
     let Ok(dir) = app.path().app_log_dir() else { return };
-    let path = dir.join("foundry.log");
+    let path = dir.join("conveyor.log");
     // Start over rather than grow without end.
     if std::fs::metadata(&path).is_ok_and(|m| m.len() > 1_000_000) {
         let _ = std::fs::remove_file(&path);
@@ -97,7 +97,7 @@ fn navigate(app: &AppHandle, url: Url) {
     }
 }
 
-/// Leaves Foundry's page for the status screen, remembering where the person was.
+/// Leaves Conveyor's page for the status screen, remembering where the person was.
 fn show_status_screen(app: &AppHandle) {
     let shared = app.state::<Shared>();
     let here = app.get_webview_window("main").and_then(|w| w.url().ok());
@@ -159,7 +159,7 @@ fn open_outside(app: &AppHandle, url: &Url) {
     }
 }
 
-/// The window holds the status screen and Foundry's own page. Anything else
+/// The window holds the status screen and Conveyor's own page. Anything else
 /// goes to the default browser.
 fn may_navigate(app: &AppHandle, url: &Url) -> bool {
     let address = app.state::<Shared>().inner.lock().unwrap().address.clone();
@@ -217,7 +217,7 @@ fn back(shared: State<Shared>) {
 }
 
 fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
-    let about = MenuItem::with_id(app, "about", "About Foundry", true, None::<&str>)?;
+    let about = MenuItem::with_id(app, "about", "About Conveyor", true, None::<&str>)?;
     let address = MenuItem::with_id(app, "address", "Change address…", true, None::<&str>)?;
     let reload = MenuItem::with_id(app, "reload", "Reload", true, Some("CmdOrCtrl+R"))?;
     let line = PredefinedMenuItem::separator(app)?;
@@ -225,7 +225,7 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     {
         let quit = PredefinedMenuItem::quit(app, None)?;
         let hide = PredefinedMenuItem::hide(app, None)?;
-        let own = Submenu::with_items(app, "Foundry", true, &[&about, &address, &reload, &line, &hide, &quit])?;
+        let own = Submenu::with_items(app, "Conveyor", true, &[&about, &address, &reload, &line, &hide, &quit])?;
         // Without an Edit menu, macOS gives a window no copy or paste keys.
         let edit = Submenu::with_items(app, "Edit", true, &[
             &PredefinedMenuItem::undo(app, None)?,
@@ -246,7 +246,7 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     {
         // Linux has no predefined Quit item.
         let quit = MenuItem::with_id(app, "quit", "Quit", true, Some("CmdOrCtrl+Q"))?;
-        let own = Submenu::with_items(app, "Foundry", true, &[&about, &address, &reload, &line, &quit])?;
+        let own = Submenu::with_items(app, "Conveyor", true, &[&about, &address, &reload, &line, &quit])?;
         Menu::with_items(app, &[&own])
     }
 }
@@ -295,12 +295,12 @@ fn main() {
                 view: None,
                 last_page: None,
             };
-            log(&handle, &format!("Foundry {} at {}", app.package_info().version, inner.address));
+            log(&handle, &format!("Conveyor {} at {}", app.package_info().version, inner.address));
             app.manage(Shared { inner: Mutex::new(inner), wake });
 
             let (navigating, opening, loading) = (handle.clone(), handle.clone(), handle.clone());
             WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                .title("Foundry")
+                .title("Conveyor")
                 .inner_size(1200.0, 820.0)
                 .min_inner_size(360.0, 480.0)
                 .on_navigation(move |url| may_navigate(&navigating, url))
@@ -319,5 +319,5 @@ fn main() {
             Ok(())
         })
         .run(tauri::generate_context!())
-        .expect("failed to run the Foundry app");
+        .expect("failed to run the Conveyor app");
 }

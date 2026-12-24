@@ -8,7 +8,7 @@ import { copyFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { gate, projectGates, type GateCommand } from "@foundry/kernel";
+import { gate, projectGates, type GateCommand } from "@conveyor/kernel";
 import { commitAll, write } from "../../kernel/test/support.ts";
 import { outputs, runGraph, sandbox, step } from "./support.ts";
 
@@ -25,8 +25,8 @@ test("a test that a change breaks is charged to it, though tests that need Docke
   const box = sandbox();
   copyFileSync(join(environments, "seymour.Dockerfile"), join(box.factory, "factory/environments/seymour.Dockerfile"));
   write(box.factory, {
-    "factory/environments/node.ts": `import { environment } from "@foundry/kernel";\nexport default environment("node-24", { dockerfile: "seymour.Dockerfile" });\n`,
-    "factory/projects/greeter.ts": `import { project } from "@foundry/kernel";\nexport default project("greeter", ${JSON.stringify({
+    "factory/environments/node.ts": `import { environment } from "@conveyor/kernel";\nexport default environment("node-24", { dockerfile: "seymour.Dockerfile" });\n`,
+    "factory/projects/greeter.ts": `import { project } from "@conveyor/kernel";\nexport default project("greeter", ${JSON.stringify({
       repo: "../greeter", environment: "node-24", workflow: "fix-and-test", gates: gates.filter((g) => g.name === "test"),
     })});\n`,
   });

@@ -1,11 +1,11 @@
-// Intent: FND-13 - "A workflows tab in the desktop app to see the available workflows for each project";
+// Intent: CNV-13 - "A workflows tab in the desktop app to see the available workflows for each project";
 // "Per project: name, slug, default marker, which labels pick it"; "UI notes custom workflows are per project".
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { request } from "node:http";
 import { after, before, test } from "node:test";
-import type { Definitions, Project, Workflow } from "@foundry/kernel";
-import { serveView, workflowList } from "@foundry/web";
+import type { Definitions, Project, Workflow } from "@conveyor/kernel";
+import { serveView, workflowList } from "@conveyor/web";
 import { sandbox } from "../../kernel/test/support.ts";
 // @ts-expect-error The page's own script, served as it is.
 import { WORKFLOWS_NOTE, workflowRows, workflowsPage } from "../page/workflows.js";

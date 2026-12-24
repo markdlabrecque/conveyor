@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
-import { hashOf, type Json } from "@foundry/kernel";
+import { hashOf, type Json } from "@conveyor/kernel";
 import type { BenchCase } from "../cases.ts";
 import type { Expects } from "./expects.ts";
 import { KINDS, SEVERITIES, type Label } from "../review/set.ts";

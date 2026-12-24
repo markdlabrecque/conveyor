@@ -10,11 +10,11 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { before, test } from "node:test";
-import { Engine, loadDefinitions, replay, SqliteJournal, type Ticket } from "@foundry/kernel";
-import { LocalForge, TicketDeliverer } from "@foundry/trackers";
+import { Engine, loadDefinitions, replay, SqliteJournal, type Ticket } from "@conveyor/kernel";
+import { LocalForge, TicketDeliverer } from "@conveyor/trackers";
 import { BROKEN, box, commitAll, FIXED, git, playedModel, ticket, write, type Play } from "./support.ts";
 
-// The gates' own `node --test` must fail like one, also while Foundry's tests run
+// The gates' own `node --test` must fail like one, also while Conveyor's tests run
 // it. Removed once this file reports to the runner, which reads it on the way in.
 before(() => void delete process.env.NODE_TEST_CONTEXT);
 
@@ -43,7 +43,7 @@ async function start(play: Play, options: { box?: ReturnType<typeof box>; ticket
   return { box: made, engine, runId, state, approve, answer, events, calls: model.calls };
 }
 
-const BRANCH = "foundry/sa-1-slugs-keep-extra-spaces-as-dashes";
+const BRANCH = "conveyor/sa-1-slugs-keep-extra-spaces-as-dashes";
 const finished = async (run: Awaited<ReturnType<typeof start>>) =>
   (await run.events()).filter((e) => e.type === "step.finished" && e.payload.final);
 
@@ -58,7 +58,7 @@ test("a ticket waits for its plan to be approved, then becomes a branch and a me
   const forge = run.box.forge;
   assert.equal(git(forge, "show", `${BRANCH}:src/slug.js`), FIXED.trim());
   assert.equal(git(forge, "rev-list", "--count", `main..${BRANCH}`), "1");
-  assert.equal(git(forge, "log", "-1", "--format=%an|%s", BRANCH), "Foundry|Slugs keep extra spaces as dashes");
+  assert.equal(git(forge, "log", "-1", "--format=%an|%s", BRANCH), "Conveyor|Slugs keep extra spaces as dashes");
 
   const text = readFileSync(join(forge, "change-requests", `${BRANCH.replace("/", "--")}.md`), "utf8");
   const [summary, forAgents] = text.split("<details><summary>For agents</summary>");
@@ -94,7 +94,7 @@ test("a ticket whose tests cannot pass needs a person after two fix rounds, with
   assert.match(end.payload.stopped.output.results[0].output, /Release Notes/);
   // The fixer is told which check failed and how.
   assert.match(JSON.stringify(run.calls[2]!.input.inputs.verify), /"failures":\["test"\]/);
-  assert.equal(git(run.box.forge, "branch", "--list", "foundry/*"), "", "nothing was delivered");
+  assert.equal(git(run.box.forge, "branch", "--list", "conveyor/*"), "", "nothing was delivered");
   assert.deepEqual((await replay(run.engine, run.runId)).difference, null);
   assert.equal(run.calls.length, 4, "replay called the model");
 });
@@ -217,7 +217,7 @@ test("a branch another run delivered is left as it is, and a repository that is 
   write(made.factory, { "factory/projects/sample.ts": readFileSync(join(made.factory, "factory/projects/sample.ts"), "utf8").replace("forge.git", "nowhere.git") });
   commitAll(made.factory, "chore: point at no forge");
   await assert.rejects(start({}, { box: made }), /nowhere\.git is not a bare git repository/);
-  assert.equal(existsSync(join(made.factory, ".foundry/example/nowhere.git")), false);
+  assert.equal(existsSync(join(made.factory, ".conveyor/example/nowhere.git")), false);
 });
 
 // Intent: the change rules' done-when - an edit to a CI file is blocked, fixed and delivered; one that stays
@@ -253,7 +253,7 @@ test("a CI edit that stays ends as needs_person with the rule named, and nothing
   assert.equal(await run.approve(), "waiting");
   assert.equal(await run.answer("protect", "reject"), "needs_person");
   assert.match((await run.engine.store.run(run.runId))!.reason!, /still fails after 2 rounds \(rule: protected-path\)/);
-  assert.equal(git(run.box.forge, "branch", "--list", "foundry/*"), "");
+  assert.equal(git(run.box.forge, "branch", "--list", "conveyor/*"), "");
   assert.deepEqual((await replay(run.engine, run.runId)).difference, null);
 });
 
@@ -272,7 +272,7 @@ test("a planted fake key is blocked by place and kind, and appears nowhere once 
   assert.match((await stuck.engine.store.run(stuck.runId))!.reason!, /\(rule: secret\)/);
   // Not in the journal, the artifacts the agents' inputs came from, or the forge.
   assert.equal((await text(stuck)).includes(FAKE_KEY), false);
-  assert.equal(git(stuck.box.forge, "branch", "--list", "foundry/*"), "");
+  assert.equal(git(stuck.box.forge, "branch", "--list", "conveyor/*"), "");
 });
 
 test("only a person's plan approval can allow a protected path, and the change request says it was allowed", async () => {
@@ -329,7 +329,7 @@ test("a protected file beside a failing test goes to the fixer first, and asks o
   assert.equal(await run.answer("protect", "approve"), "delivered");
 });
 
-// Intent: "A Foundry run keeps within its change-size limit without dropping ticket items, or stops early and says the
+// Intent: "A Conveyor run keeps within its change-size limit without dropping ticket items, or stops early and says the
 // ticket is too big." The numbers are those of the Seymour run that paid for a whole change and found out at its gates.
 const PAID = { files: 25, lines: 1391, why: "Upload, paste and drop each need a test. Split off paste and drop." };
 const SAID = "too big for one change: about 1391 lines in 25 files, and one change may hold 1000 lines in 30 files. Upload, paste and drop each need a test. Split off paste and drop.";
@@ -358,7 +358,7 @@ test("an agent's word that a ticket is too big stops nothing when its own number
   assert.equal("changeLimits" in run.calls.find((c) => c.agent === "reviewer")!.input, false, "a reviewer cannot say so, and is not told");
 });
 
-// Intent: "A Foundry run whose plan names a package its offline run cannot install stops at planning and says which
+// Intent: "A Conveyor run whose plan names a package its offline run cannot install stops at planning and says which
 // packages are missing", where Seymour #107 went on to build and paid for turns that changed nothing.
 const FONTS = ["@fontsource/instrument-sans", "@fontsource/instrument-serif"];
 

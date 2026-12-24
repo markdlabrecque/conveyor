@@ -1,16 +1,16 @@
 // Intent: the task that added the Now page - "one entry per ticket" from GET
 // /api/now with title, project, state, step, start, time in state, link and plan,
-// question or stop reason; "in progress = from when Foundry takes a ticket until
+// question or stop reason; "in progress = from when Conveyor takes a ticket until
 // its pull or merge request is merged or closed; stopped tickets stay until
 // started again or closed; cancelled ones leave"; "an approved plan waiting for a
-// slot counts as in line; paused or held runs sit on Foundry's side"; "record
+// slot counts as in line; paused or held runs sit on Conveyor's side"; "record
 // ticket.closed for every project"; "tests cover every state and that every
 // workflow step has a place". The runs are real engine runs against the played
 // trackers; only the model is played.
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
-import { loadDefinitions, Scheduler, StepError } from "@foundry/kernel";
-import { serveView, STATIONS, STEP_STATIONS, type Now, type NowTicket } from "@foundry/web";
+import { loadDefinitions, Scheduler, StepError } from "@conveyor/kernel";
+import { serveView, STATIONS, STEP_STATIONS, type Now, type NowTicket } from "@conveyor/web";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { played } from "../../trackers/test/harness.ts";
@@ -21,11 +21,11 @@ import { BROKEN, box, FIXED, commitAll, configure, write, type Play } from "../.
 const EMPTY = 'export const slug = () => "";\n';
 
 const views: Awaited<ReturnType<typeof serveView>>[] = [];
-// The gates' own `node --test` must fail like one, also while Foundry's tests run it.
+// The gates' own `node --test` must fail like one, also while Conveyor's tests run it.
 before(() => void delete process.env.NODE_TEST_CONTEXT);
 after(() => views.forEach((v) => (v.server.closeAllConnections(), v.server.close())));
 
-/** What the page reads of a played tracker's data folder, as `foundry serve` answers it. */
+/** What the page reads of a played tracker's data folder, as `convey serve` answers it. */
 async function reader(data: string) {
   const view = await serveView({ dataDir: data, gitlabUrl: "https://git.example.com/" });
   views.push(view);
@@ -52,7 +52,7 @@ async function start(play: Play = {}, kind: "github" | "gitlab" = "github", sett
     assert.ok(tickets.length <= 1, "a ticket shows once");
     return tickets[0] ?? null;
   };
-  const approve = () => t.say("alice", `/foundry approve ${t.plan()}`);
+  const approve = () => t.say("alice", `/convey approve ${t.plan()}`);
   const delivered = async () => {
     await run.tick();
     approve();
@@ -87,7 +87,7 @@ for (const kind of ["github", "gitlab"] as const) {
     assert.equal(plan.issueUrl, kind === "github" ? "https://github.com/markdlabrecque/foundry-pilot/issues/7" : `https://git.example.com/${PROJECT}/-/issues/7`);
     assert.equal(plan.change, null);
 
-    t.say("alice", `/foundry approve ${t.plan()}`);
+    t.say("alice", `/convey approve ${t.plan()}`);
     await run.tick();
     const open = (await ticket())!;
     assert.deepEqual(place(open), ["pr", "Pull request"]);
@@ -133,7 +133,7 @@ test("each step shows where it is while its agent works, and a revision keeps th
   const before = (await ticket())!;
   delete seen.reviewer;
 
-  made.t.say("alice", "/foundry revise Treat underscores as separators too.");
+  made.t.say("alice", "/convey revise Treat underscores as separators too.");
   await made.run.tick();
   assert.deepEqual(seen.reviser, ["building", "Build", "revise", 1]);
   const after = (await ticket())!;
@@ -185,7 +185,7 @@ test("a new ticket is in line, and the daily cap holds it there", async () => {
   assert.match(held.text!, /^daily cap \$0 reached/);
 });
 
-test("a usage limit pauses the ticket on Foundry's side, with the time it goes on", async () => {
+test("a usage limit pauses the ticket on Conveyor's side, with the time it goes on", async () => {
   const resumeAt = Date.now() + 3_600_000;
   const t = await played("github", {
     before: (agent) => {
@@ -195,7 +195,7 @@ test("a usage limit pauses the ticket on Foundry's side, with the time it goes o
   const run = t.start();
   const read = await reader(t.made.data);
   await run.tick();
-  t.say("alice", `/foundry approve ${t.plan()}`);
+  t.say("alice", `/convey approve ${t.plan()}`);
   await run.poll();
   const deadline = Date.now() + 30_000;
   while ((await run.runs())[0]!.state !== "parked") {
@@ -211,7 +211,7 @@ describe("a stopped ticket", () => {
     const made = await start();
     for (const reason of ["one", "two", "three"]) {
       await made.run.tick();
-      made.t.say("alice", `/foundry reject ${reason}`);
+      made.t.say("alice", `/convey reject ${reason}`);
     }
     await made.run.tick();
     assert.equal((await made.run.runs())[0]!.state, "needs_person");
@@ -233,7 +233,7 @@ describe("a stopped ticket", () => {
 
   test("shows once when it is started again, counting from the new run", async () => {
     const { t, run, ticket } = await rejected();
-    t.issue.labels.splice(0, t.issue.labels.length, "foundry:ready");
+    t.issue.labels.splice(0, t.issue.labels.length, "conveyor:ready");
     await run.tick();
     const [, second] = (await run.runs()).sort((a, b) => a.createdAt - b.createdAt);
     const n = (await ticket())!;
@@ -244,7 +244,7 @@ describe("a stopped ticket", () => {
 test("a cancelled ticket leaves", async () => {
   const { t, run, ticket } = await start();
   await run.tick();
-  t.say("alice", "/foundry cancel");
+  t.say("alice", "/convey cancel");
   await run.tick();
   assert.equal((await run.runs())[0]!.state, "cancelled");
   assert.equal(await ticket(), null);
@@ -267,7 +267,7 @@ test("a conflict is a person's until a revision clears it", async () => {
   t.pushAs("main", { "src/slug.js": "export const slug = (title) => title.toUpperCase();\n" }, "feat: shout");
   await run.tick();
   assert.deepEqual(place(await ticket()), ["conflict", "Pull request"]);
-  t.say("alice", "/foundry revise");
+  t.say("alice", "/convey revise");
   await run.tick();
   assert.deepEqual(place(await ticket()), ["pr", "Pull request"]);
 });
@@ -275,7 +275,7 @@ test("a conflict is a person's until a revision clears it", async () => {
 test("a revision that stops leaves the ticket stopped, still linked to its change request", async () => {
   const { t, run, ticket, delivered } = await start({ revises: [EMPTY], writes: [FIXED, EMPTY] });
   await delivered();
-  t.say("alice", "/foundry revise Break it.");
+  t.say("alice", "/convey revise Break it.");
   await run.tick();
   const revision = (await run.runs()).find((r) => r.workflow.startsWith("revise-"))!;
   assert.equal(revision.state, "needs_person");

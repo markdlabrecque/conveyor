@@ -1,10 +1,10 @@
 // Intent: a bug seen on a real ticket. The comment that asks for a plan's approval cut the plan's summary at 300
 // characters, so people read "JPEG and PNG behave as" and nothing after it. What people read above "For agents" ends at
-// a sentence or an ellipsis. The question is the one Foundry wrote for that ticket, without its steps and risks.
+// a sentence or an ellipsis. The question is the one Conveyor wrote for that ticket, without its steps and risks.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { GateRow, RunRow } from "@foundry/kernel";
-import { askText } from "@foundry/trackers";
+import type { GateRow, RunRow } from "@conveyor/kernel";
+import { askText } from "@conveyor/trackers";
 
 const TITLE = "Approve the plan for GH-46, WebP with EXIF orientation is measured turned but shown unturned?";
 const SUMMARY =

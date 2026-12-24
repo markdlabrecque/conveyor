@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { evaluate, redact, validate, type Definitions, type RuleSettings } from "@foundry/kernel";
+import { evaluate, redact, validate, type Definitions, type RuleSettings } from "@conveyor/kernel";
 import { commitAll, git, write } from "./support.ts";
 import { scratch } from "./scratch.ts";
 
@@ -141,7 +141,7 @@ test("a revision that merged its base branch in answers for its own work only, c
   assert.deepEqual(await check({ ...resolved, ...many }), ["change-size:block:(whole change)"]);
 });
 
-// Intent: "After each revision Foundry checks the whole pull or merge request against the project's change-size limit, not
+// Intent: "After each revision Conveyor checks the whole pull or merge request against the project's change-size limit, not
 // only the revision's own work"; "Lines that come from main do not count."
 test("a revision's size is that of the whole change request, and blocks only where the revision made one over the limit larger", async () => {
   const r = repo({ "src/a.js": "a\n" });

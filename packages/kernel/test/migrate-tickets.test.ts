@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { test } from "node:test";
-import { migrateTickets, SqliteJournal, ticketMatches } from "@foundry/kernel";
+import { migrateTickets, SqliteJournal, ticketMatches } from "@conveyor/kernel";
 import { scratch } from "./scratch.ts";
 
 const PROJECTS = {

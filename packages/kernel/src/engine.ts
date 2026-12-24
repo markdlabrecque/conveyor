@@ -1,5 +1,6 @@
 // The runner: it asks the router what is next, gives that step its input, runs
 // it and records it. Every step is recorded here, so a workflow cannot skip it.
+import { byEitherName, hasEitherName } from "./names.ts";
 import { randomBytes } from "node:crypto";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -176,13 +177,13 @@ export function workflowsOf(project: Project): string[] {
 
 /** A workflow as one project sees it: its own, from factory/workflows/<project>/, else a shared one. */
 export function workflowOf(definitions: Definitions, projectId: string, id: string): Workflow | undefined {
-  const own = definitions.projectWorkflows?.[projectId];
+  const own = byEitherName(definitions.projectWorkflows ?? {}, projectId);
   if (own && Object.hasOwn(own, id)) return own[id];
   return Object.hasOwn(definitions.workflows, id) ? definitions.workflows[id] : undefined;
 }
 
 export function selectWorkflow(project: Project, ticket: Ticket): string {
-  const match = Object.entries(project.labels ?? {}).find(([label]) => ticket.labels.includes(label));
+  const match = Object.entries(project.labels ?? {}).find(([label]) => hasEitherName(ticket.labels, label));
   return match ? match[1] : project.workflow;
 }
 
@@ -288,7 +289,7 @@ export class Engine {
     const { definitions, commit } = request.loaded;
     const errors = validate(definitions);
     if (errors.length) throw new ValidationError(errors);
-    const project = definitions.projects[request.project];
+    const project = byEitherName(definitions.projects, request.project);
     if (!project) throw new Error(`project "${request.project}" does not exist`);
     const ticket = parseTicket(request.ticket);
     const named = request.workflow === undefined ? undefined : workflowOf(definitions, project.id, request.workflow);
@@ -319,7 +320,7 @@ export class Engine {
     const bundle: Bundle = {
       workflow,
       project: { ...project, repo },
-      environment: definitions.environments[project.environment]!,
+      environment: byEitherName(definitions.environments, project.environment)!,
       lock: definitions.lock,
       mcp,
     };
@@ -982,7 +983,7 @@ export class Engine {
         return checked(done.output);
       }
       case "deliver": {
-        const key = `foundry:${runId}:${id}:${visit}`;
+        const key = `conveyor:${runId}:${id}:${visit}`;
         const deliverer = this.#backends.deliver!;
         // A run that merged the newest target branch is delivered on it; one that could not make that fit, as it was before.
         const fit = fitOf(bundle.workflow, past);

@@ -1,7 +1,7 @@
 // The standard workflow. The engine does snapshot, provision, setup and teardown
 // around every run and records each in the journal; the steps here are the rest.
 // Dependencies are installed by the environment's setup: a step has no network.
-import { agent, branch, deliver, gate, human, loop, MissingPackages, projectGates, settle, TooBig, update, workflow, type Json, type Schema } from "@foundry/kernel";
+import { agent, branch, deliver, gate, human, loop, MissingPackages, projectGates, settle, TooBig, update, workflow, type Json, type Schema } from "@conveyor/kernel";
 import { fixer, implementer, mender, planner, refiner, replanner, reviewer } from "../agents/agents.ts";
 
 const text = { type: "string" };
@@ -38,7 +38,7 @@ export default workflow("ticket-to-merge-request", {
     // are tried again, twice, with a fixed wait. A usage limit parks the run instead; see the README.
     plan: agent(planner, { out: Plan, retries: 2, backoff: "30s" }),
     // A plan that asks a question waits for the answer, then is made again with it.
-    clarify: human("{{ticket.id}}, {{ticket.title}}: Foundry needs an answer.\n{{plan.question}}", { choices: ["answer"], timeout: "7d" }),
+    clarify: human("{{ticket.id}}, {{ticket.title}}: Conveyor needs an answer.\n{{plan.question}}", { choices: ["answer"], timeout: "7d" }),
     refine: agent(refiner, { in: ["plan", "clarify"], out: Plan, revises: "plan", retries: 2, backoff: "30s" }),
     // The human gate: the plan is approved first, and a person reviews the merge request.
     approve: human(
