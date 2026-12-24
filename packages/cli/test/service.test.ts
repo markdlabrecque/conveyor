@@ -144,19 +144,21 @@ test("the unit's PATH is not the calling shell's, and a unit that is there keeps
     mkdirSync(data);
     writeFileSync(join(data, "service.json"), JSON.stringify({ source: base, factory: null, current: "e96a6d6884d3", previous: null }));
     process.env.XDG_CONFIG_HOME = join(base, "config");
-    process.env.PATH = [join(base, "session-bin"), before.PATH].join(delimiter);
+    const session = join(base, "session-bin");
+    process.env.PATH = [session, before.PATH].join(delimiter);
+    // The user manager is stood in: what a real one holds is the computer's own, and NixOS's has no /usr/bin.
+    mkdirSync(session);
+    writeFileSync(join(session, "systemctl"), `#!/bin/sh\necho '{"PATH":"/run/wrappers/bin:/run/current-system/sw/bin"}'\n`, { mode: 0o755 });
     const flags = { name: "conveyor-test-path", data, executor: "local" as const, credentials: join(base, "c"), stopSeconds: 3, start: false, retention: [] };
     const file = join(base, "config", "systemd", "user", "conveyor-test-path.service");
     const line = () => readFileSync(file, "utf8").split("\n").filter((l) => l.includes("PATH="));
 
     await refreshUnit(flags);
     const [written] = line();
-    assert.ok(written?.includes(`PATH=${dirname(process.execPath)}:`), `Node's folder comes first: ${written}`);
-    assert.ok(written.split(/[:"]/).includes("/usr/bin"), written);
-    assert.ok(!written.includes("session-bin"), written);
+    assert.equal(written, `Environment=PATH=${dirname(process.execPath)}:/run/wrappers/bin:/run/current-system/sw/bin`);
 
     const edited = 'Environment="PATH=%h/my tools:/usr/bin"';
-    writeFileSync(file, readFileSync(file, "utf8").replace(written, () => edited).replace("RestartSec=5", "RestartSec=6"));
+    writeFileSync(file, readFileSync(file, "utf8").replace(written!, () => edited).replace("RestartSec=5", "RestartSec=6"));
     await refreshUnit(flags);
     assert.deepEqual(line(), [edited]);
     assert.match(readFileSync(file, "utf8"), /^RestartSec=5$/m, "the rest of the unit is written again");
