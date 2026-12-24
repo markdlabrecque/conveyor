@@ -85,6 +85,8 @@ COPY --from=pi /opt/conveyor-pi /opt/conveyor-pi
 COPY --from=pi /usr/local/bin/node ${PI_NODE_DIR}/node
 RUN ${PI_NODE_DIR}/node --version >/dev/null 2>&1 || { apt-get update && apt-get install -y --no-install-recommends libstdc++6 && rm -rf /var/lib/apt/lists/*; }
 RUN ln -s /opt/pi/pi /usr/local/bin/pi && ${PI_NODE_DIR}/node --version && git --version && claude --version && pi --version && rg --version && fd --version && mkdir -p /workspace /home/conveyor && chown 1000:1000 /workspace /home/conveyor
+# A service rolled back to a version from before the rename looks under the old name, in an image built after it.
+RUN ln -s conveyor /home/foundry && ln -s conveyor-pi /opt/foundry-pi
 `;
 
 /** The id of the image a run of this environment uses, building it when needed. */

@@ -63,11 +63,9 @@ test("a command step runs in a hardened container that sees no credential, host 
   assert.deepEqual(objects(run.id), []);
 });
 
-// Defect found by the Affinity Client Registry's first project check: its tests commit with `git -c user.name=...` and
-// got Conveyor's name, because the container set GIT_AUTHOR_NAME, which outranks -c.
 // Intent: the rename of Foundry to Conveyor - a run that carries the old name goes on. It is pinned to an image
 // built before the rename, which is stood in by one with that image's mark, git and home folder.
-test("a run pinned to an image from before the rename goes on where this code looks for its home and Pi", { skip: !DOCKER && "no Docker", timeout: 600_000 }, async (t) => {
+test("a run pinned to an image from before the rename goes on where this code looks for its home and Pi", { timeout: 600_000 }, async (t) => {
   const box = sandbox();
   const before = execFileSync("docker", ["build", "--quiet", "--label", "foundry.owned=1", "-"], {
     encoding: "utf8",
@@ -84,8 +82,14 @@ test("a run pinned to an image from before the rename goes on where this code lo
   const found = await workspace.run(`echo kept > "$HOME/seen" && cat "$HOME/seen" && test -x ${PI_NODE_DIR}/node && test -f ${PI_EXTENSION_DIR}/index.ts`, AbortSignal.timeout(60_000));
   assert.equal(found.exitCode, 0, found.output);
   assert.equal(found.output.trim(), "kept");
+
+  // A rollback to the version that reads both names looks under the old one, in the image just built.
+  const old = await workspace.run(`test -x /opt/foundry-pi/bin/node && test -f /opt/foundry-pi/node_modules/pi-claude-subscription/index.ts && echo back > /home/foundry/back && cat "$HOME/back"`, AbortSignal.timeout(60_000));
+  assert.equal(old.output.trim(), "back", old.output);
 });
 
+// Defect found by the Affinity Client Registry's first project check: its tests commit with `git -c user.name=...` and
+// got Conveyor's name, because the container set GIT_AUTHOR_NAME, which outranks -c.
 test("a step's commits are Conveyor's by default and the author a command names wins", async () => {
   const box = sandbox();
   const run = runGraph(box, {
