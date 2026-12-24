@@ -325,7 +325,7 @@ sh desktop/install.sh --uninstall  # remove it
 
 On Linux it installs `~/.local/bin/conveyor-desktop`, an icon and a launcher entry. On macOS it builds one app for both Mac chips, signed ad hoc only, into `~/Applications/Conveyor.app`.
 
-The app asks `<address>/api/now` before it shows the page, and says what is wrong when there is no answer: Tailscale is off, the computer is not answering, the service is not running, or the address is wrong. It starts at `https://omarchy.tailc0e3c3.ts.net:4680`; change it with Change address in the Conveyor menu. The page it shows can call nothing in the app, and links to other sites open in the default browser.
+The app asks `<address>/api/now` before it shows the page, and says what is wrong when there is no answer: Tailscale is off, the computer is not answering, the service is not running, or the address is wrong. It starts at `https://nix.tailc0e3c3.ts.net:4680`; change it with Change address in the Conveyor menu. The page it shows can call nothing in the app, and links to other sites open in the default browser.
 
 The page comes live from the service, so the app has no updater. Its version is `packages/cli`'s.
 
