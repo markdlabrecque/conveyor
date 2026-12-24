@@ -2,8 +2,8 @@
 // systemd is played by scripts on PATH; git, npm, the version folders and the command file are real.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { delimiter, dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { commandFile, install, uninstall, versionDirectory, type ServiceFlags } from "../src/service.ts";
 import { commitAll, git, write } from "../../kernel/test/support.ts";
@@ -76,6 +76,37 @@ test("install run from the installed copy takes the checkout the service was ins
   await install(flags, { ...m.from, source: versionDirectory(flags.data, m.commit) });
   assert.equal(JSON.parse(readFileSync(join(flags.data, "service.json"), "utf8")).source, m.source);
   assert.equal(m.call().status, 0);
+
+  // A second service, installed through the first one's `convey`.
+  const second = m.flags("second");
+  await install(second, { ...m.from, source: versionDirectory(flags.data, m.commit) });
+  assert.equal(JSON.parse(readFileSync(join(second.data, "service.json"), "utf8")).source, m.source);
+
+  // The data folder named through a link, while the running copy knows itself by its real path.
+  const linked = join(m.base, "linked");
+  symlinkSync(flags.data, linked);
+  await install({ ...flags, data: linked }, { ...m.from, source: versionDirectory(flags.data, m.commit) });
+  assert.equal(JSON.parse(readFileSync(join(flags.data, "service.json"), "utf8")).source, m.source);
+  assert.equal(m.call().status, 0);
+});
+
+test("a convey that cannot be written or removed does not stop an install or an uninstall", { timeout: 60_000 }, async (t) => {
+  const m = machine(t);
+  const flags = m.flags("conveyor");
+  await install(flags, m.from);
+  const folder = dirname(commandFile());
+  chmodSync(folder, 0o555);
+  t.after(() => chmodSync(folder, 0o755));
+
+  writeFileSync(join(m.source, "change.txt"), "next\n");
+  const next = commitAll(m.source, "chore: the next version");
+  const installed = await install(flags, m.from);
+  assert.ok(installed.some((line) => line.startsWith(`command: ${commandFile()} could not be written (EACCES`)), installed.join("\n"));
+  assert.ok(installed.includes(`running copy: ${versionDirectory(flags.data, next)} (${next.slice(0, 12)})`), installed.join("\n"));
+
+  const removed = await uninstall("conveyor", flags.credentials, false, flags.data);
+  assert.ok(removed.some((line) => line.startsWith(`command: ${commandFile()} could not be removed (EACCES`)), removed.join("\n"));
+  assert.equal(removed[0], "removed conveyor.service");
 });
 
 test("a convey that no install wrote is left as it is", { timeout: 60_000 }, async (t) => {

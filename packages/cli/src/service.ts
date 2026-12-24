@@ -2,7 +2,7 @@
 // rights: the unit lives under the user's own configuration, and its credentials are
 // encrypted with systemd-creds --user, read from the unit's credentials directory.
 import { execFile, spawn } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { DEFAULT_CONCURRENCY, factoryHolder, namedFolder, SqliteJournal } from "@conveyor/kernel";
@@ -220,9 +220,14 @@ function ownCommand(): string | null {
 function writeCommand(cli: string): string {
   const file = commandFile();
   if (existsSync(file) && ownCommand() === null) return `command: ${file} is not from an install, so it is left as it is`;
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(`${file}.new`, ["#!/bin/sh", COMMAND_MARK, `exec ${shellWord(process.execPath)} ${shellWord(cli)} "$@"`, ""].join("\n"), { mode: 0o755 });
-  renameSync(`${file}.new`, file);
+  // A service is stopped while this runs: a shortcut that cannot be written must not leave it that way.
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(`${file}.new`, ["#!/bin/sh", COMMAND_MARK, `exec ${shellWord(process.execPath)} ${shellWord(cli)} "$@"`, ""].join("\n"), { mode: 0o755 });
+    renameSync(`${file}.new`, file);
+  } catch (error) {
+    return `command: ${file} could not be written (${(error as Error).message})`;
+  }
   return `command: ${file}`;
 }
 
@@ -395,10 +400,19 @@ function prune(data: string, state: State): void {
   for (const entry of readdirSync(root)) if (!keep.has(join(root, entry))) rmSync(join(root, entry), { recursive: true, force: true });
 }
 
+/**
+ * The checkout a named source stands for. `convey` runs from an installed copy, which an install or upgrade
+ * removes and makes anew, so a copy stands for what its own service was installed from. Told by the folder
+ * itself: it may be another service's copy, or reached through a link.
+ */
+function sourceBehind(named: string): string {
+  const versions = dirname(existsSync(named) ? realpathSync(named) : resolve(named));
+  return (basename(versions) === "versions" ? readState(dirname(versions))?.source : undefined) ?? named;
+}
+
 export async function install(flags: ServiceFlags, options: InstallOptions, log: (line: string) => void = () => {}): Promise<string[]> {
   const out: string[] = [];
-  // `convey` runs from an installed copy, which install removes and makes anew: never a source for one.
-  const source = resolve(options.source).startsWith(join(resolve(flags.data), "versions") + sep) ? readState(flags.data)?.source ?? options.source : options.source;
+  const source = sourceBehind(options.source);
   const around = await worktreeAround(flags.data);
   if (around && !options.force) {
     throw new Error(`${flags.data} is inside the git worktree ${around}: the service's journal would be lost with it. Choose a folder outside (--data), or --force`);
@@ -427,7 +441,7 @@ export async function install(flags: ServiceFlags, options: InstallOptions, log:
 export async function upgrade(flags: ServiceFlags, to: string | undefined, source: string | undefined, log: (line: string) => void): Promise<{ ok: boolean; lines: string[] }> {
   const state = readState(flags.data);
   if (!state) throw new Error(`${flags.name} is not installed here (no ${statePath(flags.data)})`);
-  const named = source ?? state.source;
+  const named = source ? sourceBehind(source) : state.source;
   if (!existsSync(named)) throw new Error(`the folder the service was installed from, ${named}, is gone (a task's worktree is removed when it ends): name a checkout of Conveyor with convey service upgrade --source <checkout>`);
   const found = await sourceOf(named).catch(() => { throw new Error(`${named} is not a git checkout: name a checkout of Conveyor with convey service upgrade --source <checkout>`); });
   const commit = found.worktree && !to ? await resolveCommit(found.worktree, "HEAD") : await resolveCommit(found.checkout, to ?? (source ? "HEAD" : await mainRef(found.checkout)));
@@ -480,8 +494,16 @@ export async function uninstall(name: string, credentials: string, purge: boolea
   if (purge) rmSync(credentials, { recursive: true, force: true });
   // Only the command that runs this service's own copy goes with it.
   const command = ownCommand()?.includes(join(data, "versions") + sep) ? commandFile() : null;
-  if (command) rmSync(command, { force: true });
-  return [`removed ${unit}`, ...(command ? [`removed ${command}`] : []), purge ? "removed its credentials" : `kept its credentials in ${credentials} (--purge-credentials removes them)`];
+  let said: string | null = null;
+  if (command) {
+    try {
+      rmSync(command, { force: true });
+      said = `removed ${command}`;
+    } catch (error) {
+      said = `command: ${command} could not be removed (${(error as Error).message})`;
+    }
+  }
+  return [`removed ${unit}`, ...(said ? [said] : []), purge ? "removed its credentials" : `kept its credentials in ${credentials} (--purge-credentials removes them)`];
 }
 
 async function lingering(): Promise<boolean> {
