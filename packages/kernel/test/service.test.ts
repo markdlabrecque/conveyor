@@ -170,6 +170,17 @@ test("cleanup removes an old run's files and keeps a waiting run's, and the jour
   assert.ok(existsSync(join(box.data, "runs", "someone-elses")));
 });
 
+// Intent: a bug - `status` asked of a service that had just started failed with "no such table: runs". The journal
+// is a file before it has tables.
+test("status of a journal that has no tables yet counts no runs", () => {
+  const box = sandbox();
+  mkdirSync(box.data, { recursive: true });
+  writeFileSync(join(box.data, "journal.sqlite"), "");
+  const status = box.cli(["status"]);
+  assert.equal(status.err, "");
+  assert.match(status.out, /0 queued, 0 running, 0 waiting/);
+});
+
 test("the journal is copied before a different version of Conveyor first starts", { timeout: 60_000 }, async (t) => {
   const box = sandbox();
   box.cli(["run", "--project", "greeter", "--ticket", box.ticket("GR-33")]);

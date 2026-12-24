@@ -63,6 +63,8 @@ export class SqliteJournal implements JournalStore {
   }
 
   #read<T>(table: "runs" | "steps" | "gates", runId?: string): T[] {
+    // A reader may meet a journal its writer is still making: the tables come one by one, and no row before all of them.
+    if (!this.#db.prepare("SELECT 1 FROM sqlite_master WHERE name = ?").get(table)) return [];
     const statement = this.#db.prepare(`SELECT row FROM ${table} ${runId === undefined ? "" : "WHERE run_id = ?"} ORDER BY rowid`);
     const rows = runId === undefined ? statement.all() : statement.all(runId);
     return rows.map((r) => JSON.parse((r as { row: string }).row) as T);
