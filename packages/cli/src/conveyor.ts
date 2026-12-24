@@ -719,7 +719,6 @@ async function serveCommand(): Promise<void> {
   const hard = { SIGINT: process.listeners("SIGINT"), SIGTERM: process.listeners("SIGTERM") };
   let stopping = false;
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
-    process.removeAllListeners(signal);
     process.on(signal, () => {
       if (stopping) return void hard[signal].forEach((listener) => listener(signal));
       stopping = true;
@@ -735,14 +734,16 @@ async function serveCommand(): Promise<void> {
         process.exit(0);
       })();
     });
+    // Only now: Node drops a signal it has received and not yet delivered when its last listener goes.
+    for (const listener of hard[signal]) process.removeListener(signal, listener);
   }
-
 
   // Every run that has not ended goes on: those a tracker started, those MCP started, those a person started.
   const store = conveyor.store;
   for (const run of await store.runs()) {
     if (run.finishedAt !== null) continue;
     const project = (await conveyor.bundle(run.runId)).project;
+    if (stopping) return;
     if ((github(project) && !githubToken) || (gitlab(project) && !gitlabToken)) {
       warn(`${run.runId} is left for a process that has the tracker's token`);
       continue;
@@ -750,7 +751,8 @@ async function serveCommand(): Promise<void> {
     served.scheduler.submit(run.runId);
   }
 
-  intake = await poll(served, (health) => { polls = health; flush(); });
+  intake = await poll(served, (health) => { polls = health; flush(); }, () => stopping);
+  if (stopping) return;
 
   if (gitlabToken) {
     // Only a token the service was given as a credential can be renewed: there is a file to keep the new one in.
@@ -782,8 +784,9 @@ async function serveCommand(): Promise<void> {
 }
 
 /** Watches the GitHub and GitLab projects of the committed definitions, when there is a token for them. */
-async function poll(served: { engine: Engine; scheduler: Scheduler }, onHealth: (health: PollHealth[]) => void): Promise<Intake | null> {
+async function poll(served: { engine: Engine; scheduler: Scheduler }, onHealth: (health: PollHealth[]) => void, stopping: () => boolean): Promise<Intake | null> {
   const loaded = await loadDefinitions(root).catch((error) => void warn(`no intake: ${(error as Error).message}`));
+  if (stopping()) return null;
   const projects = Object.values(loaded?.definitions.projects ?? {});
   const watching = (kind: string, token: string | boolean | undefined, variable: string) => {
     const found = projects.filter((p) => (kind === "github" ? github(p) : gitlab(p)));

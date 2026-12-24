@@ -105,6 +105,16 @@ test("a second process serving the same factory is refused, and names the one th
   await until(() => fourth.out().includes("mcp:"), "a server starts over a killed one's lock");
 });
 
+// Intent: a bug - a signal sent as soon as `convey serve` had printed its address was dropped, and the server ran on.
+for (const signal of ["SIGTERM", "SIGINT"] as const) {
+  test(`a ${signal} sent as soon as the address is printed stops the server`, { timeout: 30_000 }, async (t) => {
+    const served = serve(t, sandbox());
+    served.child.stdout!.once("data", () => served.child.kill(signal));
+    assert.equal(await served.exited, 0, served.err());
+    assert.match(served.out(), /^runs: .*\n[^]*\nstopped\n$/);
+  });
+}
+
 test("the next process resumes a run it did not start and finishes it", { timeout: 60_000 }, async (t) => {
   const box = sandbox();
   const runId = await interruptedRun(t, box, "GR-30");
@@ -187,9 +197,6 @@ test("the journal is copied before a different version of Conveyor first starts"
   writeFileSync(join(box.data, "engine-version"), "0.0.1\n");
   const served = serve(t, box);
   await until(() => served.out().includes("mcp:"), "the server starts");
-  // serve swaps its signal handlers just after printing its address, and a signal sent in between is lost.
-  // It answers a request only once that is over.
-  await fetch(/runs: (\S+)/.exec(served.out())![1]!);
   const [copy] = readdirSync(join(box.data, "backups"));
   assert.match(copy!, /^journal-0\.0\.1-to-/);
   const events = await journal(box, async (store) => (await store.runs()).length);
