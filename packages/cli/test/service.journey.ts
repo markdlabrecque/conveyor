@@ -249,3 +249,41 @@ test("a service installed from a task's worktree upgrades after that worktree is
   assert.ok(!/is gone/.test(upgraded.stderr + upgraded.stdout), upgraded.stderr + upgraded.stdout);
   assert.match(upgraded.stderr + upgraded.stdout, new RegExp(`copying ${main.slice(0, 12)} from ${source.dir}`), upgraded.stderr + upgraded.stdout);
 });
+
+// Intent: FOUN-294 - a service stopped in its first second, while systemd still decrypts its credentials, leaves
+// their folder behind, and every later start fails with "File exists" unless the unit removes it.
+test("a service stopped while its credentials are being read starts again", { skip: !available && "no systemd user manager", timeout: 120_000 }, async (t) => {
+  const box = sandbox();
+  const source = scratchSource();
+  const name = `conveyor-test-${Math.random().toString(36).slice(2, 8)}`;
+  const flags = ["--name", name, "--factory", box.factory, "--data", box.data, "--executor", "local", "--credentials", join(box.base, "credentials"), "--stop-seconds", "3", "--port", "0"];
+  const conveyor = (...args: string[]) => sh(process.execPath, [CLI, ...args, ...flags]);
+  t.after(() => {
+    conveyor("service", "uninstall", "--purge-credentials");
+    rmSync(source.dir, { recursive: true, force: true });
+  });
+  const systemctl = (verb: string) => {
+    const done = sh("systemctl", ["--user", verb, `${name}.service`]);
+    assert.equal(done.status, 0, done.stderr);
+  };
+  const serves = async (after: string) => {
+    const end = Date.now() + 20_000;
+    while (!/^commit: \w+$/m.test(conveyor("status").stdout)) {
+      assert.ok(Date.now() < end, `the service does not serve after ${after}: ${sh("journalctl", ["--user", "--unit", `${name}.service`, "--no-pager", "--output", "cat"]).stdout}`);
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  };
+  assert.equal(sh(process.execPath, [CLI, "service", "credential", "github-token", ...flags], FAKE).status, 0);
+  const installed = conveyor("service", "install", "--source", source.dir);
+  assert.equal(installed.status, 0, installed.stderr + installed.stdout);
+  await serves("install");
+
+  const folder = join(process.env.XDG_RUNTIME_DIR!, "systemd", "temporary-credentials", `${name}.service`);
+  systemctl("restart");
+  for (const end = Date.now() + 5_000; !existsSync(folder); await new Promise((r) => setTimeout(r, 5))) assert.ok(Date.now() < end, "systemd starts to read the credentials");
+  systemctl("stop");
+  assert.equal(existsSync(folder), false, "the stopped service's credentials folder is gone");
+  systemctl("start");
+  await serves("a stop in its first second");
+  assert.equal(sh("systemctl", ["--user", "show", `${name}.service`, "--property=NRestarts", "--value"]).stdout.trim(), "0", "it started the first time");
+});

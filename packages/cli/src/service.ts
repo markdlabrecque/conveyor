@@ -66,6 +66,9 @@ export interface UnitOptions {
   extra?: string[];
 }
 
+/** Node's `rm -rf` of the one folder it is given. */
+const REMOVE_FOLDER = "require('node:fs').rmSync(process.argv[1], { recursive: true, force: true })";
+
 /** The unit's text. It names credential files, never a value. */
 export function unitText(o: UnitOptions): string {
   const exec = [o.node, o.cli, "serve", "--factory", o.factory, "--data", o.data, "--executor", o.executor, "--stop-seconds", String(o.stopSeconds), ...(o.extra ?? [])];
@@ -83,8 +86,9 @@ export function unitText(o: UnitOptions): string {
     // The service stops itself within the limit; systemd waits a little longer before it kills.
     `TimeoutStopSec=${o.stopSeconds + 30}`,
     "KillMode=mixed",
-    // systemd's user manager leaves the stopped unit's credentials folder behind, and the next start then fails with "File exists".
-    "ExecStopPost=-/usr/bin/rm -rf %t/systemd/temporary-credentials/%n",
+    // A unit stopped while systemd still decrypts its credentials leaves their folder behind, and every later start then fails with "File exists".
+    // The service's own Node removes it: not every computer has /usr/bin/rm (NixOS does not), and the unit's PATH is a person's to edit.
+    `ExecStopPost=-${word(o.node)} -e ${word(REMOVE_FOLDER)} %t/systemd/temporary-credentials/%n`,
     `Environment=${word(`PATH=${o.path}`)}`,
     // In the environment and not an argument: a version from before this setting ignores it, so going back to one still works.
     ...(o.allowHost ? [`Environment=${word(`CONVEYOR_ALLOW_HOST=${o.allowHost}`)}`] : []),

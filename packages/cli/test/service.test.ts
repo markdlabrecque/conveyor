@@ -29,6 +29,12 @@ test("a path with a space, a dollar or a percent is quoted for systemd", () => {
   assert.match(unitText(options), /--factory "\/srv\/my factory"/);
 });
 
+// Intent: FOUN-294 - on NixOS, which has no /usr/bin/rm, the unit could not remove a leftover credentials folder.
+test("the unit runs no program but the Node it was given", () => {
+  const programs = unitText(options).split("\n").flatMap((line) => /^Exec\w+=-?(\S+)/.exec(line)?.[1] ?? []);
+  assert.deepEqual(programs, ["/usr/bin/node", "/usr/bin/node"], "one starts the service, one cleans up after it");
+});
+
 test("only the named credentials are read", () => {
   assert.deepEqual(Object.keys(CREDENTIALS), ["github-token", "github-app-id", "github-app-key", "gitlab-token", "mcp-token", "claude-oauth-token", "anthropic-api-key"]);
   assert.deepEqual(presentCredentials("/nonexistent-folder"), {});
