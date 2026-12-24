@@ -4,10 +4,12 @@
 // host-side fetch out, teardown that always runs, and environment definitions
 // by Dockerfile or reference with services and setup commands.
 import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { test } from "node:test";
 import { command, gate, human } from "@conveyor/kernel";
-import { CLAUDE_CODE_VERSION } from "@conveyor/sandbox";
+import { CLAUDE_CODE_VERSION, DockerExecutor, PI_EXTENSION_DIR, PI_NODE_DIR } from "@conveyor/sandbox";
+import { NODE_IMAGE } from "../src/images.ts";
 import { git, runsIn } from "../../kernel/test/support.ts";
 import { DOCKER, manifest, objects, outputs, reason, runGraph, sandbox, step, useEnvironment } from "./support.ts";
 
@@ -63,6 +65,27 @@ test("a command step runs in a hardened container that sees no credential, host 
 
 // Defect found by the Affinity Client Registry's first project check: its tests commit with `git -c user.name=...` and
 // got Conveyor's name, because the container set GIT_AUTHOR_NAME, which outranks -c.
+// Intent: the rename of Foundry to Conveyor - a run that carries the old name goes on. It is pinned to an image
+// built before the rename, which is stood in by one with that image's mark, git and home folder.
+test("a run pinned to an image from before the rename goes on where this code looks for its home and Pi", { skip: !DOCKER && "no Docker", timeout: 600_000 }, async (t) => {
+  const box = sandbox();
+  const before = execFileSync("docker", ["build", "--quiet", "--label", "foundry.owned=1", "-"], {
+    encoding: "utf8",
+    input: `FROM ${NODE_IMAGE}\nRUN apt-get update && apt-get install -y --no-install-recommends git && mkdir -p /workspace /home/foundry && chown 1000:1000 /workspace /home/foundry\n`,
+  }).trim();
+  t.after(() => void spawnSync("docker", ["image", "rm", before]));
+  const repo = join(box.base, "greeter");
+  const id = "r-before-rename";
+  const workspace = await new DockerExecutor().prepare({
+    runId: id, dir: join(box.data, "runs", id), repo, baseCommit: git(repo, "rev-parse", "HEAD"), image: before,
+    environment: { type: "environment", id: "node-24", image: "node:24-slim" },
+  } as never);
+  t.after(() => workspace.dispose());
+  const found = await workspace.run(`echo kept > "$HOME/seen" && cat "$HOME/seen" && test -x ${PI_NODE_DIR}/node && test -f ${PI_EXTENSION_DIR}/index.ts`, AbortSignal.timeout(60_000));
+  assert.equal(found.exitCode, 0, found.output);
+  assert.equal(found.output.trim(), "kept");
+});
+
 test("a step's commits are Conveyor's by default and the author a command names wins", async () => {
   const box = sandbox();
   const run = runGraph(box, {

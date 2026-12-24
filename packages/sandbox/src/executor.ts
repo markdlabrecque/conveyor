@@ -13,7 +13,7 @@ import {
 } from "@conveyor/kernel";
 import { browse } from "./browser.ts";
 import { docker, lines, tryDocker, type DockerResult } from "./docker.ts";
-import { CLAUDE_CODE_VERSION, PI_VERSION, ensureImage, NODE_IMAGE, runImage } from "./images.ts";
+import { CLAUDE_CODE_VERSION, PI_VERSION, ensureImage, IMAGE_LABEL, NODE_IMAGE, runImage } from "./images.ts";
 
 export const PRESETS: { [name: string]: string[] } = {
   npm: ["registry.npmjs.org"],
@@ -201,8 +201,11 @@ export class DockerExecutor implements Executor {
   }
 
   async prepare(run: RunSpec): Promise<SandboxWorkspace> {
-    const image = run.image ?? (await runImage(run.environment));
-    await docker(["image", "inspect", "--format", "{{.Id}}", image]);
+    let image = run.image ?? (await runImage(run.environment));
+    // An image built before the rename keeps the home folder and Pi under the old name, where nothing looks any
+    // more: its run goes on in one built from the run's own pinned environment.
+    const marks = bothNames(IMAGE_LABEL).map((label) => `{{index .Config.Labels "${label.split("=")[0]}"}}`).join("/");
+    if ((await docker(["image", "inspect", "--format", marks, image])).trim() === "/1") image = await runImage(run.environment);
     await removeRun(run.runId);
     await mkdir(run.dir, { recursive: true });
     const hostRepo = await hostRepository(run);
