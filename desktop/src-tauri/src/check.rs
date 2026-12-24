@@ -5,7 +5,7 @@ use serde::Serialize;
 use std::time::Duration;
 use tauri::Url;
 
-pub const DEFAULT_ADDRESS: &str = "https://omarchy.tailc0e3c3.ts.net:4680";
+pub const DEFAULT_ADDRESS: &str = "https://nix.tailc0e3c3.ts.net:4680";
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", content = "detail", rename_all = "kebab-case")]
