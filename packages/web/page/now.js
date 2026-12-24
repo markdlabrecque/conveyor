@@ -39,6 +39,12 @@ function duration(ms) {
   if (minutes < 1440) return `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ""}`;
   return `${Math.floor(minutes / 1440)} d ${Math.floor((minutes % 1440) / 60)} h`;
 }
+/** One ticket's card and box. */
+export const ticketKey = (ticket) => `${ticket.project}-${ticket.ticket}`;
+/** The number on a ticket's box. */
+export const boxLabel = (ticket) => /\d+$/.exec(ticket.ticket)?.[0] ?? ticket.ticket.slice(0, 4);
+/** The colour of a ticket's card and box: stopped, yours, waiting on Conveyor, or ("") being worked on. */
+export const boxTone = ({ state }) => (state === "stop" ? "stop" : YOUR_MOVE.includes(state) ? "yours" : ["line", "approved", "held", "paused"].includes(state) ? "idle" : "");
 const count = (n, noun) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 const named = (project) => project[0].toUpperCase() + project.slice(1);
 const noun = (ticket) => (ticket.forge === "gitlab" ? "merge request" : "pull request");
@@ -119,12 +125,12 @@ function planText(plan) {
 }
 
 function token(ticket, { onPlans = false, active = false } = {}) {
-  const key = `${ticket.project}-${ticket.ticket}`;
-  const tone = ticket.state === "stop" ? " stop" : YOUR_MOVE.includes(ticket.state) ? " yours" : ["line", "approved", "held", "paused"].includes(ticket.state) ? " idle" : "";
+  const key = ticketKey(ticket);
+  const tone = boxTone(ticket) && ` ${boxTone(ticket)}`;
   const move = onPlans ? null : action(ticket);
   const id = `${named(ticket.project)} ${ticket.ticket}`;
   const url = ticketLink(ticket);
-  const attributes = onPlans ? { class: `token${tone}${active ? " active" : ""}`, id: `p-${ticket.runId}`, ...(active ? { "aria-current": "true" } : {}) } : { class: `token${tone}` };
+  const attributes = onPlans ? { class: `token${tone}${active ? " active" : ""}`, id: `p-${ticket.runId}`, ...(active ? { "aria-current": "true" } : {}) } : { class: `token${tone}`, "data-key": key };
   return h("div", attributes,
     url ? h("a", { class: "id", href: url, target: "_blank", rel: "noreferrer", "aria-label": `${id} in the tracker` }, id) : h("span", { class: "id" }, id),
     onPlans ? h("span", { class: "title" }, ticket.title || ticket.ticket) : h("a", { class: "title", id: `t-${key}`, href: `#/runs/${ticket.runId}` }, ticket.title || ticket.ticket),
@@ -149,10 +155,12 @@ export function nowPage({ tickets, usual, lastMerged }) {
     // The longest wait first.
     const here = tickets.filter((t) => t.station === station).sort((a, b) => a.since - b.since);
     const typical = usual[station] === null || usual[station] === undefined ? null : h("span", {}, `usually ${duration(usual[station])}`);
-    return h("div", { class: `station${YOURS.includes(station) ? " yours" : ""}${here.length ? "" : " empty"}` },
-      h("div", { class: "dot" }, h("i", {}, here.length ? String(here.length) : "")),
-      h("div", { class: "name" }, h("b", {}, name), typical),
+    const node = h("div", { class: `station${YOURS.includes(station) ? " yours" : ""}${here.length ? "" : " empty"}` },
+      h("div", { class: "name" }, h("b", {}, name, here.length ? h("em", {}, String(here.length)) : null), typical),
       ...here.map((t) => token(t)));
+    // Down the page, the station is at least as tall as its boxes.
+    node.style.setProperty("--boxes", String(Math.min(here.length, 3)));
+    return node;
   });
   return [
     h("h2", {}, "Tickets in progress across all projects"),
