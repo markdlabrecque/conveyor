@@ -20,9 +20,9 @@ const open = new Set();
 let telemetry = [];
 let held = 0;
 const HELD_MAX = 16 * 1024 * 1024;
-const upstream = process.env.FOUNDRY_UPSTREAM ? new URL(process.env.FOUNDRY_UPSTREAM) : null;
-const header = process.env.FOUNDRY_HEADER_NAME;
-const credential = process.env.FOUNDRY_HEADER_VALUE;
+const upstream = process.env.CONVEYOR_UPSTREAM ? new URL(process.env.CONVEYOR_UPSTREAM) : null;
+const header = process.env.CONVEYOR_HEADER_NAME;
+const credential = process.env.CONVEYOR_HEADER_VALUE;
 
 const log = (entry) => console.log(JSON.stringify({ at: new Date().toISOString(), ...entry }));
 
@@ -53,7 +53,7 @@ const forwardable = (headers) => Object.fromEntries(Object.entries(headers).filt
 const refuse = (response, status, text) => response.writeHead(status, { "content-type": "text/plain" }).end(`${text}\n`);
 
 // Said in the answer and the log when a connection fails. It is how the engine knows the model was not reached.
-const UNREACHABLE = "Foundry could not reach the model";
+const UNREACHABLE = "Conveyor could not reach the model";
 
 function relay(kind, send, options, incoming, response) {
   const outgoing = send(options, (answer) => {

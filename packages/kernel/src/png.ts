@@ -5,7 +5,7 @@ import { deflateSync, inflateSync, crc32 } from "node:zlib";
 
 const SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
-/** The most a picture may weigh when Foundry posts it. */
+/** The most a picture may weigh when Conveyor posts it. */
 export const MAX_PICTURE_BYTES = 8 * 1024 * 1024;
 
 export interface Raster { width: number; height: number; /** RGBA, row by row. */ data: Buffer }

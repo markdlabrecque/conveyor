@@ -1,0 +1,10 @@
+{
+  "summary": "The ticket asks for add(2, 2) to return 5 and every test to keep passing, and the two cannot both hold.",
+  "steps": [
+    "Ask which of the two wins"
+  ],
+  "files": [],
+  "risks": [],
+  "needs_input": true,
+  "question": "add(2, 2) must return 5, but an existing test expects 4. Which one wins?"
+}

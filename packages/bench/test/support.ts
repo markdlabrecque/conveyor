@@ -2,11 +2,11 @@
 // cases) in two commits that differ in one prompt, and a played model whose work
 // depends on that prompt: with the line "Check the edges" in the implementer's
 // prompt it makes the real change, without it a change that passes its own tests.
-import { appendFileSync, cpSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { AgentBackend, Executor, Json, RunSpec, Workspace } from "@foundry/kernel";
-import { LocalExecutor } from "@foundry/kernel";
+import type { AgentBackend, Executor, Json, RunSpec, Workspace } from "@conveyor/kernel";
+import { LocalExecutor } from "@conveyor/kernel";
 import { commitAll, git } from "../../kernel/test/support.ts";
 import { scratch } from "../../kernel/test/scratch.ts";
 
@@ -30,6 +30,15 @@ export function factoryWithTwoPrompts(options: { change?: (factory: string) => v
   const data = join(base, "data");
   mkdirSync(data);
   return { base, factory, data, a, b };
+}
+
+/** Takes the real cases out of a factory copy, for a test that runs every start: theirs are fetched from their remotes and run in Docker. */
+export function withoutRealCases(factory: string): void {
+  const root = join(factory, "factory/bench");
+  for (const name of readdirSync(root)) {
+    const file = join(root, name, "case.json");
+    if (existsSync(file) && JSON.parse(readFileSync(file, "utf8")).source) rmSync(join(root, name), { recursive: true, force: true });
+  }
 }
 
 const write = (dir: string, files: { [path: string]: string }) => {

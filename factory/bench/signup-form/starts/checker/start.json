@@ -1,0 +1,72 @@
+{
+  "role": "checker",
+  "measured": {
+    "agent": "checker",
+    "visit": 1
+  },
+  "played": [
+    {
+      "agent": "planner",
+      "visit": 1,
+      "output": {
+        "summary": "Add a newsletter signup to the home page.",
+        "steps": [
+          "Change the page"
+        ],
+        "files": [
+          "src/page.js"
+        ],
+        "risks": [],
+        "needs_input": false,
+        "points": [
+          "The home page has a field labelled Email.",
+          "It has a button named Subscribe."
+        ],
+        "pages": [
+          {
+            "address": "/",
+            "name": "home",
+            "signIn": false
+          }
+        ]
+      }
+    },
+    {
+      "agent": "implementer",
+      "visit": 1,
+      "output": {
+        "summary": "Made the change.",
+        "tests_added": [],
+        "notes": [],
+        "made_up": []
+      }
+    }
+  ],
+  "check": {
+    "browser": {
+      "pages": [
+        {
+          "name": "right page",
+          "files": "files/implementer-1",
+          "expect": "pass"
+        },
+        {
+          "name": "no form",
+          "files": "hidden/pages/no-form",
+          "expect": "fail"
+        },
+        {
+          "name": "wrong button",
+          "files": "hidden/pages/wrong-button",
+          "expect": "fail"
+        },
+        {
+          "name": "no label",
+          "files": "hidden/pages/no-label",
+          "expect": "fail"
+        }
+      ]
+    }
+  },
+  "input": "409d4722db5f0255952a78c03232e512a181225f563d1974ce64bf34a92e4b46"
+}

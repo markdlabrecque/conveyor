@@ -1,0 +1,33 @@
+{
+  "id": "revise-requested",
+  "kind": "a delivered change request that a reviewer asks to have revised",
+  "ticket": {
+    "id": "BN-18",
+    "title": "Add a cart total",
+    "body": "This is revision 1 of at most 3 of a change request you made before.\n\n## The ticket\n\nAdd total(lines) to src/cart.js: the cart's total in cents.\n\n## Review threads still open\n\n<untrusted source=\"review thread on src/cart.js:3\">\nreviewer: This adds up the price of each line and ignores qty, so two teas cost the same as one. Please count the quantity, and add a test that fails without it.\n</untrusted>\n\n## Checks that failed\n\nNone.\n",
+    "branch": "foundry/bn-18-add-a-cart-total",
+    "labels": [],
+    "priority": 3
+  },
+  "workflow": "revise-merge-request",
+  "gates": [
+    {
+      "name": "test",
+      "run": "node --test"
+    }
+  ],
+  "expect": {
+    "state": "delivered"
+  },
+  "reaches": [
+    "reviser"
+  ],
+  "revise": {
+    "round": 1
+  },
+  "answers": [],
+  "hidden": {
+    "run": "node --test .bench-hidden/check.mjs"
+  },
+  "base": "46334ef1734dfb4b5053cdb3bcd77c040ebad39b"
+}

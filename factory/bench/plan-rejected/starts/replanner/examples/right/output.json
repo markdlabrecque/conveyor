@@ -1,0 +1,11 @@
+{
+  "summary": "Add overdue(loans, today) to src/loans.js: a function named overdue that returns the ids of loans due before today, oldest first, leaving the list as it was.",
+  "steps": [
+    "Add overdue to src/loans.js"
+  ],
+  "files": [
+    "src/loans.js"
+  ],
+  "risks": [],
+  "needs_input": false
+}

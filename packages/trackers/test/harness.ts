@@ -1,45 +1,53 @@
 // The played trackers, in the same terms for both: a repository on disk served by the played host, an issue
-// labelled foundry:ready, people who write on it, and Foundry's intake polling it with the played model.
+// labelled conveyor:ready, people who write on it, and Conveyor's intake polling it with the played model.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { after } from "node:test";
-import { Engine, Scheduler, SqliteJournal, type Executor, type Project, type RunRow } from "@foundry/kernel";
-import { GitHubForge, GitHubTickets, GitLabForge, GitLabTickets, Intake, TicketDeliverer } from "@foundry/trackers";
+import { Engine, Scheduler, SqliteJournal, type Executor, type Project, type RunRow } from "@conveyor/kernel";
+import { GitHubForge, GitHubTickets, GitLabForge, GitLabTickets, Intake, TicketDeliverer } from "@conveyor/trackers";
 import { standIn as github } from "./github-stand-in.ts";
 import { standIn as gitlab } from "./gitlab-stand-in.ts";
-import { approvers, box, configure, git, playedModel, write, type Play } from "./support.ts";
+import { approvers, box, commitAll, configure, git, playedModel, write, type Play } from "./support.ts";
 
 type Login = "alice" | "mallory" | "bob";
 const closers: (() => Promise<unknown>)[] = [];
 after(async () => void (await Promise.all(closers.map((close) => close()))));
 
 /** One played tracker, in the same terms for both. */
-export async function played(kind: "github" | "gitlab", play: Play, approving: string[] | null = ["alice"], approval?: "thumbs-up" | "plain-words", settings?: string, protectedOk?: "typed", extra: { executor?: Executor; repo?: (made: ReturnType<typeof box>) => void; waitMs?: number } = {}) {
+export async function played(kind: "github" | "gitlab", play: Play, approving: string[] | null = ["alice"], approval?: "thumbs-up" | "plain-words", settings?: string, protectedOk?: "typed", extra: { executor?: Executor; repo?: (made: ReturnType<typeof box>) => void; waitMs?: number; project?: { id: string; prefix: string; otherPrefix: string } } = {}) {
   const made = box();
+  const projectId = extra.project?.id ?? "pilot";
   if (approving) approvers(made, approving, approval, protectedOk);
   if (settings) configure(made, settings);
   extra.repo?.(made);
+  if (extra.project) {
+    const file = join(made.factory, "factory/projects/pilot.ts");
+    write(made.factory, { "factory/projects/pilot.ts": readFileSync(file, "utf8").replace('project("pilot"', `project("${projectId}"`) });
+    commitAll(made.factory, "chore: rename the project");
+  }
   git(made.base, "clone", "--quiet", "--bare", made.repo, join(made.base, "pilot.git"));
   const hosted = kind === "github" ? await github(made.base) : await gitlab(made.base);
   closers.push(hosted.close);
   const model = playedModel(play);
   const journal = join(made.data, "journal.sqlite");
-  const prefix = kind === "github" ? "GH-" : "GL-";
+  const prefix = extra.project ? `${extra.project.prefix}-` : kind === "github" ? "GH-" : "GL-";
+  const named = extra.project && { prefix: extra.project.prefix, otherPrefix: extra.project.otherPrefix };
   const sources = () => (kind === "github"
-    ? { source: new GitHubTickets((hosted as Awaited<ReturnType<typeof github>>).options), forge: new GitHubForge((hosted as Awaited<ReturnType<typeof github>>).options) }
-    : { source: new GitLabTickets((hosted as Awaited<ReturnType<typeof gitlab>>).options), forge: new GitLabForge((hosted as Awaited<ReturnType<typeof gitlab>>).options) });
+    ? { source: new GitHubTickets({ ...(hosted as Awaited<ReturnType<typeof github>>).options, ...named }), forge: new GitHubForge((hosted as Awaited<ReturnType<typeof github>>).options) }
+    : { source: new GitLabTickets({ ...(hosted as Awaited<ReturnType<typeof gitlab>>).options, ...named }), forge: new GitLabForge((hosted as Awaited<ReturnType<typeof gitlab>>).options) });
   const issue = hosted.issue(7, "Slugs keep extra spaces as dashes", "slug() should trim.");
   const prefix2 = prefix.toLowerCase();
-  const branch = `foundry/${prefix2}7-slugs-keep-extra-spaces-as-dashes`;
+  const branch = `conveyor/${prefix2}7-slugs-keep-extra-spaces-as-dashes`;
   const bare = join(made.base, "pilot.git");
   /** What a person does: a commit of their own on a branch of the repository, pushed to it. */
-  const pushAs = (onBranch: string, files: { [path: string]: string }, message: string) => {
+  const pushAs = (onBranch: string, files: { [path: string]: string }, message: string, by = { name: "Pat", email: "pat@example.com" }) => {
     const dir = join(made.base, `person-${Math.random().toString(36).slice(2)}`);
     git(made.base, "clone", "--quiet", bare, dir);
     git(dir, "checkout", "--quiet", onBranch);
     write(dir, files);
     git(dir, "add", "--all");
-    git(dir, "-c", "user.name=Pat", "-c", "user.email=pat@example.com", "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", message);
+    git(dir, "-c", `user.name=${by.name}`, "-c", `user.email=${by.email}`, "-c", "commit.gpgsign=false", "commit", "--quiet", `--author=${by.name} <${by.email}>`, "-m", message);
     git(dir, "push", "--quiet", "origin", `HEAD:refs/heads/${onBranch}`);
   };
   /** What a person's "Update branch" does: merges one branch of the repository into another. */
@@ -52,19 +60,19 @@ export async function played(kind: "github" | "gitlab", play: Play, approving: s
   const people = {
     labels: () => issue.labels.slice().sort(),
     say: (login: Login, body: string, options?: { at?: number; edited?: boolean; trusted?: boolean }) => (hosted as any).say(issue, login, body, options),
-    /** A thumbs-up on Foundry's newest comment that holds `holds`, or its newest comment; `edited` changes that comment afterwards. */
+    /** A thumbs-up on Conveyor's newest comment that holds `holds`, or its newest comment; `edited` changes that comment afterwards. */
     react: (login: Login, options: { at?: number; holds?: string; content?: string } = {}) =>
-      (hosted as any).react(issue, options.holds ?? "foundry-comment: ", login, options.content, options.at),
+      (hosted as any).react(issue, options.holds ?? "conveyor-comment: ", login, options.content, options.at),
     /** A person puts a label on the issue; the tracker's events say who. */
     label: (login: Login, name: string, at?: number) => (hosted as any).addLabel(issue, login, name, at),
-    editOurs: (holds = "foundry-comment: ") => (hosted as any).edit(issue, holds),
-    /** What Foundry itself wrote on the issue. */
-    ours: () => ("comments" in issue ? issue.comments : issue.notes).filter((c: any) => c.body.includes("<!-- foundry-")).map((c: any) => c.body as string),
-    /** What Foundry itself wrote on the change request. */
+    editOurs: (holds = "conveyor-comment: ") => (hosted as any).edit(issue, holds),
+    /** What Conveyor itself wrote on the issue. */
+    ours: () => ("comments" in issue ? issue.comments : issue.notes).filter((c: any) => c.body.includes("<!-- conveyor-")).map((c: any) => c.body as string),
+    /** What Conveyor itself wrote on the change request. */
     onChange: () => ((kind === "github" ? (hosted as any).pulls[0].comments : (hosted as any).merges[0].notes) as { body: string }[])
-      .filter((c) => c.body.includes("<!-- foundry-")).map((c) => c.body),
+      .filter((c) => c.body.includes("<!-- conveyor-")).map((c) => c.body),
     /** The plan the newest question names. */
-    plan: () => /\/foundry approve ([0-9a-f]{10})/.exec(people.ours().at(-1)!)?.[1]!,
+    plan: () => /\/convey approve ([0-9a-f]{10})/.exec(people.ours().at(-1)!)?.[1]!,
   };
   const start = () => {
     const engine = new Engine({
@@ -75,7 +83,7 @@ export async function played(kind: "github" | "gitlab", play: Play, approving: s
     const warnings: string[] = [];
     const intake = new Intake({
       engine, scheduler, root: made.factory,
-      tracker: (p: Project) => (p.id === "pilot" ? { ...sources(), label: "foundry:ready" } : null),
+      tracker: (p: Project) => (p.id === projectId ? { ...sources(), label: "conveyor:ready" } : null),
       owns: (id) => id.startsWith(prefix),
       warn: (message) => void warnings.push(message),
     });
@@ -105,7 +113,12 @@ export async function played(kind: "github" | "gitlab", play: Play, approving: s
   };
   const h = hosted as any;
   const change = () => (kind === "github" ? h.pulls[0].number : h.merges[0].iid) as number;
-  return { ...people, issue, made, model, start, hosted: h, branch, pushAs, pullInto, change,
+  /** A change request someone else opened from a branch of the repository. */
+  const openByHand = (from: string) => {
+    if (kind === "github") h.pulls.push({ number: 3, title: "By hand", body: "By hand.", head: from, base: "main", state: "open", merged: false, comments: [], threads: [] });
+    else h.merges.push({ iid: 3, title: "By hand", description: "By hand.", source_branch: from, target_branch: "main", state: "opened", notes: [], discussions: [] });
+  };
+  return { ...people, openByHand, source: () => sources().source, forge: () => sources().forge, issue, made, model, start, hosted: h, branch, pushAs, pullInto, change,
     thread: (thread: { login: "bob" | "mallory"; body: string; path?: string; line?: number; resolved?: boolean }) => h.thread(change(), thread),
     sayOnChange: (login: Login, body: string) => h.sayOnChange(change(), login, body),
     finish: (how: "merged" | "closed") => h.finish(change(), how),

@@ -1,0 +1,14 @@
+{
+  "role": "planner",
+  "measured": {
+    "agent": "planner",
+    "visit": 1
+  },
+  "played": [],
+  "check": {
+    "expects": {
+      "asks": true
+    }
+  },
+  "input": "064c266982798fcb9e95dbb476647a33242519355da89c901c4ae86c8895c79a"
+}

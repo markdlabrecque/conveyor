@@ -1,0 +1,11 @@
+{
+  "summary": "Fix parse() in src/parse.js so that it keeps the whole value.",
+  "steps": [
+    "Change parse"
+  ],
+  "files": [
+    "src/parse.js"
+  ],
+  "risks": [],
+  "needs_input": false
+}

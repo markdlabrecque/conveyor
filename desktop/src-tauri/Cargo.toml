@@ -1,6 +1,6 @@
 [package]
-name = "foundry-desktop"
-# The app's version is Foundry's, read from packages/cli/package.json by tauri.conf.json.
+name = "conveyor-desktop"
+# The app's version is Conveyor's, read from packages/cli/package.json by tauri.conf.json.
 version = "0.0.0"
 edition = "2021"
 publish = false

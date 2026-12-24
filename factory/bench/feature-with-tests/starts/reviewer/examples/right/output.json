@@ -1,0 +1,7 @@
+{
+  "blocking": [
+    "src/text.js: titleCase splits on one space only, so runs of spaces leave empty words and capitals inside a word stay capitals. Collapse whitespace and lower-case the rest of each word."
+  ],
+  "notes": [],
+  "made_up": []
+}

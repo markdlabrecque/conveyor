@@ -16,7 +16,7 @@ theme.addEventListener("click", () => {
   const next = root.dataset.theme === "dark" ? "light" : "dark";
   root.classList.add("theming");
   root.dataset.theme = next;
-  try { localStorage.setItem("foundry-theme", next); } catch {}
+  try { localStorage.setItem("conveyor-theme", next); localStorage.removeItem("foundry-theme"); } catch {}
   showMode();
   setTimeout(() => root.classList.remove("theming"), 420);
 });
@@ -24,7 +24,7 @@ showMode();
 // Until the person chooses, the system's mode is followed.
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (event) => {
   let chose = null;
-  try { chose = localStorage.getItem("foundry-theme"); } catch {}
+  try { chose = localStorage.getItem("conveyor-theme") ?? localStorage.getItem("foundry-theme"); } catch {}
   if (chose) return;
   root.dataset.theme = event.matches ? "dark" : "light";
   showMode();
@@ -57,17 +57,16 @@ function count(node) {
   requestAnimationFrame(step);
 }
 
-/** Sets the order things enter in. A page arriving, or a filter changing, plays them; a redraw of the same numbers does not. */
+/** Sets the order things enter in. A page arriving, or a filter changing, plays them; a redraw of the same numbers does not. Where the page scrolls to is app.js's choice. */
 export function enter(fresh) {
   [...main.children].forEach(index);
   main.querySelectorAll(".station").forEach((st, s) => { index(st, s); st.querySelectorAll(".token").forEach((t, k) => index(t, s + k * 1.6)); });
   main.querySelectorAll(".plans .token").forEach((t, k) => index(t, k * 2));
   main.querySelectorAll(".stack, .col, .tile, .outcome, tbody tr, svg.graph g").forEach((n) => index(n, Math.min(40, [...n.parentNode.children].indexOf(n))));
-  main.querySelectorAll(".outcome").forEach((o, r) => o.querySelectorAll(".pill").forEach((p, k) => index(p, r * 3 + k)));
+  main.querySelectorAll(".outcome").forEach((o, r) => o.querySelectorAll(".pill").forEach((p, k) => index(p, Math.min(40, r * 3 + k))));
   main.classList.remove("fresh");
   if (!fresh) return;
   void main.offsetWidth;
   main.classList.add("fresh");
   main.querySelectorAll(".big").forEach(count);
-  scrollTo(0, 0);
 }

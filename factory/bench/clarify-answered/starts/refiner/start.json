@@ -1,0 +1,35 @@
+{
+  "role": "refiner",
+  "measured": {
+    "agent": "refiner",
+    "visit": 1
+  },
+  "played": [
+    {
+      "agent": "planner",
+      "visit": 1,
+      "output": {
+        "summary": "Show the shop's currency in front of each price.",
+        "steps": [
+          "Ask which currency sign"
+        ],
+        "files": [],
+        "risks": [],
+        "needs_input": true,
+        "question": "Which currency sign should the receipts use, and where does it go?"
+      }
+    }
+  ],
+  "check": {
+    "expects": {
+      "asks": false,
+      "files": [
+        "src/receipt.js"
+      ],
+      "says": [
+        "C$"
+      ]
+    }
+  },
+  "input": "fa6bd7b92bac6dc8652fcdbf047afc7aa68bd3d09b0e812d3b371358af38186b"
+}

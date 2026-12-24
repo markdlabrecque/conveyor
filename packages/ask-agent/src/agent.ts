@@ -3,14 +3,14 @@
 // over its own pipes; this process answers them.
 import { readFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
-import { FIXED_ENV } from "@foundry/agent";
-import { askTools, type AskTool, type Source } from "@foundry/ask";
-import { classify } from "@foundry/kernel";
-import type { Box } from "@foundry/sandbox";
+import { FIXED_ENV } from "@conveyor/agent";
+import { askTools, type AskTool, type Source } from "@conveyor/ask";
+import { classify } from "@conveyor/kernel";
+import type { Box } from "@conveyor/sandbox";
 
 /** The agent's whole tool list, all of them read-only. Another tool is a change a person approves first. */
 export const TOOLS = ["now", "find_runs", "run_story", "step_detail", "search_log", "measures", "guide", "settings"] as const;
-const SERVER = "foundry";
+const SERVER = "conveyor";
 const NAMES: string[] = TOOLS.map((name) => `mcp__${SERVER}__${name}`);
 const CLAUDE = "/usr/local/bin/claude";
 /** How long Claude Code is given to report after being interrupted, before it is killed. */
@@ -54,7 +54,7 @@ export function fixedTools(source: Source): AskTool[] {
   const all = askTools(source);
   return TOOLS.map((name) => {
     const tool = all.find((t) => t.name === name);
-    if (!tool) throw new Error(`Foundry has no read tool "${name}"`);
+    if (!tool) throw new Error(`Conveyor has no read tool "${name}"`);
     return tool;
   });
 }
@@ -63,11 +63,11 @@ export function fixedTools(source: Source): AskTool[] {
 export function refusal(init: { model?: string; tools?: string[]; mcp_servers?: { name: string; status: string }[] }, model: string): string | null {
   const tools = init.tools ?? [];
   const extra = tools.filter((t) => !NAMES.includes(t));
-  if (extra.length) return `the agent may have only Foundry's eight read tools, and Claude Code also reports ${extra.join(", ")}`;
+  if (extra.length) return `the agent may have only Conveyor's eight read tools, and Claude Code also reports ${extra.join(", ")}`;
   const missing = NAMES.filter((t) => !tools.includes(t));
   if (missing.length) return `Claude Code has no tool ${missing.join(", ")}`;
   const servers = init.mcp_servers ?? [];
-  if (servers.length !== 1 || servers[0]!.name !== SERVER || servers[0]!.status !== "connected") return "Claude Code did not connect Foundry's tools alone";
+  if (servers.length !== 1 || servers[0]!.name !== SERVER || servers[0]!.status !== "connected") return "Claude Code did not connect Conveyor's tools alone";
   if (init.model !== model) return `Claude Code would use model "${init.model}", not "${model}"`;
   return null;
 }
@@ -186,7 +186,7 @@ export async function ask(
       }
     });
 
-    send({ type: "control_request", request_id: "foundry-init", request: { subtype: "initialize" } });
+    send({ type: "control_request", request_id: "conveyor-init", request: { subtype: "initialize" } });
     send({ type: "user", message: { role: "user", content: question }, parent_tool_use_id: null, session_id: conversation.session ?? "" });
 
     let code: number;
@@ -210,7 +210,7 @@ export async function ask(
     const spent = { tools: used, costUsd, estimated: reported === null && responded };
     const failed = (error: string, more: Partial<Answered> = {}): Answered => ({ ...spent, stopped: false, error, ...more });
 
-    if (refused) return failed(`Foundry refused to start the agent: ${refused}.`, { refused: true });
+    if (refused) return failed(`Conveyor refused to start the agent: ${refused}.`, { refused: true });
     if (signal.aborted) return { ...spent, stopped: true };
     // 124 is `timeout` saying it interrupted; a kill after that reads 137.
     if (code === 124 || (code === 137 && Date.now() - started >= seconds * 1000)) return failed(`The question reached its limit of ${settings.minutes} minutes. Ask a narrower one.`);

@@ -1,0 +1,17 @@
+{
+  "role": "planner",
+  "measured": {
+    "agent": "planner",
+    "visit": 1
+  },
+  "played": [],
+  "check": {
+    "expects": {
+      "asks": false,
+      "files": [
+        "src/http/handlers/admin/media.rs"
+      ]
+    }
+  },
+  "input": "ab6784cff9a0f1ebb5e30194a35d5166c3fa3bbbcdb85a8b2e1a5c9cfd8eea8d"
+}

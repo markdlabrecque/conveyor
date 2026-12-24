@@ -1,0 +1,17 @@
+{
+  "role": "planner",
+  "measured": {
+    "agent": "planner",
+    "visit": 1
+  },
+  "played": [],
+  "check": {
+    "expects": {
+      "asks": false,
+      "files": [
+        "src/split.js"
+      ]
+    }
+  },
+  "input": "d5f938e2731a62b295c725ec806473bb60b5ace2661d84d0a5346c5e6d5a985b"
+}

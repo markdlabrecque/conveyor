@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { compareTests, parseJunit, SqliteJournal, stats } from "@foundry/kernel";
+import { compareTests, parseJunit, SqliteJournal, stats } from "@conveyor/kernel";
 import { judge, settle, UNNAMED } from "../src/gates.ts";
 import { commitAll, git, runsIn, sandbox, write, type Sandbox } from "./support.ts";
 
@@ -87,7 +87,7 @@ function tested(box: Sandbox, gate: string, files: { [path: string]: string } = 
   });
   commitAll(dir, "chore: start");
   write(box.factory, {
-    "factory/projects/tested.ts": `import { project } from "@foundry/kernel";
+    "factory/projects/tested.ts": `import { project } from "@conveyor/kernel";
 export default project("tested", {
   repo: "../tested", environment: "node-24", workflow: "fix-and-test",
   gates: [${gate}],

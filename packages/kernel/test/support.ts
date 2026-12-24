@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { scratch } from "./scratch.ts";
 
-const CLI = fileURLToPath(new URL("../../cli/src/foundry.ts", import.meta.url));
+const CLI = fileURLToPath(new URL("../../cli/src/conveyor.ts", import.meta.url));
 
 export function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", ...args], {
@@ -36,8 +36,8 @@ import { slug } from "./slug.js";
 test("a title becomes a slug", () => assert.equal(slug("Release Notes"), "release-notes"));
 `;
 
-/** The environment for a foundry process. The kernel's steps run here; the sandbox has its own journeys. */
-export const clean = (): NodeJS.ProcessEnv => ({ ...process.env, OTEL_EXPORTER_OTLP_ENDPOINT: "", FOUNDRY_EXECUTOR: "local" });
+/** The environment for a conveyor process. The kernel's steps run here; the sandbox has its own journeys. */
+export const clean = (): NodeJS.ProcessEnv => ({ ...process.env, OTEL_EXPORTER_OTLP_ENDPOINT: "", CONVEYOR_EXECUTOR: "local" });
 
 export interface Sandbox {
   base: string;
@@ -89,7 +89,7 @@ export function sandbox(): Sandbox {
   };
 }
 
-/** The run id and end state on each line `foundry run` prints. */
+/** The run id and end state on each line `convey run` prints. */
 export function runsIn(out: string): { id: string; state: string }[] {
   return [...out.matchAll(/^(r-\S+)\s+\S+\s+\S+\s+(\S+)/gm)].map((m) => ({ id: m[1]!, state: m[2]! }));
 }

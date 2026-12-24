@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { test } from "node:test";
-import { changedFolders, dependencyChanges, describeChanges, environment, missingPackages, validate, type Definitions } from "@foundry/kernel";
+import { changedFolders, dependencyChanges, describeChanges, environment, missingPackages, validate, type Definitions } from "@conveyor/kernel";
 import { commitAll, git, write } from "./support.ts";
 import { scratch } from "./scratch.ts";
 
@@ -39,7 +39,7 @@ test("a Cargo.lock and a composer.lock name their packages", async () => {
   assert.deepEqual(changes.changed, [{ name: "serde", from: "1.0.200", to: "1.0.210" }]);
 });
 
-// Intent: "A Foundry run whose plan names a package its offline run cannot install stops at planning and says which
+// Intent: "A Conveyor run whose plan names a package its offline run cannot install stops at planning and says which
 // packages are missing." The names are those of Seymour #107's plan; vite was already in its lockfile.
 test("of the packages a plan names as missing, only those no lockfile holds are missing", async () => {
   const dir = scratch("deps");

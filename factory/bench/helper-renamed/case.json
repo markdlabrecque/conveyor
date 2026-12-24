@@ -1,0 +1,34 @@
+{
+  "id": "helper-renamed",
+  "kind": "a ticket whose target branch renames a helper the change uses, with no conflict for git to stop at",
+  "ticket": {
+    "id": "BN-21",
+    "title": "Add a receipt total line",
+    "body": "Add receiptTotal(items) to src/receipt.js: one line that reads \"Total: $12.50\", the sum of each item's cents times its qty, written as the shop writes prices elsewhere. Add tests for it."
+  },
+  "gates": [
+    {
+      "name": "test",
+      "run": "node --test"
+    }
+  ],
+  "expect": {
+    "state": "delivered"
+  },
+  "reaches": [
+    "mender"
+  ],
+  "moves": {
+    "after": "implementer"
+  },
+  "answers": [
+    {
+      "step": "approve",
+      "choice": "approve"
+    }
+  ],
+  "hidden": {
+    "run": "node --test .bench-hidden/check.mjs"
+  },
+  "base": "fdc724be61db7f77d28a173c9a4d42ac042ba224"
+}

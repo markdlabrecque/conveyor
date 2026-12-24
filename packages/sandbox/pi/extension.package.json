@@ -1,0 +1,1 @@
+{"name":"conveyor-pi-extension","private":true,"version":"1.0.0","dependencies":{"pi-claude-subscription":"git+https://github.com/markdlabrecque/pi-claude-subscription.git#19859d5ebc9415c8b6431bb6feb5ff95888f336a"}}

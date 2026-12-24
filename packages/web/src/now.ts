@@ -1,9 +1,9 @@
 // The tickets in progress, one entry each, read from the journal alone. A ticket is
-// in progress from when Foundry takes it until its pull or merge request is merged
+// in progress from when Conveyor takes it until its pull or merge request is merged
 // or closed; a stopped one stays until it is started again or closed, and a
 // cancelled one leaves. The page places each at its station and draws it.
-import type { Artifacts, Bundle, Event, GateRow, Manifest, RunRow, SqliteJournal, StepRow } from "@foundry/kernel";
-import { CAP_REASON, hashOf, projectTicketNumber } from "@foundry/kernel";
+import type { Artifacts, Bundle, Event, GateRow, Manifest, RunRow, SqliteJournal, StepRow } from "@conveyor/kernel";
+import { CAP_REASON, hashOf, projectTicketNumber } from "@conveyor/kernel";
 
 /** The stations of the line, in order. */
 export const STATIONS = ["In line", "Plan", "Your answer", "Build", "Check", "Review", "Pull request"] as const;
@@ -27,7 +27,7 @@ const stationOf = (step: string): number => STEP_STATIONS[step] ?? BUILD;
 /** What a run at each station is doing. */
 const WORKING = ["line", "planning", "planning", "building", "checking", "reviewing", "delivering"] as const;
 
-/** `line`, `held`, `paused` and the working states wait on Foundry; the rest wait on a person. */
+/** `line`, `held`, `paused` and the working states wait on Conveyor; the rest wait on a person. */
 export type NowState =
   | "line" | "approved" | "held" | "paused" | "planning" | "building" | "checking" | "reviewing" | "delivering"
   | "plan" | "question" | "protected" | "stop" | "conflict" | "checks" | "pr";
@@ -86,7 +86,7 @@ async function known(store: SqliteJournal, artifacts: Artifacts, cache: NowCache
   let found = cache.known.get(runId);
   if (!found) {
     const manifest: Manifest = (events ?? await store.events(runId))[0]!.payload.manifest;
-    // `foundry clean` removes an old run's files; the ticket is then drawn without its links.
+    // `convey clean` removes an old run's files; the ticket is then drawn without its links.
     const project = await artifacts.read(runId, manifest.bundle).then((text) => (JSON.parse(text) as Bundle).project, () => null);
     cache.known.set(runId, (found = { manifest, project }));
   }

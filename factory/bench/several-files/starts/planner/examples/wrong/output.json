@@ -1,0 +1,12 @@
+{
+  "summary": "Fix the shipping and the summary for text quantities.",
+  "steps": [
+    "Change shipping and summary"
+  ],
+  "files": [
+    "src/shipping.js",
+    "src/summary.js"
+  ],
+  "risks": [],
+  "needs_input": false
+}

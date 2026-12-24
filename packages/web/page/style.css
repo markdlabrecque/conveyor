@@ -1,7 +1,7 @@
-/* Fonts are served by Foundry itself: the page's content policy allows nothing from outside. */
+/* Fonts are served by Conveyor itself: the page's content policy allows nothing from outside. */
 @font-face { font-family: "Fraunces"; src: url("/fonts/fraunces-latin-opsz-normal.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
 @font-face { font-family: "Instrument Sans"; src: url("/fonts/instrument-sans-latin-wght-normal.woff2") format("woff2"); font-weight: 400 700; font-style: normal; font-display: swap; }
-/* Foundry's page: the structure every concept shares. Each colour, face, corner and duration is a token a concept sets.
+/* Conveyor's page: the structure every concept shares. Each colour, face, corner and duration is a token a concept sets.
    Written for the real page (packages/web/page/style.css); the preview's build scopes it to its drawn window. */
 *, *::before, *::after { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); font: var(--fs)/1.5 var(--font); font-feature-settings: var(--feat); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
@@ -129,8 +129,17 @@ button.how { position: absolute; right: 7px; top: 8px; width: 22px; height: 22px
 button.how:hover { color: var(--a); border-color: var(--a); background: var(--a-soft); }
 #tip { position: absolute; z-index: 9; max-width: min(290px, calc(100vw - 16px)); padding: 9px 12px; border-radius: var(--r-m); background: var(--tip-bg); color: var(--tip-text); font-size: 12.5px; line-height: 1.45; pointer-events: none; box-shadow: var(--tip-shadow); overflow-wrap: anywhere; animation: tip var(--fast) var(--ease) both; }
 #tip b { display: block; margin-bottom: 2px; font-size: 13px; }
-.outcome { display: grid; grid-template-columns: 178px minmax(0, 1fr) 30px; gap: 10px; align-items: center; padding: 5px 0; }
-.outcome > :first-child b { display: inline-block; width: 18px; }
+.outcome { display: grid; grid-template-columns: 196px minmax(0, 1fr) 30px; gap: 10px; align-items: center; padding: 5px 0; }
+.turn { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 2px 0; text-align: left; line-height: 1.3; background: none; border-color: transparent; }
+.turn:hover { background: none; border-color: transparent; color: var(--a); }
+.turn::before { content: ""; flex: none; width: 12px; height: 12px; background: var(--muted); -webkit-mask: var(--chevron) center / contain no-repeat; mask: var(--chevron) center / contain no-repeat; transition: transform var(--med) var(--ease); }
+.turn[aria-expanded="true"]::before { transform: rotate(90deg); }
+.turn b { flex: none; width: 14px; text-align: center; }
+.share { background: var(--raised); border-radius: var(--bar-r); }
+.share i { min-width: 4px; background: currentColor; }
+.tickets { grid-column: 2 / -1; display: grid; gap: 6px; padding-bottom: 6px; font-size: 12.5px; }
+.tickets > span:not(:first-child) { margin-top: 6px; }
+.tickets > span b { display: inline-block; width: 14px; }
 .pills { display: flex; flex-wrap: wrap; gap: 4px; }
 .pill { --s: currentColor; padding: 5px 7px; border-radius: var(--pill-r); border: 1px solid color-mix(in srgb, currentColor 45%, transparent); background: color-mix(in srgb, currentColor 9%, transparent); font: 500 11.5px/1 var(--mono); transition: transform var(--fast), background var(--fast); }
 .pill:hover { transform: translateY(-1px); background: color-mix(in srgb, currentColor 18%, transparent); }
@@ -163,7 +172,7 @@ details { margin: 12px 0; padding: 0 14px; border: 1px solid var(--line); border
 details:hover, details[open] { border-color: var(--line-2); }
 summary { display: flex; align-items: center; gap: 10px; padding: 11px 0; font: var(--summary); letter-spacing: var(--h3-track); text-transform: var(--summary-case); color: var(--head); cursor: pointer; list-style: none; }
 summary::-webkit-details-marker { display: none; }
-summary::before { content: ""; width: 14px; height: 14px; background: var(--muted); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 3 5 5-5 5'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 3 5 5-5 5'/%3E%3C/svg%3E") center / contain no-repeat; transition: transform var(--med) var(--ease); }
+summary::before { content: ""; width: 14px; height: 14px; background: var(--muted); -webkit-mask: var(--chevron) center / contain no-repeat; mask: var(--chevron) center / contain no-repeat; transition: transform var(--med) var(--ease); }
 details[open] > summary::before { transform: rotate(90deg); }
 details[open] > :not(summary) { animation: rise var(--med) var(--ease) both; }
 details[open] { padding-bottom: 12px; }
@@ -328,7 +337,9 @@ main.fresh svg.graph path.edge { animation: fade var(--slow) var(--ease) 360ms b
 @container main (max-width: 660px) {
   .qb { grid-template-columns: minmax(0, 1fr); }
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .outcome { grid-template-columns: 116px minmax(0, 1fr) 20px; font-size: 12.5px; }
+  .outcome { grid-template-columns: 132px minmax(0, 1fr) 28px; font-size: 12.5px; }
+  .turn { font-size: 12.5px; }
+  .tickets { grid-column: 1 / -1; }
   .versus { grid-template-columns: minmax(0, 1fr) 118px; }
   .versus .plot { grid-column: 1 / -1; grid-row: 2; }
 }
@@ -361,8 +372,11 @@ main.fresh svg.graph path.edge { animation: fade var(--slow) var(--ease) 360ms b
   #ask button { min-height: 44px; }
   #ask textarea { font-size: 16px; }
 }
+.note { background: var(--raised); border-left: 3px solid var(--a); padding: 8px 12px; border-radius: 4px; }
+.source { font-size: 12px; border: 1px solid var(--line); border-radius: 10px; padding: 1px 8px; white-space: nowrap; }
+.source.custom { border-color: var(--b); }
 
-/* The desktop app's own screen (desktop/ui): what it shows while Foundry cannot be reached. The same tokens, one column. */
+/* The desktop app's own screen (desktop/ui): what it shows while Conveyor cannot be reached. The same tokens, one column. */
 body.status { min-height: 100vh; display: flex; flex-direction: column; }
 body.status header { position: static; border-bottom-color: transparent; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
 body.status main { flex: 1; width: 100%; max-width: 600px; padding: 9vh var(--pad) 40px; display: flex; flex-direction: column; align-items: flex-start; }
@@ -389,6 +403,7 @@ form .buttons { margin-top: 6px; }
 /* Paper: calm and soft. Fraunces, a serif, for headings and the big numbers; Instrument Sans for words.
    Rounded cards on warm paper, colour as a wash, and motion that takes its time. */
 :root {
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 3 5 5-5 5'/%3E%3C/svg%3E");
   --font: "Instrument Sans", system-ui, sans-serif; --display: "Fraunces", Georgia, serif; --mono: ui-monospace, "SF Mono", Menlo, monospace; --num: var(--font); --feat: normal; --fs: 14.5px;
   --pad: 32px; --max: 1164px; --bar-h: 64px; --strip-h: 30px;
   --r-s: 9px; --r-m: 14px; --r-l: 18px; --r-pill: 99px;
@@ -438,13 +453,14 @@ form .buttons { margin-top: 6px; }
   --mark-fg: #17161b; --bar-shadow: 0 1px 0 var(--line), 0 14px 30px -18px #000000cc; --ink: var(--raised);
   --tip-bg: #f6f2ec; --tip-text: #25211c; --tip-shadow: 0 14px 34px -10px #000000cc; --ask-shadow: -20px 0 44px -28px #000000e6;
 }
-/* A wash of the two colours behind every page: Foundry's from the left, yours from the right. */
+/* A wash of the two colours behind every page: Conveyor's from the left, yours from the right. */
 body { background-image: radial-gradient(900px 420px at 12% -8%, color-mix(in srgb, var(--a) 9%, transparent), transparent 70%), radial-gradient(800px 420px at 96% -6%, color-mix(in srgb, var(--b) 9%, transparent), transparent 70%); background-repeat: no-repeat; }
 header { -webkit-backdrop-filter: blur(14px) saturate(1.3); backdrop-filter: blur(14px) saturate(1.3); }
 h1, h2, .big, .nothing, .tile b, .token .title, summary { font-optical-sizing: auto; }
 nav::after { box-shadow: 0 1px 2px #5a402014, 0 4px 12px -4px #5a402033, 0 0 0 1px var(--line); }
 .count { min-width: 20px; height: 20px; }
 button { padding: 6px 14px; }
+.turn { padding: 2px 0; }
 .seg button { border-radius: 99px; }
 .seg button[aria-pressed="true"] { background: var(--a-soft); color: var(--a-ink); border-color: transparent; box-shadow: inset 0 0 0 1.5px var(--a); }
 #ask-toggle { height: 36px; padding: 0 16px; border-radius: 99px; }
@@ -453,7 +469,7 @@ button { padding: 6px 14px; }
 #theme i { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 50%; background: var(--surface); box-shadow: 0 1px 3px #5a40204d; -webkit-mask: none; mask: none; transition: transform var(--slow) var(--spring), background var(--med); }
 #theme i::before { content: ""; width: 14px; height: 14px; background: var(--b); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='8' cy='8' r='3'/%3E%3Cpath d='M8 1v1.5M8 13.5V15M1 8h1.5M13.5 8H15M3 3l1.1 1.1M11.9 11.9 13 13M3 13l1.1-1.1M11.9 4.1 13 3'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='8' cy='8' r='3'/%3E%3Cpath d='M8 1v1.5M8 13.5V15M1 8h1.5M13.5 8H15M3 3l1.1 1.1M11.9 11.9 13 13M3 13l1.1-1.1M11.9 4.1 13 3'/%3E%3C/svg%3E") center / contain no-repeat; transition: transform var(--slow) var(--spring); }
 :root[data-theme="dark"] #theme i { -webkit-mask-image: none; mask-image: none; transform: translateX(26px); background: #3a3842; }
-:root[data-theme="dark"] #theme i::before { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M13.5 9.6A6 6 0 0 1 6.4 2.5a6 6 0 1 0 7.1 7.1z'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M13.5 9.6A6 6 0 0 1 6.4 2.5a6 6 0 1 0 7.1 7.1z'/%3E%3C/svg%3E"); background: var(--a); transform: rotate(-30deg); }
+:root[data-theme="dark"] #theme i::before { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M13.5 9.6A6 6 0 0 1 6.4 2.5a6 6 0 1 0 7.1 7.1z'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M13.5 9.6A6 6 0 0 1 6.4 2.5a6 6 0 1 0 7.1 7.1z'/%3E%3C/svg%3E"); background: var(--a); transform: rotate(45deg); }
 #health::before { box-shadow: 0 0 0 4px color-mix(in srgb, var(--ok) 18%, transparent); }
 #health span + span::before { width: 3px; height: 3px; border-radius: 50%; background: var(--faint); vertical-align: 3px; margin: 0 10px; }
 .lead { line-height: 1.55; }

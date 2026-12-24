@@ -1,4 +1,4 @@
-// Intent: the folders Foundry's processes and tests make in the computer's temporary folder filled it. A process's
+// Intent: the folders Conveyor's processes and tests make in the computer's temporary folder filled it. A process's
 // folders go when it ends, whether it finished, failed or was stopped; a killed one's go with the next process; a live
 // process's stay. Real processes, each test in a temporary folder of its own.
 import assert from "node:assert/strict";
@@ -7,7 +7,7 @@ import { once } from "node:events";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { alive } from "@foundry/kernel";
+import { alive } from "@conveyor/kernel";
 import { scratch } from "./scratch.ts";
 import { appears } from "./support.ts";
 
@@ -60,12 +60,12 @@ for (let i = 0; i < 30; i++) test("t" + i, () => { Atomics.wait(new Int32Array(n
   await once(runner, "exit");
   const limit = Date.now() + 20_000;
   while (alive(pid, null) && Date.now() < limit) await new Promise((r) => setTimeout(r, 50));
-  assert.deepEqual(readdirSync(tmp).filter((n) => n.startsWith("foundry-tmp-")), []);
+  assert.deepEqual(readdirSync(tmp).filter((n) => n.startsWith("conveyor-tmp-")), []);
 });
 
 test("a killed process's folder goes with the next process, and a live one's and anything else stay", async (t) => {
   const tmp = scratch("tmp");
-  mkdirSync(join(tmp, "foundry-cache-AbCdEf"));
+  mkdirSync(join(tmp, "conveyor-cache-AbCdEf"));
   const live = await maker(tmp, WAIT);
   t.after(() => void live.child.kill("SIGKILL"));
   const killed = await maker(tmp, WAIT);

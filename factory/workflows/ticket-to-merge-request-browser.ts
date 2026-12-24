@@ -1,7 +1,7 @@
 // The standard workflow with the browser step between verify and review: the old and the new version of the app are
 // photographed, and a new version that does not start goes to the fixer, up to 2 rounds, as a failed gate does. After
 // a review's rework the step runs again, with the same rounds; its newest result is what the delivery shows.
-import { agent, deliver, withBrowser, workflow, type Json, type Schema } from "@foundry/kernel";
+import { agent, deliver, withBrowser, workflow, type Json, type Schema } from "@conveyor/kernel";
 import { checker, fixer, judge } from "../agents/agents.ts";
 import base, { Change } from "./ticket-to-merge-request.ts";
 

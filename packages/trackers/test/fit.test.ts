@@ -6,8 +6,8 @@
 // the tracker and the model are played.
 import assert from "node:assert/strict";
 import { before, test } from "node:test";
-import { loadDefinitions, replay, repoPath } from "@foundry/kernel";
-import { GitHubForge, TicketDeliverer } from "@foundry/trackers";
+import { loadDefinitions, replay, repoPath } from "@conveyor/kernel";
+import { GitHubForge, TicketDeliverer } from "@conveyor/trackers";
 import { played } from "./harness.ts";
 import { FIXED, REVISED, ticket, type Play } from "./support.ts";
 
@@ -37,7 +37,7 @@ async function delivered(pushed: { [path: string]: string }, play: Play = {}, se
   }, undefined, undefined, settings);
   const run = t.start();
   await run.tick();
-  t.say("alice", `/foundry approve ${t.plan()}`);
+  t.say("alice", `/convey approve ${t.plan()}`);
   await run.tick();
   const [first] = await run.runs();
   assert.equal(first!.state, "delivered");

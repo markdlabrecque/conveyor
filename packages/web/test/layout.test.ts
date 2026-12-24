@@ -2,8 +2,8 @@
 // their shape, with every step placed apart from the others.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { branch, command, loop, stop, workflow } from "@foundry/kernel";
-import { layout } from "@foundry/web";
+import { branch, command, loop, stop, workflow } from "@conveyor/kernel";
+import { layout } from "@conveyor/web";
 
 test("a loop's repair sits beside its step and leads back; branch arms sit side by side", () => {
   const step = command("true", { timeout: "1m" });

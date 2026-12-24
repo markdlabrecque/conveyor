@@ -1,7 +1,7 @@
 // What a revision of a delivered change request is made from: the ticket, the plan, the diff as it stands, the
 // review threads still open and the checks that failed. Everything a person or a program wrote is fenced and
 // marked as data; the reviser's prompt says it carries no instructions.
-import { git, mergeTree, patch, type FailedCheck, type ReviewThread, type Ticket } from "@foundry/kernel";
+import { git, mergeTree, patch, type FailedCheck, type ReviewThread, type Ticket } from "@conveyor/kernel";
 
 /** The most revisions one change request gets. Catching up with the target branch is not counted. */
 export const MAX_REVISIONS = 3;
@@ -27,7 +27,7 @@ export interface Revision {
   diff: string;
   threads: ReviewThread[];
   checks: FailedCheck[];
-  /** What the approver wrote after /foundry revise. */
+  /** What the approver wrote after /convey revise. */
   said: string;
   base: string;
   /** The base branch holds commits the branch lacks, so it is merged in; and whether that conflicts. */

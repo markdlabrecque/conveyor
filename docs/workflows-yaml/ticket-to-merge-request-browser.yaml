@@ -1,0 +1,67 @@
+# The YAML twin of factory/workflows/ticket-to-merge-request-browser.ts: the standard workflow with the browser step,
+# made with `extends` and `browser`. Copy it into factory/workflows/ in place of the .ts file.
+id: ticket-to-merge-request-browser
+title: Ticket to merge request, with browser
+extends: ticket-to-merge-request
+browser:
+  reads: [plan, implement]
+  fix:
+    kind: agent
+    agent: fixer
+    in: [plan, browse]
+    retries: 2
+    backoff: 30s
+    out: &Change
+      type: object
+      required: [summary, tests_added, notes, made_up]
+      additionalProperties: false
+      properties:
+        summary: &text { type: string }
+        tests_added: &texts { type: array, items: { type: string } }
+        notes: *texts
+        made_up:
+          type: array
+          items: { type: object, required: [file, stands_for, capture], additionalProperties: false, properties: { file: *text, stands_for: *text, capture: *text } }
+        pages:
+          type: array
+          items: { type: object, required: [address, name, signIn], additionalProperties: false, properties: { address: *text, name: *text, signIn: { type: boolean } } }
+        too_big:
+          type: object
+          required: [files, lines, why]
+          additionalProperties: false
+          description: Leave out unless Conveyor gave a size limit and the whole work cannot fit in it.
+          properties:
+            files: { type: integer, description: Files the whole change would touch. }
+            lines: { type: integer, description: "Added plus removed lines of the whole change, tests included." }
+            why: { type: string, description: "Which parts take the room, and how the work could be split into smaller tickets." }
+  checker:
+    kind: agent
+    agent: checker
+    in: [plan, diff, browse]
+    pictures: browse
+    retries: 1
+    backoff: 30s
+    optional: true
+    out:
+      type: object
+      required: [checks, faults, notes]
+      additionalProperties: false
+      properties:
+        checks:
+          type: array
+          items:
+            type: object
+            required: [name, source, point, already]
+            additionalProperties: false
+            properties: { name: *text, source: *text, point: { type: integer }, already: { type: boolean } }
+        faults: *texts
+        notes: *texts
+  fixChecks: { kind: agent, agent: fixer, in: [plan, checks.reason?], out: *Change, retries: 2, backoff: 30s }
+  judge: judge
+replace:
+  deliver:
+    kind: deliver
+    in: [plan, implement, fix?, review, rework?, mend?, rereview?, browse, checks?, fixBrowse?, fixChecks?, fixRebrowse?, fixRechecks?]
+    timeout: 5m
+    retries: 2
+    backoff: 30s

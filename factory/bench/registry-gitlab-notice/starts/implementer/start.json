@@ -1,0 +1,79 @@
+{
+  "role": "implementer",
+  "measured": {
+    "agent": "implementer",
+    "visit": 1
+  },
+  "played": [
+    {
+      "agent": "planner",
+      "visit": 1,
+      "output": {
+        "summary": "When a workspace has no GitLab project, its page will show a notice near the top. The notice says the system is working, lists the sections hidden because of it, and links to where the repository is added. When a GitLab project is recorded but no snapshot exists yet, the notice says the page is waiting for the first snapshot. On the client page, each workspace without a GitLab project gets a \"No GitLab project\" badge. Workspaces that have their GitLab data look the same as now.",
+        "steps": [
+          "lib/workspace-overview.ts: add `gitlabStatus: \"missing\" | \"pending\" | \"ready\"` to `WorkspaceOverviewModel` and set it in `buildWorkspaceOverview`. Use `missing` when `hasGitlabLink(workspace)` is false. Use `ready` when a matching digest exists (the model's `gitlab` is not null). Otherwise use `pending`: a project is recorded but there is no snapshot yet, or the saved snapshot is outdated. Export a constant `GITLAB_HIDDEN_SECTIONS` listing the sections `sectionVisibility` hides without a digest: the summary cards (Phase, Health, Next milestone, Open blockers), Tickets, Recent activity, Blockers and Action items. This keeps the notice in line with the visibility rules.",
+          "Add a server component, components/WorkspaceGitlabNotice.tsx (Tailwind only, `dark:` classes, wraps at phone width). It renders nothing for `ready`. For `missing` it shows an amber notice: \"No GitLab project is recorded for this workspace. Nothing is broken: the sections that read GitLab are hidden until one is added.\" Then it lists the hidden sections. If `workspace.git_repo` exists with a non-GitLab provider, it adds a line saying that repository isn't on GitLab. It ends with a link \"Add the GitLab repository\" to `/clients/{clientId}/workspaces/{workspaceId}/edit#repository`. For `pending` it shows a neutral blue or gray notice: \"A GitLab project is recorded, but its snapshot hasn't been captured yet. Those sections appear once it is: press Refresh in the GitLab snapshot box, or wait for the nightly refresh.\" It does not say the project is missing.",
+          "components/WorkspaceOverview.tsx: render `<WorkspaceGitlabNotice>` in the title band, just under the meta strip. Pass it `overview.gitlabStatus`, the edit URL and the workspace's repo provider; add a prop if needed. In the GitLab snapshot cell, replace \"Not captured yet\" with \"No GitLab project\" when the status is `missing`. Keep the existing outdated text. Show `SnapshotRefresh` whenever the status isn't `missing`, so a pending workspace can request its first snapshot. Leave everything else as it is, so `ready` pages don't change.",
+          "components/WorkspaceForm.tsx: add `id=\"repository\"` (and `scroll-mt` spacing) to the Repository field wrapper so the notice's link opens at that field.",
+          "app/(app)/clients/[clientId]/page.tsx: add `has_gitlab_project: hasGitlabLink(p)` (imported from `@/lib/workspace-overview`) to each entry of `adaptedWorkspaces`.",
+          "components/WorkspacesSection.tsx: add an optional `has_gitlab_project?: boolean` to `RegistryWorkspace`. When it is `false`, show an amber badge \"No GitLab project\" next to the workspace name (it wraps with the existing badges). Give it the title \"Its workspace page shows fewer sections until a GitLab repository is added\", and link it to the workspace's edit page at `#repository`. Show nothing when it is `true` or undefined.",
+          "Tests in lib/workspace-overview.test.ts: `gitlabStatus` is `missing` for a workspace with no git_repo or gitlab link, and also for a GitHub-only repo. It is `pending` for a GitLab repo with no digest and for a digest of a different project. It is `ready` when the digest matches.",
+          "New test tests/workspace-gitlab-notice-302.test.ts (`renderToStaticMarkup` + `createElement`, like tests/tech-stack-package-list-115.test.ts). Check that `missing` renders the \"No GitLab project\" text, the hidden-section names and the `/edit#repository` link. Check that `pending` renders the waiting text and not the word \"missing\". Check that `ready` renders an empty string.",
+          "In the same or another tests/*.test.ts file, render `WorkspacesSection`. Check the badge appears for `has_gitlab_project: false` and is absent for `true`.",
+          "Run lint:seam, sdk:build, typecheck, openapi:check (no contract change), the tests and build."
+        ],
+        "files": [
+          "lib/workspace-overview.ts",
+          "components/WorkspaceGitlabNotice.tsx",
+          "components/WorkspaceOverview.tsx",
+          "components/WorkspaceForm.tsx",
+          "components/WorkspacesSection.tsx",
+          "app/(app)/clients/[clientId]/page.tsx",
+          "lib/workspace-overview.test.ts",
+          "tests/workspace-gitlab-notice-302.test.ts"
+        ],
+        "risks": [
+          "Adding a required `gitlabStatus` field to `WorkspaceOverviewModel` can break tests or fixtures that build the model by hand. Either update them, or compute the status where `sectionVisibility` gets its other inputs.",
+          "The list of hidden sections is written separately from `sectionVisibility`. If the visibility rules change later, the two can drift apart. Keep the list next to the function and say so in a comment.",
+          "Showing the Refresh button in the pending state lets users start a GitLab read for a project whose snapshot was never captured. Offline or without `GITLAB_TOKEN` that refresh fails, and its existing error handling has to cover the failure."
+        ],
+        "needs_input": false,
+        "points": [
+          "The globex-microsite workspace page shows a notice near the top saying no GitLab project is recorded and that nothing is broken.",
+          "The notice lists the hidden sections (summary cards, Tickets, Recent activity, Blockers, Action items) and links to the Repository field on the edit page.",
+          "The globex-portal workspace page says it is waiting for its first GitLab snapshot, not that the project is missing.",
+          "The umbrella-site workspace page shows no notice and looks as it did before.",
+          "The globex client page shows a \"No GitLab project\" badge on globex-microsite and not on globex-portal.",
+          "The notice and badge are readable at phone width and in dark mode."
+        ],
+        "pages": [
+          {
+            "address": "/clients/globex/workspaces/globex-microsite",
+            "name": "Missing GitLab",
+            "signIn": true
+          },
+          {
+            "address": "/clients/globex/workspaces/globex-portal",
+            "name": "Snapshot pending",
+            "signIn": true
+          },
+          {
+            "address": "/clients/umbrella/workspaces/umbrella-site",
+            "name": "With GitLab",
+            "signIn": true
+          },
+          {
+            "address": "/clients/globex",
+            "name": "Client page",
+            "signIn": true
+          }
+        ]
+      }
+    }
+  ],
+  "check": {
+    "run": "node --test .bench-hidden/notice.test.mjs",
+    "caseHidden": true
+  },
+  "input": "7be4dd8a20d9cdf49dff20020133d8f370836f17b7477bdec3d1abc9077f8eb9"
+}

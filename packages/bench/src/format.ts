@@ -30,18 +30,23 @@ export function formatTrials(results: TrialResult[]): string {
 const cell = (s: Side) => `${s.passes}/${s.trials}${s.allPassed ? " all" : ""}`;
 
 export function formatComparison(c: Comparison): string {
-  const lines = [`A = ${c.a.slice(0, 12)}  B = ${c.b.slice(0, 12)}`, "", c.summary, ""];
+  const label = (commit: string, o: { [role: string]: string }) => commit.slice(0, 12) + Object.entries(o).sort().map(([r, m]) => ` +${r}=${m}`).join("");
+  const lines = [`A = ${label(c.a, c.overridesA)}  B = ${label(c.b, c.overridesB)}`, "", c.summary, ""];
   const head = (name: string) => name.padEnd(22);
   lines.push(`${head("case")} ${"passes A".padEnd(10)} ${"passes B".padEnd(10)} changed`);
   for (const k of c.cases) lines.push(`${head(k.case)} ${cell(k.a).padEnd(10)} ${cell(k.b).padEnd(10)} ${k.changed ? "yes" : "no"}`);
   const rows: [string, (s: Side) => string][] = [
     ["cost", (s) => usd(s.costUsd)], ["tokens in/out", (s) => `${num(s.inputTokens)}/${num(s.outputTokens)}`],
     ["time", (s) => secs(s.durationMs)], ["fix rounds", (s) => num(s.fixRounds)],
+    ["fix/rework/replan", (s) => (s.rounds ? `${num(s.rounds.fix)}/${num(s.rounds.rework)}/${num(s.rounds.replan)}` : "-")],
+    ["escalations", (s) => `${s.escalations}/${s.trials}`],
   ];
   lines.push("", "Per trial, the mean:");
   for (const k of c.cases) {
     lines.push(`  ${k.case}`);
-    for (const [name, show] of rows) lines.push(`    ${name.padEnd(14)} A ${show(k.a).padStart(14)}   B ${show(k.b).padStart(14)}`);
+    for (const [name, show] of rows) lines.push(`    ${name.padEnd(18)} A ${show(k.a).padStart(14)}   B ${show(k.b).padStart(14)}`);
+    const steps = [...new Set([...Object.keys(k.a.stepCostUsd ?? {}), ...Object.keys(k.b.stepCostUsd ?? {})])].sort();
+    for (const step of steps) lines.push(`    ${`cost of ${step}`.padEnd(18)} A ${usd(k.a.stepCostUsd ? k.a.stepCostUsd[step] ?? 0 : null).padStart(14)}   B ${usd(k.b.stepCostUsd ? k.b.stepCostUsd[step] ?? 0 : null).padStart(14)}`);
     for (const note of k.notes) lines.push(`    note: ${note}`);
   }
   return lines.join("\n");

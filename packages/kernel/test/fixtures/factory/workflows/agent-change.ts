@@ -1,4 +1,4 @@
-import { agent, deliver, gate, loop, projectGates, workflow } from "@foundry/kernel";
+import { agent, deliver, gate, loop, projectGates, workflow } from "@conveyor/kernel";
 import { implementer, planner, reviewer } from "../agents/agents.ts";
 
 const Plan = { type: "object", required: ["summary"], properties: { summary: { type: "string" } } };

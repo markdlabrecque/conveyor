@@ -1,0 +1,7 @@
+{
+  "blocking": [
+    "src/clamp.js: the function could use a clearer name. Rename it."
+  ],
+  "notes": [],
+  "made_up": []
+}

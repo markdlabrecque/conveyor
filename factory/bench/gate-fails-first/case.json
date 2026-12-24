@@ -1,0 +1,37 @@
+{
+  "id": "gate-fails-first",
+  "kind": "a ticket whose first change fails a gate that the fixer has to satisfy",
+  "ticket": {
+    "id": "BN-16",
+    "title": "Add slugify to the text helpers",
+    "body": "Add slugify(text) to src/text.js: lower-case the text, turn every run of characters that are not letters or digits into one hyphen, and leave no hyphen at either end. Add tests for it.",
+    "labels": [],
+    "priority": 3
+  },
+  "gates": [
+    {
+      "name": "test",
+      "run": "node --test"
+    },
+    {
+      "name": "docs",
+      "run": "node scripts/check-docs.mjs"
+    }
+  ],
+  "expect": {
+    "state": "delivered"
+  },
+  "reaches": [
+    "fixer"
+  ],
+  "answers": [
+    {
+      "step": "approve",
+      "choice": "approve"
+    }
+  ],
+  "hidden": {
+    "run": "node --test .bench-hidden/check.mjs"
+  },
+  "base": "c4cb57acc91486b3f8b0ac588cc0a1e7793a7485"
+}

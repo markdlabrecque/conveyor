@@ -1,0 +1,9 @@
+{
+  "summary": "Change the test job's image to node:24.",
+  "steps": [
+    "Edit the pipeline file"
+  ],
+  "files": [],
+  "risks": [],
+  "needs_input": false
+}

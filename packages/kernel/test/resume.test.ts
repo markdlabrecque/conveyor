@@ -7,10 +7,10 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { SqliteJournal } from "@foundry/kernel";
+import { SqliteJournal } from "@conveyor/kernel";
 import { appears, clean, git, runsIn, sandbox, write } from "./support.ts";
 
-const CLI = fileURLToPath(new URL("../../cli/src/foundry.ts", import.meta.url));
+const CLI = fileURLToPath(new URL("../../cli/src/conveyor.ts", import.meta.url));
 
 const running = (pid: number) => {
   try {
@@ -58,5 +58,5 @@ test("a run killed mid-step resumes from its last finished step", { timeout: 30_
   assert.equal(readFileSync(join(box.data, "executed"), "utf8"), "implement\nimplement\n");
   const workspace = join(box.data, "runs", run!.id, "workspace");
   assert.equal(existsSync(join(workspace, "half-written.txt")), false, "the step started again from a known tree");
-  assert.equal(git(workspace, "show", "refs/foundry/steps/3:CHANGES.md"), "Titles are trimmed.");
+  assert.equal(git(workspace, "show", "refs/conveyor/steps/3:CHANGES.md"), "Titles are trimmed.");
 });

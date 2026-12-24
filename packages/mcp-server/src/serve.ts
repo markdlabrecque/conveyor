@@ -7,14 +7,14 @@ import { dirname } from "node:path";
 import { localhostHostValidation, localhostOriginValidation, toNodeHandler } from "@modelcontextprotocol/node";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
-import { pageOrigin } from "@foundry/kernel";
-import type { Foundry } from "./foundry.ts";
+import { pageOrigin } from "@conveyor/kernel";
+import type { Conveyor } from "./conveyor.ts";
 import { createServer } from "./server.ts";
 
-export function serveOverStdio(foundry: Foundry): void {
+export function serveOverStdio(conveyor: Conveyor): void {
   // stdout carries the protocol, and a definition file may print while it loads.
   console.log = console.info = console.debug = console.error;
-  serveStdio(() => createServer(foundry), { onerror: (error) => console.error(`mcp: ${error.message}`) });
+  serveStdio(() => createServer(conveyor), { onerror: (error) => console.error(`mcp: ${error.message}`) });
 }
 
 /** The token in the file, made on first use so that a client's configuration stays good. */
@@ -41,9 +41,9 @@ export interface HttpOptions {
   allowHost?: string | null;
 }
 
-export async function serveOverHttp(foundry: Foundry, options: HttpOptions): Promise<Server> {
+export async function serveOverHttp(conveyor: Conveyor, options: HttpOptions): Promise<Server> {
   if (!options.token) throw new Error("serving over HTTP takes a bearer token");
-  const mcp = toNodeHandler(createMcpHandler(() => createServer(foundry), { onerror: (error) => console.error(`mcp: ${error.message}`) }));
+  const mcp = toNodeHandler(createMcpHandler(() => createServer(conveyor), { onerror: (error) => console.error(`mcp: ${error.message}`) }));
   const host = localhostHostValidation();
   const origin = localhostOriginValidation();
   const expected = digest(`Bearer ${options.token}`);

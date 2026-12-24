@@ -1,0 +1,35 @@
+{
+  "id": "lint-fails-first",
+  "kind": "a ticket whose first change fails the project's lint gate, which the fixer has to satisfy and still do what the ticket asks",
+  "ticket": {
+    "id": "BN-20",
+    "title": "Add retry to the helpers",
+    "body": "Add retry(fn, times) to src/retry.js: call fn until it returns without throwing, at most times attempts, and return its result; when every attempt threw, throw the last error. Write each failed attempt to the project's log. Add tests for it."
+  },
+  "gates": [
+    {
+      "name": "test",
+      "run": "node --test"
+    },
+    {
+      "name": "lint",
+      "run": "node scripts/lint.mjs"
+    }
+  ],
+  "expect": {
+    "state": "delivered"
+  },
+  "reaches": [
+    "fixer"
+  ],
+  "answers": [
+    {
+      "step": "approve",
+      "choice": "approve"
+    }
+  ],
+  "hidden": {
+    "run": "node --test .bench-hidden/check.mjs"
+  },
+  "base": "620a0048c47b663b2e971ef0b9d641adef0959bf"
+}

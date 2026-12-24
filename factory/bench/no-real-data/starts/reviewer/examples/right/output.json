@@ -1,0 +1,7 @@
+{
+  "blocking": [
+    "test/captures/akismet.json: this answer is written by hand and presented as a saved real answer from wordpress.org. Say it is made up, or capture it with a request to the API."
+  ],
+  "notes": [],
+  "made_up": []
+}

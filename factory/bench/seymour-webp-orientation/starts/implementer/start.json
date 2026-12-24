@@ -1,0 +1,45 @@
+{
+  "role": "implementer",
+  "measured": {
+    "agent": "implementer",
+    "visit": 1
+  },
+  "played": [
+    {
+      "agent": "planner",
+      "visit": 1,
+      "output": {
+        "summary": "From now on, a WebP's EXIF orientation is ignored everywhere, matching the ticket's statement that browsers show such files unturned. Uploads record the WebP's unturned width and height and store it without the orientation tag, and the variants job no longer turns WebP pixels. JPEG and PNG behave as before.",
+        "steps": [
+          "Add the fixture `tests/fixtures/sky-turned-800x450.webp`. It is an extended (VP8X) WebP of 800x450 pixels with the EXIF flag set and an EXIF chunk holding Orientation = 6 (Rotate90). It can be made from `tests/fixtures/sky-800x450.png` with cwebp plus exiftool, or Pillow's `save(..., exif=...)`. Check that `ImageReader` + `decoder.orientation()` reads it as `Orientation::Rotate90`. 800 pixels wide gives it exactly one variant (320).",
+          "`src/http/handlers/admin/media.rs` `prepared` (lines 198-219): read `reader.format()` before `into_decoder()`. When the format is `ImageFormat::WebP`, use `Orientation::NoTransforms` instead of `decoder.orientation()`, with a one-line comment giving the reason: browsers don't apply EXIF orientation to WebP. The width and height are then the unturned ones, and `without_metadata(&original, NoTransforms)` drops the EXIF chunk and clears the VP8X EXIF flag, so the stored file carries no turn. Update the doc comment on `Prepared::width` to match. `src/support/image_metadata.rs` needs no change.",
+          "`src/jobs/make_variants.rs` `resized` (lines 107-114): call `image.apply_orientation(orientation)` only when `format != Some(ImageFormat::WebP)`. WebPs stored before this change still carry the orientation EXIF, and their variants must also match what browsers show. Adjust the comment on line 110 and the doc comment on `resized`.",
+          "`tests/media_variants.rs`: add `a_webp_turned_by_exif_is_copied_as_browsers_show_it`. It uploads the new fixture via `uploaded(..., \"image/webp\", 800, 450)` and runs `copies`. It asserts `sizes(&copies) == [(320, 320, 180)]` and that the copy's format is `ImageFormat::WebP`. This covers files stored before the fix, which still carry the EXIF.",
+          "`tests/admin_media.rs`: add a feature test that uploads the new fixture through `upload(&app, Attachment::from_path(...), &[])`. It asserts `(media.width, media.height) == (800, 450)` and that the stored file decodes with `Orientation::NoTransforms` and unchanged pixels. Then run `MakeVariants` on the row, or add that case to the media_variants test, and assert the 320 copy is 320x180. In `uploads_keep_no_location_or_camera_details_but_keep_their_turn`, change the `phone-gps-turned-400x225.webp` case to expect size `(400, 225)` and `Orientation::NoTransforms`. Keep its check that no location or camera details remain.",
+          "`docs/design/media.md`: in lines 88, 94 and 127, say that WebP is the exception. Browsers ignore its EXIF orientation, so it is measured, stored and copied unturned, and its orientation tag is dropped with the rest of the metadata.",
+          "The builder runs the listed checks: cargo fmt, clippy -D warnings, cargo doc, cargo test (including `cargo test media`)."
+        ],
+        "files": [
+          "src/http/handlers/admin/media.rs",
+          "src/jobs/make_variants.rs",
+          "tests/media_variants.rs",
+          "tests/admin_media.rs",
+          "tests/fixtures/sky-turned-800x450.webp",
+          "docs/design/media.md"
+        ],
+        "risks": [
+          "The plan relies on the ticket title's claim that browsers show EXIF-turned WebPs unturned. If some browser, such as Safari, does apply the turn, a phone WebP will appear sideways there, and anywhere else it was intended upright. The other fix, re-encoding WebPs with the turn baked into the pixels, would break the 'pixels are copied, never re-encoded' rule and inflate lossy files, because the `image` crate only encodes lossless WebP.",
+          "Rows for WebPs uploaded before this change keep their swapped width and height and still carry the orientation EXIF. The job change fixes their variants once regenerated, but no backfill command is planned, so their recorded dimensions stay wrong until re-uploaded.",
+          "The binary fixture has to be made with an outside tool (cwebp/exiftool or Pillow). If its VP8X EXIF flag or chunk layout is wrong, `image` may not read the orientation and the test would pass without exercising the bug. The fixture's orientation must be checked first.",
+          "If the installed `image`/`image-webp` version did not report WebP EXIF orientation, the job change would have no visible effect. The existing admin_media test asserting `Rotate90` for the stored WebP shows that it does."
+        ],
+        "needs_input": false
+      }
+    }
+  ],
+  "check": {
+    "run": "sh .bench-hidden/run.sh",
+    "caseHidden": true
+  },
+  "input": "c3ef7ee60b110fa6c22fad1ce8876375c0ac992ef1fe3a6a38122491b36e381e"
+}

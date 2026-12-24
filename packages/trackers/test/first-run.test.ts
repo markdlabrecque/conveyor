@@ -1,8 +1,8 @@
 // Intent: faults of the first real run, on both played trackers - a project the one token was not given failed at
-// every poll, and the label that asks for a run did not exist on a repository new to Foundry.
+// every poll, and the label that asks for a run did not exist on a repository new to Conveyor.
 import assert from "node:assert/strict";
 import { before, describe, test } from "node:test";
-import { healthLine } from "@foundry/kernel";
+import { healthLine } from "@conveyor/kernel";
 import { played } from "./harness.ts";
 
 before(() => void delete process.env.NODE_TEST_CONTEXT);
@@ -30,7 +30,7 @@ for (const kind of ["github", "gitlab"] as const) {
     test("the label that asks for a run is made when the repository has none", async () => {
       const t = await played(kind, {});
       await t.start().tick();
-      assert.deepEqual([...t.hosted.labels], ["foundry:ready"]);
+      assert.deepEqual([...t.hosted.labels], ["conveyor:ready"]);
     });
   });
 }

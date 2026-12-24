@@ -1,0 +1,50 @@
+{
+  "role": "mender",
+  "measured": {
+    "agent": "mender",
+    "visit": 1
+  },
+  "played": [
+    {
+      "agent": "planner",
+      "visit": 1,
+      "output": {
+        "summary": "Show the item count in the order summary.",
+        "steps": [
+          "Add the count to src/summary.js",
+          "Update the test"
+        ],
+        "files": [
+          "src/summary.js",
+          "test/summary.test.js"
+        ],
+        "risks": [],
+        "needs_input": false
+      }
+    },
+    {
+      "agent": "implementer",
+      "visit": 1,
+      "output": {
+        "summary": "Made the change.",
+        "tests_added": [],
+        "notes": [],
+        "made_up": []
+      }
+    },
+    {
+      "agent": "reviewer",
+      "visit": 1,
+      "output": {
+        "blocking": [],
+        "notes": [],
+        "made_up": []
+      }
+    }
+  ],
+  "check": {
+    "run": "node --test .bench-hidden/check.mjs",
+    "caseHidden": true
+  },
+  "input": "04592393cb8360ceb8ea00cc38e5a075854300c9a705e668593005b9ac7fc998"
+}

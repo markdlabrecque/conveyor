@@ -1,0 +1,13 @@
+{
+  "summary": "Make clamp return the minimum when the value is below it.",
+  "steps": [
+    "Return min when value < min in src/clamp.js",
+    "Add a test"
+  ],
+  "files": [
+    "src/clamp.js",
+    "test/clamp.test.js"
+  ],
+  "risks": [],
+  "needs_input": false
+}

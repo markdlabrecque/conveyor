@@ -1,8 +1,10 @@
 // Draws what the server read. Text reaches the page through textContent alone.
-// The Now and Plans pages are in now.js, the Measures page in measures.js.
+// The Now and Plans pages are in now.js, the Measures page in measures.js, the Workflows page in workflows.js.
 import { measuresPage, measuresQuery } from "./measures.js";
 import { nowPage, planInHash, plansPage, plansTab } from "./now.js";
 import { enter } from "./polish.js";
+import { place, recalled, remember } from "./scroll.js";
+import { workflowsPage } from "./workflows.js";
 
 const main = document.getElementById("main");
 const problem = document.getElementById("problem");
@@ -24,7 +26,7 @@ const seconds = (ms) => `${Math.max(0, Math.round(ms / 1000))}s`;
 const plural = (n) => `${n} run${n === 1 ? "" : "s"}`;
 
 function runsPage(runs) {
-  if (!runs.length) return [el("h2", {}, "Event Log"), el("p", {}, "No runs yet. Start one with foundry run.")];
+  if (!runs.length) return [el("h2", {}, "Event Log"), el("p", {}, "No runs yet. Start one with convey run.")];
   return [el("h2", {}, "Event Log"), table(["Run", "Ticket", "Project", "Workflow", "State", "Now at", "Definitions", "Started"],
     runs.map((r) => [
       el("a", { href: `#/runs/${r.runId}` }, r.runId), r.ticket, r.project, r.workflow,
@@ -97,7 +99,7 @@ function runPage(view) {
         + `waited at gates ${totals.gateWaitMs.text}`),
     el("div", { class: "scroll" }, graph(view)),
     el("h2", {}, "Steps"),
-    el("p", { class: "muted" }, "A step that ran more than once shows the average per execution, as foundry stats does."),
+    el("p", { class: "muted" }, "A step that ran more than once shows the average per execution, as convey stats does."),
     table(["Step", "Last outcome", "Executions", "Duration", "Cost", "Input tokens", "Output tokens", "Gate wait"],
       Object.entries(view.steps).map(([id, s]) => [id, state(s.status), String(s.executions),
         ...["durationMs", "costUsd", "inputTokens", "outputTokens", "gateWaitMs"].map((m) => s.measures[m].text)])),
@@ -135,13 +137,13 @@ async function refresh(picked) {
   const run = /^#\/runs\/(.+)$/.exec(hash)?.[1];
   const plans = hash === "#/plans" || hash.startsWith("#/plans/");
   const active = planInHash(hash);
-  const page = hash === "#/measures" ? "measures" : plans ? "plans" : hash === "#/events" ? "events" : run ? "run" : "now";
-  for (const name of ["now", "plans", "measures", "events"]) {
+  const page = hash === "#/measures" ? "measures" : plans ? "plans" : hash === "#/workflows" ? "workflows" : hash === "#/events" ? "events" : run ? "run" : "now";
+  for (const name of ["now", "plans", "workflows", "measures", "events"]) {
     document.getElementById(`nav-${name}`).toggleAttribute("aria-current", page === name);
   }
   showHealth();
   try {
-    const path = { measures: () => measuresQuery(), run: () => `/api/runs/${encodeURIComponent(run)}`, events: () => "/api/runs", now: () => "/api/now", plans: () => "/api/now" };
+    const path = { measures: () => measuresQuery(), run: () => `/api/runs/${encodeURIComponent(run)}`, events: () => "/api/runs", now: () => "/api/now", plans: () => "/api/now", workflows: () => "/api/workflows" };
     const data = await get(path[page]());
     if (mine !== asked) return;
     if (page === "now" || page === "plans") showPlans(data.tickets);
@@ -159,9 +161,13 @@ async function refresh(picked) {
     // A page arriving or a filter changing plays its entry; a redraw of the same page does not.
     const arrived = shown !== hash;
     const arriving = arrived || Boolean(picked);
+    // A redraw keeps the reader's place; the first draw after a reload goes back to where they were.
+    const before = scrollY;
+    const first = shown === "";
     shown = hash;
-    main.replaceChildren(...page === "measures" ? measuresPage(data, () => refresh(true)) : { now: nowPage, plans: (d) => plansPage(d, active), events: runsPage, run: runPage }[page](data));
+    main.replaceChildren(...page === "measures" ? measuresPage(data, () => refresh(true)) : { now: nowPage, plans: (d) => plansPage(d, active), workflows: workflowsPage, events: runsPage, run: runPage }[page](data));
     enter(arriving);
+    scrollTo(scrollX, place({ arrived, picked: Boolean(picked), first, before, saved: first ? recalled(sessionStorage, hash) : null }));
     // Only on arriving, so that the poll does not keep scrolling.
     if (arrived && active) main.querySelector(".token.active")?.scrollIntoView({ block: "center" });
     main.querySelectorAll(".scroll").forEach((s, i) => { if (lefts[i]) s.scrollLeft = lefts[i]; });
@@ -189,7 +195,7 @@ const phone = matchMedia("(max-width: 720px)");
 let service = { line: "", failing: [] };
 function showHealth() {
   // The Now page counts tickets itself, so its line leaves out the count of runs.
-  const onNow = !["#/measures", "#/events", "#/plans"].includes(location.hash) && !location.hash.startsWith("#/runs") && !location.hash.startsWith("#/plans/");
+  const onNow = !["#/measures", "#/events", "#/plans", "#/workflows"].includes(location.hash) && !location.hash.startsWith("#/runs") && !location.hash.startsWith("#/plans/");
   healthLine.textContent = onNow ? service.line.replace(/^\d+ queued, \d+ running, \d+ waiting(; )?/, "") : service.line;
   const failing = service.failing.length > 0;
   healthLine.classList.toggle("bad", failing);
@@ -213,10 +219,14 @@ phone.addEventListener("change", showHealth);
 setInterval(health, 5000);
 health();
 
+// The page puts the place back itself, after it has drawn.
+history.scrollRestoration = "manual";
+// Not before the first draw: the empty page that is loading would save the top.
+addEventListener("scroll", () => { if (shown !== "") remember(sessionStorage, location.hash || "#/now", scrollY); }, { passive: true });
 addEventListener("hashchange", () => refresh());
-// The measures read the whole journal and change only as runs do, so they are asked for less often.
+// The measures read the whole journal and the workflows the factory's files; both change seldom, so they are asked for less often.
 let ticks = 0;
 setInterval(() => {
-  if (location.hash !== "#/measures" || ++ticks % 5 === 0) refresh();
+  if (!["#/measures", "#/workflows"].includes(location.hash) || ++ticks % 5 === 0) refresh();
 }, 1000);
 refresh();

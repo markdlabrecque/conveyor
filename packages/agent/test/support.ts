@@ -3,12 +3,12 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ClaudeCode, type ClaudeCodeOptions } from "@foundry/agent";
+import { Agents, type ClaudeCodeOptions, type PiOptions } from "@conveyor/agent";
 import {
   type AgentBackend, type AgentPicture,
   agent, defineAgent, Engine, gate, loadDefinitions, SqliteJournal, workflow, type Event, type Executor, type GateCommand, type Limits, type Schema,
-} from "@foundry/kernel";
-import { DockerExecutor, type DockerExecutorOptions } from "@foundry/sandbox";
+} from "@conveyor/kernel";
+import { DockerExecutor, type DockerExecutorOptions } from "@conveyor/sandbox";
 import { git, sandbox, type Sandbox } from "../../kernel/test/support.ts";
 
 export { git, sandbox };
@@ -22,7 +22,7 @@ export interface Turn {
   /** Answers with this error status instead of a message. */
   status?: number; type?: string; message?: string; headers?: { [name: string]: string };
 }
-export interface Asked { authorization: string; body: { model: string; messages: unknown[]; system: unknown } }
+export interface Asked { authorization: string; userAgent?: string; body: { model: string; messages: unknown[]; system: unknown } }
 
 export interface AgentRun {
   prompt?: string;
@@ -35,6 +35,7 @@ export interface AgentRun {
   gates?: GateCommand[];
   continues?: number;
   atTurnLimit?: string;
+  backend?: "claude-code" | "pi";
 }
 
 export const Change = { type: "object", required: ["summary"], properties: { summary: { type: "string" } }, additionalProperties: false };
@@ -47,6 +48,7 @@ export function graph(spec: AgentRun = {}) {
     mcp: spec.mcp ?? [],
     limits: { turns: 8, minutes: 3, ...spec.limits },
     ...(spec.atTurnLimit !== undefined && { atTurnLimit: spec.atTurnLimit }),
+    ...(spec.backend && { backend: spec.backend }),
   });
   const implement = agent(definition, { out: spec.schema ?? Change, ...(spec.continues !== undefined && { continues: spec.continues }) });
   if (spec.gates) return workflow("probe", { title: "Probe", steps: { before: gate(spec.gates, { timeout: "1m" }), implement }, flow: ["before", "implement"] });
@@ -60,8 +62,8 @@ export function withStandIn(executor: DockerExecutor, turns: Turn[], seen: Asked
     sweep: () => executor.sweep(),
     async prepare(run) {
       const workspace = await executor.prepare(run);
-      const name = `foundry-stand-in-${run.runId}`;
-      docker("run", "--detach", "--name", name, "--network", `foundry-${run.runId}-external`, "--network-alias", "stand-in",
+      const name = `conveyor-stand-in-${run.runId}`;
+      docker("run", "--detach", "--name", name, "--network", `conveyor-${run.runId}-external`, "--network-alias", "stand-in",
         "--env", `SCRIPT=${JSON.stringify(turns)}`, "node:24-slim", "node", "--input-type=module", "--eval", readFileSync(STAND_IN, "utf8"));
       docker("exec", name, "node", "-e", `(async()=>{for(;;){try{await fetch("http://127.0.0.1:8080/seen");return}catch{await new Promise(r=>setTimeout(r,50))}}})()`);
       const dispose = workspace.dispose.bind(workspace);
@@ -95,7 +97,7 @@ const withPictures = (backend: AgentBackend, pictures?: AgentPicture[]): AgentBa
   pictures ? { run: (request) => backend.run({ ...request, pictures }) } : backend;
 
 export async function run(
-  options: { pictures?: AgentPicture[]; turns?: Turn[]; spec?: AgentRun; box?: Sandbox; backend?: ClaudeCodeOptions; model?: DockerExecutorOptions["model"] },
+  options: { pictures?: AgentPicture[]; turns?: Turn[]; spec?: AgentRun; box?: Sandbox; backend?: ClaudeCodeOptions & { pi?: PiOptions }; model?: DockerExecutorOptions["model"] },
 ): Promise<Ran> {
   const box = options.box ?? sandbox();
   const asked: Asked[] = [];
@@ -106,7 +108,7 @@ export async function run(
     store: new SqliteJournal(join(box.data, "journal.sqlite")),
     dataDir: box.data,
     executor: options.turns ? withStandIn(docked, options.turns, asked) : docked,
-    backends: { agent: withPictures(new ClaudeCode(options.backend), options.pictures) },
+    backends: { agent: withPictures(new Agents(options.backend), options.pictures) },
   });
   const loaded = await loadDefinitions(box.factory);
   const runId = await engine.createRun({

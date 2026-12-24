@@ -1,0 +1,17 @@
+{
+  "role": "planner",
+  "measured": {
+    "agent": "planner",
+    "visit": 1
+  },
+  "played": [],
+  "check": {
+    "expects": {
+      "asks": false,
+      "files": [
+        "crates/fleet/src/main.rs"
+      ]
+    }
+  },
+  "input": "3ef6391f8233f83aff56e24cfacfa6ab8a4845877c6a6fb6b52691ec9fae2496"
+}

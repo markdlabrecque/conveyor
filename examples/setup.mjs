@@ -1,5 +1,5 @@
 // Makes the sample project's repository, and the bare repository that stands for
-// its forge, under .foundry/example. `--fresh` starts both again.
+// its forge, under .conveyor/example. `--fresh` starts both again.
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -18,7 +18,7 @@ export function sample(root) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const root = fileURLToPath(new URL("../.foundry/example", import.meta.url));
+  const root = fileURLToPath(new URL("../.conveyor/example", import.meta.url));
   if (process.argv.includes("--fresh")) rmSync(root, { recursive: true, force: true });
   if (existsSync(root)) throw new Error(`${root} exists; run with --fresh to start again`);
   mkdirSync(root, { recursive: true });

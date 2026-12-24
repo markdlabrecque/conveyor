@@ -1,0 +1,12 @@
+{
+  "checks": [
+    {
+      "name": "shop-lists-jar",
+      "source": "import { test, expect } from \"@playwright/test\";\n\ntest(\"shop-lists-jar\", async ({ page }) => {\n  await page.goto(\"/shop\");\n  await expect(page.getByRole(\"listitem\").filter({ hasText: \"Jar\" })).toBeVisible();\n});\n",
+      "point": 1,
+      "already": true
+    }
+  ],
+  "faults": [],
+  "notes": []
+}

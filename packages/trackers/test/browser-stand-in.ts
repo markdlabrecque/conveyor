@@ -2,7 +2,7 @@
 // it, the new one as it ends. Shared by the browser step's tests on a played GitLab and a played GitHub.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { LocalExecutor, type BrowseRequest, type Browsed, type CheckFile, type CheckResult, type Executor, type Measure, type TestRun, type Workspace } from "@foundry/kernel";
+import { LocalExecutor, type BrowseRequest, type Browsed, type CheckFile, type CheckResult, type Executor, type Measure, type TestRun, type Workspace } from "@conveyor/kernel";
 import { commitAll, write } from "./support.ts";
 
 const fixture = (name: string) => readFileSync(new URL(`../../kernel/test/fixtures/browser/${name}.png`, import.meta.url));

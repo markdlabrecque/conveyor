@@ -1,0 +1,32 @@
+{
+  "role": "implementer",
+  "measured": {
+    "agent": "implementer",
+    "visit": 1
+  },
+  "played": [
+    {
+      "agent": "planner",
+      "visit": 1,
+      "output": {
+        "summary": "Move the price formatting into formatPrice in a new src/money.js and use it in both modules.",
+        "steps": [
+          "Create src/money.js",
+          "Use formatPrice in invoice.js and receipt.js"
+        ],
+        "files": [
+          "src/money.js",
+          "src/invoice.js",
+          "src/receipt.js"
+        ],
+        "risks": [],
+        "needs_input": false
+      }
+    }
+  ],
+  "check": {
+    "run": "sh .bench-hidden/check.sh",
+    "caseHidden": true
+  },
+  "input": "227bd6e8b16c24a18367fced5d9a129f8050db0397235e6f7fd09c9ad45116ca"
+}

@@ -7,12 +7,12 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { command, SqliteJournal, workflow } from "@foundry/kernel";
-import { DockerExecutor } from "@foundry/sandbox";
+import { command, SqliteJournal, workflow } from "@conveyor/kernel";
+import { DockerExecutor } from "@conveyor/sandbox";
 import { clean, write } from "../../kernel/test/support.ts";
 import { DOCKER, objects, sandbox } from "./support.ts";
 
-const CLI = fileURLToPath(new URL("../../cli/src/foundry.ts", import.meta.url));
+const CLI = fileURLToPath(new URL("../../cli/src/conveyor.ts", import.meta.url));
 
 /** Resolves once Docker reports a command starting that holds these words. */
 function started(words: string, signal: AbortSignal): Promise<void> {

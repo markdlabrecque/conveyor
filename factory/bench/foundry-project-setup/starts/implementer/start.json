@@ -1,0 +1,50 @@
+{
+  "role": "implementer",
+  "measured": {
+    "agent": "implementer",
+    "visit": 1
+  },
+  "played": [
+    {
+      "agent": "planner",
+      "visit": 1,
+      "output": {
+        "summary": "Add a `foundry project setup <id> --repo <path>` command. It writes `factory/projects/<id>.ts`, with `workflow`, `workflows` and a `foundry:quick` label set, and copies the shipped careful and quick default workflows into `factory/workflows/<id>/` as YAML. Those defaults are the `docs/workflows-yaml/` twins, which a test already proves match the TypeScript originals. Each copy's id gets the project id in front, so it does not collide with a shared workflow. The command never overwrites an existing file and reports what it copied and what it kept.",
+        "steps": [
+          "Add `packages/cli/src/project-setup.ts` exporting `setupProject({ root, id, repo, environment = \"node-24\", branch? })`, which returns `{ written: string[], kept: string[], skipped: string[] }`. Refuse an id that does not match `/^[a-z][a-z0-9-]{0,62}$/`. Take the defaults from `docs/workflows-yaml/` of this Foundry checkout (`fileURLToPath(new URL(\"../../../docs/workflows-yaml/\", import.meta.url))`). The careful default is `ticket-to-merge-request.yaml` and the quick one is `quick-merge-request.yaml`.",
+          "Copy each default without ever turning it into TypeScript. Replace the top comment lines with `# <project>'s own copy of Foundry's default <id> (foundry project setup). The project owns it: edit freely. Spec: docs/workflows-yaml.md`. Rewrite every `^id: X$` line to `id: <project>-X`, and every `^extends: X$` line whose X is a copied id the same way. A project's own workflow may not take a shared id (`packages/kernel/src/load.ts:116`, tested in `packages/kernel/test/workflows.test.ts:86`), and the shared TypeScript defaults with those ids are still loaded. Check that the result parses with `yamlDocuments` before writing it.",
+          "Write each copy to `factory/workflows/<id>/<file>` with `mkdir -p` and `writeFile(..., { flag: \"wx\" })`. On EEXIST, put the path in `kept` and leave the file unchanged; never overwrite.",
+          "Write `factory/projects/<id>.ts`, also with `flag: \"wx\"` (kept when it exists). It calls `project(\"<id>\", { repo, branch?, environment, gates: [{ name: \"test\", run: \"npm test\" }], workflow: \"<id>-ticket-to-merge-request\", workflows: [\"<id>-ticket-to-merge-request\", \"<id>-quick-merge-request\"], labels: { \"foundry:quick\": \"<id>-quick-merge-request\" } })`, with a comment saying to edit the gates and that the workflows live in `factory/workflows/<id>/`. Encode strings with `JSON.stringify`. Projects are still TypeScript only; only the workflows are YAML.",
+          "Put the browser and revise variants in `skipped`, with the reason. Revise runs pick fixed ids (`packages/trackers/src/intake.ts:958`, `revise.ts:10`), so a renamed copy would never run. The browser variant needs `browser` settings in the project that setup cannot fill in. The command prints that these stay as Foundry's shared ones.",
+          "In `packages/cli/src/foundry.ts`, add `repo`, `environment` and `branch` string options to `parseArgs`. Extend `case \"project\"` so `project setup <id> --repo <path> [--environment <id>] [--branch <b>]` calls `setupProject({ root, ... })` and prints `copied <path>`, `kept <path> (exists; not overwritten)` and `not copied <variant>: <reason>` lines. It then loads the working files with `loadDefinitions(root, { dirty: true })`, prints any `validate` errors and returns 1 if there are any. Otherwise it prints `next: edit the gates, then commit factory/` and returns 0. Keep `project check` as it is, update its error text to `project check <id> | project setup <id> --repo <path>`, and add the usage line to USAGE.",
+          "Docs: add a 'Copied into a project' section to `docs/workflows-yaml.md`. It covers what setup copies and where, the id prefix and why, that the project owns its copies, that nothing is overwritten, and that the browser and revise variants stay shared. Add one line about `foundry project setup` to the README where projects are introduced.",
+          "Test `packages/cli/test/project-setup.test.ts`, run on a scratch repo: make a mkdtemp git repo, copy the repository's `factory/` into it, and spawn `node packages/cli/src/foundry.ts project setup shop --repo ../shop --factory <tmp> --data <tmp>/data` (env `FOUNDRY_HOME: \"\"`). Assert exit 0 and that `factory/workflows/shop/` holds exactly `ticket-to-merge-request.yaml` and `quick-merge-request.yaml`, with no `.ts`. Assert that `factory/projects/shop.ts` exists and that the output lists both copies. Load the scratch repo with `loadDefinitions(tmp, { dirty: true })`: there are no `loadErrors`, `validate` returns `[]`, `projectWorkflows.shop` holds `shop-ticket-to-merge-request` and `shop-quick-merge-request`, and these equal the shared `ticket-to-merge-request` and `quick-merge-request` in `steps` and `flow`. `selectWorkflow(projects.shop, ticket)` gives the careful copy, or the quick copy for the `foundry:quick` label.",
+          "Same test file: (a) the project owns its copies. Edit the copied quick workflow (change its `title`) and the project file, run setup again, and assert exit 0, that both files are unchanged byte for byte, that the output says `kept`, and that the loaded `shop-quick-merge-request` has the edited title. (b) An id like `Bad_Id` is refused with exit 1 and nothing written. (c) The browser and revise variants are reported as not copied.",
+          "Make sure `npm run typecheck` and `npm test` pass. The existing YAML twin test (`packages/kernel/test/yaml-workflows.test.ts`) keeps proving that the copied source equals the TypeScript defaults."
+        ],
+        "files": [
+          "packages/cli/src/project-setup.ts",
+          "packages/cli/src/foundry.ts",
+          "packages/cli/test/project-setup.test.ts",
+          "docs/workflows-yaml.md",
+          "README.md"
+        ],
+        "risks": [
+          "The project's copies take ids like `<project>-ticket-to-merge-request` rather than the default ids. This is because #9's loader refuses a project-owned workflow that reuses a shared id. The other option is to relax that rule so a project's copy shadows the shared one, which reverses a tested design decision; this plan does not do it.",
+          "The revise and browser variants are not copied. Revise runs pick fixed shared ids, so an edited revise copy would never run, and the browser variant needs `browser` settings that are set by hand. A project that wants its own revise workflows needs intake to look them up per project, which is a follow-up.",
+          "The copied YAML names agents (planner, implementer, …) defined in `factory/agents/`. A factory without those agents gets a load error naming them, and the command shows it through its validate check.",
+          "Setup writes the gate `npm test` as a placeholder that the user must edit. It does not commit; the user commits `factory/`.",
+          "The `docs/workflows-yaml/` twins become the shipped source of the defaults. If they drift from the TypeScript, the existing twin test fails, which is the guard."
+        ],
+        "needs_input": false,
+        "points": [],
+        "pages": []
+      }
+    }
+  ],
+  "check": {
+    "run": "node --test .bench-hidden/setup.test.ts",
+    "caseHidden": true
+  },
+  "input": "882e9217aac0a0d02501da607124637510a2b186228d6174478af592414fd3b7"
+}

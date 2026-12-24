@@ -1,7 +1,8 @@
 // The Measures page: four questions, each with its own chart. The averages and
-// the text of every measure are the server's, counted as `foundry stats` counts
+// the text of every measure are the server's, counted as `convey stats` counts
 // them; the charts draw each run's own figures. Text reaches the page through
 // textContent alone.
+import { newestRuns, outcome, resultRows } from "./clutter.js";
 
 const mins = (ms) => {
   const m = ms / 60_000;
@@ -12,7 +13,7 @@ const usd = (v) => `$${v.toFixed(2)}`;
 const tokens = (v) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `${Math.round(v / 1e3)}k` : String(Math.round(v)));
 
 // name, explainer, how it is counted, the name it had, and how it is written
-// when that is not `foundry stats`' own text.
+// when that is not `convey stats`' own text.
 const MEASURES = {
   deliveryRate: ["Delivered", "Finished with a merge request for you to look at.",
     "Delivered runs, out of runs that were delivered, failed or stopped for a person. Cancelled runs are left out.", "Delivery rate"],
@@ -20,7 +21,7 @@ const MEASURES = {
     "Merged, out of merge requests that were merged or closed. Ones still open do not count.", "Merged rate"],
   peopleCommitRate: ["Edited by a person", "A person added their own commits before it was decided.",
     "Out of merge requests that were merged or closed.", "Changed by people"],
-  revisions: ["Follow-up changes", "Times Foundry changed a merge request after opening it.",
+  revisions: ["Follow-up changes", "Times Conveyor changed a merge request after opening it.",
     "Average per merge request that was merged or closed. Catching up with the target branch is not counted.", "Revisions per change request"],
   durationMs: ["Start to finish", "From picking up the ticket to the end of the run.",
     "Average per finished run. It includes waiting for you and pauses between retries.", "Duration", mins],
@@ -50,12 +51,15 @@ const OUTCOMES = {
   running: ["Running now", "c-live", "▸"], waiting: ["Waiting for you", "c-wait", "◷"], parked: ["Paused on a usage limit", "c-wait", "‖"],
   queued: ["Queued", "c-off", "…"],
 };
-const outcome = (run) => (run.state === "delivered" ? (run.outcome?.state ?? "open") : run.state);
+/** The one row that holds several outcomes. */
+const DELIVERED = ["Delivered", "c-ok", "✓"];
 
 /** What the reader chose. It outlives a redraw. */
 const chosen = { project: "", kind: "new", older: null, newer: null };
 const open = new Set();
 const all = new Set();
+/** Outcomes whose tickets the reader opened or closed, against how they start. */
+const turned = new Set();
 
 export function measuresQuery() {
   return `/api/measures?${new URLSearchParams(Object.entries(chosen).filter(([, v]) => v))}`;
@@ -115,8 +119,8 @@ document.addEventListener("keydown", (event) => (event.key === "Escape" ? hide()
 addEventListener("hashchange", hide);
 
 /** One stop for Tab in a chart; the arrow keys move between its marks. */
-function roving(chart) {
-  const marks = [...chart.querySelectorAll("[data-tip]")];
+function roving(chart, which = "[data-tip]") {
+  const marks = [...chart.querySelectorAll(which)];
   marks[0]?.setAttribute("tabindex", "0");
   chart.addEventListener("keydown", (event) => {
     const at = marks.indexOf(document.activeElement);
@@ -133,7 +137,7 @@ function roving(chart) {
 
 export function measuresPage(data, reload) {
   hide();
-  if (!data.total) return [h("p", {}, "No runs yet. Start one with foundry run.")];
+  if (!data.total) return [h("p", {}, "No runs yet. Start one with convey run.")];
 
   const version = (id) => data.versions.find((v) => v.id === (id ?? "unpinned"));
   const date = (at) => new Date(at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -162,22 +166,29 @@ export function measuresPage(data, reload) {
   const table = (head, rows) => h("div", { class: "scroll" }, h("table", {},
     h("thead", {}, h("tr", {}, head.map((c) => h("th", {}, c)))),
     h("tbody", {}, rows.map((row) => h("tr", {}, row.map((c) => h("td", {}, c)))))));
-  /** The newest of a long chart, until the reader asks for all of it. */
-  const newest = (id, runs, most, draw) => {
-    if (runs.length <= most) return draw(runs);
-    const button = h("button", { type: "button", class: "more", id: `more-${id}` }, all.has(id) ? `Show the newest ${most}` : `Show all ${runs.length} runs`);
+  /** The newest of a long chart, until the reader asks for all of it. It redraws in place, so the reader is not sent to the top. */
+  const newest = (id, runs, draw) => {
+    const chart = h("div", {});
+    const button = h("button", { type: "button", class: "more", id: `more-${id}` });
+    const redraw = () => {
+      const { shown, button: text } = newestRuns(runs, all.has(id));
+      button.textContent = text ?? "";
+      button.hidden = text === null;
+      chart.replaceChildren(draw(shown));
+    };
     button.addEventListener("click", () => {
       if (!all.delete(id)) all.add(id);
-      reload();
+      redraw();
     });
-    return h("div", {}, draw(all.has(id) ? runs : runs.slice(-most)), button);
+    redraw();
+    return h("div", {}, chart, button);
   };
 
   const how = (name) => {
     const [title, , counted, was] = MEASURES[name];
     const cell = data.measures[name];
     return tipped(h("button", { type: "button", class: "how", id: `how-${name}`, "aria-label": `How ${title} is counted` }, "i"),
-      `${title}: how it is counted`, `${counted} Also called ${was}. foundry stats: ${cell.text}.`);
+      `${title}: how it is counted`, `${counted} Also called ${was}. convey stats: ${cell.text}.`);
   };
   const tile = (name) => h("div", { class: "tile", "data-measure": name },
     h("h3", {}, MEASURES[name][0]), how(name), h("b", {}, written(name, data.measures[name])), h("p", {}, MEASURES[name][1]));
@@ -190,16 +201,35 @@ export function measuresPage(data, reload) {
   const ended = runs.filter((r) => r.durationMs !== null);
   const sum = (values) => values.reduce((a, b) => a + b, 0);
 
+  /** One outcome: its count and its share of all runs, and its tickets behind a click. */
+  function resultRow({ key, count, parts, open: atFirst }) {
+    const [text, colour, icon] = OUTCOMES[key] ?? DELIVERED;
+    const name = (part) => h("span", {}, h("b", { class: OUTCOMES[part.outcome][1], "aria-hidden": "true" }, `${OUTCOMES[part.outcome][2]} `), `${OUTCOMES[part.outcome][0]} `, h("span", { class: "muted" }, String(part.runs.length)));
+    const tickets = h("div", { class: "tickets", id: `tickets-${key}` }, parts.flatMap((part) => [
+      parts.length > 1 ? name(part) : null,
+      roving(h("div", { class: "pills" }, part.runs.map((r) => tipped(h("span", { class: `pill ${OUTCOMES[part.outcome][1]}` }, r.ticket), `${r.ticket}: ${OUTCOMES[part.outcome][0]}`, about(r))))),
+    ]));
+    const button = h("button", { type: "button", class: "turn", id: `turn-${key}`, "aria-controls": tickets.id, "aria-label": `${text}, ${count} run${count === 1 ? "" : "s"}: tickets` },
+      h("b", { class: colour, "aria-hidden": "true" }, icon), h("span", {}, text));
+    const draw = () => {
+      const showing = atFirst !== turned.has(key);
+      tickets.hidden = !showing;
+      button.setAttribute("aria-expanded", String(showing));
+    };
+    button.addEventListener("click", () => {
+      if (!turned.delete(key)) turned.add(key);
+      draw();
+    });
+    draw();
+    return h("div", { class: "outcome" }, button,
+      h("div", { class: "parts share" }, parts.map((part) => tipped(sized("i", { class: OUTCOMES[part.outcome][1] }, { width: `${part.share * 100}%` }),
+        `${OUTCOMES[part.outcome][0]}: ${part.runs.length}`, `${part.runs.length} of ${runs.length} runs, ${(part.share * 100).toFixed(part.share < 0.1 ? 1 : 0)}%.`))),
+      h("span", { class: "n" }, String(count)), tickets);
+  }
+
   function results() {
     const counted = ended.filter((r) => r.state !== "cancelled");
-    const chart = roving(h("div", {}, Object.entries(OUTCOMES).map(([key, [text, colour, icon]]) => {
-      const these = runs.filter((r) => outcome(r) === key);
-      if (!these.length) return null;
-      return h("div", { class: "outcome" },
-        h("span", {}, h("b", { class: colour, "aria-hidden": "true" }, `${icon} `), text),
-        h("span", { class: "pills" }, these.map((r) => tipped(h("span", { class: `pill ${colour}` }, r.ticket), `${r.ticket}: ${text}`, about(r)))),
-        h("span", { class: "n" }, String(these.length)));
-    })));
+    const chart = roving(h("div", {}, resultRows(runs).map(resultRow)), ".share [data-tip]");
     return question("Do tickets get finished?",
       counted.length ? `${counted.filter((r) => r.state === "delivered").length} of ${counted.length}` : "–",
       "finished runs delivered a merge request. Cancelled runs are left out.",
@@ -207,7 +237,7 @@ export function measuresPage(data, reload) {
   }
 
   function time() {
-    const chart = newest("time", ended, 30, (shown) => {
+    const chart = newest("time", ended, (shown) => {
       const top = Math.max(...shown.map((r) => r.durationMs), 1);
       return roving(h("div", {}, shown.map((r) => {
         const idle = Math.max(0, r.durationMs - r.workingMs - r.gateWaitMs);
@@ -220,7 +250,7 @@ export function measuresPage(data, reload) {
       })));
     });
     const total = sum(ended.map((r) => r.durationMs));
-    const legend = [["k-work", "Foundry working"], ["k-wait", "Waiting for you"], ["k-idle", "Paused or starting up"]];
+    const legend = [["k-work", "Conveyor working"], ["k-wait", "Waiting for you"], ["k-idle", "Paused or starting up"]];
     return question("Where does the time go?",
       total ? `${Math.round((sum(ended.map((r) => r.gateWaitMs)) / total) * 100)}%` : "–",
       "of all finished runs' time was spent waiting for your answer.",
@@ -246,7 +276,7 @@ export function measuresPage(data, reload) {
   }
 
   function cost() {
-    const chart = newest("cost", runs, 60, (shown) => {
+    const chart = newest("cost", runs, (shown) => {
       const dearest = Math.max(...shown.map((r) => r.costUsd));
       const labelled = shown.find((r) => r.costUsd === dearest);
       return h("div", {},
@@ -308,7 +338,7 @@ export function measuresPage(data, reload) {
         h("div", { class: "n" }, `${written(name, a)} → ${written(name, b)}`));
     });
     return fold("compare", "Compare two versions",
-      h("p", { class: "muted" }, "A version is one commit of Foundry that runs took their workflows, agent instructions and project settings from."),
+      h("p", { class: "muted" }, "A version is one commit of Conveyor that runs took their workflows, agent instructions and project settings from."),
       h("div", { class: "filters versions" }, pick("older", "Compare", older), pick("newer", "with", newer)),
       h("div", { class: "note" }, h("b", {}, verdict[0]), verdict[1]),
       changed,

@@ -1,0 +1,44 @@
+{
+  "role": "implementer",
+  "measured": {
+    "agent": "implementer",
+    "visit": 1
+  },
+  "played": [
+    {
+      "agent": "planner",
+      "visit": 1,
+      "output": {
+        "summary": "Add findOverdue(loans, today) to src/loans.js.",
+        "steps": [
+          "Add findOverdue"
+        ],
+        "files": [
+          "src/loans.js"
+        ],
+        "risks": [],
+        "needs_input": false
+      }
+    },
+    {
+      "agent": "replanner",
+      "visit": 1,
+      "output": {
+        "summary": "Add overdue(loans, today) to src/loans.js: a function named overdue that returns the ids of loans due before today, oldest first, leaving the list as it was.",
+        "steps": [
+          "Add overdue to src/loans.js"
+        ],
+        "files": [
+          "src/loans.js"
+        ],
+        "risks": [],
+        "needs_input": false
+      }
+    }
+  ],
+  "check": {
+    "run": "node --test .bench-hidden/check.mjs",
+    "caseHidden": true
+  },
+  "input": "683ae4262515364ba09ba6ac3c37e9dd35892ab671bf95d3520803bdcc5e5d42"
+}

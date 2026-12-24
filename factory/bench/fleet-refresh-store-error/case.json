@@ -1,0 +1,61 @@
+{
+  "id": "fleet-refresh-store-error",
+  "kind": "a bug in a Rust command line tool: one store error hides every later server's result (a real delivered ticket)",
+  "ticket": {
+    "id": "GH-40",
+    "title": "Keep showing refresh results after one store error",
+    "body": "Keep printing every server's result when saving one server's facts fails.\n\n- `fleet refresh` stops at the first store error, so later servers' results are never shown\n- Report that error, print the rest, exit with code 1\n- `fleet daemon` already does this: reuse its way\n- Can start now\n\n<details><summary>For agents</summary>\n\n### Evidence\nFound by reading `main` (16eda7f):\n- `refresh_many` in `crates/fleet/src/refresh.rs` refreshes every chosen server and returns one `(alias, Result<RefreshReport, StoreError>)` each, sorted by alias.\n- The loop that prints them in `crates/fleet/src/main.rs` starts with `let report = report?;`. The first `StoreError` leaves the function: no later server is printed, and the error does not name its server.\n- `fleet daemon` (#34) handles this: `line` in `crates/fleet/src/daemon.rs` turns each result, a store error included, into one line, `<alias>: store error: <error>`.\n\n### Outcome\n- A `StoreError` for one server prints `<alias>: store error: <error>` to standard error, and the loop goes on.\n- Every other server's result is printed as it is today: `<alias>: refreshed` on standard output, `<alias>: <health>: <reason>` on standard error.\n- The exit code is 1 when any server had a store error or is not healthy, and 0 otherwise.\n- Reuse the daemon's `line` for both commands instead of a second copy of its formatting. Server text still goes through `terminal::visible`.\n- Errors before any server is refreshed (no `hosts.toml`, a store that cannot be opened) still stop the command as they do now.\n\n### Out of scope\nHow the daemon schedules or prints. Retrying a failed save. Changes to `fleet-core`'s store.\n\n### Checks\n- `fleet refresh tag:...`, run as a user runs it on three `fleet-testkit` SSH servers, where saving fails for the one whose alias sorts first: standard error names that server with `store error`, standard output shows the other two as `refreshed`, and the exit code is 1.\n- Make the save fail for that one server for real, for example with an SQLite trigger in the test's store that raises an error for its alias. `rusqlite` is already in `Cargo.lock`. Do not add a failure switch to the product.\n- The test must fail on today's `main`. Type the expected text; do not compute it.\n- The existing tests still pass, unedited.\n\n### Rules for every ticket\n- Read `docs/DESIGN.md` and `AGENTS.md` first; their rules are requirements.\n- Never connect to a real server. This repository is public: no client, server or site names and no secrets; use `example.org` names.\n- Start test servers with `fleet-testkit`, never Docker.\n- There is no network: use the packages already in `Cargo.lock`.\n- Keep the change under 1,500 lines; aim for 800. This one should be far smaller.\n- Title the pull request `fix: ` and a short summary.\n\n### Gates\n```sh\ncargo fmt --all --check\ncargo clippy --workspace --all-targets --locked -- -D warnings\ncargo nextest run --workspace --locked\ncargo test --workspace --doc --locked\n```\n\n</details>\n",
+    "comments": [],
+    "labels": [
+      "foundry:ready",
+      "foundry:no-plan-review"
+    ],
+    "priority": 3
+  },
+  "environment": "fleet",
+  "workflow": "ticket-to-merge-request",
+  "gates": [
+    {
+      "name": "format",
+      "run": "cargo fmt --all --check"
+    },
+    {
+      "name": "lint",
+      "run": "cargo clippy --workspace --all-targets --locked --offline -- -D warnings"
+    },
+    {
+      "name": "test",
+      "run": "cargo nextest run --workspace --locked --offline --config-file /opt/foundry/nextest.toml"
+    },
+    {
+      "name": "doctest",
+      "run": "cargo test --workspace --doc --locked --offline"
+    }
+  ],
+  "expect": {
+    "state": "delivered"
+  },
+  "answers": [
+    {
+      "step": "approve",
+      "choice": "approve"
+    }
+  ],
+  "hidden": {
+    "run": "sh .bench-hidden/run.sh"
+  },
+  "reaches": [
+    "planner",
+    "implementer",
+    "reviewer"
+  ],
+  "base": "16eda7f047bbdae8434fe787447ed23343e92666",
+  "source": {
+    "url": "https://github.com/markdlabrecque/Fleet.git",
+    "run": "r-mxrhxqrx-d05692",
+    "solution": "96150bfb6343388eebfa2b8987371a495c79c4f0",
+    "leaveOut": [
+      "crates/fleet/src/main.rs"
+    ]
+  }
+}

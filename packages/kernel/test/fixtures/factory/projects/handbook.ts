@@ -1,4 +1,4 @@
-import { project } from "@foundry/kernel";
+import { project } from "@conveyor/kernel";
 
 export default project("handbook", {
   repo: "../handbook",

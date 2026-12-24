@@ -1,0 +1,13 @@
+{
+  "summary": "Flag low items in the store and show them in the summary.",
+  "steps": [
+    "Add a low flag to each item in src/store.js",
+    "Show it in src/summary.js"
+  ],
+  "files": [
+    "src/store.js",
+    "src/summary.js"
+  ],
+  "risks": [],
+  "needs_input": false
+}

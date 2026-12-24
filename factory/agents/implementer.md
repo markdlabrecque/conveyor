@@ -22,4 +22,4 @@ Return:
 - notes: anything a reviewer should know, or an empty list.
 - made_up: every file you wrote or changed that holds made-up data where real data was asked for or would be assumed, each with `file` (its path), `stands_for` (the real data it stands in for, in a few words) and `capture` (how a person gets the real data, such as the request or command). An empty list when there is none. Ordinary test inputs that nobody would take for a capture do not count.
 - pages: only when a page the plan named is wrong, such as an address that does not exist, the corrected list of up to 4 pages (address, name, signIn). Leave it out otherwise. You may correct pages, never the plan's acceptance points.
-- too_big: only when Foundry gives a size limit and the whole ticket cannot fit in it: files, lines and why. Leave it out otherwise.
+- too_big: only when Conveyor gives a size limit and the whole ticket cannot fit in it: files, lines and why. Leave it out otherwise.

@@ -2,7 +2,7 @@
 // from the journal and the kernel's measures. The journal is opened read-only. The
 // one request that changes anything is the approval of a waiting plan, which the
 // caller applies after this has established who asks. The page's Ask panel posts
-// to the Ask agent's addresses, which `foundry serve` answers beside these.
+// to the Ask agent's addresses, which `convey serve` answers beside these.
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -11,23 +11,28 @@ import type { AddressInfo } from "node:net";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import {
-  Artifacts, formatMeasure, healthLine, pageOrigin, queue, readHealth, runFigures, SqliteJournal, stats, ticketMatches,
+  bothNames,
+  Artifacts, formatMeasure, healthLine, loadDefinitions, pageOrigin, queue, readHealth, revParse, runFigures, SqliteJournal, stats, ticketMatches,
   type Bundle, type Manifest, type RunRow, type StepRow,
-} from "@foundry/kernel";
+} from "@conveyor/kernel";
 import { tailscaleLogin } from "./identity.ts";
 import { layout } from "./layout.ts";
 import { now, nowCache } from "./now.ts";
+import { workflowList, type WorkflowList } from "./workflows.ts";
 
 const FILES: { [path: string]: [string, string] } = {
   "/": ["index.html", "text/html; charset=utf-8"],
   "/app.js": ["app.js", "text/javascript; charset=utf-8"],
   "/now.js": ["now.js", "text/javascript; charset=utf-8"],
   "/measures.js": ["measures.js", "text/javascript; charset=utf-8"],
+  "/clutter.js": ["clutter.js", "text/javascript; charset=utf-8"],
+  "/workflows.js": ["workflows.js", "text/javascript; charset=utf-8"],
   "/ask.js": ["ask.js", "text/javascript; charset=utf-8"],
   "/answer.js": ["answer.js", "text/javascript; charset=utf-8"],
   "/style.css": ["style.css", "text/css; charset=utf-8"],
   "/theme.js": ["theme.js", "text/javascript; charset=utf-8"],
   "/polish.js": ["polish.js", "text/javascript; charset=utf-8"],
+  "/scroll.js": ["scroll.js", "text/javascript; charset=utf-8"],
 };
 /** The fonts the page's own stylesheet names. They are binary, so they are read as bytes. */
 const FONTS: { [path: string]: string } = {
@@ -45,7 +50,7 @@ class NotFound extends Error {}
 class BadRequest extends Error {}
 
 type Measures = { [name: string]: number | null };
-/** A measure's number, for a bar's length, and its text as `foundry stats` prints it. */
+/** A measure's number, for a bar's length, and its text as `convey stats` prints it. */
 const cells = (names: readonly string[], measures: object | null) =>
   Object.fromEntries(names.map((name) => {
     const value = measures ? (measures as Measures)[name]! : null;
@@ -62,7 +67,7 @@ async function runList(store: SqliteJournal) {
 }
 
 async function runView(store: SqliteJournal, artifacts: Artifacts, key: string) {
-  // A ticket id, new or from before `foundry tickets migrate`, gives that ticket's newest run.
+  // A ticket id, new or from before `convey tickets migrate`, gives that ticket's newest run.
   const run = await store.run(key) ?? (await store.runs()).filter((r) => ticketMatches(r, key)).sort((a, b) => b.createdAt - a.createdAt)[0];
   if (!run) throw new NotFound(`run "${key}" does not exist`);
   const runId = run.runId;
@@ -139,7 +144,7 @@ async function changes(factory: string | undefined, older: string, newer: string
 
 interface Asked { project: string; kind: string; older: string | null; newer: string | null }
 
-/** Every number here is counted by the kernel, as `foundry stats` counts it, over the runs the filters leave. */
+/** Every number here is counted by the kernel, as `convey stats` counts it, over the runs the filters leave. */
 async function measures(store: SqliteJournal, factory: string | undefined, asked: Asked) {
   const all = await store.runs();
   const known = await versions(all, factory);
@@ -149,7 +154,7 @@ async function measures(store: SqliteJournal, factory: string | undefined, asked
     return given;
   };
   const [older, newer] = [pick(asked.older, -2), pick(asked.newer, -1)];
-  const where = (run: RunRow) => (!asked.project || run.project === asked.project) && kindOf(run.workflow) === asked.kind;
+  const where = (run: RunRow) => (!asked.project || bothNames(asked.project).includes(run.project)) && kindOf(run.workflow) === asked.kind;
   const over = async (filter: (run: RunRow) => boolean) => cells(RUN_MEASURES, (await stats(store, [], { where: filter })).runs[0]?.measures ?? null);
   const side = async (commit: string | null) => {
     const ran = all.filter((r) => where(r) && commitOf(r) === commit);
@@ -228,6 +233,18 @@ export function viewHandler(options: ViewOptions) {
     return read;
   };
 
+  // Loading runs the factory's files, so the list is kept until the factory's HEAD moves.
+  let listed: { commit: string; list: Promise<WorkflowList> } | undefined;
+  const workflows = async (factory: string) => {
+    const commit = await revParse(factory, "HEAD");
+    if (listed?.commit !== commit) listed = { commit, list: loadDefinitions(factory, { commit }).then((loaded) => workflowList(loaded.definitions)) };
+    const mine = listed;
+    return mine.list.catch((error) => {
+      if (listed === mine) listed = undefined;
+      throw error;
+    });
+  };
+
   const data = async (url: URL, request: IncomingMessage): Promise<unknown> => {
     const open = journal();
     if (url.pathname === "/api/health") {
@@ -246,6 +263,7 @@ export function viewHandler(options: ViewOptions) {
         older: asked.get("older"), newer: asked.get("newer"),
       }) : { total: 0 };
     }
+    if (url.pathname === "/api/workflows") return options.factory ? workflows(options.factory) : { projects: [], loadErrors: [] };
     const run = /^\/api\/runs\/([\w-]+)$/.exec(url.pathname);
     if (run && open) return runView(open, artifacts, run[1]!);
     throw new NotFound("not found");

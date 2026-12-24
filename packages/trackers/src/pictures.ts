@@ -1,8 +1,8 @@
-// The pictures of the browser step as a change request or a ticket shows them. Foundry checks each file is a PNG within
+// The pictures of the browser step as a change request or a ticket shows them. Conveyor checks each file is a PNG within
 // the size cap, uploads it to the project from this computer, and writes the short section: the first page's desktop
 // pair open, its phone pair folded, the rest for agents. A picture that cannot be posted is left out and said so; it
 // never stops a delivery.
-import { checkPng, type BrowserOutput, type ChecksOutput, type Forge, type Picture } from "@foundry/kernel";
+import { checkPng, type BrowserOutput, type ChecksOutput, type Forge, type Picture } from "@conveyor/kernel";
 
 export interface Posted {
   /** A line for the list of facts, when there are no pictures to show or something to say beside them. */

@@ -1,4 +1,4 @@
-// Intent: `foundry github connect` (the task's brief): the app is registered through GitHub's manifest flow with a
+// Intent: `convey github connect` (the task's brief): the app is registered through GitHub's manifest flow with a
 // loopback redirect, asking only for contents, issues and pull requests write and checks, actions and metadata read,
 // with no webhook; its id and key go to the credential store and are never printed. GitHub is played.
 import assert from "node:assert/strict";
@@ -11,7 +11,7 @@ test("the manifest asks for the agreed permissions, the callback stores the id a
   const converted: string[] = [];
   const github = createServer((request, response) => {
     converted.push(request.url!);
-    response.writeHead(201, { "content-type": "application/json" }).end(JSON.stringify({ id: 55, slug: "foundry-x", pem: PEM, webhook_secret: "w", client_secret: "c" }));
+    response.writeHead(201, { "content-type": "application/json" }).end(JSON.stringify({ id: 55, slug: "conveyor-x", pem: PEM, webhook_secret: "w", client_secret: "c" }));
   });
   await new Promise<void>((resolve) => github.listen(0, "127.0.0.1", resolve));
   const api = `http://127.0.0.1:${(github.address() as { port: number }).port}`;
@@ -35,7 +35,7 @@ test("the manifest asks for the agreed permissions, the callback stores the id a
     assert.deepEqual(stored, []);
     assert.equal((await fetch(`${manifest.redirect_url}?code=abc123&state=${state}`)).status, 200);
     const app = await finished;
-    assert.deepEqual(app, { slug: "foundry-x", install: "https://github.example/apps/foundry-x/installations/new" });
+    assert.deepEqual(app, { slug: "conveyor-x", install: "https://github.example/apps/conveyor-x/installations/new" });
     assert.deepEqual(stored, [["github-app-id", "55"], ["github-app-key", PEM]]);
     assert.deepEqual(converted, ["/app-manifests/abc123/conversions"]);
     assert.ok(![...shown, JSON.stringify(app)].join().includes("played-key-material"));

@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { before, test } from "node:test";
 import {
   branch, command, extend, human, loadDefinitions, mcpTool, stop, ticketPrefixOf, validate, workflow, workflowTitle, type Definitions, type StepDef,
-} from "@foundry/kernel";
+} from "@conveyor/kernel";
 import { commitAll, sandbox, write } from "./support.ts";
 
 let box: ReturnType<typeof sandbox>;
@@ -51,7 +51,7 @@ test("a workflow without a title loads, validates and is named by its slug", asy
   assert.equal(workflowTitle(valid.workflows["docs-change"]!), "docs-change");
   const own = sandbox();
   write(own.factory, {
-    "factory/workflows/old-one.ts": `import { command } from "@foundry/kernel";\nexport default { type: "workflow", id: "old-one", steps: { a: command("true", { timeout: "1s" }) }, flow: ["a"] };\n`,
+    "factory/workflows/old-one.ts": `import { command } from "@conveyor/kernel";\nexport default { type: "workflow", id: "old-one", steps: { a: command("true", { timeout: "1s" }) }, flow: ["a"] };\n`,
   });
   commitAll(own.factory, "feat: a workflow written before titles");
   const definitions = (await loadDefinitions(own.factory)).definitions;
@@ -156,10 +156,10 @@ test("a definition holding a function, or one id defined twice, is refused at lo
   const own = sandbox();
   write(own.factory, {
     "factory/workflows/bad.ts": `export default { type: "workflow", id: "bad", steps: {}, flow: [], when: () => true };\n`,
-    "factory/workflows/copy.ts": `import { command, workflow } from "@foundry/kernel";\nexport default workflow("fix-and-test", { steps: { a: command("true", { timeout: "1s" }) }, flow: ["a"] });\n`,
+    "factory/workflows/copy.ts": `import { command, workflow } from "@conveyor/kernel";\nexport default workflow("fix-and-test", { steps: { a: command("true", { timeout: "1s" }) }, flow: ["a"] });\n`,
   });
   write(own.factory, {
-    "factory/workflows/twice.ts": `import { command, extend } from "@foundry/kernel";\nimport base from "./fix-and-test.ts";\nexport default extend("twice", base, { insert: [{ id: "setup", after: "verify", step: command("true", { timeout: "1s" }) }] });\n`,
+    "factory/workflows/twice.ts": `import { command, extend } from "@conveyor/kernel";\nimport base from "./fix-and-test.ts";\nexport default extend("twice", base, { insert: [{ id: "setup", after: "verify", step: command("true", { timeout: "1s" }) }] });\n`,
   });
   commitAll(own.factory, "feat: broken definitions");
   const errors = validate((await loadDefinitions(own.factory)).definitions).join("\n");
@@ -224,9 +224,9 @@ test("a browser setting without visible paths, or with a sign-in that has no sou
 });
 
 // Intent: FOUN-48 piece 3 - a project with no Playwright of its own says so with a yes or no, nothing else.
-test("foundryPlaywright is a boolean", () => {
-  assert.equal(withBrowser({ ...GOOD_BROWSER, foundryPlaywright: true }), "");
-  assert.match(withBrowser({ ...GOOD_BROWSER, foundryPlaywright: "yes" }), /foundryPlaywright is true or false/);
+test("conveyorPlaywright is a boolean", () => {
+  assert.equal(withBrowser({ ...GOOD_BROWSER, conveyorPlaywright: true }), "");
+  assert.match(withBrowser({ ...GOOD_BROWSER, conveyorPlaywright: "yes" }), /conveyorPlaywright is true or false/);
 });
 
 test("optionalHosts is a list of host names", () => {
@@ -237,7 +237,7 @@ test("optionalHosts is a list of host names", () => {
 // Intent: GH-1. Ticket ids use a short form of the project's own name, set as ticketPrefix or worked out from its id,
 // 2 to 5 capital letters and unique among projects; GH and GL stay for old ids.
 test("a project's ticket prefix is worked out from its id unless ticketPrefix sets it", () => {
-  for (const [id, prefix] of [["fleet", "FLT"], ["foundry", "FND"], ["seymour", "SYM"], ["client-registry", "CR"], ["registry", "RGS"]]) {
+  for (const [id, prefix] of [["fleet", "FLT"], ["conveyor", "CNV"], ["seymour", "SYM"], ["client-registry", "CR"], ["registry", "RGS"]]) {
     assert.equal(ticketPrefixOf({ id: id! }), prefix, id);
   }
   assert.equal(ticketPrefixOf({ id: "fleet", ticketPrefix: "FLE" }), "FLE");
@@ -258,4 +258,27 @@ test("the factory's own projects have ticket prefixes of their own", async () =>
   assert.deepEqual(validate(definitions).filter((e) => /ticket ?prefix/i.test(e)), []);
   const prefixes = Object.values(definitions.projects).map(ticketPrefixOf);
   assert.equal(new Set(prefixes).size, prefixes.length);
+});
+
+// Intent: CNV-17 - merging is opted in per project, off by default, and only into the project's branch, never main.
+test("a project's merge setting is an object of enabled and method, and needs a branch that is not main", () => {
+  const merge = (value: unknown, branch?: string) => errorsAfter((d) => {
+    const project = d.projects["greeter"]! as { merge?: unknown; branch?: string };
+    project.merge = value;
+    if (branch === undefined) delete project.branch; else project.branch = branch;
+  });
+  assert.match(merge(true, "develop"), /merge must be an object/);
+  assert.match(merge({ enabled: false, force: true }, "develop"), /merge has no setting "force"/);
+  assert.match(merge({ enabled: true, method: "rebase" }, "develop"), /merge.method is "squash" or "merge"/);
+  assert.match(merge({ enabled: true }), /merge needs branch/);
+  assert.match(merge({ enabled: true }, "main"), /merge never goes into main/);
+  assert.equal(merge({ enabled: true, method: "squash" }, "develop"), "");
+  assert.equal(merge({ enabled: false }), "");
+});
+
+test("the convey project merges its own pull requests into develop, by squash", async () => {
+  const conveyor = (await import("../../../factory/projects/conveyor.ts")).default as unknown as { branch: string; merge: { enabled: boolean; method: string } };
+  assert.equal(conveyor.merge.enabled, true);
+  assert.equal(conveyor.branch, "develop");
+  assert.equal(conveyor.merge.method, "squash");
 });

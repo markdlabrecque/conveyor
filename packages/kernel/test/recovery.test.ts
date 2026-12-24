@@ -12,12 +12,12 @@ import { setTimeout as sleep } from "node:timers/promises";
 import {
   classify, Engine, loadDefinitions, LocalExecutor, replay, Scheduler, SqliteJournal, StepError, stats,
   type AgentBackend, type Deliverer, type Event, type Executor,
-} from "@foundry/kernel";
+} from "@conveyor/kernel";
 import { agentStandIn, forgeStandIn, library } from "./stand-ins.ts";
 import { commitAll, runsIn, sandbox, write, type Sandbox } from "./support.ts";
 
 /** The standard shape with a short fixed wait: planning, the work, a review, delivery. */
-const RECOVERING = `import { agent, deliver, gate, loop, projectGates, workflow } from "@foundry/kernel";
+const RECOVERING = `import { agent, deliver, gate, loop, projectGates, workflow } from "@conveyor/kernel";
 import { implementer, planner, reviewer } from "../agents/agents.ts";
 const out = { type: "object", required: ["summary"], properties: { summary: { type: "string" } } };
 const review = { type: "object", required: ["blocking"], properties: { blocking: { type: "array", items: { type: "string" } } } };
@@ -114,7 +114,7 @@ test("a failed push is tried again and makes one change request", async () => {
   const flaky: Deliverer = {
     find: forge.find,
     async deliver(request) {
-      if (++pushes === 1) throw new Error("git push foundry/rc-4: fatal: unable to access 'https://forge.example/repo.git': Could not resolve host");
+      if (++pushes === 1) throw new Error("git push conveyor/rc-4: fatal: unable to access 'https://forge.example/repo.git': Could not resolve host");
       return forge.deliver(request);
     },
   };
@@ -156,7 +156,9 @@ test("a passing error while the workspace is made is tried again; any other ends
 });
 
 // Intent: "a usage limit parks then resumes after a restart", and the container is released.
-test("a usage limit parks the run, frees its workspace, and goes on by itself after a restart", async () => {
+test("a usage limit parks the run, frees its workspace, and goes on by itself after a restart", async (t) => {
+  // The clock stands still until the test moves it, so a slow computer cannot lift the limit early.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   const box = recovering();
   const local = new LocalExecutor();
   let open = 0;
@@ -172,7 +174,7 @@ test("a usage limit parks the run, frees its workspace, and goes on by itself af
       return workspace;
     },
   };
-  const resumeAt = Date.now() + 1500;
+  const resumeAt = Date.now() + 5 * 3_600_000;
   const first = counted((agent, call) => {
     if (agent === "implementer" && call === 1) throw new StepError("You've hit your 5-hour limit", "limit", { resumeAt, usage: { inputTokens: 100, outputTokens: 10, costUsd: 0.03, turns: 1 } });
   });
@@ -185,13 +187,14 @@ test("a usage limit parks the run, frees its workspace, and goes on by itself af
   const row = (await open1.run(runId))!;
   assert.deepEqual([row.state, row.resumeAt, row.finishedAt], ["parked", resumeAt, null]);
   assert.match(row.reason!, /usage limit at "implement"/);
-  // Not yet: the run is left alone, and no model is called.
+  // Not yet, to the last millisecond: the run is left alone, and no model is called.
+  t.mock.timers.setTime(resumeAt - 1);
   assert.equal(await engine.drive(runId), "parked");
   assert.equal(first.calls.implementer, 1);
   await open1.close();
 
   // A new process, once the limit has lifted. Parked time is not a failure of the step.
-  await sleep(Math.max(0, resumeAt - Date.now()) + 50);
+  t.mock.timers.setTime(resumeAt);
   const second = counted();
   const store = new SqliteJournal(join(box.data, "journal.sqlite"));
   const restarted = new Engine({ store, dataDir: box.data, executor, backends: { agent: second.backend, deliver: forgeStandIn() } });
@@ -208,7 +211,7 @@ test("a usage limit parks the run, frees its workspace, and goes on by itself af
 
 // Intent: FOUN-133, "park runs during an outage ... with growing waits up to about 30 minutes, and start no new runs
 // meanwhile". The error is the one Claude Code reports of the proxy's answer to a failed lookup.
-const LOOKUP = "Claude Code failed: API Error: 502 Foundry could not reach the model: getaddrinfo EAI_AGAIN api.anthropic.com";
+const LOOKUP = "Claude Code failed: API Error: 502 Conveyor could not reach the model: getaddrinfo EAI_AGAIN api.anthropic.com";
 test("an unreachable model parks the run with growing waits, holds new runs, and goes on by itself", async () => {
   const box = recovering();
   let failing = 3;
@@ -366,15 +369,15 @@ test("a classified error is read from what a backend threw, or from its message"
   assert.deepEqual(classify(new Error("GitHub POST /repos/o/r/pulls: 422 Validation failed"), now), { errorClass: "engine" });
 });
 
-// Intent: "foundry retry <run> [--from <step>]" and "--daily-cap" on the command line.
-test("foundry retry goes on with a failed run, and --daily-cap says why a run did not start", () => {
+// Intent: "convey retry <run> [--from <step>]" and "--daily-cap" on the command line.
+test("convey retry goes on with a failed run, and --daily-cap says why a run did not start", () => {
   const box = sandbox();
   write(box.data, { broken: "" });
   box.scripts("test ! -e ../../../broken");
   const failed = box.cli(["run", "--project", "greeter", "--ticket", box.ticket("CLI-1")]);
   const [run] = runsIn(failed.out);
   assert.equal(run!.state, "failed", failed.out + failed.err);
-  assert.match(failed.out, new RegExp(`goes on with: foundry retry ${run!.id}`));
+  assert.match(failed.out, new RegExp(`goes on with: convey retry ${run!.id}`));
   assert.match(box.cli(["retry", run!.id, "--from", "verify"]).err, /step "verify" has not finished/);
   rmSync(join(box.data, "broken"));
   const retried = box.cli(["retry", run!.id]);
@@ -417,7 +420,7 @@ function continuing(continues: number): Sandbox {
 }
 const outOfTurns = (usd = 2.33) => new StepError("the agent reached its limit of 60 turns", "limit", { ...OUT_OF_TURNS, usage: { ...OUT_OF_TURNS.usage, costUsd: usd } });
 
-// Also "Remove the cap from spend on all Foundry projects": the first try costs more than the $5 that once ended the step.
+// Also "Remove the cap from spend on all Conveyor projects": the first try costs more than the $5 that once ended the step.
 test("out of turns, the step goes on from its files whatever it has cost, also past a passing error", async () => {
   const box = continuing(2);
   const { backend, seen } = worker((call) => call === 1 ? outOfTurns(9) : call === 2 ? new StepError("API Error: 529 Overloaded", "passing") : null);
@@ -435,7 +438,7 @@ test("out of turns, the step goes on from its files whatever it has cost, also p
   await store.close();
 });
 
-// Intent: "When a subscription usage limit parks a Foundry run in the middle of an agent step, the run goes on from the files
+// Intent: "When a subscription usage limit parks a Conveyor run in the middle of an agent step, the run goes on from the files
 // already written instead of starting that step over and paying for it twice". The step may go on once when out of turns,
 // and does so after the park: the limit is not the step's, so it takes none of those tries.
 test("a step parked by a usage limit goes on from its files after a restart, whatever it has cost", async () => {

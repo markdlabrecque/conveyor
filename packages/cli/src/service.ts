@@ -1,22 +1,22 @@
-// `foundry service`: Foundry as a systemd user unit. Nothing here needs administrator
+// `convey service`: Conveyor as a systemd user unit. Nothing here needs administrator
 // rights: the unit lives under the user's own configuration, and its credentials are
 // encrypted with systemd-creds --user, read from the unit's credentials directory.
 import { execFile, spawn } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
-import { DEFAULT_CONCURRENCY, lockPath, readHolder, SqliteJournal } from "@foundry/kernel";
+import { basename, dirname, join, resolve, sep } from "node:path";
+import { DEFAULT_CONCURRENCY, factoryHolder, namedFolder, SqliteJournal } from "@conveyor/kernel";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
 
 /** The secrets a service can be given, each as a credential file of this name. */
 export const CREDENTIALS = {
-  "github-token": "FOUNDRY_GITHUB_TOKEN",
-  "github-app-id": "FOUNDRY_GITHUB_APP_ID",
-  "github-app-key": "FOUNDRY_GITHUB_APP_KEY",
-  "gitlab-token": "FOUNDRY_GITLAB_TOKEN",
-  "mcp-token": "FOUNDRY_MCP_TOKEN",
+  "github-token": "CONVEYOR_GITHUB_TOKEN",
+  "github-app-id": "CONVEYOR_GITHUB_APP_ID",
+  "github-app-key": "CONVEYOR_GITHUB_APP_KEY",
+  "gitlab-token": "CONVEYOR_GITLAB_TOKEN",
+  "mcp-token": "CONVEYOR_MCP_TOKEN",
   "claude-oauth-token": "CLAUDE_CODE_OAUTH_TOKEN",
   "anthropic-api-key": "ANTHROPIC_API_KEY",
 } as const;
@@ -27,12 +27,17 @@ export const isCredential = (name: string): name is CredentialName => Object.has
 const config = () => process.env.XDG_CONFIG_HOME || join(homedir(), ".config");
 export const unitDirectory = () => join(config(), "systemd", "user");
 /** Where a service keeps its journal, mirrors, cache and versions: outside every checkout. */
-export const dataDirectory = (name: string) => join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "foundry", name);
-export const credentialsDirectory = (name: string) => join(config(), "foundry", name, "credentials");
+export const dataDirectory = (name: string) => join(namedFolder(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share")), name);
+export const credentialsDirectory = (name: string) => join(namedFolder(config()), name, "credentials");
+
+/** The name a command without --name means: an installed service keeps being found after the product's rename. */
+export const defaultName = (): string => (!isInstalled("conveyor") && isInstalled("foundry") ? "foundry" : "conveyor");
 
 /** A service name is one word of letters, digits and dashes, so it is safe in a file name and in systemctl. */
 export function serviceName(name: string): string {
   if (!/^[a-z][a-z0-9-]{0,62}$/.test(name)) throw new Error(`--name takes lowercase letters, digits and dashes, not "${name}"`);
+  // The bench keeps its results in the folder a service of this name would use.
+  if (name === "bench") throw new Error(`--name bench is kept for the bench's results in ${dataDirectory("bench")}; choose another name`);
   return name;
 }
 
@@ -61,12 +66,15 @@ export interface UnitOptions {
   extra?: string[];
 }
 
+/** Node's `rm -rf` of the one folder it is given. */
+const REMOVE_FOLDER = "require('node:fs').rmSync(process.argv[1], { recursive: true, force: true })";
+
 /** The unit's text. It names credential files, never a value. */
 export function unitText(o: UnitOptions): string {
   const exec = [o.node, o.cli, "serve", "--factory", o.factory, "--data", o.data, "--executor", o.executor, "--stop-seconds", String(o.stopSeconds), ...(o.extra ?? [])];
   return [
     "[Unit]",
-    `Description=Foundry (${o.name}): takes labelled tickets to merge requests`,
+    `Description=Conveyor (${o.name}): takes labelled tickets to merge requests`,
     "StartLimitIntervalSec=600",
     "StartLimitBurst=10",
     "",
@@ -78,11 +86,12 @@ export function unitText(o: UnitOptions): string {
     // The service stops itself within the limit; systemd waits a little longer before it kills.
     `TimeoutStopSec=${o.stopSeconds + 30}`,
     "KillMode=mixed",
-    // systemd's user manager leaves the stopped unit's credentials folder behind, and the next start then fails with "File exists".
-    "ExecStopPost=-/usr/bin/rm -rf %t/systemd/temporary-credentials/%n",
+    // A unit stopped while systemd still decrypts its credentials leaves their folder behind, and every later start then fails with "File exists".
+    // The service's own Node removes it: not every computer has /usr/bin/rm (NixOS does not), and the unit's PATH is a person's to edit.
+    `ExecStopPost=-${word(o.node)} -e ${word(REMOVE_FOLDER)} %t/systemd/temporary-credentials/%n`,
     `Environment=${word(`PATH=${o.path}`)}`,
     // In the environment and not an argument: a version from before this setting ignores it, so going back to one still works.
-    ...(o.allowHost ? [`Environment=${word(`FOUNDRY_ALLOW_HOST=${o.allowHost}`)}`] : []),
+    ...(o.allowHost ? [`Environment=${word(`CONVEYOR_ALLOW_HOST=${o.allowHost}`)}`] : []),
     ...Object.entries(o.credentials).map(([name, file]) => `LoadCredentialEncrypted=${name}:${word(file)}`),
     "NoNewPrivileges=yes",
     "",
@@ -114,7 +123,7 @@ export function presentCredentials(dir: string): { [name: string]: string } {
 
 export interface ServiceFlags {
   name: string;
-  /** A factory outside the copy of Foundry, when one was named; otherwise the copy's own factory/ is used. */
+  /** A factory outside the copy of Conveyor, when one was named; otherwise the copy's own factory/ is used. */
   factory?: string;
   data: string;
   executor: "docker" | "local";
@@ -188,19 +197,58 @@ async function servicePath(): Promise<string> {
   return [...new Set([dirname(process.execPath), ...(manager || "/usr/local/bin:/usr/bin:/bin").split(":")])].join(":");
 }
 
+/**
+ * The program file a version holds. A rollback or upgrade crosses the product's rename, so the unit
+ * names what is in that copy and not what this one calls itself.
+ */
+const programOf = (copy: string): string =>
+  ["conveyor.ts", "convey.ts"].map((file) => join(copy, "packages", "cli", "src", file)).find(existsSync)
+    ?? join(copy, "packages", "cli", "src", "foundry.ts");
+
+/** The `convey` command on a person's own PATH: a small file that runs the copy the service runs. */
+export const commandFile = () => join(homedir(), ".local", "bin", "convey");
+const COMMAND_MARK = "# Written by convey service install: runs the copy the service runs.";
+const shellWord = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
+
+/** The command's text when an install wrote it, else null: a file of that name that someone else put there is left alone. */
+function ownCommand(): string | null {
+  try {
+    const text = readFileSync(commandFile(), "utf8");
+    return text.includes(COMMAND_MARK) ? text : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Points `convey` at a version's program file, and says where it is, or why it was not written. */
+function writeCommand(cli: string): string {
+  const file = commandFile();
+  if (existsSync(file) && ownCommand() === null) return `command: ${file} is not from an install, so it is left as it is`;
+  // A service is stopped while this runs: a shortcut that cannot be written must not leave it that way.
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(`${file}.new`, ["#!/bin/sh", COMMAND_MARK, `exec ${shellWord(process.execPath)} ${shellWord(cli)} "$@"`, ""].join("\n"), { mode: 0o755 });
+    renameSync(`${file}.new`, file);
+  } catch (error) {
+    return `command: ${file} could not be written (${(error as Error).message})`;
+  }
+  return `command: ${file}`;
+}
+
 /** Writes the unit. A unit that is there keeps its PATH line as it is, also one a person edited. */
-async function writeUnit(flags: ServiceFlags, state: State): Promise<string> {
+async function writeUnit(flags: ServiceFlags, state: State): Promise<{ unit: string; command: string | null }> {
   const file = join(unitDirectory(), `${flags.name}.service`);
   const copy = versionDirectory(flags.data, state.current);
   const kept = existsSync(file) ? PATH_LINE.exec(readFileSync(file, "utf8"))?.[0] : undefined;
   const text = unitText({
-    name: flags.name, node: process.execPath, cli: join(copy, "packages", "cli", "src", "foundry.ts"),
+    name: flags.name, node: process.execPath, cli: programOf(copy),
     factory: state.factory ?? copy, data: flags.data, executor: flags.executor, credentials: presentCredentials(flags.credentials),
     stopSeconds: flags.stopSeconds, allowHost: state.allowHost ?? null, extra: [...flags.retention, ...(state.concurrency !== undefined ? ["--concurrency", String(state.concurrency)] : []), ...(flags.port !== undefined ? ["--port", String(flags.port)] : []), "--credentials", flags.credentials], path: kept ? "" : await servicePath(),
   });
   mkdirSync(unitDirectory(), { recursive: true });
   writeFileSync(file, kept ? text.replace(PATH_LINE, () => kept) : text);
-  return file;
+  // One command on the PATH: the service a command without --name means owns it, and a second one does not take it.
+  return { unit: file, command: flags.name === defaultName() ? writeCommand(programOf(copy)) : null };
 }
 
 /** The folder of the nearest git worktree around `dir`, or null. `dir` need not exist yet. */
@@ -228,7 +276,7 @@ async function mainRef(checkout: string): Promise<string> {
   return (await gitIn(checkout, "rev-parse", "--verify", "--quiet", "refs/heads/main").then(() => "refs/heads/main", () => "HEAD"));
 }
 
-/** A copy of Foundry at `commit`, with its packages, in the data folder; refused when its definitions do not validate. */
+/** A copy of Conveyor at `commit`, with its packages, in the data folder; refused when its definitions do not validate. */
 async function prepareVersion(source: string, commit: string, data: string, factory: string | null, log: (line: string) => void): Promise<string> {
   const dir = versionDirectory(data, commit);
   if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
@@ -245,7 +293,7 @@ async function prepareVersion(source: string, commit: string, data: string, fact
     log("installing its packages");
     await run("npm", ["ci", "--omit=dev", "--no-audit", "--no-fund", "--prefer-offline"], { cwd: dir, maxBuffer: 1 << 24 });
     log("validating its definitions");
-    const checked = await tryRun(process.execPath, [join(dir, "packages", "cli", "src", "foundry.ts"), "validate", "--factory", factory ?? dir]);
+    const checked = await tryRun(process.execPath, [programOf(dir), "validate", "--factory", factory ?? dir]);
     if (!checked.ok) throw new Error(`the definitions of ${commit.slice(0, 12)} do not validate:\n${checked.out}`);
   } catch (error) {
     rmSync(dir, { recursive: true, force: true });
@@ -272,7 +320,7 @@ async function healthy(name: string, factory: string, timeoutMs: number, settleM
   while (Date.now() < end) {
     const [active, main, restarts] = await Promise.all([unitProperty(name, "ActiveState"), unitProperty(name, "MainPID"), unitProperty(name, "NRestarts")]);
     if (active !== "active" || Number(restarts) > 0) return { ok: false, why: `the service is ${active}${Number(restarts) > 0 ? ` after ${restarts} restart(s)` : ""}` };
-    const holder = active === "active" && Number(main) > 0 ? readHolder(lockPath(factory)) : null;
+    const holder = active === "active" && Number(main) > 0 ? factoryHolder(factory) : null;
     if (holder && String(holder.pid) === main) {
       if (pid !== main) {
         pid = main;
@@ -300,7 +348,7 @@ async function backupJournal(data: string, why: string): Promise<string | null> 
   return copy;
 }
 
-/** Moves a checkout's .foundry to the data folder, which must hold no journal yet. */
+/** Moves a checkout's .conveyor to the data folder, which must hold no journal yet. */
 export function moveExisting(from: string, data: string): string {
   if (!existsSync(from)) throw new Error(`there is no ${from} to move`);
   if (existsSync(join(data, "journal.sqlite"))) throw new Error(`${data} already holds a journal: it is not replaced by ${from}`);
@@ -329,9 +377,11 @@ async function switchTo(flags: ServiceFlags, state: State, target: State, log: (
   }
   const backup = await backupJournal(flags.data, "before-switch");
   if (backup) lines.push(`journal backed up: ${backup}`);
+  // What became of the `convey` file for the version started last: unsaid, a command left on an older copy goes unseen.
+  let command: string | null = null;
   const start = async (to: State) => {
     writeState(flags.data, to);
-    await writeUnit(flags, to);
+    command = (await writeUnit(flags, to)).command;
     await systemctl("daemon-reload");
     await tryRun("systemctl", ["--user", "reset-failed", unit]);
     await systemctl("restart", unit);
@@ -339,13 +389,14 @@ async function switchTo(flags: ServiceFlags, state: State, target: State, log: (
   };
   log(`starting ${target.current.slice(0, 12)}`);
   const result = await start(target);
-  if (result.ok) return { ok: true, lines: [...lines, `now running ${target.current.slice(0, 12)}: ${result.why}`] };
+  const said = () => (command ? [command] : []);
+  if (result.ok) return { ok: true, lines: [...lines, `now running ${target.current.slice(0, 12)}: ${result.why}`, ...said()] };
   lines.push(`${target.current.slice(0, 12)} did not start: ${result.why}`);
   await tryRun("systemctl", ["--user", "stop", unit]);
   log(`going back to ${state.current.slice(0, 12)}`);
   const back = await start(state);
   lines.push(back.ok ? `went back to ${state.current.slice(0, 12)}: ${back.why}` : `the previous version did not start either: ${back.why}. The journal copy above is the way back for the data`);
-  return { ok: false, lines };
+  return { ok: false, lines: [...lines, ...said()] };
 }
 
 /** Keeps the current and the previous version, and removes the others. */
@@ -356,14 +407,25 @@ function prune(data: string, state: State): void {
   for (const entry of readdirSync(root)) if (!keep.has(join(root, entry))) rmSync(join(root, entry), { recursive: true, force: true });
 }
 
+/**
+ * The checkout a named source stands for. `convey` runs from an installed copy, which an install or upgrade
+ * removes and makes anew, so a copy stands for what its own service was installed from. Told by the folder
+ * itself: it may be another service's copy, or reached through a link.
+ */
+function sourceBehind(named: string): string {
+  const versions = dirname(existsSync(named) ? realpathSync(named) : resolve(named));
+  return (basename(versions) === "versions" ? readState(dirname(versions))?.source : undefined) ?? named;
+}
+
 export async function install(flags: ServiceFlags, options: InstallOptions, log: (line: string) => void = () => {}): Promise<string[]> {
   const out: string[] = [];
+  const source = sourceBehind(options.source);
   const around = await worktreeAround(flags.data);
   if (around && !options.force) {
     throw new Error(`${flags.data} is inside the git worktree ${around}: the service's journal would be lost with it. Choose a folder outside (--data), or --force`);
   }
-  if (options.moveExisting) out.push(moveExisting(join(flags.factory ?? options.source, ".foundry"), flags.data));
-  const from = await sourceOf(options.source);
+  if (options.moveExisting) out.push(moveExisting(namedFolder(flags.factory ?? source, "."), flags.data));
+  const from = await sourceOf(source);
   const commit = from.worktree ? await resolveCommit(from.worktree, options.commit ?? "HEAD") : await resolveCommit(from.checkout, options.commit ?? await mainRef(from.checkout));
   await prepareVersion(from.checkout, commit, flags.data, flags.factory ?? null, log);
   const earlier = readState(flags.data);
@@ -371,12 +433,12 @@ export async function install(flags: ServiceFlags, options: InstallOptions, log:
     // Uninstall keeps the data folder; a service installed afresh does not take the old settings with it.
     ...settingsOf(flags, existsSync(join(unitDirectory(), `${flags.name}.service`)) ? earlier : null) };
   writeState(flags.data, state);
-  const file = await writeUnit(flags, state);
+  const written = await writeUnit(flags, state);
   await systemctl("daemon-reload");
   await systemctl("enable", `${flags.name}.service`);
   prune(flags.data, state);
-  out.push(`unit: ${file}`, `data: ${flags.data}`, `running copy: ${versionDirectory(flags.data, commit)} (${commit.slice(0, 12)})`,
-    `credentials: ${Object.keys(presentCredentials(flags.credentials)).join(", ") || "none yet (foundry service credential <name>)"}`);
+  out.push(`unit: ${written.unit}`, ...(written.command ? [written.command] : []), `data: ${flags.data}`, `running copy: ${versionDirectory(flags.data, commit)} (${commit.slice(0, 12)})`,
+    `credentials: ${Object.keys(presentCredentials(flags.credentials)).join(", ") || "none yet (convey service credential <name>)"}`);
   if (state.allowHost) out.push(`the web page also answers to: https://${state.allowHost}`);
   if (flags.start) await systemctl("restart", `${flags.name}.service`);
   if (!(await lingering())) out.push("lingering is off, so the service starts at your login, not at boot: run `loginctl enable-linger` once to start it at boot");
@@ -386,9 +448,9 @@ export async function install(flags: ServiceFlags, options: InstallOptions, log:
 export async function upgrade(flags: ServiceFlags, to: string | undefined, source: string | undefined, log: (line: string) => void): Promise<{ ok: boolean; lines: string[] }> {
   const state = readState(flags.data);
   if (!state) throw new Error(`${flags.name} is not installed here (no ${statePath(flags.data)})`);
-  const named = source ?? state.source;
-  if (!existsSync(named)) throw new Error(`the folder the service was installed from, ${named}, is gone (a task's worktree is removed when it ends): name a checkout of Foundry with foundry service upgrade --source <checkout>`);
-  const found = await sourceOf(named).catch(() => { throw new Error(`${named} is not a git checkout: name a checkout of Foundry with foundry service upgrade --source <checkout>`); });
+  const named = source ? sourceBehind(source) : state.source;
+  if (!existsSync(named)) throw new Error(`the folder the service was installed from, ${named}, is gone (a task's worktree is removed when it ends): name a checkout of Conveyor with convey service upgrade --source <checkout>`);
+  const found = await sourceOf(named).catch(() => { throw new Error(`${named} is not a git checkout: name a checkout of Conveyor with convey service upgrade --source <checkout>`); });
   const commit = found.worktree && !to ? await resolveCommit(found.worktree, "HEAD") : await resolveCommit(found.checkout, to ?? (source ? "HEAD" : await mainRef(found.checkout)));
   const settings = settingsOf(flags, state);
   if (commit === state.current) {
@@ -410,34 +472,45 @@ export async function rollback(flags: ServiceFlags, log: (line: string) => void)
   return switchTo(flags, state, target, log);
 }
 
-/** Lines for `foundry status`: the commit that runs and whether the source has a newer one. */
+/** Lines for `convey status`: the commit that runs and whether the source has a newer one. */
 export async function versionLines(data: string): Promise<string[]> {
   const state = readState(data);
   if (!state) return [];
   const where = state.factory ?? versionDirectory(data, state.current);
-  const holder = existsSync(where) ? readHolder(lockPath(where)) : null;
+  const holder = existsSync(where) ? factoryHolder(where) : null;
   const running = holder ? state.current : null;
   const lines = [running ? `commit: ${running.slice(0, 12)}` : `commit: ${state.current.slice(0, 12)} installed, not running`];
-  if (state.previous) lines.push(`previous: ${state.previous.slice(0, 12)} (foundry service rollback)`);
+  if (state.previous) lines.push(`previous: ${state.previous.slice(0, 12)} (convey service rollback)`);
   if (state.allowHost) lines.push(`web page also at: https://${state.allowHost}`);
   lines.push(`runs at once: ${state.concurrency ?? `${DEFAULT_CONCURRENCY} (default)`}`);
-  if (!existsSync(state.source)) return [...lines, `source: ${state.source} is gone; foundry service upgrade --source <checkout> names another`];
+  if (!existsSync(state.source)) return [...lines, `source: ${state.source} is gone; convey service upgrade --source <checkout> names another`];
   const checkout = (await sourceOf(state.source).catch(() => null))?.checkout;
   const head = checkout ? await gitIn(checkout, "rev-parse", await mainRef(checkout)).catch(() => null) : null;
   if (!head) return [...lines, `source: ${state.source} is not a git checkout any more`];
   if (head === state.current) return [...lines, "source: no newer commit"];
   const ahead = await gitIn(checkout!, "rev-list", "--count", `${state.current}..${head}`).catch(() => "0");
-  return [...lines, Number(ahead) > 0 ? `source: ${ahead} newer commit(s), at ${head.slice(0, 12)}; foundry service upgrade` : `source: at ${head.slice(0, 12)}, which does not build on the running commit`];
+  return [...lines, Number(ahead) > 0 ? `source: ${ahead} newer commit(s), at ${head.slice(0, 12)}; convey service upgrade` : `source: at ${head.slice(0, 12)}, which does not build on the running commit`];
 }
 
-export async function uninstall(name: string, credentials: string, purge: boolean): Promise<string[]> {
+export async function uninstall(name: string, credentials: string, purge: boolean, data: string = dataDirectory(name)): Promise<string[]> {
   const unit = `${name}.service`;
   await tryRun("systemctl", ["--user", "disable", "--now", unit]);
   rmSync(join(unitDirectory(), unit), { force: true });
   await systemctl("daemon-reload");
   await tryRun("systemctl", ["--user", "reset-failed", unit]);
   if (purge) rmSync(credentials, { recursive: true, force: true });
-  return [`removed ${unit}`, purge ? "removed its credentials" : `kept its credentials in ${credentials} (--purge-credentials removes them)`];
+  // Only the command that runs this service's own copy goes with it.
+  const command = ownCommand()?.includes(join(data, "versions") + sep) ? commandFile() : null;
+  let said: string | null = null;
+  if (command) {
+    try {
+      rmSync(command, { force: true });
+      said = `removed ${command}`;
+    } catch (error) {
+      said = `command: ${command} could not be removed (${(error as Error).message})`;
+    }
+  }
+  return [`removed ${unit}`, ...(said ? [said] : []), purge ? "removed its credentials" : `kept its credentials in ${credentials} (--purge-credentials removes them)`];
 }
 
 async function lingering(): Promise<boolean> {

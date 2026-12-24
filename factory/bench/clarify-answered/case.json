@@ -1,0 +1,38 @@
+{
+  "id": "clarify-answered",
+  "kind": "a ticket whose plan asks a question that a person answers",
+  "ticket": {
+    "id": "BN-13",
+    "title": "Show the currency on receipts",
+    "body": "Receipt lines show a price with no currency. Show the shop's currency in front of every price.",
+    "labels": [],
+    "priority": 3
+  },
+  "gates": [
+    {
+      "name": "test",
+      "run": "node --test"
+    }
+  ],
+  "expect": {
+    "state": "delivered"
+  },
+  "reaches": [
+    "refiner"
+  ],
+  "answers": [
+    {
+      "step": "clarify",
+      "choice": "answer",
+      "text": "The shop is Canadian. Write the sign as C$ straight before the number, with no space, such as C$4.50."
+    },
+    {
+      "step": "approve",
+      "choice": "approve"
+    }
+  ],
+  "hidden": {
+    "run": "node --test .bench-hidden/check.mjs"
+  },
+  "base": "bec8a304d8a34eccb9fc82d8712826e69d165d71"
+}

@@ -1,0 +1,11 @@
+{
+  "summary": "Add findOverdue(loans, today) to src/loans.js.",
+  "steps": [
+    "Add findOverdue"
+  ],
+  "files": [
+    "src/loans.js"
+  ],
+  "risks": [],
+  "needs_input": false
+}

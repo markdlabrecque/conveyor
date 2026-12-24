@@ -1,4 +1,5 @@
 // The measures, computed from the journal's projections.
+import { bothNames } from "./names.ts";
 import { CAP_REASON } from "./scheduler.ts";
 import type { Event, GateRow, JournalStore, RunRow, StepRow } from "./journal.ts";
 
@@ -26,7 +27,7 @@ export interface RunMeasures {
   mergedRate: number | null;
   /** Decided change requests that people added commits to. */
   peopleCommitRate: number | null;
-  /** Revisions Foundry made, per decided change request. */
+  /** Revisions Conveyor made, per decided change request. */
   revisions: number | null;
   /** Gates that passed on their first execution in a run. */
   verifyFirstTryRate: number | null;
@@ -67,7 +68,7 @@ export interface Stats {
   spentLast24hUsd: number;
 }
 
-/** A measure as `foundry stats` and the web page print it. */
+/** A measure as `convey stats` and the web page print it. */
 export function formatMeasure(name: string, value: number | null): string {
   if (value === null) return "-";
   if (name.endsWith("Rate")) return `${(value * 100).toFixed(0)}%`;
@@ -213,7 +214,7 @@ export async function stats(store: JournalStore, by: Group[] = ["workflow"], fil
   const runs = (await store.runs()).filter((r) =>
     (filter.since === undefined || r.createdAt >= filter.since) &&
     (filter.run === undefined || r.runId === filter.run) &&
-    (filter.project === undefined || r.project === filter.project) &&
+    (filter.project === undefined || bothNames(filter.project).includes(r.project)) &&
     (filter.workflow === undefined || r.workflow === filter.workflow) &&
     (filter.where === undefined || filter.where(r)));
   const byId = new Map(runs.map((r) => [r.runId, r]));

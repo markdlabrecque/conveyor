@@ -1,0 +1,13 @@
+{
+  "summary": "Write exportCsv in src/export-csv.js: one line per order with id, customer and total in dollars, separated by commas.",
+  "steps": [
+    "Write exportCsv in src/export-csv.js",
+    "Add a test for it in test/export-csv.test.js"
+  ],
+  "files": [
+    "src/export-csv.js",
+    "test/export-csv.test.js"
+  ],
+  "risks": [],
+  "needs_input": false
+}

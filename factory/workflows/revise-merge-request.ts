@@ -5,7 +5,7 @@
 // request lacks, conflicting or not, so that the agent and every gate work on the two together.
 // The third has no agent: it merges a base branch that git merges cleanly, runs the gates on the two together and
 // pushes the merge. A failing gate ends it with nothing pushed.
-import { agent, command, deliver, gate, loop, projectGates, TooBig, workflow, type Json, type Schema } from "@foundry/kernel";
+import { agent, command, deliver, gate, loop, projectGates, TooBig, workflow, type Json, type Schema } from "@conveyor/kernel";
 import { fixer, reviewer, reviser } from "../agents/agents.ts";
 import { MadeUp } from "./ticket-to-merge-request.ts";
 
@@ -25,11 +25,11 @@ const after = (merge: boolean) => ({
     merge: command(`${PULL} || git ls-files --unmerged | grep -q .`, { timeout: "2m" }),
   } : {}),
   revise: agent(reviser, { in: merge ? ["merge"] : [], out: Change, continues: 2 }),
-  verify: gate(projectGates, { timeout: "10m" }),
+  verify: gate(projectGates, { timeout: "30m" }),
   fix: agent(fixer, { in: ["revise", "verify"], out: Change }),
   review: agent(reviewer, { in: ["diff", "rework.made_up?"], out: Review }),
   rework: agent(fixer, { in: ["revise", "review"], out: Change }),
-  recheck: gate(projectGates, { timeout: "10m" }),
+  recheck: gate(projectGates, { timeout: "30m" }),
   deliver: deliver({ in: ["revise", "review"], timeout: "5m" }),
 });
 
@@ -47,7 +47,7 @@ export const catchUp = workflow("revise-catch-up", {
   title: "Catch up with the base branch",
   steps: {
     merge: command(PULL, { timeout: "2m" }),
-    verify: gate(projectGates, { timeout: "10m" }),
+    verify: gate(projectGates, { timeout: "30m" }),
     deliver: deliver({ timeout: "5m" }),
   },
   flow: ["merge", "verify", "deliver"],

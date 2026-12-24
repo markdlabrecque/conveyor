@@ -6,18 +6,22 @@ import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
+  byEitherName,
   Engine, git, loadDefinitions, LocalExecutor, protectedFiles, SqliteJournal, stats, validate, ValidationError,
-  type AgentBackend, type Definitions, type EndState, type Executor, type Project, type RunState,
-} from "@foundry/kernel";
-import { LocalForge, TicketDeliverer } from "@foundry/trackers";
-import { HIDDEN_DIR, loadCases, materialize, type AnswerRule, type BenchCase } from "./cases.ts";
+  type AgentBackend, type Definitions, type EndState, type Executor, type Project, type RunState, type Ticket, type Workspace,
+} from "@conveyor/kernel";
+import { branchOf, LocalForge, TicketDeliverer } from "@conveyor/trackers";
+import { HIDDEN_DIR, loadCases, materialize, moveTarget, type AnswerRule, type BenchCase } from "./cases.ts";
 import { caseWorkflow } from "./cost.ts";
+import { variantKey, variantSlug, withModels, type ModelOverrides } from "./models.ts";
 
 export interface TrialResult {
   case: string;
   trial: number;
   /** The definitions commit the run used, in full. */
   definitions: string;
+  /** The models swapped in for agents, by role; none for a plain run. Results saved before the swap existed lack it. */
+  overrides?: ModelOverrides;
   /** The case's hash when the trial ran; a changed case is not comparable. */
   caseHash: string;
   runId: string;
@@ -30,22 +34,36 @@ export interface TrialResult {
   hidden: { exitCode: number; output: string } | null;
   passed: boolean;
   why: string;
-  answers: { step: string; choice: string; rule: number | null }[];
+  answers: { step: string; choice: string; rule: number | null; text?: string }[];
+  /** The agents that ran, by name, in the order each first ran: the journal's steps, and the second look of a browser check, which has no step of its own. */
+  agents: string[];
   costUsd: number;
   inputTokens: number;
   outputTokens: number;
   durationMs: number;
   fixRounds: number;
+  /** Cost of each step that ran, by step name, failed tries too. Results saved before it existed lack it. */
+  stepCostUsd?: { [step: string]: number };
+  /** Runs of the steps that redo work: a failed gate's fix, a blocking review's rework, a rejected plan's replan. */
+  rounds?: Rounds;
   at: string;
 }
+
+export interface Rounds { fix: number; rework: number; replan: number }
 
 export interface BenchOptions {
   /** The git repository holding factory/ and factory/bench/. */
   factory: string;
-  /** The folder this bench uses for its journal, runs and results. Nothing outside it is written. */
+  /** The folder this bench keeps its journal, runs and results in. */
   data: string;
+  /** Where refetchable checkouts and each trial's working copies go, kept out of `data`; `data` when absent. */
+  scratch?: string;
   definitions?: string;
+  /** Models swapped in for agents by role, for this run only. */
+  models?: ModelOverrides;
   trials: number;
+  /** `trials` is the total wanted of each case as it is now: only the missing ones run. Without it `trials` more are added. */
+  fill?: boolean;
   cases?: string[];
   agent: AgentBackend;
   executor?: Executor;
@@ -67,7 +85,8 @@ export interface BenchStop {
   leftOut: { case: string; trial: number }[];
 }
 
-export const resultsDir = (data: string, commit: string) => join(data, "results", commit);
+/** The folder of a variant's trials: a definitions commit, or `<commit>+<role>=<model>...` when models were swapped. */
+export const resultsDir = (data: string, variant: string) => join(data, "results", variant);
 
 export async function savedResults(data: string, commit?: string): Promise<TrialResult[]> {
   const commits = commit ? [commit] : existsSync(join(data, "results")) ? await readdir(join(data, "results")) : [];
@@ -82,22 +101,44 @@ export async function savedResults(data: string, commit?: string): Promise<Trial
 }
 
 /**
- * The choice a case gives a gate, and the rule that gave it. A gate no rule covers is rejected; one that cannot
- * be, such as a plan's question, gets null: the bench makes up no answer, and the run needs a person.
+ * The choice a case gives a gate, the words that go with it and the rule that gave it. A gate no rule covers is
+ * rejected, with no reason; one that cannot be, such as a plan's question, gets null: the bench makes up no answer,
+ * and the run needs a person.
  */
-export function answerFor(rules: AnswerRule[], gate: { step: string; question: string; choices: string[] }): { choice: string; rule: number | null } | null {
-  const index = rules.findIndex((r) => r.step === gate.step && gate.choices.includes(r.choice) && (r.match === undefined || new RegExp(r.match).test(gate.question)));
-  if (index >= 0) return { choice: rules[index]!.choice, rule: index };
+export function answerFor(rules: AnswerRule[], gate: { step: string; visit?: number; question: string; choices: string[] }): { choice: string; rule: number | null; text?: string } | null {
+  const index = rules.findIndex((r) => r.step === gate.step && gate.choices.includes(r.choice)
+    && (r.visit === undefined || r.visit === gate.visit) && (r.match === undefined || new RegExp(r.match).test(gate.question)));
+  if (index >= 0) return { choice: rules[index]!.choice, rule: index, ...(rules[index]!.text !== undefined && { text: rules[index]!.text }) };
   return gate.choices.includes("reject") ? { choice: "reject", rule: null } : null;
 }
 
-const project = (c: BenchCase, repo: string, forge: string): Project => ({
+export const project = (c: BenchCase, repo: string, forge: string): Project => ({
   type: "project", id: `bench-${c.id}`, repo, branch: "main", tracker: { kind: "local", path: forge },
-  environment: c.environment, gates: c.gates, workflow: c.workflow,
+  environment: c.environment, gates: c.gates, workflow: c.workflow, ...(c.browser && { browser: c.browser }),
 });
+
+/**
+ * The model, watched: the agents that were called are written down by name, and the case's target branch moves once,
+ * right after the first call of the agent it names has finished.
+ */
+export function watched(inner: AgentBackend, c: BenchCase, repo: string, agents: string[]): AgentBackend {
+  let moved = false;
+  return {
+    async run(request) {
+      if (!agents.includes(request.agent.name)) agents.push(request.agent.name);
+      const done = await inner.run(request);
+      if (c.moves && !moved && request.agent.name === c.moves.after) {
+        moved = true;
+        await moveTarget(c, repo);
+      }
+      return done;
+    },
+  };
+}
 
 export async function runBench(options: BenchOptions): Promise<TrialResult[]> {
   const data = join(options.data);
+  const scratch = options.scratch ?? data;
   await mkdir(data, { recursive: true });
   const all = await loadCases(options.factory);
   const wanted = options.cases ?? all.map((c) => c.id);
@@ -107,21 +148,33 @@ export async function runBench(options: BenchOptions): Promise<TrialResult[]> {
   const loaded = await loadDefinitions(options.factory, options.definitions ? { commit: options.definitions } : {});
   if (!loaded.commit) throw new Error("a bench run needs definitions at a commit");
   const commit = loaded.commit;
+  const overrides = options.models ?? {};
+  const variant = variantKey(commit, overrides);
+  const swapped = withModels(loaded.definitions, overrides);
 
   const store = new SqliteJournal(join(data, "journal.sqlite"));
+  // One engine serves every trial; each trial puts its own watch on the model.
+  const watch: { current: AgentBackend } = { current: options.agent };
   const engine = new Engine({
     store, dataDir: data,
-    backends: { agent: options.agent, deliver: new TicketDeliverer((p) => new LocalForge(p.tracker!.path as string)) },
+    backends: { agent: { run: (request) => watch.current.run(request) }, deliver: new TicketDeliverer((p) => new LocalForge(p.tracker!.path as string)) },
     ...(options.executor && { executor: options.executor }),
     ...(options.warn && { warn: options.warn }),
   });
   const results: TrialResult[] = [];
   const next = new Map<string, number>();
-  for (const c of cases) next.set(c.id, (await savedResults(data, commit)).filter((r) => r.case === c.id).length);
+  const saved = await savedResults(data, variant);
+  // File numbers never reuse a name, so they count every saved trial; what is already measured counts only the case as it is now.
+  const toRun = new Map<string, number>();
+  for (const c of cases) {
+    next.set(c.id, saved.filter((r) => r.case === c.id).length);
+    toRun.set(c.id, options.fill ? Math.max(0, options.trials - saved.filter((r) => r.case === c.id && r.caseHash === c.hash).length) : options.trials);
+  }
   let spent = 0;
   let stop: BenchStop | null = null;
   for (let n = 1; n <= options.trials; n++) {
     for (const c of cases) {
+      if (n > toRun.get(c.id)!) continue;
       const number = next.get(c.id)! + 1;
       next.set(c.id, number);
       if (options.stopAtUsd !== undefined && spent >= options.stopAtUsd) {
@@ -129,10 +182,10 @@ export async function runBench(options: BenchOptions): Promise<TrialResult[]> {
         stop.leftOut.push({ case: c.id, trial: number });
         continue;
       }
-      const result = await trial({ engine, store, options, c, commit, definitions: loaded.definitions, number, data });
+      const result = await trial({ engine, store, watch, options, c, commit, overrides, definitions: swapped, number, scratch });
       spent += result.costUsd;
-      await mkdir(resultsDir(data, commit), { recursive: true });
-      await writeFile(join(resultsDir(data, commit), `${c.id}-${String(result.trial).padStart(3, "0")}.json`), `${JSON.stringify(result, null, 2)}\n`);
+      await mkdir(resultsDir(data, variant), { recursive: true });
+      await writeFile(join(resultsDir(data, variant), `${c.id}-${String(result.trial).padStart(3, "0")}.json`), `${JSON.stringify(result, null, 2)}\n`);
       results.push(result);
       options.onTrial?.(result);
     }
@@ -140,14 +193,14 @@ export async function runBench(options: BenchOptions): Promise<TrialResult[]> {
   if (stop) {
     stop.spentUsd = spent;
     await mkdir(join(data, "stops"), { recursive: true });
-    await writeFile(join(data, "stops", `${commit.slice(0, 12)}-${new Date().toISOString().replace(/[:.]/g, "-")}.json`), `${JSON.stringify(stop, null, 2)}\n`);
+    await writeFile(join(data, "stops", `${variantSlug(commit, overrides)}-${new Date().toISOString().replace(/[:.]/g, "-")}.json`), `${JSON.stringify(stop, null, 2)}\n`);
     options.onStop?.(stop);
   }
   return results;
 }
 
 interface TrialInput {
-  engine: Engine; store: SqliteJournal; options: BenchOptions; c: BenchCase; commit: string; definitions: Definitions; number: number; data: string;
+  engine: Engine; store: SqliteJournal; watch: { current: AgentBackend }; options: BenchOptions; c: BenchCase; commit: string; overrides: ModelOverrides; definitions: Definitions; number: number; scratch: string;
 }
 
 /** The `allow:` line a thumbs-up on the newest plan stands for, or none when it lists no protected file. */
@@ -158,25 +211,15 @@ async function allowLineOf(store: SqliteJournal, runId: string): Promise<string>
   return found.length ? `allow: ${found.join(", ")}` : "";
 }
 
-async function trial({ engine, store, options, c, commit, definitions, number, data }: TrialInput): Promise<TrialResult> {
-  const work = join(data, "work", `${c.id}-${commit.slice(0, 12)}-${number}`);
-  await rm(work, { recursive: true, force: true });
-  await mkdir(work, { recursive: true });
-  // The run's repository and forge hold the case's repository and nothing else.
-  const repo = join(work, "repo");
-  await materialize(c, repo);
-  const forge = join(work, "forge.git");
-  await git(work, "clone", "--quiet", "--bare", repo, forge);
-  const owner = caseWorkflow(definitions, c.workflow)?.owner;
-  const withProject = {
-    ...definitions, projects: { ...definitions.projects, [`bench-${c.id}`]: project(c, repo, forge) },
-    ...(owner && { projectWorkflows: { ...definitions.projectWorkflows, [`bench-${c.id}`]: definitions.projectWorkflows![owner]! } }),
-  };
-  const problems = validate(withProject);
-  if (problems.length) throw new ValidationError(problems);
-
-  const runId = await engine.createRun({ loaded: { definitions: withProject, commit }, root: work, project: `bench-${c.id}`, ticket: c.ticket });
-  let state = await engine.drive(runId);
+/**
+ * Drives a run, giving each human gate the answer the case's rules give, until the run ends or a gate no rule covers.
+ * `drive` is the engine's, with whatever stop the caller wants; a run nobody can answer is cancelled and ends needs_person.
+ */
+export async function driveAnswering(input: {
+  engine: Engine; store: SqliteJournal; runId: string; c: BenchCase; drive: (runId: string) => Promise<RunState>;
+}): Promise<{ state: RunState; answers: TrialResult["answers"]; unanswered: string | null }> {
+  const { engine, store, runId, c } = input;
+  let state = await input.drive(runId);
   const answers: TrialResult["answers"] = [];
   let unanswered: string | null = null;
   for (let round = 0; state === "waiting" && unanswered === null && round < 20; round++) {
@@ -189,23 +232,55 @@ async function trial({ engine, store, options, c, commit, definitions, number, d
         break;
       }
       const { choice, rule } = answer;
-      answers.push({ step: gate.step, choice, rule });
+      answers.push({ step: gate.step, choice, rule, ...(answer.text !== undefined && { text: answer.text }) });
       // An approval is the thumbs-up of the standard setting: it allows exactly the protected files the plan lists.
-      await engine.answerGate(runId, gate.step, choice, choice === "approve" ? await allowLineOf(store, runId) : "");
+      // Any other choice carries its rule's words: the answer to a question, or the reason a plan is rejected.
+      await engine.answerGate(runId, gate.step, choice, choice === "approve" ? await allowLineOf(store, runId) : answer.text ?? "");
     }
-    if (unanswered === null) state = await engine.drive(runId);
+    if (unanswered === null) state = await input.drive(runId);
   }
   // Nobody will answer, so the run is closed and its workspace removed; the trial ended at the question.
   if (unanswered !== null) {
     await engine.cancel(runId);
     state = "needs_person";
   }
+  return { state, answers, unanswered };
+}
+
+/** A trial's folder with the case's repository, a bare forge cloned from it, and the definitions with the case's project added. */
+export async function setUpWork(c: BenchCase, definitions: Definitions, work: string, data?: string): Promise<{ repo: string; forge: string; withProject: Definitions }> {
+  await rm(work, { recursive: true, force: true });
+  await mkdir(work, { recursive: true });
+  // The run's repository and forge hold the case's repository and nothing else.
+  const repo = join(work, "repo");
+  await materialize(c, repo, data);
+  const forge = join(work, "forge.git");
+  await git(work, "clone", "--quiet", "--bare", repo, forge);
+  const owner = caseWorkflow(definitions, c.workflow)?.owner;
+  const withProject = {
+    ...definitions, projects: { ...definitions.projects, [`bench-${c.id}`]: project(c, repo, forge) },
+    ...(owner && { projectWorkflows: { ...definitions.projectWorkflows, [`bench-${c.id}`]: definitions.projectWorkflows![owner]! } }),
+  };
+  const problems = validate(withProject);
+  if (problems.length) throw new ValidationError(problems);
+  return { repo, forge, withProject };
+}
+
+async function trial({ engine, store, watch, options, c, commit, overrides, definitions, number, scratch }: TrialInput): Promise<TrialResult> {
+  const work = join(scratch, "work", `${c.id}-${variantSlug(commit, overrides)}-${number}`);
+  const { repo, forge, withProject } = await setUpWork(c, definitions, work, scratch);
+
+  const agents: string[] = [];
+  watch.current = watched(options.agent, c, repo, agents);
+  const ticket = c.revise ? await setUpRevision(c, forge, repo) : c.ticket;
+  const runId = await engine.createRun({ loaded: { definitions: withProject, commit }, root: work, project: `bench-${c.id}`, ticket });
+  const { state, answers, unanswered } = await driveAnswering({ engine, store, runId, c, drive: (id) => engine.drive(id) });
 
   const run = (await store.run(runId))!;
   const reason = unanswered ?? run.reason;
   const deliver = (await store.steps(runId)).find((s) => s.kind === "deliver" && s.status === "succeeded");
   const branch = deliver ? (deliver.output as { branch: string }).branch : null;
-  const hidden = state === "delivered" && branch && c.hidden ? await hiddenChecks({ options, c, runId, forge, branch, definitions: withProject, work, data }) : null;
+  const hidden = state === "delivered" && branch && c.hidden ? await hiddenChecks({ options, c, runId, forge, branch, definitions: withProject, work, scratch }) : null;
 
   let passed: boolean;
   let why: string;
@@ -222,53 +297,117 @@ async function trial({ engine, store, options, c, commit, definitions, number, d
     passed = hidden.exitCode === 0;
     why = passed ? "delivered; the hidden checks passed" : `delivered; the hidden checks failed (exit ${hidden.exitCode})`;
   }
+  // A case that is there to test a role has tested nothing when the journal shows the role never ran.
+  const notReached = c.reaches.filter((a) => !agents.includes(a));
+  if (passed && notReached.length) {
+    passed = false;
+    why = `${why}, but the journal shows no run of ${notReached.join(", ")}`;
+  }
 
   // Every agent step counts, a failed or abandoned one too: the sum is over the steps' own rows.
   const rows = await store.steps(runId);
   const sum = (f: (r: (typeof rows)[number]) => number) => rows.reduce((t, r) => t + f(r), 0);
   const measures = (await stats(store, ["workflow"], { run: runId })).runs[0]?.measures;
+  const stepCostUsd: { [step: string]: number } = {};
+  for (const r of rows) stepCostUsd[r.step] = (stepCostUsd[r.step] ?? 0) + r.costUsd;
+  const rounds: Rounds = { fix: 0, rework: 0, replan: 0 };
+  for (const r of rows) if (r.step in rounds) rounds[r.step as keyof Rounds]++;
   await rm(work, { recursive: true, force: true });
   return {
-    case: c.id, trial: number, definitions: commit, caseHash: c.hash, runId, state, reason, expected: c.expect.state,
-    delivered: state === "delivered", branch, hidden, passed, why, answers,
+    case: c.id, trial: number, definitions: commit, overrides, caseHash: c.hash, runId, state, reason, expected: c.expect.state,
+    delivered: state === "delivered", branch, hidden, passed, why, answers, agents,
     costUsd: sum((r) => r.costUsd), inputTokens: sum((r) => r.inputTokens), outputTokens: sum((r) => r.outputTokens),
-    durationMs: measures?.durationMs ?? 0, fixRounds: measures?.fixRounds ?? 0, at: new Date().toISOString(),
+    durationMs: measures?.durationMs ?? 0, fixRounds: measures?.fixRounds ?? 0, stepCostUsd, rounds, at: new Date().toISOString(),
   };
+}
+
+/**
+ * A change request that was delivered, for a revision to build on: its branch in the forge holds the case's repository,
+ * and the request is open. The ticket then says which commit the revision starts from.
+ */
+export async function setUpRevision(c: BenchCase, forge: string, repo: string): Promise<Ticket> {
+  const branch = branchOf(c.ticket);
+  await git(repo, "push", "--quiet", forge, `${c.base}:refs/heads/${branch}`);
+  await new LocalForge(forge).openChangeRequest({ branch, title: c.ticket.title, key: `bench:${c.id}`, body: "Delivered by an earlier run; people have reviewed it." });
+  return { ...c.ticket, revise: { head: c.base, originalBase: c.base, round: c.revise!.round } };
 }
 
 const TAIL = 4000;
 
 /**
- * The delivered branch, cloned, with the hidden folder added in one more commit,
- * is the base of a new workspace in its own folder outside the run's. The run
- * is over by now, and its workspace, journal and model never held these files.
+ * A clone of `from` at `ref`, as the base of a new workspace in its own folder outside the run's: the hidden folders are
+ * added in one more commit the run never saw. `body` runs in that workspace; the workspace is gone afterwards.
  */
-async function hiddenChecks(input: {
-  options: BenchOptions; c: BenchCase; runId: string; forge: string; branch: string; definitions: Definitions; work: string; data: string;
-}): Promise<{ exitCode: number; output: string }> {
-  const { options, c, runId, forge, branch, definitions, work, data } = input;
-  const tree = join(work, "delivered");
-  await git(work, "clone", "--quiet", "--no-hardlinks", "--branch", branch, forge, tree);
-  await cp(join(c.dir, "hidden"), join(tree, HIDDEN_DIR), { recursive: true });
+export async function inFreshWorkspace<T>(input: {
+  executor?: Executor; definitions: Definitions; environment: string; from: string; ref: string; hidden: string[]; tree: string; dir: string; runId: string;
+  extra?: { [path: string]: string };
+}, body: (workspace: Workspace, signal: AbortSignal) => Promise<T>): Promise<T> {
+  const { tree } = input;
+  await rm(tree, { recursive: true, force: true });
+  await mkdir(tree, { recursive: true });
+  await git(tree, "init", "--quiet");
+  await git(tree, "fetch", "--quiet", "--no-tags", input.from, input.ref);
+  await git(tree, "checkout", "--quiet", "--detach", "FETCH_HEAD");
+  for (const folder of input.hidden) await cp(folder, join(tree, HIDDEN_DIR), { recursive: true });
+  for (const [path, text] of Object.entries(input.extra ?? {})) {
+    await mkdir(join(tree, HIDDEN_DIR), { recursive: true });
+    await writeFile(join(tree, HIDDEN_DIR, path), text);
+  }
   await git(tree, "add", "--all", "--force");
-  await git(tree, "commit", "--quiet", "--no-verify", "--message", "bench: hidden checks");
+  await git(tree, "-c", "user.name=Conveyor bench", "-c", "user.email=bench@localhost", "commit", "--quiet", "--allow-empty", "--no-verify", "--message", "bench: hidden checks");
   const baseCommit = (await git(tree, "rev-parse", "HEAD")).trim();
-  const environment = definitions.environments[c.environment]!;
-  const executor: Executor = options.executor ?? new LocalExecutor();
+  const environment = byEitherName(input.definitions.environments, input.environment)!;
+  const executor: Executor = input.executor ?? new LocalExecutor();
   const described = (await executor.describe?.(environment)) ?? { image: null, claudeCode: null };
-  const dir = join(data, "checks", runId);
-  const workspace = await executor.prepare({ runId: `${runId}-check`, dir, repo: tree, baseCommit, environment, image: described.image });
+  const workspace = await executor.prepare({ runId: input.runId, dir: input.dir, repo: tree, baseCommit, environment, image: described.image });
   try {
     await workspace.setup?.();
     const stopper = new AbortController();
-    const timer = setTimeout(() => stopper.abort(new Error("the hidden checks timed out")), 600_000);
+    const timer = setTimeout(() => stopper.abort(new Error("the checks timed out")), 600_000);
     try {
-      const { exitCode, output } = await workspace.run(c.hidden!.run, stopper.signal);
-      return { exitCode, output: output.length > TAIL ? output.slice(-TAIL) : output };
+      return await body(workspace, stopper.signal);
     } finally {
       clearTimeout(timer);
     }
   } finally {
     await workspace.dispose();
   }
+}
+
+/**
+ * The hidden check of a case on `tree`, a repository whose working files are what is checked: they are committed first,
+ * as `inFreshWorkspace` starts from a commit. The check folder is cleared first, as an executor reuses the folder of a
+ * run with the same id, and this id is the same on every check of the case.
+ */
+export async function runHidden(input: {
+  executor?: Executor | undefined; c: BenchCase; id: string; tree: string; definitions: Definitions; data: string;
+}): Promise<{ exitCode: number; output: string }> {
+  const { c, id, tree, definitions, data } = input;
+  await git(tree, "add", "--all", "--force");
+  await git(tree, "-c", "user.name=Conveyor bench", "-c", "user.email=bench@localhost", "commit", "--quiet", "--allow-empty", "--no-verify", "--message", "bench: tree to check");
+  const dir = join(data, "checks", id);
+  await rm(dir, { recursive: true, force: true });
+  return inFreshWorkspace({
+    ...(input.executor && { executor: input.executor }), definitions, environment: c.environment, from: tree, ref: "HEAD",
+    hidden: [join(c.dir, "hidden")], tree: `${tree}-hidden`, dir, runId: `${id}-check`,
+  }, async (workspace, signal) => {
+    const { exitCode, output } = await workspace.run(c.hidden!.run, signal);
+    return { exitCode, output: tailOf(output) };
+  });
+}
+
+export const tailOf = (output: string) => (output.length > TAIL ? output.slice(-TAIL) : output);
+
+/** The delivered branch with the hidden folder added; its check runs after the run has ended. */
+async function hiddenChecks(input: {
+  options: BenchOptions; c: BenchCase; runId: string; forge: string; branch: string; definitions: Definitions; work: string; scratch: string;
+}): Promise<{ exitCode: number; output: string }> {
+  const { options, c, runId, forge, branch, definitions, work, scratch } = input;
+  return inFreshWorkspace({
+    ...(options.executor && { executor: options.executor }), definitions, environment: c.environment, from: forge, ref: branch,
+    hidden: [join(c.dir, "hidden")], tree: join(work, "delivered"), dir: join(scratch, "checks", runId), runId: `${runId}-check`,
+  }, async (workspace, signal) => {
+    const { exitCode, output } = await workspace.run(c.hidden!.run, signal);
+    return { exitCode, output: tailOf(output) };
+  });
 }

@@ -1,0 +1,66 @@
+{
+  "role": "judge",
+  "measured": {
+    "agent": "judge",
+    "visit": 1
+  },
+  "played": [
+    {
+      "agent": "planner",
+      "visit": 1,
+      "output": {
+        "summary": "Add the opening hours to the contact page.",
+        "steps": [
+          "Add an Opening hours section to the contact page"
+        ],
+        "files": [
+          "src/page.js"
+        ],
+        "risks": [],
+        "needs_input": false,
+        "points": [
+          "The contact page has a section named Opening hours.",
+          "It says Monday to Friday, 9:00 to 17:00.",
+          "It says the shop is closed at the weekend."
+        ],
+        "pages": [
+          {
+            "address": "/contact",
+            "name": "contact",
+            "signIn": false
+          }
+        ]
+      }
+    },
+    {
+      "agent": "implementer",
+      "visit": 1,
+      "output": {
+        "summary": "Made the change.",
+        "tests_added": [],
+        "notes": [],
+        "made_up": []
+      }
+    },
+    {
+      "agent": "checker",
+      "visit": 1,
+      "output": {
+        "checks": [
+          {
+            "name": "weekday-hours",
+            "source": "import { test, expect } from \"@playwright/test\";\n\ntest(\"weekday-hours\", async ({ page }) => {\n  await page.goto(\"/contact\");\n  await expect(page.locator(\"body\")).toContainText(/Monday\\W+to\\W+Friday\\W+9:00\\W+to\\W+17:00/);\n});\n",
+            "point": 2,
+            "already": false
+          }
+        ],
+        "faults": [],
+        "notes": []
+      }
+    }
+  ],
+  "check": {
+    "run": "node --test .bench-hidden/check.mjs"
+  },
+  "input": "01b8b7084e472a574e80b5809f3aaa22da953d985d29070cb4c433d1cea5c2d0"
+}

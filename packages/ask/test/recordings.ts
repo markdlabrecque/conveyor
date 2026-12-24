@@ -4,7 +4,7 @@
 // twice and GH-84 stopped at its turn limit.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { Artifacts, SqliteJournal, type EventType } from "@foundry/kernel";
+import { Artifacts, SqliteJournal, type EventType } from "@conveyor/kernel";
 import { scratch } from "../../kernel/test/scratch.ts";
 
 export const RETRIED = "r-mxr23a48-1c6e5b";

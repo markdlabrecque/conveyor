@@ -1,0 +1,13 @@
+{
+  "summary": "The value is cut where splitLine splits at every equals sign; split at the first one only.",
+  "steps": [
+    "Change splitLine in src/split.js",
+    "Add a test with url=http://x/?a=b"
+  ],
+  "files": [
+    "src/split.js",
+    "test/parse.test.js"
+  ],
+  "risks": [],
+  "needs_input": false
+}

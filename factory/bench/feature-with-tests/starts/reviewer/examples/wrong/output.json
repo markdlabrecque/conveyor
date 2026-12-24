@@ -1,0 +1,7 @@
+{
+  "blocking": [
+    "test/text.test.js: the new test is missing a blank line. Add it."
+  ],
+  "notes": [],
+  "made_up": []
+}

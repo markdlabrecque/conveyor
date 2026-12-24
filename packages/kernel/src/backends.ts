@@ -58,6 +58,8 @@ export interface Delivery {
   text?: string;
   /** Set when a revised change request, as it was pushed, is over the project's size limit: what a person is told. */
   oversize?: string;
+  /** Set when the project opted in to merging: "merged into <branch>", or "left open: <why>". */
+  merged?: string;
 }
 
 export type DeliveryRequest = StepContext & {
@@ -102,7 +104,7 @@ export interface Forge {
   pushBranch(push: { repository: string; commit: string; branch: string }): Promise<void>;
   findChangeRequest(branch: string): Promise<ChangeRequest | null>;
   openChangeRequest(request: Omit<ChangeRequest, "url" | "base"> & { base?: string }): Promise<ChangeRequest>;
-  /** Fetches the branch into `repository` as refs/foundry/tip and returns its commit; null when the forge has no such branch. */
+  /** Fetches the branch into `repository` as refs/conveyor/tip and returns its commit; null when the forge has no such branch. */
   fetchBranch(repository: string, branch: string): Promise<string | null>;
   /** Puts a file into the project, so that a description or a comment can show it; absent for a forge that cannot. The url is as the forge writes it in text. */
   upload?(file: { name: string; bytes: Buffer }): Promise<{ url: string }>;
@@ -110,6 +112,11 @@ export interface Forge {
   recentMergedBases?(limit: number): Promise<string[]>;
   /** Why a push that changes a file under .github/workflows would be refused, or null; absent for a forge with no such rule. */
   workflowsRefused?(): Promise<string | null>;
+  /**
+   * Merges the change request into `base` when the forge says it is open, targets `base` and has no conflicts; never
+   * forced. `headSha` is the commit it must still end on. Absent for a forge that cannot merge.
+   */
+  merge?(change: ChangeRequest, options: { base: string; method: "squash" | "merge"; headSha?: string }): Promise<{ merged: true } | { merged: false; reason: string }>;
 }
 
 /** What a person said about a change, as one thread of a review. Only trusted authors' words are here. */
@@ -134,7 +141,7 @@ export interface ReviewForge {
   /** The checks of the branch's newest commit that failed. */
   failedChecks(change: ChangeRequest): Promise<FailedCheck[]>;
   commits(change: ChangeRequest): Promise<ChangeCommit[]>;
-  /** The comments of people on the change request itself. Foundry's own are left out. */
+  /** The comments of people on the change request itself. Conveyor's own are left out. */
   comments(change: ChangeRequest): Promise<TicketComment[]>;
   /** Posts once: nothing is posted when a comment with this key is already there. */
   comment(change: ChangeRequest, body: string, key: string): Promise<void>;
@@ -178,9 +185,9 @@ export interface TicketSource {
   /** Posts once: nothing is posted when a comment with this key is already there. */
   comment(id: string, body: string, key: string): Promise<void>;
   setLabels(id: string, change: { add: string[]; remove: string[] }): Promise<void>;
-  /** The comments of people, oldest first. Foundry's own and the tracker's system notes are left out. */
+  /** The comments of people, oldest first. Conveyor's own and the tracker's system notes are left out. */
   comments?(id: string): Promise<TicketComment[]>;
-  /** Foundry's own comment posted with this key, and the thumbs-up on it: who, by tracker id, and when. Null when there is none. */
+  /** Conveyor's own comment posted with this key, and the thumbs-up on it: who, by tracker id, and when. Null when there is none. */
   reactions?(id: string, key: string): Promise<CommentReactions | null>;
   /** Who put this label on the ticket last, by tracker id, and when; null when the tracker holds no such event. */
   labeledBy?(id: string, label: string): Promise<{ userId: string; createdAt: number } | null>;

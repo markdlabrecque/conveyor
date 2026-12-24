@@ -1,0 +1,13 @@
+{
+  "summary": "Export the orders as CSV and as PDF.",
+  "steps": [
+    "Write exportCsv in src/export-csv.js",
+    "Extend exportPdf in src/export-pdf.js"
+  ],
+  "files": [
+    "src/export-csv.js",
+    "src/export-pdf.js"
+  ],
+  "risks": [],
+  "needs_input": false
+}

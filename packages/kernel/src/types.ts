@@ -40,6 +40,8 @@ export interface AgentDef {
    * result. An agent that has it is also told its turn limit.
    */
   atTurnLimit?: string;
+  /** What runs the agent: Claude Code unless it says `pi`, which is opt-in per agent. */
+  backend?: "claude-code" | "pi";
 }
 
 interface StepBase {
@@ -123,9 +125,10 @@ export interface BrowserSettings {
   visible: string[];
   /** The Playwright image, named by its digest. */
   image: string;
-  /** The Playwright version the image must be: the one the project's lockfile holds, unless `foundryPlaywright` is set. */
+  /** The Playwright version the image must be: the one the project's lockfile holds, unless `conveyorPlaywright` is set. */
   playwright: string;
-  /** The project has no Playwright of its own, so its lockfile is not compared and Foundry's `playwright` is used as it is. */
+  /** The project has no Playwright of its own, so its lockfile is not compared and Conveyor's `playwright` is used as it is. */
+  conveyorPlaywright?: boolean;
   foundryPlaywright?: boolean;
   /** Text that a page shows when an outside service was not reachable, as regular expressions. */
   offline?: string[];
@@ -199,7 +202,7 @@ export interface Project {
   paused?: boolean;
   /**
    * How an approver answers a waiting plan on the ticket besides the command, which always works. `command` (the
-   * default): only the command. `thumbs-up`: also a thumbs-up on Foundry's own comment. `plain-words`: also a short
+   * default): only the command. `thumbs-up`: also a thumbs-up on Conveyor's own comment. `plain-words`: also a short
    * fixed list of whole-comment phrases, such as "Plan approved".
    */
   approval?: "command" | "thumbs-up" | "plain-words";
@@ -210,7 +213,7 @@ export interface Project {
   protectedOk?: "thumbs-up" | "typed";
   /**
    * The ticket label that lets a plan go on without waiting, when an approver added it before the plan was ready.
-   * `foundry:no-plan-review` when not set. It never skips a question, a plan that lists a protected file, or a replan.
+   * `conveyor:no-plan-review` when not set. It never skips a question, a plan that lists a protected file, or a replan.
    */
   noPlanReviewLabel?: string;
   rules?: RuleSettings;
@@ -223,6 +226,12 @@ export interface Project {
    * packages from the registries with install scripts off, then builds offline. `stop`: the ticket ends needs_person.
    */
   dependencies?: "fetch-only" | "stop";
+  /**
+   * Whether Conveyor merges its own change request once the run's gates passed and the forge says it has no conflicts.
+   * Absent means off. It merges only into `branch`, never into `main`; `method` is squash when not set. A request that
+   * cannot be merged stays open, and the run says why.
+   */
+  merge?: { enabled: boolean; method?: "squash" | "merge" };
 }
 
 /** A container beside the run's own, such as a database, reached by its name. */
@@ -297,7 +306,7 @@ export interface Ticket {
   labels: string[];
   /** 1 is the most urgent. */
   priority: number;
-  /** The branch a delivery goes to, when it is not the one the ticket's id and title name. Set by Foundry, never read from a tracker. */
+  /** The branch a delivery goes to, when it is not the one the ticket's id and title name. Set by Conveyor, never read from a tracker. */
   branch?: string;
   /** Set when the run revises a change request that was delivered: the branch head it starts from, and the target branch's commit to merge in when the branch lacks it. */
   revise?: { head: string; /** The target branch's newest commit, which the revised branch holds and its pictures are compared with. Older runs hold the commit the change request was first made on. */ originalBase?: string; /** The pages the first run looked at, as it named them. */ pages?: Json[]; merge?: string; round: number; /** It only brings the branch up to date with the target branch, so it is not one of the revisions a change request gets: `merge` with no agent, `agent` where git or the gates need one. */ catchUp?: "merge" | "agent"; /** The comment that asked for it, so that a restart never starts it twice. */ command?: string; /** Why the failed checks could not be read, when they could not. */ checksUnread?: string };

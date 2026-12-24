@@ -1,0 +1,13 @@
+{
+  "summary": "Document the second argument, and make greet say it in a comment.",
+  "steps": [
+    "Edit README.md",
+    "Edit src/greet.js"
+  ],
+  "files": [
+    "README.md",
+    "src/greet.js"
+  ],
+  "risks": [],
+  "needs_input": false
+}

@@ -1,14 +1,17 @@
-// Fleet, health facts about servers gathered over SSH: issues labelled foundry:ready on markdlabrecque/Fleet become pull
-// requests. Only the owner approves a plan. Foundry never merges.
-import { project } from "@foundry/kernel";
+// Fleet, health facts about servers gathered over SSH: issues labelled conveyor:ready on affinitybridge/fleet (git.affinitybridge.com,
+// a self-hosted GitLab) become merge requests. Only the owner approves a plan. Conveyor never merges.
+// Fleet moved from GitHub with code only: its GitLab issues start again at 1, so the FLG prefix keeps new ticket ids clear
+// of the FLT-2 to FLT-124 that earlier runs hold.
+import { project } from "@conveyor/kernel";
 
 export default project("fleet", {
-  repo: "./.foundry/mirrors/fleet.git",
-  tracker: { kind: "github", repository: "markdlabrecque/Fleet" },
+  ticketPrefix: "FLG",
+  repo: "./.conveyor/mirrors/fleet-gitlab.git",
+  tracker: { kind: "gitlab", repository: "affinitybridge/fleet" },
   branch: "main",
   environment: "fleet",
-  approvers: ["markdlabrecque"],
-  pageApprovers: { "markdlabrecque@github": "markdlabrecque" },
+  approvers: ["mark"],
+  pageApprovers: { "markdlabrecque@github": "mark" },
   approval: "thumbs-up",
   dependencies: "fetch-only",
   // Fleet's titles are "fix: keep showing refresh results". The type comes from the issue's label. Most of Fleet's issues
@@ -25,7 +28,7 @@ export default project("fleet", {
     { name: "format", run: "cargo fmt --all --check" },
     { name: "lint", run: "cargo clippy --workspace --all-targets --locked --offline -- -D warnings" },
     {
-      name: "test", run: "cargo nextest run --workspace --locked --offline --config-file /opt/foundry/nextest.toml",
+      name: "test", run: "cargo nextest run --workspace --locked --offline --config-file /opt/conveyor/nextest.toml",
       report: { format: "junit", path: "target/nextest/default/junit.xml" },
     },
     { name: "doctest", run: "cargo test --workspace --doc --locked --offline" },

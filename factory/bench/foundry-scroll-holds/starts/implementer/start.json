@@ -1,0 +1,64 @@
+{
+  "role": "implementer",
+  "measured": {
+    "agent": "implementer",
+    "visit": 1
+  },
+  "played": [
+    {
+      "agent": "planner",
+      "visit": 1,
+      "output": {
+        "summary": "The page will save the reader's scroll position and put it back after every redraw of the same page. Only a new page or a changed filter will start at the top. The position will also be kept in sessionStorage, so that when the desktop app reloads the page (it leaves for the status screen after one failed health check and then comes back), the reader returns to the same spot instead of the top. The scroll logic will sit in a small new module, `page/scroll.js`, with unit tests.",
+        "steps": [
+          "Add `packages/web/page/scroll.js`, a module with no DOM code that the tests can import, holding three functions. (1) `place({ arrived, picked, first, before, saved })` gives the vertical scroll position after a draw. A redraw of the same page that is not a filter change (`!arrived && !picked`) keeps `before`. The first draw after the page loads, with a saved position for this hash, gives `saved`. A new hash or a filter change gives 0. (2) `remember(storage, hash, y)` writes `{hash, y}` as JSON under the key `foundry-scroll`, inside try/catch. (3) `recalled(storage, hash)` returns the saved y when the saved hash matches, and null otherwise or on bad JSON or a storage error.",
+          "In `polish.js`, take `scrollTo(0, 0)` out of `enter(fresh)`. `enter` will only play the entry motion and count-up, and app.js will decide the scroll. Update the comment there.",
+          "In `app.js`, change `refresh()`. Before `main.replaceChildren(...)` (next to the `lefts` capture at line 158), save `const before = scrollY` and `const first = shown === \"\"`. After the redraw and `enter(arriving)`, call `scrollTo(scrollX, place({ arrived, picked: Boolean(picked), first, before, saved: first ? recalled(sessionStorage, hash) : null }))`. Do this before the existing `scrollIntoView` for an active plan, so that the plan link still wins when the page arrives. Keep the restore of horizontal `.scroll` offsets and of focus.",
+          "Also in `app.js`: set `history.scrollRestoration = \"manual\"`, so the browser's own restore on reload does not fight the page's. Add a passive `scroll` listener that calls `remember(sessionStorage, location.hash || \"#/now\", scrollY)`, but only once a page has been drawn (`shown !== \"\"`). That stops the short, still-empty document from overwriting the saved position while it loads.",
+          "Add `packages/web/test/scroll.test.ts`, importing `../page/scroll.js` with `// @ts-expect-error` as `plans.test.ts` does, and using a Map-backed fake storage. The test names will cite FND-19. It covers: a periodic redraw of the same page keeps `before` (Now, Plans, run and Measures all go through this path); a new hash gives 0; a filter pick (`picked`) gives 0; the first draw after a reload with a saved position for the same hash gives it back; a saved position for a different hash is ignored (0); `recalled` returns null on bad JSON and on a storage that throws; `remember` then `recalled` round-trips.",
+          "Check by hand in a browser and in the desktop app: scroll a tall Now or Plans page, wait over a minute; scroll a running run page, wait over 10 s; on Measures, wait over 5 s; on the desktop, break and restore the address so the status screen comes and goes. Each time `scrollY` should not change. Note that `npm test` only runs the unit tests: it does not drive a browser."
+        ],
+        "files": [
+          "packages/web/page/scroll.js",
+          "packages/web/page/app.js",
+          "packages/web/page/polish.js",
+          "packages/web/test/scroll.test.ts"
+        ],
+        "risks": [
+          "The cause has not been reproduced. The plan covers both suspects (the in-page redraw, and the desktop shell reloading the page after a failed check), but neither is confirmed. If the desktop shell is the cause, the page will still reload briefly through the status screen; only the scroll position is brought back. Changing how the Rust watcher handles a single TIMEOUT is left out, because it cannot be compiled or tested here.",
+          "The restore runs right after `replaceChildren`. If a page's height changes after that, through late layout or fonts, the position could be clamped. Same-page redraws draw the same content, so this should not happen.",
+          "The automated tests cover only the decision logic in `scroll.js`, not real scrolling in a browser or in Tauri's webview. The by-hand check in the ticket is still needed.",
+          "Whether sessionStorage survives the desktop app's move to `tauri://localhost` and back depends on the webview. If it is cleared, the reader lands at the top as they do today: no worse than now."
+        ],
+        "needs_input": false,
+        "points": [
+          "After scrolling down the Now page and waiting over a minute, the page is still at the same place.",
+          "A running run's page keeps its scroll position while its timers count up every second.",
+          "Opening a different page from the navigation still starts at the top."
+        ],
+        "pages": [
+          {
+            "address": "/#/now",
+            "name": "Now",
+            "signIn": false
+          },
+          {
+            "address": "/#/plans",
+            "name": "Plans",
+            "signIn": false
+          },
+          {
+            "address": "/#/measures",
+            "name": "Measures",
+            "signIn": false
+          }
+        ]
+      }
+    }
+  ],
+  "check": {
+    "run": "node --test .bench-hidden/scroll.test.ts",
+    "caseHidden": true
+  },
+  "input": "276c66f7507f1b999ad3512c1f3e24b2be08a1f5aba766f021d0c57559ed5c1a"
+}

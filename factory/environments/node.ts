@@ -1,4 +1,4 @@
-import { environment } from "@foundry/kernel";
+import { environment } from "@conveyor/kernel";
 
 // The sample has no dependencies. A project that has them installs them in
 // `setup`, the only time a run reaches the network, such as:

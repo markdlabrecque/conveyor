@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { evaluate } from "@foundry/kernel";
+import { evaluate } from "@conveyor/kernel";
 import { commitAll, git, write } from "../../kernel/test/support.ts";
 import { checks, instructions, readOnlyChecks, renderPrompt, sizeLimit } from "../src/prompt.ts";
 import { scratch } from "../../kernel/test/scratch.ts";
@@ -47,7 +47,7 @@ test("the instruction files come from the base commit, a linked one once", async
   write(repo, { "AGENTS.md": "Use tabs.\n", "sub/AGENTS.md": "Nested.\n" });
   symlinkSync("AGENTS.md", join(repo, "CLAUDE.md"));
   const base = commitAll(repo, "chore: start");
-  git(repo, "update-ref", "refs/foundry/base", base);
+  git(repo, "update-ref", "refs/conveyor/base", base);
   write(repo, { "AGENTS.md": "Use spaces.\n" });
   commitAll(repo, "chore: change the instructions after the base");
 
@@ -62,16 +62,16 @@ test("an agent that can only read is told the gates, the services and where pack
   const text = readOnlyChecks(
     [{ name: "test", run: "DATABASE_URL=postgres://postgres:password@db:5432/laravel cargo test --locked --offline" }],
     [{ name: "db", image: "postgres:18-alpine" }],
-    ["node_modules at the repository root", "/home/foundry/.cargo/registry/src, the source of the Rust crates"],
+    ["node_modules at the repository root", "/home/conveyor/.cargo/registry/src, the source of the Rust crates"],
   );
   assert.match(text, /you cannot run commands or start anything/);
   assert.match(text, /^- test: DATABASE_URL=postgres:\/\/postgres:password@db:5432\/laravel cargo test --locked --offline$/m);
   assert.match(text, /db \(postgres:18-alpine\)\. Never plan to start them, for example with docker compose\./);
-  assert.match(text, /^- \/home\/foundry\/\.cargo\/registry\/src, the source of the Rust crates$/m);
+  assert.match(text, /^- \/home\/conveyor\/\.cargo\/registry\/src, the source of the Rust crates$/m);
   assert.equal(readOnlyChecks([], [], []), "");
 });
 
-// Intent: "A Foundry run keeps within its change-size limit without dropping ticket items". The command an agent is told
+// Intent: "A Conveyor run keeps within its change-size limit without dropping ticket items". The command an agent is told
 // must count what the rule counts: new files, and a rename as both of its sides.
 test("an agent that can run commands is told the size limit and a command that measures the change as the rule does", async (t) => {
   const limits = { maxFiles: 25, maxLines: 1000 };
@@ -84,21 +84,21 @@ test("an agent that can run commands is told the size limit and a command that m
   git(dir, "init", "--quiet");
   write(dir, { "old.js": "1\n2\n3\n", "kept.js": "a\nb\n" });
   const base = commitAll(dir, "chore: start");
-  git(dir, "update-ref", "refs/foundry/base", base);
+  git(dir, "update-ref", "refs/conveyor/base", base);
   rmSync(join(dir, "old.js"));
   write(dir, { "new.js": "1\n2\n3\n" });
-  commitAll(dir, "foundry: step 1");
+  commitAll(dir, "conveyor: step 1");
   write(dir, { "kept.js": "a\nc\n", "added.js": "x\n" });
   const command = /`(git add .*)`/.exec(text)![1]!;
   assert.equal(execFileSync("sh", ["-c", command], { cwd: dir, encoding: "utf8" }).trim(), "4 files changed, 5 insertions(+), 4 deletions(-)");
-  const found = await evaluate(dir, base, commitAll(dir, "foundry: step 2"), { settings: { maxFiles: 1, maxLines: 1 }, allowed: [] });
+  const found = await evaluate(dir, base, commitAll(dir, "conveyor: step 2"), { settings: { maxFiles: 1, maxLines: 1 }, allowed: [] });
   assert.deepEqual(found.findings.map((f) => f.reason), ["4 files changed, over the limit of 1", "9 lines changed, over the limit of 1"]);
 
   assert.doesNotMatch(sizeLimit(limits, { canRun: false }), /git add/);
   assert.equal(sizeLimit(undefined, { canRun: true }), "");
 });
 
-// Intent: "After each revision Foundry checks the whole pull or merge request against the project's change-size limit ... and
+// Intent: "After each revision Conveyor checks the whole pull or merge request against the project's change-size limit ... and
 // tells the agent the size left". An agent was given no way to measure once the base branch had been merged in.
 test("in a revision the agent is told the size left, and a command that counts the whole change request without the base's lines", async (t) => {
   const limits = { maxFiles: 25, maxLines: 1500 };
@@ -115,8 +115,8 @@ test("in a revision the agent is told the size left, and a command that counts t
   const against = commitAll(dir, "feat: the base branch goes on");
   git(dir, "checkout", "--quiet", "--detach", branch);
   assert.throws(() => git(dir, "merge", "--no-commit", "--no-ff", against));
-  // Foundry commits the merge as it stopped, before the agent starts.
-  commitAll(dir, "foundry: step 1");
+  // Conveyor commits the merge as it stopped, before the agent starts.
+  commitAll(dir, "conveyor: step 1");
 
   const text = sizeLimit(limits, { canRun: true, size: { files: 2, lines: 1490, against } });
   assert.match(text, /It now holds 1490 changed lines in 2 files, so 10 lines and 23 files are left\./);
@@ -125,6 +125,6 @@ test("in a revision the agent is told the size left, and a command that counts t
   assert.equal(execFileSync("sh", ["-c", command], { cwd: dir, encoding: "utf8" }).trim(), "3 files changed, 5 insertions(+)");
 
   const over = sizeLimit(limits, { canRun: true, size: { files: 2, lines: 1560, against } });
-  assert.match(over, /over the limit already\. Foundry refuses this revision if it makes that larger\./);
+  assert.match(over, /over the limit already\. Conveyor refuses this revision if it makes that larger\./);
   assert.match(over, /Return `too_big` only when what is asked cannot be done without making the change request larger/);
 });

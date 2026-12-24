@@ -1,0 +1,13 @@
+{
+  "summary": "Read the version from package.json in src/footer.js and show it as v<version>.",
+  "steps": [
+    "Read package.json in src/footer.js",
+    "Test the footer for the version"
+  ],
+  "files": [
+    "src/footer.js",
+    "test/footer.test.js"
+  ],
+  "risks": [],
+  "needs_input": false
+}

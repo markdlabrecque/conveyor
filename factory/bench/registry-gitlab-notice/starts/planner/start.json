@@ -1,0 +1,18 @@
+{
+  "role": "planner",
+  "measured": {
+    "agent": "planner",
+    "visit": 1
+  },
+  "played": [],
+  "check": {
+    "expects": {
+      "asks": false,
+      "files": [
+        "components/WorkspaceOverview.tsx",
+        "components/WorkspacesSection.tsx"
+      ]
+    }
+  },
+  "input": "329466fc1fb956da74f9f78250f76f3ccec77bc6079dd88d7a65a1757ca84deb"
+}

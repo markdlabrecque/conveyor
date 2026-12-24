@@ -7,8 +7,8 @@ import { randomBytes } from "node:crypto";
 import { createInterface } from "node:readline";
 import {
   classify, mismatch, StepError, type AgentBackend, type ChangeLimits, type ChangeSize, type ErrorClass, type Json, type McpCaller, type McpSession, type Schema, type Usage,
-} from "@foundry/kernel";
-import type { ModelRoute, SandboxWorkspace } from "@foundry/sandbox";
+} from "@conveyor/kernel";
+import type { ModelRoute, SandboxWorkspace } from "@conveyor/sandbox";
 import { allowance, checks, goingOn, instructions, readOnlyChecks, renderPrompt, sizeLimit, turnLimit } from "./prompt.ts";
 
 export interface ClaudeCodeOptions {
@@ -213,7 +213,7 @@ class Step {
       }
     });
 
-    send({ type: "control_request", request_id: "foundry-init", request: { subtype: "initialize" } });
+    send({ type: "control_request", request_id: "conveyor-init", request: { subtype: "initialize" } });
     send({ type: "user", message: { role: "user", content: prompt }, parent_tool_use_id: null, session_id: this.session ?? "" });
 
     let code: number;
@@ -309,7 +309,7 @@ export class ClaudeCode implements AgentBackend {
     const system = [told.text, allowance((input.allowedProtected ?? []) as string[]), size, limit, canRun ? checks(gates, services) : readOnlyChecks(gates, services, packages)].filter(Boolean).join("\n\n");
 
     const mcp = new Map<string, McpSession>();
-    const dir = `/tmp/foundry-agent-${randomBytes(8).toString("hex")}`;
+    const dir = `/tmp/conveyor-agent-${randomBytes(8).toString("hex")}`;
     let route: ModelRoute | undefined;
     try {
       for (const server of servers) {
@@ -326,7 +326,7 @@ export class ClaudeCode implements AgentBackend {
       const env = { ...FIXED_ENV, ...route.env, CLAUDE_CONFIG_DIR: dir, ...this.#telemetry(route, traceparent, runId) };
       const step = new Step(request, route, env, mcp, dir, this.#options.resumeMarginMs ?? 60_000);
       step.transcript.push(JSON.stringify({
-        type: "foundry.step", model: agent.model, tools: agent.tools, mcp: agent.mcp, limits: agent.limits,
+        type: "conveyor.step", model: agent.model, tools: agent.tools, mcp: agent.mcp, limits: agent.limits,
         traceparent, instructions: told.files, system, prompt, schema,
         // What was attached, by name and artifact: the bytes are kept there.
         ...(request.pictures && { pictures: request.pictures.map(({ label, artifact }) => ({ label, artifact })) }),
@@ -423,7 +423,7 @@ export class ClaudeCode implements AgentBackend {
       OTEL_EXPORTER_OTLP_PROTOCOL: "http/json",
       OTEL_EXPORTER_OTLP_ENDPOINT: route.env.ANTHROPIC_BASE_URL!,
       OTEL_EXPORTER_OTLP_HEADERS: `x-api-key=${token}`,
-      OTEL_RESOURCE_ATTRIBUTES: `foundry.run.id=${runId}`,
+      OTEL_RESOURCE_ATTRIBUTES: `conveyor.run.id=${runId}`,
     };
   }
 

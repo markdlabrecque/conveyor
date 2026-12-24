@@ -1,0 +1,11 @@
+{
+  "summary": "Show the shop's currency in front of each price.",
+  "steps": [
+    "Prefix each price with the currency sign"
+  ],
+  "files": [
+    "src/receipt.js"
+  ],
+  "risks": [],
+  "needs_input": false
+}

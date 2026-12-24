@@ -1,6 +1,6 @@
 // The most agent minutes a bench run could take, from the agents' own limits and how often the
 // workflow's flow can run each agent step. It is a ceiling, not a forecast.
-import type { Definitions, FlowNode, Workflow } from "@foundry/kernel";
+import type { Definitions, FlowNode, Workflow } from "@conveyor/kernel";
 import type { BenchCase } from "./cases.ts";
 
 type Counts = Map<string, number>;

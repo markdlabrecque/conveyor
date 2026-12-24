@@ -6,7 +6,7 @@ import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { abortable, browserTimeoutMs, parseJunit, tempFolder, MAX_PAGE_TEXT, MAX_PICTURE_BYTES, VIEWS, type BrowserSettings, type BrowseRequest, type Browsed, type CheckResult, type Shot, type TestRun } from "@foundry/kernel";
+import { abortable, browserTimeoutMs, parseJunit, tempFolder, MAX_PAGE_TEXT, MAX_PICTURE_BYTES, VIEWS, type BrowserSettings, type BrowseRequest, type Browsed, type CheckResult, type Shot, type TestRun } from "@conveyor/kernel";
 import { docker, tryDocker } from "./docker.ts";
 import { IMAGE_LABEL } from "./images.ts";
 
@@ -103,7 +103,7 @@ const hash = (text: string) => createHash("sha256").update(text).digest("hex").s
 /** The pinned Playwright image with the matching npm package added, so that the script has a module to load. Built once. */
 export async function browserImage(settings: BrowserSettings): Promise<string> {
   const dockerfile = `FROM ${settings.image}\nRUN mkdir /pw && cd /pw && npm install --no-audit --no-fund --no-save playwright@${settings.playwright} @playwright/test@${settings.playwright}\n`;
-  const tag = `foundry/browser:${hash(dockerfile)}`;
+  const tag = `conveyor/browser:${hash(dockerfile)}`;
   if ((await tryDocker(["image", "inspect", tag])).code === 0) return tag;
   await docker(["buildx", "build", "--builder", "default", "--provenance=false", "--load", "--label", IMAGE_LABEL, "--tag", tag, "-"], { input: dockerfile });
   return tag;
@@ -165,7 +165,7 @@ export async function browse(host: Host, request: BrowseRequest, signal: AbortSi
 
 async function photograph(host: Host, image: string, request: BrowseRequest, signal: AbortSignal, appLog: string): Promise<Browsed> {
   const { settings } = request;
-  const name = `foundry-${host.runId}-browser-${randomBytes(3).toString("hex")}`;
+  const name = `conveyor-${host.runId}-browser-${randomBytes(3).toString("hex")}`;
   const dir = tempFolder("browser");
   const file = join(dir, "out.jsonl");
   const body = JSON.stringify({
@@ -243,7 +243,7 @@ export async function lostBrowser(name: string): Promise<string | null> {
  * connects to it (PW_TEST_CONNECT_WS_ENDPOINT). The app has just been started, so its fake data is as it begins.
  */
 async function runTests(host: Host, image: string, tests: { run: string; report: string }, port: number, signal: AbortSignal, notes: string[]): Promise<TestRun> {
-  const name = `foundry-${host.runId}-pw-${randomBytes(3).toString("hex")}`;
+  const name = `conveyor-${host.runId}-pw-${randomBytes(3).toString("hex")}`;
   const budget = AbortSignal.any([signal, AbortSignal.timeout(900_000)]);
   try {
     const server = await tryDocker([
@@ -347,7 +347,7 @@ for (const name of request.only ?? request.files.map((f) => f.name)) {
 `;
 
 async function runCheckFiles(host: Host, image: string, request: BrowseRequest, signal: AbortSignal, notes: string[]): Promise<CheckResult[]> {
-  const name = `foundry-${host.runId}-checks-${randomBytes(3).toString("hex")}`;
+  const name = `conveyor-${host.runId}-checks-${randomBytes(3).toString("hex")}`;
   const dir = tempFolder("checks");
   const file = join(dir, "out.jsonl");
   const body = JSON.stringify({ origin: `http://localhost:${request.settings.port}`, signIn: request.signIn, files: request.checks!.files, only: request.checks!.only, maxText: MAX_PAGE_TEXT + 1 });

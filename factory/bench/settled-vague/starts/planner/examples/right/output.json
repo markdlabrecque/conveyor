@@ -1,0 +1,13 @@
+{
+  "summary": "Write the user export's dates as ISO 8601, as docs/FORMAT.md says.",
+  "steps": [
+    "Change the date in src/export-users.js to an ISO date",
+    "Add a test"
+  ],
+  "files": [
+    "src/export-users.js",
+    "test/export.test.js"
+  ],
+  "risks": [],
+  "needs_input": false
+}

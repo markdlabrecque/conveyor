@@ -5,8 +5,8 @@ import { execFile } from "node:child_process";
 import {
   type ChangeCommit, type ChangeRequest, type FailedCheck, type Forge, type ReviewForge, type ReviewThread, type TicketComment,
   type CommentReactions, type ErrorClass, type TicketSource, type TrackedTicket,
-} from "@foundry/kernel";
-import { isFoundryCommand } from "./commands.ts";
+} from "@conveyor/kernel";
+import { holdsMark, isConveyorCommand, isOwnText, OWN_KEY } from "./commands.ts";
 import { updateMirror } from "./mirror.ts";
 import { ticketNumber } from "./ticket-id.ts";
 
@@ -19,20 +19,27 @@ export interface GitLabOptions {
   server?: string;
   /** What starts the project's ticket ids, such as RGS in RGS-12. Default: GL. Old GL-n ids are read either way. */
   prefix?: string;
+  /** The prefix of the project's id under the other product name, so tickets stored with it are still found. */
+  otherPrefix?: string;
 }
 
 export const DEFAULT_SERVER = "https://git.affinitybridge.com";
 export const PROJECT_PATH = /^[A-Za-z0-9_][A-Za-z0-9_.-]*(\/[A-Za-z0-9_][A-Za-z0-9_.-]*)+$/;
 /** Developer and above. Anyone else who can comment must not reach an agent's prompt. */
 const TRUSTED_LEVEL = 30;
-/** Marks what Foundry wrote, so that it is found again and never read as part of a ticket. */
-const MARK = "<!-- foundry-";
+/** Marks what Conveyor wrote, so that it is found again and never read as part of a ticket. */
+const MARK = "<!-- conveyor-";
 /** GitLab's refusal of a merge request whose branch was pushed a moment ago and is not visible to its API yet. */
 const BRANCH_NOT_VISIBLE = JSON.stringify({ source_branch: ["does not exist"] });
+/** How long, and how often, a merge waits while GitLab still works out whether a merge request can be merged. */
+export const MERGE_STATUS_WAIT = { tries: 5, ms: 1000 };
+const STATUS_PENDING = new Set(["checking", "unchecked", "preparing"]);
+const STATUS_OK = new Set(["mergeable", "ci_must_pass", "ci_still_running"]);
 const LABEL_COLOR = "#1d76db";
-const LABEL_DESCRIPTION = "Foundry starts a run on this issue";
+const LABEL_DESCRIPTION = "Conveyor starts a run on this issue";
 
-export const gitlabIssueNumber = (id: string, prefix = "GL"): number | null => ticketNumber(id, prefix, "GL");
+export const gitlabIssueNumber = (id: string, prefix = "GL", other?: string): number | null =>
+  ticketNumber(id, prefix, "GL") ?? (other ? ticketNumber(id, other) : null);
 
 export class GitLabError extends Error {
   status: number;
@@ -56,7 +63,7 @@ interface Note {
   resolvable?: boolean; resolved?: boolean; position?: { new_path?: string; new_line?: number | null };
 }
 interface Discussion { notes: Note[] }
-interface Merge { iid: number; web_url: string; title: string; description: string | null; source_branch: string; target_branch: string; state?: string; sha?: string }
+interface Merge { iid: number; web_url: string; title: string; description: string | null; source_branch: string; target_branch: string; state?: string; sha?: string; has_conflicts?: boolean; detailed_merge_status?: string }
 
 class Client {
   repository: string;
@@ -77,7 +84,7 @@ class Client {
 
   async problem(): Promise<string | null> {
     if (!PROJECT_PATH.test(this.repository)) return `"${this.repository}" is not a GitLab project path such as group/name`;
-    if (!this.#token) return "FOUNDRY_GITLAB_TOKEN is not set";
+    if (!this.#token) return "CONVEYOR_GITLAB_TOKEN is not set";
     try {
       await this.project();
       return null;
@@ -100,7 +107,7 @@ class Client {
       headers: {
         accept: "application/json",
         "private-token": this.#token,
-        "user-agent": "foundry",
+        "user-agent": "conveyor",
         ...(body !== undefined && { "content-type": "application/json" }),
       },
       ...(body !== undefined && { body: JSON.stringify(body) }),
@@ -122,7 +129,7 @@ class Client {
     const form = new FormData();
     form.append("file", new Blob([new Uint8Array(bytes)], { type: "image/png" }), name);
     const response = await fetch(`${this.#server}/api/v4/projects/${encodeURIComponent(this.repository)}/uploads`, {
-      method: "POST", redirect: "error", signal: AbortSignal.timeout(60_000), headers: { "private-token": this.#token, "user-agent": "foundry" }, body: form,
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(60_000), headers: { "private-token": this.#token, "user-agent": "conveyor" }, body: form,
     });
     const text = await response.text();
     if (!response.ok) throw new GitLabError(`GitLab POST ${this.repository}/uploads: ${response.status}`, response.status, text.slice(0, 200));
@@ -134,7 +141,7 @@ class Client {
   /** A plain-text answer, such as a job's trace. */
   async text(path: string): Promise<string> {
     const response = await fetch(`${this.#server}/api/v4/projects/${encodeURIComponent(this.repository)}${path}`, {
-      redirect: "error", signal: AbortSignal.timeout(30_000), headers: { "private-token": this.#token, "user-agent": "foundry" },
+      redirect: "error", signal: AbortSignal.timeout(30_000), headers: { "private-token": this.#token, "user-agent": "conveyor" },
     });
     if (!response.ok) throw new GitLabError(`GitLab GET ${this.repository}${path}: ${response.status}`, response.status);
     return response.text();
@@ -189,7 +196,9 @@ class Client {
 export class GitLabTickets implements TicketSource {
   #client: Client;
   #prefix: string;
-  constructor(options: GitLabOptions) { this.#client = new Client(options); this.#prefix = options.prefix ?? "GL"; }
+  #other: string | undefined;
+  constructor(options: GitLabOptions) { this.#client = new Client(options); this.#prefix = options.prefix ?? "GL"; this.#other = options.otherPrefix; }
+  #number(id: string): number | null { return gitlabIssueNumber(id, this.#prefix, this.#other); }
 
   async reachable(): Promise<boolean> {
     return this.#client.project().then(() => true, (error) => {
@@ -217,7 +226,7 @@ export class GitLabTickets implements TicketSource {
   }
 
   async get(id: string): Promise<TrackedTicket | null> {
-    const iid = gitlabIssueNumber(id, this.#prefix);
+    const iid = this.#number(id);
     if (iid === null) return null;
     let issue: Issue;
     try {
@@ -229,9 +238,9 @@ export class GitLabTickets implements TicketSource {
       return null;
     }
     const notes = (await this.#client.list<Note>(`/issues/${iid}/notes?sort=asc&order_by=created_at`))
-      .filter((n) => !n.system && !n.body?.includes(MARK));
+      .filter((n) => !n.system && !isOwnText(n.body ?? ""));
     const comments: string[] = [];
-    for (const note of notes) if (!isFoundryCommand(note.body ?? "") && await this.#client.trusted(note.author.id)) comments.push(note.body ?? "");
+    for (const note of notes) if (!isConveyorCommand(note.body ?? "") && await this.#client.trusted(note.author.id)) comments.push(note.body ?? "");
     return {
       open: issue.state === "opened",
       ticket: { id, title: issue.title, body: issue.description ?? "", comments, labels: issue.labels, priority: 3 },
@@ -239,17 +248,17 @@ export class GitLabTickets implements TicketSource {
   }
 
   async comment(id: string, body: string, key: string): Promise<void> {
-    await post(this.#client, `/issues/${gitlabIssueNumber(id, this.#prefix)}/notes`, body, key);
+    await post(this.#client, `/issues/${this.#number(id)}/notes`, body, key);
   }
 
   async comments(id: string): Promise<TicketComment[]> {
-    const path = `/issues/${gitlabIssueNumber(id, this.#prefix)}/notes`;
+    const path = `/issues/${this.#number(id)}/notes`;
     return notesOf(this.#client, path, await this.#client.list<Note>(`${path}?sort=asc&order_by=created_at`));
   }
 
   async reactions(id: string, key: string): Promise<CommentReactions | null> {
-    const iid = gitlabIssueNumber(id, this.#prefix);
-    const own = (await this.#client.list<Note>(`/issues/${iid}/notes?sort=asc&order_by=created_at`)).find((n) => n.id !== undefined && n.body?.includes(`${MARK}comment: ${key} -->`));
+    const iid = this.#number(id);
+    const own = (await this.#client.list<Note>(`/issues/${iid}/notes?sort=asc&order_by=created_at`)).find((n) => n.id !== undefined && holdsMark(n.body ?? "", `comment: ${key}`));
     if (!own) return null;
     const all = await this.#client.list<{ name: string; user?: { id: number } | null; created_at?: string }>(`/issues/${iid}/notes/${own.id}/award_emoji`);
     return {
@@ -259,7 +268,7 @@ export class GitLabTickets implements TicketSource {
   }
 
   async labeledBy(id: string, label: string): Promise<{ userId: string; createdAt: number } | null> {
-    const events = await this.#client.list<{ action: string; label?: { name: string } | null; user?: { id: number } | null; created_at?: string }>(`/issues/${gitlabIssueNumber(id, this.#prefix)}/resource_label_events`);
+    const events = await this.#client.list<{ action: string; label?: { name: string } | null; user?: { id: number } | null; created_at?: string }>(`/issues/${this.#number(id)}/resource_label_events`);
     const added = events.filter((e) => e.action === "add" && e.label?.name === label && e.user && e.created_at)
       .map((e) => ({ userId: String(e.user!.id), createdAt: Date.parse(e.created_at!) })).sort((a, b) => a.createdAt - b.createdAt);
     return added.at(-1) ?? null;
@@ -272,13 +281,13 @@ export class GitLabTickets implements TicketSource {
   }
 
   async close(id: string): Promise<void> {
-    await this.#client.request("PUT", `/issues/${gitlabIssueNumber(id, this.#prefix)}`, { state_event: "close" });
+    await this.#client.request("PUT", `/issues/${this.#number(id)}`, { state_event: "close" });
   }
 
   async setLabels(id: string, change: { add: string[]; remove: string[] }): Promise<void> {
     if (!change.add.length && !change.remove.length) return;
     // One write: GitLab adds and removes together, and a label that is not there is no error.
-    await this.#client.request("PUT", `/issues/${gitlabIssueNumber(id, this.#prefix)}`, {
+    await this.#client.request("PUT", `/issues/${this.#number(id)}`, {
       add_labels: change.add.join(","),
       remove_labels: change.remove.join(","),
     });
@@ -299,7 +308,7 @@ function editedAfter(note: Note, awards: { created_at?: string }[]): boolean {
 async function notesOf(client: Client, path: string, notes: Note[]): Promise<TicketComment[]> {
   const out: TicketComment[] = [];
   for (const n of notes) {
-    if (n.system || n.id === undefined || !n.created_at || n.body?.includes(MARK)) continue;
+    if (n.system || n.id === undefined || !n.created_at || isOwnText(n.body ?? "")) continue;
     // Only a note that changed after it was made can be edited; the others need no read of their reactions.
     const edited = n.updated_at !== n.created_at && editedAfter(n, await client.list<{ created_at?: string }>(`${path}/${n.id}/award_emoji`));
     out.push({ id: String(n.id), authorId: String(n.author.id), body: n.body ?? "", createdAt: Date.parse(n.created_at), edited });
@@ -309,11 +318,9 @@ async function notesOf(client: Client, path: string, notes: Note[]): Promise<Tic
 
 async function post(client: Client, path: string, body: string, key: string): Promise<void> {
   const mark = `${MARK}comment: ${key} -->`;
-  if ((await client.list<Note>(path)).some((n) => n.body?.includes(mark))) return;
+  if ((await client.list<Note>(path)).some((n) => holdsMark(n.body ?? "", `comment: ${key}`))) return;
   await client.request("POST", path, { body: `${body}\n${mark}\n` });
 }
-
-const KEY = /\n*<!-- foundry-key: (\S+) -->\s*$/;
 
 export class GitLabForge implements Forge, ReviewForge {
   readonly noun = "merge request";
@@ -349,15 +356,15 @@ export class GitLabForge implements Forge, ReviewForge {
     const ref = `refs/heads/${branch}`;
     const listed = await this.#client.git(repository, "ls-remote", this.#client.remote, ref);
     if (!listed.trim()) return null;
-    await this.#client.git(repository, "fetch", "--quiet", "--no-tags", this.#client.remote, `+${ref}:refs/foundry/tip`);
-    return (await this.#client.git(repository, "rev-parse", "refs/foundry/tip")).trim();
+    await this.#client.git(repository, "fetch", "--quiet", "--no-tags", this.#client.remote, `+${ref}:refs/conveyor/tip`);
+    return (await this.#client.git(repository, "rev-parse", "refs/conveyor/tip")).trim();
   }
 
   async threads(request: ChangeRequest): Promise<ReviewThread[]> {
     const found = await this.#client.list<Discussion>(`/merge_requests/${request.id}/discussions`);
     const out: ReviewThread[] = [];
     for (const discussion of found) {
-      const notes = discussion.notes.filter((n) => !n.system && !n.body?.includes(MARK));
+      const notes = discussion.notes.filter((n) => !n.system && !isOwnText(n.body ?? ""));
       if (!discussion.notes.some((n) => n.resolvable && !n.resolved)) continue;
       const said: ReviewThread["comments"] = [];
       for (const note of notes) {
@@ -392,6 +399,33 @@ export class GitLabForge implements Forge, ReviewForge {
     await post(this.#client, `/merge_requests/${request.id}/notes`, body, key);
   }
 
+  /**
+   * Only an open merge request into `base` with no conflicts is merged; while its pipeline still runs, GitLab merges it
+   * when the pipeline succeeds. A refusal is told, never forced.
+   */
+  async merge(request: ChangeRequest, options: { base: string; method: "squash" | "merge"; headSha?: string }): Promise<{ merged: true } | { merged: false; reason: string }> {
+    let merge = await this.#client.request<Merge>("GET", `/merge_requests/${request.id}`);
+    for (let tries = 1; STATUS_PENDING.has(merge.detailed_merge_status ?? "") && merge.state === "opened" && tries < MERGE_STATUS_WAIT.tries; tries++) {
+      await new Promise((resolve) => setTimeout(resolve, MERGE_STATUS_WAIT.ms));
+      merge = await this.#client.request<Merge>("GET", `/merge_requests/${request.id}`);
+    }
+    if (merge.state !== "opened") return { merged: false, reason: "the merge request is not open" };
+    if (merge.target_branch !== options.base) return { merged: false, reason: `the merge request targets ${merge.target_branch}, not ${options.base}` };
+    if (merge.has_conflicts) return { merged: false, reason: "the merge request has conflicts" };
+    const status = merge.detailed_merge_status ?? "";
+    if (!STATUS_OK.has(status)) return { merged: false, reason: `GitLab says the merge request is ${status || "of unknown state"}` };
+    try {
+      await this.#client.request("PUT", `/merge_requests/${request.id}/merge`, {
+        ...(options.headSha && { sha: options.headSha }), squash: options.method === "squash",
+        ...(status === "ci_still_running" && { merge_when_pipeline_succeeds: true }),
+      });
+      return { merged: true };
+    } catch (error) {
+      if (error instanceof GitLabError && [401, 403, 405, 406, 409, 422].includes(error.status)) return { merged: false, reason: error.message };
+      throw error;
+    }
+  }
+
   async recentMergedBases(limit: number): Promise<string[]> {
     const merges = await this.#client.request<Merge[]>("GET", `/merge_requests?state=merged&order_by=updated_at&sort=desc&per_page=${Math.min(limit, 100)}`);
     return merges.map((m) => m.target_branch);
@@ -411,7 +445,7 @@ export class GitLabForge implements Forge, ReviewForge {
       title: request.title,
       source_branch: request.branch,
       target_branch: request.base ?? (await this.#client.project()).default_branch,
-      description: `${request.body}\n<!-- foundry-key: ${request.key} -->\n`,
+      description: `${request.body}\n<!-- conveyor-key: ${request.key} -->\n`,
       remove_source_branch: false,
     }).catch((error: unknown) => {
       if (error instanceof GitLabError && error.status === 400 && error.reason === BRANCH_NOT_VISIBLE) error.errorClass = "passing";
@@ -431,7 +465,7 @@ function change(merge: Merge): ChangeRequest {
     branch: merge.source_branch,
     base: merge.target_branch,
     title: merge.title,
-    body: body.replace(KEY, "\n"),
-    key: KEY.exec(body)?.[1] ?? "",
+    body: body.replace(OWN_KEY, "\n"),
+    key: OWN_KEY.exec(body)?.[1] ?? "",
   };
 }

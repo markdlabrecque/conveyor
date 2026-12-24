@@ -1,5 +1,6 @@
 // The runner: it asks the router what is next, gives that step its input, runs
 // it and records it. Every step is recorded here, so a workflow cannot skip it.
+import { byEitherName, hasEitherName } from "./names.ts";
 import { randomBytes } from "node:crypto";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -39,6 +40,8 @@ export interface Manifest {
   project: string;
   image: string | null;
   claudeCode: string | null;
+  /** The pinned Pi, when the image carries it. */
+  pi?: string | null;
   baseCommit: string;
   /** Set when the run starts from its target branch as that is when it first starts, not as it was when it was made. */
   follows?: boolean;
@@ -76,6 +79,14 @@ function gatesOf({ workflow, project }: Bundle): GateCommand[] {
   const all = Object.values(workflow.steps).flatMap((s) => (s.kind !== "gate" ? [] : Array.isArray(s.gates) ? s.gates : project.gates));
   return all.filter((gate, i) => all.findIndex((g) => g.name === gate.name && g.run === gate.run) === i);
 }
+
+/**
+ * The call after which a run ends: the `visit`th finished call of an agent, counted from 1. A step that is an agent's
+ * own is one call; a browser step with a judge is one call of the judge when it took the second look (`secondLook`).
+ */
+export interface StopAfter { agent: string; visit: number }
+
+export interface DriveOptions { stopAfter?: StopAfter }
 
 export interface EngineOptions {
   store: JournalStore;
@@ -129,6 +140,18 @@ export function finals(events: Event[]): Event[] {
   return kept;
 }
 
+/**
+ * Which finished steps are calls of an agent: the steps that run it, and the browser steps that took their second look
+ * with it, which have no step of their own for it.
+ */
+export function callsOf(workflow: Workflow, agent: string): (e: Event) => boolean {
+  return (e) => {
+    const def = workflow.steps[e.step!];
+    if (def?.kind === "agent") return def.agent.name === agent;
+    return def?.kind === "browser" && def.judge?.name === agent && (e.payload.output as { secondLook?: unknown } | null)?.secondLook === true;
+  };
+}
+
 /** The finished step executions, which is all routing reads. */
 export function history(events: Event[]): StepRecord[] {
   return finals(events).map((e) => ({ step: e.step!, status: e.payload.status, output: e.payload.output, ...(e.payload.error && { error: e.payload.error }) }));
@@ -154,13 +177,13 @@ export function workflowsOf(project: Project): string[] {
 
 /** A workflow as one project sees it: its own, from factory/workflows/<project>/, else a shared one. */
 export function workflowOf(definitions: Definitions, projectId: string, id: string): Workflow | undefined {
-  const own = definitions.projectWorkflows?.[projectId];
+  const own = byEitherName(definitions.projectWorkflows ?? {}, projectId);
   if (own && Object.hasOwn(own, id)) return own[id];
   return Object.hasOwn(definitions.workflows, id) ? definitions.workflows[id] : undefined;
 }
 
 export function selectWorkflow(project: Project, ticket: Ticket): string {
-  const match = Object.entries(project.labels ?? {}).find(([label]) => ticket.labels.includes(label));
+  const match = Object.entries(project.labels ?? {}).find(([label]) => hasEitherName(ticket.labels, label));
   return match ? match[1] : project.workflow;
 }
 
@@ -266,7 +289,7 @@ export class Engine {
     const { definitions, commit } = request.loaded;
     const errors = validate(definitions);
     if (errors.length) throw new ValidationError(errors);
-    const project = definitions.projects[request.project];
+    const project = byEitherName(definitions.projects, request.project);
     if (!project) throw new Error(`project "${request.project}" does not exist`);
     const ticket = parseTicket(request.ticket);
     const named = request.workflow === undefined ? undefined : workflowOf(definitions, project.id, request.workflow);
@@ -297,7 +320,7 @@ export class Engine {
     const bundle: Bundle = {
       workflow,
       project: { ...project, repo },
-      environment: definitions.environments[project.environment]!,
+      environment: byEitherName(definitions.environments, project.environment)!,
       lock: definitions.lock,
       mcp,
     };
@@ -362,14 +385,18 @@ export class Engine {
     return JSON.parse(await this.artifacts.read(runId, (await this.manifest(runId)).bundle));
   }
 
-  /** Runs, or resumes, until the run ends, waits for a person, or the engine is stopped. */
-  drive(runId: string): Promise<RunState> {
-    const driven = this.#drive(runId);
+  /**
+   * Runs, or resumes, until the run ends, waits for a person, or the engine is stopped. With `stopAfter` the run also ends,
+   * cancelled, as soon as the `visit`th finished call of the agent is recorded: that step's commit is kept in the run's
+   * repository, and nothing after it runs or is paid for.
+   */
+  drive(runId: string, options: DriveOptions = {}): Promise<RunState> {
+    const driven = this.#drive(runId, options);
     this.#driving.add(driven);
     return driven.finally(() => this.#driving.delete(driven));
   }
 
-  async #drive(runId: string): Promise<RunState> {
+  async #drive(runId: string, options: DriveOptions): Promise<RunState> {
     await this.start();
     if (this.#stopping) return "running";
     let manifest = await this.manifest(runId);
@@ -421,6 +448,9 @@ export class Engine {
               return "waiting";
             }
             if (done === "stopped") return "running";
+            if (options.stopAfter && await this.#reached(runId, bundle.workflow, options.stopAfter)) {
+              return await this.#finish(runId, "cancelled", `stopped after call ${options.stopAfter.visit} of ${options.stopAfter.agent}`, false);
+            }
             // The run was parked by the step; the workspace and its container go in the finally below.
             if (done === "parked") return "parked";
           }
@@ -434,6 +464,13 @@ export class Engine {
     } finally {
       await release();
     }
+  }
+
+  /** Whether the newest finished step is the `visit`th finished call of the agent. A step that failed counts: it was called. */
+  async #reached(runId: string, workflow: Workflow, stop: StopAfter): Promise<boolean> {
+    const records = finals(await this.store.events(runId));
+    const calls = callsOf(workflow, stop.agent);
+    return records.length > 0 && calls(records.at(-1)!) && records.filter(calls).length === stop.visit;
   }
 
   /** The commit the project's target branch holds now. */
@@ -946,7 +983,7 @@ export class Engine {
         return checked(done.output);
       }
       case "deliver": {
-        const key = `foundry:${runId}:${id}:${visit}`;
+        const key = `conveyor:${runId}:${id}:${visit}`;
         const deliverer = this.#backends.deliver!;
         // A run that merged the newest target branch is delivered on it; one that could not make that fit, as it was before.
         const fit = fitOf(bundle.workflow, past);
@@ -963,7 +1000,7 @@ export class Engine {
         };
         const delivery = (await deliverer.find(request)) ?? (await deliverer.deliver(request));
         const artifacts = delivery.text === undefined ? undefined : { request: await this.artifacts.write(runId, delivery.text) };
-        return { status: "succeeded", output: { url: delivery.url, branch: delivery.branch, ...(delivery.oversize && { oversize: delivery.oversize }) }, ...(artifacts && { artifacts }) };
+        return { status: "succeeded", output: { url: delivery.url, branch: delivery.branch, ...(delivery.oversize && { oversize: delivery.oversize }), ...(delivery.merged && { merged: delivery.merged }) }, ...(artifacts && { artifacts }) };
       }
       case "browser": {
         const settings = bundle.project.browser;

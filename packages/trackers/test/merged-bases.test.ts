@@ -2,7 +2,7 @@
 // forge, on GitHub and GitLab, and a change request that was closed unmerged is not one of them. Both forges are played.
 import assert from "node:assert/strict";
 import { before, test } from "node:test";
-import { GitHubForge, GitLabForge } from "@foundry/trackers";
+import { GitHubForge, GitLabForge } from "@conveyor/trackers";
 import { standIn as githubStandIn } from "./github-stand-in.ts";
 import { standIn as gitlabStandIn } from "./gitlab-stand-in.ts";
 import { box } from "./support.ts";

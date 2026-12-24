@@ -4,8 +4,8 @@
 // Seymour's own words, and the projects are the real ones.
 import assert from "node:assert/strict";
 import { before, test } from "node:test";
-import { loadDefinitions, type Project } from "@foundry/kernel";
-import { changeTitle } from "@foundry/trackers";
+import { loadDefinitions, type Project } from "@conveyor/kernel";
+import { changeTitle } from "@conveyor/trackers";
 import { played } from "./harness.ts";
 
 let projects: { [id: string]: Project };
@@ -20,7 +20,7 @@ const RULES = `### Rules for every ticket
 - Title the pull request \`fix: \` and a short summary.
 
 ### Gates`;
-const issue40 = { id: "GH-40", title: "Keep showing refresh results after one store error", body: `Keep printing every server's result when saving one server's facts fails.\n\n${RULES}`, comments: [], labels: ["foundry:no-plan-review"] };
+const issue40 = { id: "GH-40", title: "Keep showing refresh results after one store error", body: `Keep printing every server's result when saving one server's facts fails.\n\n${RULES}`, comments: [], labels: ["conveyor:no-plan-review"] };
 const asks = (line: string) => ({ ...issue40, body: `Keep printing every server's result.\n\n${line}\n` });
 
 for (const kind of ["github", "gitlab"] as const) {
@@ -30,7 +30,7 @@ for (const kind of ["github", "gitlab"] as const) {
     Object.assign(t.issue, kind === "github" ? { body } : { description: body });
     const run = t.start();
     await run.tick();
-    t.say("alice", `/foundry approve ${t.plan()}`);
+    t.say("alice", `/convey approve ${t.plan()}`);
     await run.tick();
     assert.equal((t.hosted.merges ?? t.hosted.pulls)[0].title, "fix: slugs keep extra spaces as dashes");
     assert.equal(t.hosted.git("log", "-1", "--format=%s", t.branch).trim(), "fix: slugs keep extra spaces as dashes");

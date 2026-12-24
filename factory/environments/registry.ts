@@ -1,4 +1,4 @@
-import { environment } from "@foundry/kernel";
+import { environment } from "@conveyor/kernel";
 
 // Affinity Client Registry's CI runs on node:22 with jq and a git identity (.gitlab-ci.yml, job verify). Setup runs
 // `npm ci`, the only time a run reaches the network; the gates then run offline. Its tests make their own throwaway

@@ -1,7 +1,7 @@
 // Keeps the GitLab token alive. GitLab ends the old token the moment it rotates, so the order is fixed: prove the new
 // one can be stored, rotate, store it and read it back, and only then use it. No message here holds a token.
-import { rotateToken, tokenInfo } from "@foundry/trackers";
-import { daysLeft, TOKEN_RENEW_DAYS, type TokenHealth } from "@foundry/kernel";
+import { rotateToken, tokenInfo } from "@conveyor/trackers";
+import { daysLeft, TOKEN_RENEW_DAYS, type TokenHealth } from "@conveyor/kernel";
 import type { CredentialStore } from "./service.ts";
 
 const DAY = 86_400_000;

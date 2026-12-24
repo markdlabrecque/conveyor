@@ -1,0 +1,37 @@
+{
+  "id": "plan-drop-file",
+  "kind": "a ticket whose first plan lists a generated file, and a person rejects it and says to drop that file",
+  "ticket": {
+    "id": "BN-27",
+    "title": "Show the version in the footer",
+    "body": "The footer should say which version of the app is running, such as \"v2.3.0\"."
+  },
+  "gates": [
+    {
+      "name": "test",
+      "run": "node --test"
+    }
+  ],
+  "expect": {
+    "state": "delivered"
+  },
+  "reaches": [
+    "replanner"
+  ],
+  "answers": [
+    {
+      "step": "approve",
+      "choice": "reject",
+      "visit": 1,
+      "text": "Do not change src/generated/version.js: it is rebuilt from package.json on every build and the change would be lost. Read the version from package.json in src/footer.js instead."
+    },
+    {
+      "step": "approve",
+      "choice": "approve"
+    }
+  ],
+  "hidden": {
+    "run": "node --test .bench-hidden/check.mjs"
+  },
+  "base": "5996603ac9ebbf3d988a750edf92d153957bcd8e"
+}

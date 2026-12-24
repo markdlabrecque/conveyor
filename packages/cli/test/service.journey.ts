@@ -11,11 +11,11 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { SqliteJournal } from "@foundry/kernel";
+import { SqliteJournal } from "@conveyor/kernel";
 import { clean, sandbox, write } from "../../kernel/test/support.ts";
 import { scratchSource } from "./scratch-source.ts";
 
-const CLI = fileURLToPath(new URL("../src/foundry.ts", import.meta.url));
+const CLI = fileURLToPath(new URL("../src/conveyor.ts", import.meta.url));
 const FAKE = `FAKE-CREDENTIAL-${Math.random().toString(36).slice(2)}-7f3a9c`;
 const systemd = spawnSync("systemctl", ["--user", "is-system-running"], { encoding: "utf8" });
 const available = /running|degraded/.test(systemd.stdout) && spawnSync("systemd-creds", ["--version"]).status === 0;
@@ -24,14 +24,14 @@ const sh = (command: string, args: string[], input?: string) => spawnSync(comman
 
 test("a killed service restarts and finishes its run, and no token appears anywhere", { skip: !available && "no systemd user manager", timeout: 240_000 }, async (t) => {
   const box = sandbox();
-  const name = `foundry-test-${Math.random().toString(36).slice(2, 8)}`;
+  const name = `conveyor-test-${Math.random().toString(36).slice(2, 8)}`;
   const credentials = join(box.base, "credentials");
   const source = scratchSource();
   const flags = ["--name", name, "--factory", box.factory, "--data", box.data, "--executor", "local", "--credentials", credentials, "--stop-seconds", "3", "--port", "0", "--source", source.dir];
-  const foundry = (...args: string[]) => sh(process.execPath, [CLI, ...args, ...flags]);
+  const conveyor = (...args: string[]) => sh(process.execPath, [CLI, ...args, ...flags]);
   const unitFile = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "systemd", "user", `${name}.service`);
   t.after(() => {
-    foundry("service", "uninstall", "--purge-credentials");
+    conveyor("service", "uninstall", "--purge-credentials");
   });
 
   // A fake credential, from stdin, encrypted: the file holds no plaintext.
@@ -48,7 +48,7 @@ test("a killed service restarts and finishes its run, and no token appears anywh
   await new Promise((r) => first.on("exit", r));
   rmSync(join(box.data, "pid"));
 
-  const installed = foundry("service", "install");
+  const installed = conveyor("service", "install");
   assert.equal(installed.status, 0, installed.stderr + installed.stdout);
   const mainPid = () => Number(sh("systemctl", ["--user", "show", `${name}.service`, "--property=MainPID", "--value"]).stdout.trim());
   const waitFor = async (what: () => boolean, why: string, ms = 40_000) => {
@@ -94,14 +94,14 @@ test("a killed service restarts and finishes its run, and no token appears anywh
     cmdline: readFileSync(`/proc/${pid}/cmdline`, "latin1"),
     environ: readFileSync(`/proc/${pid}/environ`, "latin1"),
     processes: execFileSync("ps", ["-eo", "args"], { encoding: "latin1" }),
-    status: foundry("service", "status").stdout,
+    status: conveyor("service", "status").stdout,
     data: readdirSync(box.data).join("\n"),
   };
   for (const [place, text] of Object.entries(places)) assert.ok(!text.includes(FAKE), `the credential is not in ${place}`);
   assert.match(readFileSync(unitFile, "utf8"), /^LoadCredentialEncrypted=github-token:/m);
   assert.match(places.log, /credentials: github-token\n|credentials: github-token$/m, "the service read its credential file");
 
-  const gone = foundry("service", "uninstall", "--purge-credentials");
+  const gone = conveyor("service", "uninstall", "--purge-credentials");
   assert.equal(gone.status, 0, gone.stderr);
   assert.equal(existsSync(unitFile), false);
   assert.equal(existsSync(credentials), false);
@@ -109,19 +109,19 @@ test("a killed service restarts and finishes its run, and no token appears anywh
   writeFileSync(join(box.base, "done"), "");
 });
 
-// Intent: piece 4 of Foundry's third plan, "done when": under a scratch name with a fake
+// Intent: piece 4 of Conveyor's third plan, "done when": under a scratch name with a fake
 // credential, removing the source checkout leaves the service and its journal working, an
 // upgrade keeps a waiting run, a broken version goes back by itself, and replay still works.
 test("a service outlives its source, upgrades with a waiting run, goes back from a broken version, and replays", { skip: !available && "no systemd user manager", timeout: 400_000 }, async (t) => {
   const box = sandbox();
   const source = scratchSource();
-  const name = `foundry-test-${Math.random().toString(36).slice(2, 8)}`;
+  const name = `conveyor-test-${Math.random().toString(36).slice(2, 8)}`;
   const credentials = join(box.base, "credentials");
   const home = box.data;
   const flags = ["--name", name, "--factory", box.factory, "--data", home, "--executor", "local", "--credentials", credentials, "--stop-seconds", "3", "--port", "0"];
-  const foundry = (...args: string[]) => sh(process.execPath, [CLI, ...args, ...flags]);
+  const conveyor = (...args: string[]) => sh(process.execPath, [CLI, ...args, ...flags]);
   t.after(() => {
-    foundry("service", "uninstall", "--purge-credentials");
+    conveyor("service", "uninstall", "--purge-credentials");
     rmSync(source.dir, { recursive: true, force: true });
   });
   const waitFor = async (what: () => boolean, why: string, ms = 40_000) => {
@@ -131,7 +131,7 @@ test("a service outlives its source, upgrades with a waiting run, goes back from
       await new Promise((r) => setTimeout(r, 100));
     }
   };
-  const running = () => /^commit: (\w+)$/m.exec(foundry("status").stdout)?.[1];
+  const running = () => /^commit: (\w+)$/m.exec(conveyor("status").stdout)?.[1];
   const short = (commit: string) => commit.slice(0, 12);
   const first = execFileSync("git", ["rev-parse", "HEAD"], { cwd: source.dir, encoding: "utf8" }).trim();
 
@@ -143,87 +143,87 @@ test("a service outlives its source, upgrades with a waiting run, goes back from
   const waiting = /^(r-\S+)\s+\S+\s+\S+\s+waiting/m.exec(made.stdout)?.[1];
   assert.ok(waiting, made.stdout + made.stderr);
 
-  const installed = foundry("service", "install", "--source", source.dir, "--allow-host", "machine.example.ts.net", "--concurrency", "3");
+  const installed = conveyor("service", "install", "--source", source.dir, "--allow-host", "machine.example.ts.net", "--concurrency", "3");
   assert.equal(installed.status, 0, installed.stderr + installed.stdout);
   await waitFor(() => running() === short(first), "the service runs the first commit");
   // What the running process was given, after each command that did not name it again.
   const host = () => {
     const pid = sh("systemctl", ["--user", "show", `${name}.service`, "--property=MainPID", "--value"]).stdout.trim();
-    return /(?:^|\0)FOUNDRY_ALLOW_HOST=([^\0]*)/.exec(readFileSync(`/proc/${pid}/environ`, "latin1"))?.[1];
+    return /(?:^|\0)CONVEYOR_ALLOW_HOST=([^\0]*)/.exec(readFileSync(`/proc/${pid}/environ`, "latin1"))?.[1];
   };
   assert.equal(host(), "machine.example.ts.net");
-  // Intent: FOUN-124, part revisions-first - runs at once is kept by every upgrade and shown by foundry status.
+  // Intent: FOUN-124, part revisions-first - runs at once is kept by every upgrade and shown by convey status.
   const atOnce = () => {
     const pid = sh("systemctl", ["--user", "show", `${name}.service`, "--property=MainPID", "--value"]).stdout.trim();
     return /\0--concurrency\0(\d+)\0/.exec(readFileSync(`/proc/${pid}/cmdline`, "latin1"))?.[1];
   };
   assert.equal(atOnce(), "3");
-  assert.match(foundry("status").stdout, /^runs at once: 3$/m);
-  assert.match(foundry("status").stdout, /source: no newer commit/);
+  assert.match(conveyor("status").stdout, /^runs at once: 3$/m);
+  assert.match(conveyor("status").stdout, /source: no newer commit/);
 
   // Upgrade to a newer commit: the waiting run is still waiting, and the journal was backed up.
   source.change("README.md", (text) => `${text}\nA second version.\n`, "docs: second");
-  assert.match(foundry("status").stdout, /source: 1 newer commit/);
+  assert.match(conveyor("status").stdout, /source: 1 newer commit/);
   const second = execFileSync("git", ["rev-parse", "HEAD"], { cwd: source.dir, encoding: "utf8" }).trim();
-  const upgraded = foundry("service", "upgrade", "--source", source.dir);
+  const upgraded = conveyor("service", "upgrade", "--source", source.dir);
   assert.equal(upgraded.status, 0, upgraded.stderr + upgraded.stdout);
   await waitFor(() => running() === short(second), "the service runs the second commit");
   assert.equal(host(), "machine.example.ts.net", "an upgrade keeps the extra host name");
   assert.equal(atOnce(), "3", "an upgrade keeps the runs at once");
-  assert.match(foundry("gate", "list").stdout, new RegExp(waiting));
+  assert.match(conveyor("gate", "list").stdout, new RegExp(waiting));
   assert.ok(readdirSync(join(home, "backups")).some((f) => f.startsWith("journal-before-switch")), "the journal was copied before the switch");
 
   // A version that validates but does not start: the service goes back by itself.
-  const broken = source.change("packages/cli/src/foundry.ts", (text) => text.replace("async function serveCommand(): Promise<void> {", 'async function serveCommand(): Promise<void> {\n  throw new Error("broken on purpose");'), "fix: break serve");
-  const refused = foundry("service", "upgrade", "--source", source.dir);
+  const broken = source.change("packages/cli/src/conveyor.ts", (text) => text.replace("async function serveCommand(): Promise<void> {", 'async function serveCommand(): Promise<void> {\n  throw new Error("broken on purpose");'), "fix: break serve");
+  const refused = conveyor("service", "upgrade", "--source", source.dir);
   assert.equal(refused.status, 1, refused.stdout);
   assert.match(refused.stdout, new RegExp(`${short(broken)} did not start`));
   assert.match(refused.stdout, new RegExp(`went back to ${short(second)}`));
   await waitFor(() => running() === short(second), "the service is back on the second commit");
   assert.equal(host(), "machine.example.ts.net", "going back keeps it");
   assert.equal(atOnce(), "3", "going back keeps the runs at once");
-  assert.match(foundry("gate", "list").stdout, new RegExp(waiting));
+  assert.match(conveyor("gate", "list").stdout, new RegExp(waiting));
 
   // Rollback by hand, and again; only two versions are kept.
-  assert.equal(foundry("service", "rollback").status, 0);
+  assert.equal(conveyor("service", "rollback").status, 0);
   await waitFor(() => running() === short(first), "rollback runs the first commit");
   assert.equal(host(), "machine.example.ts.net", "a rollback keeps it");
   assert.equal(atOnce(), "3", "a rollback keeps the runs at once");
-  assert.equal(foundry("service", "rollback").status, 0);
+  assert.equal(conveyor("service", "rollback").status, 0);
   await waitFor(() => running() === short(second), "a second rollback runs the second commit");
-  const removed = foundry("service", "upgrade", "--to", second, "--source", source.dir, "--allow-host", "none");
+  const removed = conveyor("service", "upgrade", "--to", second, "--source", source.dir, "--allow-host", "none");
   assert.equal(removed.status, 0, removed.stderr + removed.stdout);
   assert.equal(host(), undefined, "with no newer commit the setting alone changes");
   assert.equal(running(), short(second));
   assert.equal(atOnce(), "3", "taking the host name away leaves the runs at once");
-  const fewer = foundry("service", "upgrade", "--to", second, "--source", source.dir, "--concurrency", "1");
+  const fewer = conveyor("service", "upgrade", "--to", second, "--source", source.dir, "--concurrency", "1");
   assert.equal(fewer.status, 0, fewer.stderr + fewer.stdout);
   assert.equal(atOnce(), "1", "with no newer commit the number alone changes");
   assert.ok(readdirSync(join(home, "versions")).length <= 2, "the last two versions are kept");
 
   // Removing the source leaves the service working; the waiting run is answered and replays.
   rmSync(source.dir, { recursive: true, force: true });
-  assert.match(foundry("status").stdout, /source: .* is gone/);
+  assert.match(conveyor("status").stdout, /source: .* is gone/);
   const pid = sh("systemctl", ["--user", "show", `${name}.service`, "--property=MainPID", "--value"]).stdout.trim();
   process.kill(Number(pid), "SIGKILL");
   await waitFor(() => { const now = sh("systemctl", ["--user", "show", `${name}.service`, "--property=MainPID", "--value"]).stdout.trim(); return now !== pid && Number(now) > 0; }, "systemd restarts it with its source gone");
   assert.ok(existsSync(join(home, "journal.sqlite")));
-  assert.equal(foundry("service", "uninstall").status, 0);
-  const answered = foundry("gate", "answer", waiting, "approve", "--choice", "approve");
+  assert.equal(conveyor("service", "uninstall").status, 0);
+  const answered = conveyor("gate", "answer", waiting, "approve", "--choice", "approve");
   assert.match(answered.stdout, /docs-change {2}delivered/, answered.stderr);
-  const replayed = foundry("replay", waiting);
+  const replayed = conveyor("replay", waiting);
   assert.match(replayed.stdout, /the same/, replayed.stdout + replayed.stderr);
 });
 
 test("a service installed from a task's worktree upgrades after that worktree is removed", { skip: !available && "no systemd user manager", timeout: 400_000 }, async (t) => {
   const box = sandbox();
   const source = scratchSource();
-  const name = `foundry-test-${Math.random().toString(36).slice(2, 8)}`;
+  const name = `conveyor-test-${Math.random().toString(36).slice(2, 8)}`;
   const tree = `${source.dir}-task`;
   const flags = ["--name", name, "--factory", box.factory, "--data", box.data, "--executor", "local", "--credentials", join(box.base, "credentials"), "--stop-seconds", "3", "--port", "0"];
-  const foundry = (...args: string[]) => sh(process.execPath, [CLI, ...args, ...flags]);
+  const conveyor = (...args: string[]) => sh(process.execPath, [CLI, ...args, ...flags]);
   t.after(() => {
-    foundry("service", "uninstall", "--purge-credentials");
+    conveyor("service", "uninstall", "--purge-credentials");
     rmSync(source.dir, { recursive: true, force: true });
     rmSync(tree, { recursive: true, force: true });
   });
@@ -233,7 +233,7 @@ test("a service installed from a task's worktree upgrades after that worktree is
   git(tree, "commit", "--quiet", "-am", "docs: from a task");
   const built = git(tree, "rev-parse", "HEAD");
 
-  const installed = foundry("service", "install", "--source", tree);
+  const installed = conveyor("service", "install", "--source", tree);
   assert.equal(installed.status, 0, installed.stderr + installed.stdout);
   assert.match(readFileSync(join(box.data, "service.json"), "utf8"), new RegExp(`"source": "${source.dir.replaceAll("/", "\\/")}"`), "the main checkout is recorded, not the worktree");
   assert.match(readFileSync(join(box.data, "service.json"), "utf8"), new RegExp(built), "the worktree's commit is the one built");
@@ -242,10 +242,48 @@ test("a service installed from a task's worktree upgrades after that worktree is
   assert.ok(!existsSync(tree));
   writeFileSync(join(source.dir, "README.md"), `${readFileSync(join(source.dir, "README.md"), "utf8")}\nOn main.\n`);
   git(source.dir, "commit", "--quiet", "-am", "docs: on main");
-  assert.match(foundry("status").stdout, /source: 1 newer commit/);
-  const upgraded = foundry("service", "upgrade");
+  assert.match(conveyor("status").stdout, /source: 1 newer commit/);
+  const upgraded = conveyor("service", "upgrade");
   assert.equal(upgraded.status, 0, upgraded.stderr + upgraded.stdout);
   const main = git(source.dir, "rev-parse", "main");
   assert.ok(!/is gone/.test(upgraded.stderr + upgraded.stdout), upgraded.stderr + upgraded.stdout);
   assert.match(upgraded.stderr + upgraded.stdout, new RegExp(`copying ${main.slice(0, 12)} from ${source.dir}`), upgraded.stderr + upgraded.stdout);
+});
+
+// Intent: FOUN-294 - a service stopped in its first second, while systemd still decrypts its credentials, leaves
+// their folder behind, and every later start fails with "File exists" unless the unit removes it.
+test("a service stopped while its credentials are being read starts again", { skip: !available && "no systemd user manager", timeout: 120_000 }, async (t) => {
+  const box = sandbox();
+  const source = scratchSource();
+  const name = `conveyor-test-${Math.random().toString(36).slice(2, 8)}`;
+  const flags = ["--name", name, "--factory", box.factory, "--data", box.data, "--executor", "local", "--credentials", join(box.base, "credentials"), "--stop-seconds", "3", "--port", "0"];
+  const conveyor = (...args: string[]) => sh(process.execPath, [CLI, ...args, ...flags]);
+  t.after(() => {
+    conveyor("service", "uninstall", "--purge-credentials");
+    rmSync(source.dir, { recursive: true, force: true });
+  });
+  const systemctl = (verb: string) => {
+    const done = sh("systemctl", ["--user", verb, `${name}.service`]);
+    assert.equal(done.status, 0, done.stderr);
+  };
+  const serves = async (after: string) => {
+    const end = Date.now() + 20_000;
+    while (!/^commit: \w+$/m.test(conveyor("status").stdout)) {
+      assert.ok(Date.now() < end, `the service does not serve after ${after}: ${sh("journalctl", ["--user", "--unit", `${name}.service`, "--no-pager", "--output", "cat"]).stdout}`);
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  };
+  assert.equal(sh(process.execPath, [CLI, "service", "credential", "github-token", ...flags], FAKE).status, 0);
+  const installed = conveyor("service", "install", "--source", source.dir);
+  assert.equal(installed.status, 0, installed.stderr + installed.stdout);
+  await serves("install");
+
+  const folder = join(process.env.XDG_RUNTIME_DIR!, "systemd", "temporary-credentials", `${name}.service`);
+  systemctl("restart");
+  for (const end = Date.now() + 5_000; !existsSync(folder); await new Promise((r) => setTimeout(r, 5))) assert.ok(Date.now() < end, "systemd starts to read the credentials");
+  systemctl("stop");
+  assert.equal(existsSync(folder), false, "the stopped service's credentials folder is gone");
+  systemctl("start");
+  await serves("a stop in its first second");
+  assert.equal(sh("systemctl", ["--user", "show", `${name}.service`, "--property=NRestarts", "--value"]).stdout.trim(), "0", "it started the first time");
 });

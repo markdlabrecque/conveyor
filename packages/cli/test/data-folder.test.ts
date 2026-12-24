@@ -1,5 +1,5 @@
-// Intent: a fault of the first real run. With the service installed, `foundry stats` run from a checkout printed
-// only its headings: it read the checkout's empty .foundry, not the service's data folder.
+// Intent: a fault of the first real run. With the service installed, `convey stats` run from a checkout printed
+// only its headings: it read the checkout's empty .conveyor, not the service's data folder.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, rmSync, symlinkSync } from "node:fs";
@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { clean, sandbox, write } from "../../kernel/test/support.ts";
 
-const CLI = fileURLToPath(new URL("../src/foundry.ts", import.meta.url));
+const CLI = fileURLToPath(new URL("../src/conveyor.ts", import.meta.url));
 
 test("stats, replay and gate list read the installed service's runs unless a data folder is named", () => {
   const box = sandbox();
@@ -19,15 +19,15 @@ test("stats, replay and gate list read the installed service's runs unless a dat
   // The service's folders as install leaves them, under a home of the test's own.
   const share = join(box.base, "share");
   const config = join(box.base, "config");
-  const unit = "systemd/user/foundry.service";
-  mkdirSync(join(share, "foundry"), { recursive: true });
-  symlinkSync(box.data, join(share, "foundry", "foundry"));
+  const unit = "systemd/user/conveyor.service";
+  mkdirSync(join(share, "conveyor"), { recursive: true });
+  symlinkSync(box.data, join(share, "conveyor", "conveyor"));
   write(box.data, { "service.json": JSON.stringify({ source: box.factory, factory: null, current: "25dd7fbdca8b24ed08aa1d49945ef7a6991c1308", previous: null }) });
   write(config, { [unit]: "[Unit]\n" });
 
-  const foundry = (args: string[], more: NodeJS.ProcessEnv = {}) => {
+  const conveyor = (args: string[], more: NodeJS.ProcessEnv = {}) => {
     const env: NodeJS.ProcessEnv = { ...clean(), XDG_DATA_HOME: share, XDG_CONFIG_HOME: config };
-    delete env.FOUNDRY_HOME;
+    delete env.CONVEYOR_HOME;
     const result = spawnSync(process.execPath, [CLI, ...args], { cwd: box.factory, encoding: "utf8", env: { ...env, ...more }, timeout: 60_000 });
     return { out: result.stdout, err: result.stderr };
   };
@@ -37,13 +37,13 @@ test("stats, replay and gate list read the installed service's runs unless a dat
   };
   const stats = ["stats", "--json"];
 
-  assert.deepEqual(runs(foundry(stats)), [1]);
-  assert.match(foundry(["replay", run]).out, /: the same, /);
-  assert.ok(foundry(["gate", "list"]).out.startsWith(`${run}  approve`));
+  assert.deepEqual(runs(conveyor(stats)), [1]);
+  assert.match(conveyor(["replay", run]).out, /: the same, /);
+  assert.ok(conveyor(["gate", "list"]).out.startsWith(`${run}  approve`));
 
   const other = join(box.base, "other");
-  assert.deepEqual(runs(foundry([...stats, "--data", other])), [], "--data wins");
-  assert.deepEqual(runs(foundry(stats, { FOUNDRY_HOME: other })), [], "FOUNDRY_HOME wins");
+  assert.deepEqual(runs(conveyor([...stats, "--data", other])), [], "--data wins");
+  assert.deepEqual(runs(conveyor(stats, { CONVEYOR_HOME: other })), [], "CONVEYOR_HOME wins");
   rmSync(join(config, unit));
-  assert.deepEqual(runs(foundry(stats)), [], "after an uninstall, which keeps the data, the checkout's folder is read again");
+  assert.deepEqual(runs(conveyor(stats)), [], "after an uninstall, which keeps the data, the checkout's folder is read again");
 });

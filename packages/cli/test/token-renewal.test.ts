@@ -7,7 +7,7 @@ import { chmodSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { test } from "node:test";
-import { tokenLine } from "@foundry/kernel";
+import { tokenLine } from "@conveyor/kernel";
 import { credentialStore } from "../src/service.ts";
 import { renewToken, TokenWatch } from "../src/token-renewal.ts";
 import { scratch } from "../../kernel/test/scratch.ts";
@@ -153,17 +153,17 @@ test("the status line warns from 14 days before expiry and says when it expired"
   assert.match(tokenLine({ expiresAt: "2027-01-14", checkedAt: 0 }, Date.parse("2027-01-16T12:00:00Z")), /^WARNING: GitLab token expired 2027-01-14/);
 });
 
-test("foundry service credential gitlab-token --renew rotates the stored token and prints no token", { skip: !available && "no systemd-creds" }, async () => {
+test("convey service credential gitlab-token --renew rotates the stored token and prints no token", { skip: !available && "no systemd-creds" }, async () => {
   const { execFile } = await import("node:child_process");
   const dir = scratch("renew");
   const g = await gitlab(day(200));
   try {
     const store = credentialStore("gitlab-token", join(dir, "credentials"));
     await store.write(OLD);
-    const cli = new URL("../src/foundry.ts", import.meta.url).pathname;
+    const cli = new URL("../src/conveyor.ts", import.meta.url).pathname;
     const out = await new Promise<{ code: number; text: string }>((resolve) => {
-      execFile(process.execPath, [cli, "service", "credential", "gitlab-token", "--renew", "--name", `foundry-test-${process.pid}`, "--credentials", join(dir, "credentials"), "--data", join(dir, "data")],
-        { env: { ...process.env, FOUNDRY_GITLAB_URL: g.url } }, (error, stdout, stderr) => resolve({ code: error ? 1 : 0, text: stdout + stderr }));
+      execFile(process.execPath, [cli, "service", "credential", "gitlab-token", "--renew", "--name", `conveyor-test-${process.pid}`, "--credentials", join(dir, "credentials"), "--data", join(dir, "data")],
+        { env: { ...process.env, CONVEYOR_GITLAB_URL: g.url } }, (error, stdout, stderr) => resolve({ code: error ? 1 : 0, text: stdout + stderr }));
     });
     assert.equal(out.code, 0, out.text);
     assert.match(out.text, /gitlab-token: renewed, expires /);
