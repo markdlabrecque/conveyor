@@ -116,7 +116,9 @@ export const REWRITES = {
     ["{ FOUNDRY_EXECUTOR: \"neither\" }",
       "{ CONVEYOR_EXECUTOR: \"\", FOUNDRY_EXECUTOR: \"neither\" }"],
     ["FOUNDRY_ variables are honoured, and outrank CONVEYOR_ ones",
-      "the old FOUNDRY_ variables are still honoured"],
+      "the old FOUNDRY_ variables are still honoured, and CONVEYOR_ ones outrank them"],
+    ["assert.match(refused.err, /--executor takes docker or local, not \"neither\"/);",
+      "assert.match(refused.err, /--executor takes docker or local, not \"neither\"/);\n  const both = box.cli([\"run\", \"--project\", \"greeter\", \"--ticket\", box.ticket(\"T-2\")], { CONVEYOR_EXECUTOR: \"neither\", FOUNDRY_EXECUTOR: \"local\" });\n  assert.match(both.err, /--executor takes docker or local, not \"neither\"/, \"set under both names, the new one's value wins\");"],
   ],
   "factory/environments/fleet.Dockerfile": [
     ["> /opt/conveyor/nextest.toml",

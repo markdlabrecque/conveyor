@@ -76,7 +76,7 @@ test("an installed service is found under either name's folder and service name"
   assert.equal(defaultName(), "conveyor");
 });
 
-test("the old FOUNDRY_ variables are still honoured", () => {
+test("the old FOUNDRY_ variables are still honoured, and CONVEYOR_ ones outrank them", () => {
   const box = sandbox();
   const home = join(box.base, "moved");
   const listed = spawnSync(process.execPath, [CLI, "gate", "list", "--factory", box.factory], { encoding: "utf8", env: { ...clean(), XDG_DATA_HOME: join(box.base, "share"), FOUNDRY_HOME: home } });
@@ -84,6 +84,8 @@ test("the old FOUNDRY_ variables are still honoured", () => {
   assert.equal(existsSync(join(home, "journal.sqlite")), true);
   const refused = box.cli(["run", "--project", "greeter", "--ticket", box.ticket("T-1")], { CONVEYOR_EXECUTOR: "", FOUNDRY_EXECUTOR: "neither" });
   assert.match(refused.err, /--executor takes docker or local, not "neither"/);
+  const both = box.cli(["run", "--project", "greeter", "--ticket", box.ticket("T-2")], { CONVEYOR_EXECUTOR: "neither", FOUNDRY_EXECUTOR: "local" });
+  assert.match(both.err, /--executor takes docker or local, not "neither"/, "set under both names, the new one's value wins");
 });
 
 test("a checkout whose data is in .foundry is read there", () => {
