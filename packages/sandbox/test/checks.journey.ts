@@ -103,7 +103,9 @@ test("a browser container that was refused processes, ran out of memory or stopp
     inside(crowded, "for i in $(seq 30); do sleep 1 & done; wait");
     await new Promise((done) => setTimeout(done, 1500)); // what it had started has ended, as the browsers have when the tests are over
     assert.match((await lostBrowser(crowded))!, /^the browser server reached its limit of processes, and [1-9]\d* were refused$/);
-    const full = container("--memory", "64m", "--memory-swap", "64m");
+    // With 64 MiB the kernel sometimes ends the container's own process too, systemd then stops the whole container,
+    // and it can no longer be asked what happened.
+    const full = container("--memory", "256m", "--memory-swap", "256m");
     inside(full, "node -e 'const a=[];for(;;)a.push(Buffer.alloc(8<<20,1))'");
     assert.match((await lostBrowser(full))!, /^the browser server ran out of memory, and [1-9]\d* of its processes were ended$/);
     docker("kill", sound);
