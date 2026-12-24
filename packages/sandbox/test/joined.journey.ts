@@ -7,7 +7,7 @@
 // node server as the app.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -55,6 +55,13 @@ test("the Registry's support lookup change becomes a merge request with the pair
       const dir = scratch("joined-registry");
       git(tmpdir(), "clone", "--quiet", "--no-hardlinks", REGISTRY, dir);
       git(dir, "checkout", "--quiet", "-B", "main", BASE);
+      // These commits' specs give a page 5 s to arrive and the browser step runs them with retries off, while the dev
+      // server compiles each route on its first visit: T14-01 then fails on one version only, and the change is charged.
+      const config = join(dir, "playwright.config.ts");
+      const longer = readFileSync(config, "utf8").replace("defineConfig({", "defineConfig({\n  expect: { timeout: 30_000 },");
+      assert.match(longer, /expect: \{ timeout: 30_000 \}/);
+      writeFileSync(config, longer);
+      commitAll(dir, "test: give a first visit time to compile");
       return dir;
     },
     play: { points, pages: [{ address: "/support?q=soylent", name: "support", signIn: true }], planFiles: Object.keys(files), alsoWrites: [files] },
