@@ -5,7 +5,8 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { commandFile, install, uninstall, versionDirectory, type ServiceFlags } from "../src/service.ts";
+import { lockPath } from "@conveyor/kernel";
+import { commandFile, install, rollback, uninstall, upgrade, versionDirectory, type ServiceFlags } from "../src/service.ts";
 import { commitAll, git, write } from "../../kernel/test/support.ts";
 import { scratch } from "../../kernel/test/scratch.ts";
 
@@ -24,9 +25,11 @@ function setEnv(t: TestContext, values: { [name: string]: string }): void {
 function machine(t: TestContext) {
   const base = scratch("command");
   const bin = join(base, "bin");
-  write(bin, { systemctl: "#!/bin/sh\nexit 0\n", loginctl: "#!/bin/sh\necho yes\n" });
+  // A unit's process is this one, so an upgrade sees it start once this process holds the factory's lock.
+  const systemctl = `#!/bin/sh\ncase "$*" in\n  *ActiveState*) echo active ;;\n  *MainPID*) echo ${process.pid} ;;\n  *NRestarts*) echo 0 ;;\nesac\n`;
+  write(bin, { systemctl, loginctl: "#!/bin/sh\necho yes\n" });
   for (const file of ["systemctl", "loginctl"]) chmodSync(join(bin, file), 0o755);
-  setEnv(t, { HOME: join(base, "home"), PATH: `${bin}${delimiter}${process.env.PATH}`, XDG_CONFIG_HOME: join(base, "config"), XDG_DATA_HOME: join(base, "share") });
+  setEnv(t, { HOME: join(base, "home"), PATH: `${bin}${delimiter}${process.env.PATH}`, XDG_CONFIG_HOME: join(base, "config"), XDG_DATA_HOME: join(base, "share"), XDG_RUNTIME_DIR: join(base, "run") });
 
   const source = join(base, "source");
   write(source, {
@@ -90,7 +93,7 @@ test("install run from the installed copy takes the checkout the service was ins
   assert.equal(m.call().status, 0);
 });
 
-test("a convey that cannot be written or removed does not stop an install or an uninstall", { timeout: 60_000 }, async (t) => {
+test("a convey that cannot be written or removed does not stop an install, upgrade, rollback or uninstall", { timeout: 60_000 }, async (t) => {
   const m = machine(t);
   const flags = m.flags("conveyor");
   await install(flags, m.from);
@@ -103,6 +106,21 @@ test("a convey that cannot be written or removed does not stop an install or an 
   const installed = await install(flags, m.from);
   assert.ok(installed.some((line) => line.startsWith(`command: ${commandFile()} could not be written (EACCES`)), installed.join("\n"));
   assert.ok(installed.includes(`running copy: ${versionDirectory(flags.data, next)} (${next.slice(0, 12)})`), installed.join("\n"));
+
+  // An upgrade and a rollback say it too.
+  writeFileSync(join(m.source, "change.txt"), "third\n");
+  const third = commitAll(m.source, "chore: a third version");
+  const factory = join(m.base, "factory");
+  mkdirSync(factory);
+  const state = join(flags.data, "service.json");
+  writeFileSync(state, JSON.stringify({ ...JSON.parse(readFileSync(state, "utf8")), factory }));
+  mkdirSync(join(m.base, "run", "conveyor"), { recursive: true });
+  writeFileSync(lockPath(factory), JSON.stringify({ pid: process.pid, start: null, since: 0, factory, data: flags.data }));
+  const said = (lines: string[]) => lines.some((line) => line.startsWith(`command: ${commandFile()} could not be written (EACCES`));
+  const up = await upgrade(flags, third, m.source, () => {});
+  assert.ok(up.ok && said(up.lines), up.lines.join("\n"));
+  const back = await rollback(flags, () => {});
+  assert.ok(back.ok && said(back.lines), back.lines.join("\n"));
 
   const removed = await uninstall("conveyor", flags.credentials, false, flags.data);
   assert.ok(removed.some((line) => line.startsWith(`command: ${commandFile()} could not be removed (EACCES`)), removed.join("\n"));

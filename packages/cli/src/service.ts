@@ -373,9 +373,11 @@ async function switchTo(flags: ServiceFlags, state: State, target: State, log: (
   }
   const backup = await backupJournal(flags.data, "before-switch");
   if (backup) lines.push(`journal backed up: ${backup}`);
+  // What became of the `convey` file for the version started last: unsaid, a command left on an older copy goes unseen.
+  let command: string | null = null;
   const start = async (to: State) => {
     writeState(flags.data, to);
-    await writeUnit(flags, to);
+    command = (await writeUnit(flags, to)).command;
     await systemctl("daemon-reload");
     await tryRun("systemctl", ["--user", "reset-failed", unit]);
     await systemctl("restart", unit);
@@ -383,13 +385,14 @@ async function switchTo(flags: ServiceFlags, state: State, target: State, log: (
   };
   log(`starting ${target.current.slice(0, 12)}`);
   const result = await start(target);
-  if (result.ok) return { ok: true, lines: [...lines, `now running ${target.current.slice(0, 12)}: ${result.why}`] };
+  const said = () => (command ? [command] : []);
+  if (result.ok) return { ok: true, lines: [...lines, `now running ${target.current.slice(0, 12)}: ${result.why}`, ...said()] };
   lines.push(`${target.current.slice(0, 12)} did not start: ${result.why}`);
   await tryRun("systemctl", ["--user", "stop", unit]);
   log(`going back to ${state.current.slice(0, 12)}`);
   const back = await start(state);
   lines.push(back.ok ? `went back to ${state.current.slice(0, 12)}: ${back.why}` : `the previous version did not start either: ${back.why}. The journal copy above is the way back for the data`);
-  return { ok: false, lines };
+  return { ok: false, lines: [...lines, ...said()] };
 }
 
 /** Keeps the current and the previous version, and removes the others. */
