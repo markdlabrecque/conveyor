@@ -189,21 +189,15 @@ details ul { margin: 4px 0; padding-left: 20px; }
 .plot i.old { background: var(--g); }
 
 /* Now: every ticket in progress at its step along one line. Orange stops are a person's. */
-.line { position: relative; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); margin: 66px 0 24px; }
-.loop { position: absolute; left: 50%; right: calc(100% / 14); top: -36px; height: 52px; border: var(--loop-w) dashed var(--loop); border-bottom: 0; border-radius: var(--loop-r) var(--loop-r) 0 0; }
+.line { position: relative; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); margin: 100px 0 24px; }
+.loop { position: absolute; left: 50%; right: calc(100% / 14); top: -44px; height: 58px; border: var(--loop-w) dashed var(--loop); border-bottom: 0; border-radius: var(--loop-r) var(--loop-r) 0 0; }
 .loop span { position: absolute; top: -10px; left: 50%; transform: translate(-50%); padding: 0 10px; background: var(--bg); color: var(--muted); font: var(--loop-font); letter-spacing: var(--label-track); text-transform: var(--loop-case); white-space: nowrap; }
-.station { position: relative; padding: 0 5px; min-width: 0; }
-.dot { position: relative; height: 32px; display: grid; place-items: center; margin: 0 -5px; }
-.dot::before { content: ""; position: absolute; top: calc(16px - var(--rail-w) / 2); height: var(--rail-w); left: 0; right: 0; background: var(--rail); }
-.station:nth-child(2) .dot::before { left: 50%; }
-.station:last-child .dot::before { right: 50%; }
-.dot i { position: relative; display: grid; place-items: center; min-width: 28px; height: 28px; padding: 0 8px; border-radius: var(--stop-r); background: var(--stop-bg); border: var(--stop-w) solid var(--a); color: var(--stop-text); font: var(--stop-font); font-style: normal; transition: transform var(--med) var(--spring); }
-.station:hover .dot i { transform: scale(1.1); }
-.station.yours .dot i { border-color: var(--b); background: var(--stop-bg-yours); color: var(--stop-text-yours); }
-.station.empty .dot i { min-width: 12px; width: 12px; height: 12px; padding: 0; border: 2px solid var(--g); background: var(--bg); }
-.station.yours.empty .dot i { border-color: color-mix(in srgb, var(--b) 60%, var(--g)); }
-.name { text-align: center; min-height: 46px; margin-top: 4px; }
+.station { position: relative; padding: 70px 5px 0; min-width: 0; }
+/* The belt's leg under each station. */
+.station::before { content: ""; position: absolute; top: 59px; left: calc(50% - 2px); width: 4px; height: 8px; background: var(--line-2); }
+.name { text-align: center; min-height: 46px; }
 .name b { display: block; font: var(--stop-name); letter-spacing: var(--stop-track); text-transform: var(--stop-case); color: var(--head); }
+.name em { margin-left: 5px; color: var(--muted); font-style: normal; font-weight: 500; }
 .name span { display: block; font-size: 12px; line-height: 1.4; color: var(--muted); }
 .yours .name b { color: var(--b-ink); }
 .empty .name b { color: var(--muted); font-weight: 500; }
@@ -278,8 +272,8 @@ body.ask-open header, body.ask-open main { width: 100%; min-width: 0; grid-colum
 /* What moves when a page opens: its parts rise in turn, bars grow, numbers settle. The script marks a fresh page. */
 main.fresh > * { animation: rise var(--slow) var(--ease) both; animation-delay: calc(var(--i, 0) * var(--step)); }
 main.fresh .token { animation: var(--token-in) var(--slow) var(--ease) both; animation-delay: calc(var(--i, 0) * var(--step) + 160ms); }
-main.fresh .dot i { animation: pop var(--slow) var(--spring) both; animation-delay: calc(var(--i, 0) * 55ms + 80ms); }
-main.fresh .dot::before { animation: draw var(--slow) var(--ease) both; animation-delay: calc(var(--i, 0) * 55ms); transform-origin: left; }
+main.fresh .belt { animation: draw var(--slow) var(--ease) both; transform-origin: left; }
+main.fresh .crate { animation: fade var(--slow) var(--ease) 200ms both; }
 main.fresh .loop { animation: fade var(--slow) var(--ease) 520ms both; }
 main.fresh .parts i { animation: grow-x var(--slow) var(--ease) both; animation-delay: calc(var(--i, 0) * 18ms + 120ms); }
 main.fresh .col i { animation: grow-y var(--slow) var(--ease) both; animation-delay: calc(var(--i, 0) * 22ms + 120ms); }
@@ -321,16 +315,11 @@ main.fresh svg.graph path.edge { animation: fade var(--slow) var(--ease) 360ms b
 @container main (max-width: 760px) {
   .line { grid-template-columns: minmax(0, 1fr); margin-top: 20px; }
   .loop { display: none; }
-  .station { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 0 10px; padding: 0 0 18px; align-content: start; }
+  .station { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 0 10px; padding: 0 0 18px; align-content: start; min-height: calc(var(--boxes, 0) * 36px + 18px); }
+  .station::before { display: none; }
   .station.empty { padding-bottom: 8px; }
   .station:last-child { padding-bottom: 0; }
-  .dot { grid-column: 1; grid-row: 1 / span 99; margin: 0; height: auto; min-height: 28px; place-items: start center; }
-  .dot::before, .station:nth-child(2) .dot::before { top: 0; bottom: -18px; left: calc(18px - var(--rail-w) / 2); right: auto; width: var(--rail-w); height: auto; transform-origin: top; }
-  .station.empty .dot::before { bottom: -14px; }
-  .station:nth-child(2) .dot::before { top: 13px; }
-  .station:last-child .dot::before { display: none; }
-  .station.empty .dot i { margin-top: 8px; }
-  .name { grid-column: 2; text-align: left; min-height: 28px; margin: 0; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  .name { grid-column: 2; text-align: left; min-height: 32px; margin: 0; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
   .name span { text-align: right; }
   .token { grid-column: 2; font-size: 13.5px; }
 }
@@ -437,7 +426,7 @@ form .buttons { margin-top: 6px; }
   --tip-bg: #25211c; --tip-text: #f6f2ec; --tip-shadow: 0 14px 34px -10px #25211c80;
   --summary: 500 17px/1.3 var(--display); --summary-case: none; --fold-bg: var(--surface);
   --loop: var(--line-2); --loop-w: 1.5px; --loop-r: 30px; --loop-font: italic 400 13.5px/1 var(--display); --loop-case: none;
-  --rail: var(--line-2); --rail-w: 2px; --stop-r: 50%; --stop-w: 1.5px; --stop-bg: var(--a-soft); --stop-text: var(--a-ink); --stop-bg-yours: var(--b-soft); --stop-text-yours: var(--b-ink); --stop-font: 600 14px/1 var(--font);
+ 
   --stop-name: 600 14px/1.35 var(--font); --stop-track: 0; --stop-case: none;
   --card: var(--surface); --card-border: 1px solid var(--line); --card-top: 1px solid var(--line); --card-left: 1px solid var(--line); --card-shadow: var(--soft); --card-shadow-hover: var(--soft-2);
   --id-font: 500 11.5px/1.5 var(--font); --id-track: .01em; --id-case: none; --card-title: 500 15px/1.3 var(--display);
@@ -473,13 +462,6 @@ button { padding: 6px 14px; }
 #health::before { box-shadow: 0 0 0 4px color-mix(in srgb, var(--ok) 18%, transparent); }
 #health span + span::before { width: 3px; height: 3px; border-radius: 50%; background: var(--faint); vertical-align: 3px; margin: 0 10px; }
 .lead { line-height: 1.55; }
-.line { margin-top: 74px; }
-.dot { height: 36px; }
-.dot::before { top: 17px; }
-.dot i { min-width: 34px; height: 34px; }
-.station:not(.empty) .dot i::after { content: ""; position: absolute; inset: -7px; border-radius: 50%; border: 1.5px solid currentColor; opacity: 0; animation: halo 3.2s var(--ease) infinite; animation-delay: calc(var(--i, 0) * 240ms); }
-@keyframes halo { 0% { opacity: .5; transform: scale(.82); } 70%, 100% { opacity: 0; transform: scale(1.25); } }
-.name { margin-top: 8px; }
 .token { margin-top: 10px; padding: 12px 14px 13px; }
 .token.yours, .token.stop { background: color-mix(in srgb, var(--tint) 62%, var(--surface)); border-color: color-mix(in srgb, var(--c) 22%, transparent); }
 .token:hover { transform: translateY(-3px) scale(1.012); }
@@ -527,3 +509,34 @@ svg.graph .succeeded rect, svg.graph .running rect, svg.graph .waiting rect, svg
 .token .heading { display: block; margin-top: 12px; color: var(--muted); font: var(--h3); letter-spacing: .04em; text-transform: uppercase; font-size: 11.5px; }
 .token .none { color: var(--muted); }
 @media (max-width: 720px) { .token a.id { display: inline-flex; align-items: center; min-height: 44px; } }
+
+/* The conveyor on the Now page: a belt under the line, a box per ticket, and the crane that carries one back.
+   belt.js places them, over the line's top; a narrow column turns the belt to run down the page. */
+.deck { position: absolute; top: 0; left: 0; right: 0; pointer-events: none; }
+.belt { position: absolute; top: 40px; left: max(0px, calc(100% / 14 - 56px)); right: max(0px, calc(100% / 14 - 56px)); height: 20px; border-radius: 10px; background: var(--line-2); box-shadow: var(--soft); }
+.tread { position: absolute; inset: 3px 10px; border-radius: 2px; background: repeating-linear-gradient(115deg, var(--surface) 0 5px, transparent 5px 14px); opacity: .75; }
+.wheel { position: absolute; width: 16px; height: 16px; border: 2px solid var(--surface); border-radius: 50%; background: repeating-conic-gradient(var(--muted) 0 30deg, var(--surface) 30deg 90deg); }
+.wheel.start { top: 2px; left: 2px; }
+.wheel.end { right: 2px; bottom: 2px; }
+.deck .crate { --c: var(--a); position: absolute; top: 0; left: 0; width: var(--box, 42px); height: 32px; margin-left: calc(var(--box, 42px) / -2); padding: 0 0 5px; display: grid; place-items: end center; border: 1.5px solid var(--c); border-radius: 6px 6px 3px 3px; background: color-mix(in srgb, var(--c) 14%, var(--surface)); box-shadow: var(--soft); color: var(--head); font: 600 11.5px/1 var(--font); pointer-events: auto; transform-origin: 50% 0; will-change: transform; transition: box-shadow var(--fast); }
+.deck .crate::before { content: ""; position: absolute; left: 0; right: 0; top: 6px; border-top: 1.5px solid color-mix(in srgb, var(--c) 45%, transparent); }
+.deck .crate::after { content: ""; position: absolute; top: 0; left: calc(50% - 5px); width: 10px; height: 6px; background: color-mix(in srgb, var(--c) 45%, var(--surface)); }
+.deck .crate:hover { border-color: var(--c); background: color-mix(in srgb, var(--c) 22%, var(--surface)); }
+.deck .crate.yours { --c: var(--b); }
+.deck .crate.stop { --c: var(--bad); }
+.deck .crate.idle { --c: var(--faint); }
+.deck .crate.moving { z-index: 4; }
+.deck .crate.hi { box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 35%, transparent); }
+.token.hi { box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 35%, transparent), var(--card-shadow-hover); }
+.token.travels { z-index: 5; }
+.more { position: absolute; top: 0; left: 0; width: 28px; margin-left: -14px; text-align: center; color: var(--muted); font: 600 12px/1.4 var(--font); }
+.crane { position: absolute; top: 0; left: 0; z-index: 6; color: var(--wait); }
+.crane svg { position: absolute; top: 0; left: 0; overflow: visible; fill: currentColor; }
+.crane circle { fill: var(--muted); }
+.crane .strut, .crane .cable, .crane .claw { fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; }
+.crane .cable { stroke-width: 2; }
+/* Turned down the page. */
+.down .belt { top: 0; left: 8px; right: auto; width: 20px; }
+.down .tread { inset: 10px 3px; background: repeating-linear-gradient(25deg, var(--surface) 0 5px, transparent 5px 14px); }
+.down .wheel.start { left: 2px; }
+.down .wheel.end { right: 2px; }

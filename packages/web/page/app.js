@@ -1,5 +1,6 @@
 // Draws what the server read. Text reaches the page through textContent alone.
 // The Now and Plans pages are in now.js, the Measures page in measures.js, the Workflows page in workflows.js.
+import { advance, busy, cardPlaces, glide, mount, stop } from "./belt.js";
 import { measuresPage, measuresQuery } from "./measures.js";
 import { nowPage, planInHash, plansPage, plansTab } from "./now.js";
 import { enter } from "./polish.js";
@@ -130,6 +131,10 @@ let asked = 0;
 
 /** Redraws only when what was read has changed, so that a chart under the pointer stays put. */
 async function refresh(picked) {
+  // While boxes move, the page they move over stays; the next read draws what came in meanwhile.
+  const same = (location.hash || "#/now") === shown;
+  if (busy() && same) return;
+  if (!same) stop();
   const mine = ++asked;
   // The list of runs was the first page once; a bookmark of it opens the Event Log.
   if (location.hash === "#/runs") history.replaceState(null, "", "#/events");
@@ -154,6 +159,13 @@ async function refresh(picked) {
     const next = JSON.stringify([hash, data, elapsing, minute]);
     // A redraw would close a list being chosen from.
     if (next === drawn || (!picked && document.activeElement?.tagName === "SELECT")) return;
+    // On the Now page the boxes move first, and the cards follow once it is redrawn.
+    const moving = page === "now" && shown === hash;
+    if (moving) {
+      await advance(data);
+      if (mine !== asked) return;
+    }
+    const cards = moving ? cardPlaces(main) : null;
     drawn = next;
     const focused = document.activeElement?.id;
     // A new table starts at its left edge, so the same page's tables go back to the column being read.
@@ -171,6 +183,8 @@ async function refresh(picked) {
     // Only on arriving, so that the poll does not keep scrolling.
     if (arrived && active) main.querySelector(".token.active")?.scrollIntoView({ block: "center" });
     main.querySelectorAll(".scroll").forEach((s, i) => { if (lefts[i]) s.scrollLeft = lefts[i]; });
+    if (page === "now") mount(main.querySelector(".line"), data.tickets);
+    if (cards) glide(main, cards);
     if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
   } catch (error) {
     if (mine !== asked) return;
