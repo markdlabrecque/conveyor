@@ -1,6 +1,7 @@
 // Unit tier: where the Now page's boxes stand and what counts as a move are plain
 // functions of two reads. The motion itself is the browser's.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 // @ts-expect-error The page's own script, served as it is.
 import { assignSpots, changes, SPOTS } from "../page/belt.js";
@@ -42,4 +43,14 @@ test("the moves between two reads: forward on the belt, back by crane, new, merg
 test("a box carries its ticket's number and its card's colour", () => {
   assert.deepEqual(["GH-7", "PLT-106", "fix"].map((ticket) => boxLabel({ ticket })), ["7", "106", "fix"]);
   assert.deepEqual(["stop", "pr", "line", "building"].map((state) => boxTone({ state })), ["stop", "yours", "idle", ""]);
+});
+
+test("the belt's +N marker has its own class, apart from the Measures button's .more", () => {
+  const css = readFileSync(new URL("../page/style.css", import.meta.url), "utf8");
+  const shared = css.match(/(^|[\s,}])\.more\s*[,{][^}]*}/g) ?? [];
+  assert.ok(shared.length > 0, "the Measures button keeps its .more rule");
+  for (const rule of shared) assert.doesNotMatch(rule, /position:\s*absolute/, rule);
+  assert.match(css, /\.belt-more\s*\{[^}]*position:\s*absolute/);
+  const belt = readFileSync(new URL("../page/belt.js", import.meta.url), "utf8");
+  assert.ok(!belt.includes('".more"') && !belt.includes('"more")'), "belt.js uses belt-more, not the shared class");
 });
