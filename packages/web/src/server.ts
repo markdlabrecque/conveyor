@@ -28,6 +28,7 @@ const FILES: { [path: string]: [string, string] } = {
   "/belt.js": ["belt.js", "text/javascript; charset=utf-8"],
   "/measures.js": ["measures.js", "text/javascript; charset=utf-8"],
   "/clutter.js": ["clutter.js", "text/javascript; charset=utf-8"],
+  "/contents.js": ["contents.js", "text/javascript; charset=utf-8"],
   "/workflows.js": ["workflows.js", "text/javascript; charset=utf-8"],
   "/ask.js": ["ask.js", "text/javascript; charset=utf-8"],
   "/answer.js": ["answer.js", "text/javascript; charset=utf-8"],
