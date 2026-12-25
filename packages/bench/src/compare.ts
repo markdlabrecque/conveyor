@@ -93,7 +93,9 @@ function resolveVariant(results: TrialResult[], name: string): { commit: string;
   return { commit: found[0]!, overrides };
 }
 
-export function compareBench(results: TrialResult[], a: string, b: string): Comparison {
+export function compareBench(all: TrialResult[], a: string, b: string): Comparison {
+  // Parked results saved by an older bench were never trials; they do not count against the model.
+  const results = all.filter((r) => r.state !== "parked");
   const [va, vb] = [resolveVariant(results, a), resolveVariant(results, b)];
   const [first, second] = [va.commit, vb.commit];
   if (variantKey(first, va.overrides) === variantKey(second, vb.overrides)) throw new Error("both names are the same commit and models");

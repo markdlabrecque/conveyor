@@ -73,7 +73,8 @@ test("saved trials are keyed by the start's hash and reused: a rerun calls no mo
   writeFileSync(path, original.replace('"run": "node --test .bench-hidden/check.mjs"', '"run": "node --test --test-reporter=tap .bench-hidden/check.mjs"'));
   try {
     const again = await runRole({ ...options, trials: 1 });
-    assert.deepEqual(again.trials.map((t) => [t.trial, t.passed]), [[1, true]]);
+    // One numbering rule for every bench trial (CNV-31): the number goes on from the highest saved at any hash, so no file name is reused.
+    assert.deepEqual(again.trials.map((t) => [t.trial, t.passed]), [[4, true]]);
     assert.notEqual(again.trials[0]!.startHash, first.trials[0]!.startHash);
     assert.equal((await savedRoleTrials(made.data, made.a, "implementer", first.model)).length, 4, "the old results keep their files");
   } finally {
