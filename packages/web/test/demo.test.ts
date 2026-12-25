@@ -1,0 +1,122 @@
+// Intent: CNV-36 - "a demo mode that can be turned on, so Foundry looks busy without real
+// work: shows a number of tickets in progress, at random stages; projects: the real ones
+// registered with Foundry; ticket names: made up, but should read like real tickets."
+// Demo mode is off unless set; sample and pilot are not taken for real projects; nothing
+// real is written, approved or started.
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { request } from "node:http";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { DEMO_TITLES, demoNow, serveView, STATIONS, STEP_STATIONS, type Now, type ViewOptions } from "@conveyor/web";
+import { sandbox } from "../../kernel/test/support.ts";
+// @ts-expect-error The page's own script, served as it is.
+import { action } from "../page/now.js";
+
+/** A seeded random, so each run of the tests sees the same tickets. */
+const seeded = (seed: number) => () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+const FITS: { [station: number]: string[] } = { 0: ["line", "held"], 1: ["planning"], 2: ["plan", "question"], 3: ["building"], 4: ["checking"], 5: ["reviewing"], 6: ["pr", "checks"] };
+const made = demoNow(["pilot", "sample", "fleet", "seymour"], seeded(7), 1_000_000_000);
+
+test("the made-up tickets sit only under real projects, never sample or pilot", () => {
+  assert.equal(made.tickets.length, 8);
+  assert.equal(made.demo, true);
+  for (const t of made.tickets) assert.ok(["fleet", "seymour"].includes(t.project), t.project);
+});
+
+test("they are spread over stations, each in a state and step that fits its station", () => {
+  assert.ok(new Set(made.tickets.map((t) => t.station)).size >= 3);
+  for (const t of made.tickets) {
+    assert.ok(t.station >= 0 && t.station < STATIONS.length);
+    assert.ok(FITS[t.station]!.includes(t.state), `${t.state} at ${STATIONS[t.station]}`);
+    if (t.step !== null) assert.equal(STEP_STATIONS[t.step], t.station);
+  }
+  assert.deepEqual(made.tickets.map((t) => t.since), made.tickets.map((t) => t.since).toSorted((a, b) => a - b));
+});
+
+test("titles are distinct and read like real tickets, and nothing links anywhere real", () => {
+  const titles = made.tickets.map((t) => t.title);
+  assert.equal(new Set(titles).size, titles.length);
+  for (const t of made.tickets) {
+    assert.ok((DEMO_TITLES as readonly string[]).includes(t.title));
+    assert.doesNotMatch(t.title, /test|demo|ticket \d/i);
+    assert.equal(t.demo, true);
+    assert.equal(t.issueUrl, null);
+    assert.equal(t.change, null);
+  }
+});
+
+test("a made-up plan has steps and files to review", () => {
+  const plans = [1, 2, 3, 4, 5, 6].flatMap((seed) => demoNow(["fleet"], seeded(seed)).tickets).filter((t) => t.state === "plan");
+  assert.ok(plans.length > 0);
+  for (const t of plans) {
+    assert.ok(t.plan!.steps.length > 0);
+    assert.ok(t.plan!.files.length > 0);
+  }
+});
+
+test("with only sample and pilot there are no tickets", () => {
+  const none = demoNow(["sample", "pilot"], seeded(1));
+  assert.deepEqual(none.tickets, []);
+  assert.equal(none.demo, true);
+});
+
+const box = sandbox();
+const servers: Awaited<ReturnType<typeof serveView>>[] = [];
+after(() => servers.forEach((s) => s.server.close()));
+const serve = async (more: Partial<ViewOptions> = {}) => {
+  const served = await serveView({ dataDir: box.data, factory: box.factory, ...more });
+  servers.push(served);
+  return (method: string, path: string, body = "") => new Promise<{ status: number; body: string }>((done, failed) => {
+    request(new URL(path, served.url), { method, headers: { "content-type": "application/json" } }, (response) => {
+      let text = "";
+      response.setEncoding("utf8").on("data", (c) => (text += c)).on("end", () => done({ status: response.statusCode!, body: text }));
+    }).on("error", failed).end(body);
+  });
+};
+
+test("without demo, /api/now is the journal's: no demo field and no tickets", async () => {
+  const ask = await serve();
+  const now: Now = JSON.parse((await ask("GET", "/api/now")).body);
+  assert.equal(now.demo, undefined);
+  assert.deepEqual(now.tickets, []);
+});
+
+test("with demo, /api/now shows the same made-up tickets under the factory's projects, and makes no journal", async () => {
+  const ask = await serve({ demo: true });
+  const first = await ask("GET", "/api/now");
+  assert.equal(first.status, 200);
+  const now: Now = JSON.parse(first.body);
+  assert.equal(now.demo, true);
+  assert.ok(now.tickets.length > 0);
+  for (const t of now.tickets) assert.ok(["greeter", "handbook"].includes(t.project), t.project);
+  assert.equal((await ask("GET", "/api/now")).body, first.body);
+  assert.equal(existsSync(join(box.data, "journal.sqlite")), false);
+});
+
+test("with demo, approving a plan is refused before anything real is asked", async () => {
+  let called = false;
+  const ask = await serve({
+    demo: true,
+    approvals: { offer: async () => null, approve: async () => { called = true; throw new Error("must not be called"); } },
+  });
+  const answer = await ask("POST", "/api/approve", JSON.stringify({ runId: "demo-0", plan: "demo-0" }));
+  assert.equal(answer.status, 409);
+  assert.match(JSON.parse(answer.body).error, /demo/);
+  assert.equal(called, false);
+});
+
+test("on the page a made-up plan offers only Review plan, and a made-up pull request no link", () => {
+  const base = { project: "greeter", ticket: "GRE-123", title: "Fix duplicate rows in the CSV export", runId: "demo-0", forge: null, issueUrl: null, change: null, demo: true };
+  assert.deepEqual(action({ ...base, state: "plan", station: 2 }), ["Review plan", "#/plans/demo-0", false]);
+  assert.equal(action({ ...base, state: "pr", station: 6 }), null);
+});
+
+test("ticket keys are unique across many seeds, even with one project", () => {
+  for (let seed = 1; seed <= 500; seed++) {
+    let x = seed;
+    const random = () => ((x = (x * 1664525 + 1013904223) % 4294967296) / 4294967296);
+    const keys = demoNow(["fleet"], random).tickets.map((t) => `${t.project}-${t.ticket}`);
+    assert.equal(new Set(keys).size, keys.length);
+  }
+});

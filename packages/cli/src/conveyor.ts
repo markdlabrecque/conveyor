@@ -42,6 +42,8 @@ const USAGE = `convey <command> [options]
                                        --allow-host <name> is one more host name the page and its Ask panel answer to, over https
                                        through a proxy on this computer such as Tailscale Serve (default: CONVEYOR_ALLOW_HOST, or
                                        none); /mcp stays on loopback names
+                                       --demo shows made-up tickets in progress under the registered projects (not sample or pilot)
+                                       on the Now and Plans pages; nothing real is started: no intake of trackers, and unfinished runs are not resumed
   serve --stdio                        the MCP server alone, on stdin and stdout
   bench list                           the cases in factory/bench
   bench run [--definitions <commit>] [--model <role>=<model>]... [--trials <n>] [--case <id,...>] [--stop-at-usd <n>] [--yes] [--json]
@@ -141,7 +143,7 @@ const { values: flags, positionals } = parseArgs({
     project: { type: "string" }, ticket: { type: "string", multiple: true }, graph: { type: "string" }, resume: { type: "boolean" },
     definitions: { type: "string" }, by: { type: "string" }, since: { type: "string" }, workflow: { type: "string" },
     compare: { type: "string" }, json: { type: "boolean" }, choice: { type: "string" }, comment: { type: "string" },
-    concurrency: { type: "string" }, "daily-cap": { type: "string" }, from: { type: "string" }, trials: { type: "string" }, case: { type: "string" }, journal: { type: "string" }, start: { type: "string" }, model: { type: "string", multiple: true }, item: { type: "string" }, "stop-at-usd": { type: "string" }, round: { type: "string" }, yes: { type: "boolean" }, run: { type: "string" }, port: { type: "string" }, "allow-host": { type: "string" }, executor: { type: "string" }, stdio: { type: "boolean" }, "otlp-endpoint": { type: "string" }, "pi-provider": { type: "string" }, "pi-thinking": { type: "string" }, name: { type: "string" }, "app-name": { type: "string" }, organization: { type: "string" }, credentials: { type: "string" },
+    concurrency: { type: "string" }, "daily-cap": { type: "string" }, from: { type: "string" }, trials: { type: "string" }, case: { type: "string" }, journal: { type: "string" }, start: { type: "string" }, model: { type: "string", multiple: true }, item: { type: "string" }, "stop-at-usd": { type: "string" }, round: { type: "string" }, yes: { type: "boolean" }, run: { type: "string" }, port: { type: "string" }, "allow-host": { type: "string" }, executor: { type: "string" }, stdio: { type: "boolean" }, demo: { type: "boolean" }, "otlp-endpoint": { type: "string" }, "pi-provider": { type: "string" }, "pi-thinking": { type: "string" }, name: { type: "string" }, "app-name": { type: "string" }, organization: { type: "string" }, credentials: { type: "string" },
     "stop-seconds": { type: "string" }, workspaces: { type: "string" }, artifacts: { type: "string" }, images: { type: "string" },
     repo: { type: "string" }, environment: { type: "string" }, branch: { type: "string" },
     "dry-run": { type: "boolean" }, apply: { type: "boolean" }, rollback: { type: "boolean" }, source: { type: "string" }, to: { type: "string" }, force: { type: "boolean" }, "move-existing": { type: "boolean" }, "no-start": { type: "boolean" }, "purge-credentials": { type: "boolean" }, renew: { type: "boolean" }, follow: { type: "boolean" }, lines: { type: "string" }, help: { type: "boolean" },
@@ -661,6 +663,7 @@ async function serveCommand(): Promise<void> {
   if (flags.stdio) {
     if (flags.port !== undefined) throw new Error("--port does not go with --stdio");
     if (flags["allow-host"] !== undefined) throw new Error("--allow-host does not go with --stdio");
+    if (flags.demo) throw new Error("--demo does not go with --stdio");
   }
   const allowHost = flags.stdio ? null : parseAllowHost(flags["allow-host"] ?? namedEnv("ALLOW_HOST"));
   // Only one process polls a factory: a second would start a second run of every ticket.
@@ -689,7 +692,7 @@ async function serveCommand(): Promise<void> {
   await ask.start();
   let intake: Intake | null = null;
   const view = viewHandler({
-    dataDir, factory: root, gitlabUrl: gitlabServer, ...(allowHost && { allowHost }),
+    dataDir, factory: root, gitlabUrl: gitlabServer, ...(allowHost && { allowHost }), demo: flags.demo === true,
     // The intake starts after the page does, and holds who may approve what.
     approvals: {
       offer: async (runId, identity) => intake?.pageOffer(runId, identity) ?? null,
@@ -706,6 +709,7 @@ async function serveCommand(): Promise<void> {
   if (loaded.length) console.log(`credentials: ${loaded.join(", ")}`);
   console.log(`bearer token: ${given ? "from the environment or a credential" : path}`);
   if (allowHost) console.log(`the web page also answers to: https://${allowHost}`);
+  if (flags.demo) console.log("demo: the page shows made-up tickets; the intake and unfinished runs are not started");
 
   let diskBytes: number | null = null;
   let polls: PollHealth[] = [];
@@ -740,7 +744,7 @@ async function serveCommand(): Promise<void> {
 
   // Every run that has not ended goes on: those a tracker started, those MCP started, those a person started.
   const store = conveyor.store;
-  for (const run of await store.runs()) {
+  for (const run of flags.demo ? [] : await store.runs()) {
     if (run.finishedAt !== null) continue;
     const project = (await conveyor.bundle(run.runId)).project;
     if (stopping) return;
@@ -751,10 +755,11 @@ async function serveCommand(): Promise<void> {
     served.scheduler.submit(run.runId);
   }
 
-  intake = await poll(served, (health) => { polls = health; flush(); }, () => stopping);
+  // In demo mode nothing real starts: no intake, and no unfinished run goes on.
+  if (!flags.demo) intake = await poll(served, (health) => { polls = health; flush(); }, () => stopping);
   if (stopping) return;
 
-  if (gitlabToken) {
+  if (gitlabToken && !flags.demo) {
     // Only a token the service was given as a credential can be renewed: there is a file to keep the new one in.
     const kept = flags.credentials && fromFile("gitlab-token") ? service.credentialStore("gitlab-token", resolve(flags.credentials)) : null;
     const watch = new TokenWatch({

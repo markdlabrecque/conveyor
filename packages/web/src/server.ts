@@ -17,7 +17,8 @@ import {
 } from "@conveyor/kernel";
 import { tailscaleLogin } from "./identity.ts";
 import { layout } from "./layout.ts";
-import { now, nowCache } from "./now.ts";
+import { demoNow } from "./demo.ts";
+import { now, nowCache, type Now } from "./now.ts";
 import { workflowList, type WorkflowList } from "./workflows.ts";
 
 const FILES: { [path: string]: [string, string] } = {
@@ -191,6 +192,8 @@ export interface ViewOptions {
   approvals?: Approvals;
   /** The user Tailscale's daemon runs as, whose connections alone may say who is asking. Root when not set. */
   proxyUid?: number;
+  /** Off unless set: /api/now then shows made-up tickets under the registered projects, and approves nothing. */
+  demo?: boolean;
 }
 
 /** A request's JSON body, or null when it is not a small JSON object. */
@@ -246,6 +249,16 @@ export function viewHandler(options: ViewOptions) {
     });
   };
 
+  // Made once per start, so the made-up tickets do not reshuffle on each read; remade if the projects could not be loaded.
+  let demo: Promise<Now> | undefined;
+  const demoTickets = () => {
+    const mine = demo ??= (async () => demoNow(options.factory ? (await workflows(options.factory)).projects.map((p) => p.id) : []))();
+    return mine.catch((error) => {
+      if (demo === mine) demo = undefined;
+      throw error;
+    });
+  };
+
   const data = async (url: URL, request: IncomingMessage): Promise<unknown> => {
     const open = journal();
     if (url.pathname === "/api/health") {
@@ -255,6 +268,7 @@ export function viewHandler(options: ViewOptions) {
     }
     if (url.pathname === "/api/runs") return open ? runList(open) : [];
     if (url.pathname === "/api/now") {
+      if (options.demo) return demoTickets();
       return open ? inProgressFor(open, request) : { tickets: [], usual: [], lastMerged: null };
     }
     if (url.pathname === "/api/measures") {
@@ -286,6 +300,9 @@ export function viewHandler(options: ViewOptions) {
       const page = pageOrigin(request.headers.host, options.allowHost);
       if (!page) return json(403, { error: "unknown host" });
       const url = new URL(request.url ?? "/", "http://127.0.0.1");
+      if (request.method === "POST" && url.pathname === "/api/approve" && options.demo) {
+        return json(409, { error: "This is a demo: made-up plans cannot be approved, and nothing was." });
+      }
       if (request.method === "POST" && url.pathname === "/api/approve" && options.approvals) {
         // Only the page itself may ask: another site's page sends its own origin.
         if (request.headers.origin !== page) return json(403, { error: "Only this page, opened through Tailscale Serve, may approve." });

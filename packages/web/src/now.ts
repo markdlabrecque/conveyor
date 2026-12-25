@@ -58,6 +58,8 @@ export interface NowTicket {
   plan?: NowPlan;
   /** Set for a waiting plan the person reading may approve here. */
   approve?: { plan: string; allows: string[] };
+  /** Set on a made-up ticket of demo mode. */
+  demo?: true;
 }
 
 export interface NowPlan { id: string; summary: string; steps: string[]; files: string[]; risks: string[] }
@@ -67,6 +69,8 @@ export interface Now {
   /** The middle time a finished ticket spent at each station, in milliseconds. */
   usual: (number | null)[];
   lastMerged: { project: string; ticket: string; at: number } | null;
+  /** Set while demo mode is on: every ticket is made up. */
+  demo?: true;
 }
 
 interface Known { manifest: Manifest; project: Bundle["project"] | null }
