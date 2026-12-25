@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
   byEitherName,
-  Engine, git, loadDefinitions, LocalExecutor, protectedFiles, SqliteJournal, stats, validate, ValidationError,
+  Engine, git, loadDefinitions, LocalExecutor, protectedFiles, SqliteJournal, standing, stats, validate, ValidationError,
   type AgentBackend, type Definitions, type EndState, type Executor, type Project, type RunState, type Ticket, type Workspace,
 } from "@conveyor/kernel";
 import { branchOf, LocalForge, TicketDeliverer } from "@conveyor/trackers";
@@ -205,7 +205,7 @@ interface TrialInput {
 
 /** The `allow:` line a thumbs-up on the newest plan stands for, or none when it lists no protected file. */
 async function allowLineOf(store: SqliteJournal, runId: string): Promise<string> {
-  const plan = (await store.steps(runId)).filter((s) => ["plan", "refine", "replan"].includes(s.step) && s.status === "succeeded").at(-1);
+  const plan = standing(await store.events(runId)).plan;
   const files = (plan?.output as { files?: unknown } | null | undefined)?.files;
   const found = protectedFiles({}, Array.isArray(files) ? files.filter((f): f is string => typeof f === "string") : []);
   return found.length ? `allow: ${found.join(", ")}` : "";
@@ -223,21 +223,19 @@ export async function driveAnswering(input: {
   const answers: TrialResult["answers"] = [];
   let unanswered: string | null = null;
   for (let round = 0; state === "waiting" && unanswered === null && round < 20; round++) {
-    const open = (await store.gates(runId)).filter((g) => g.answeredAt === null);
-    if (!open.length) break;
-    for (const gate of open) {
-      const answer = answerFor(c.answers, gate);
-      if (!answer) {
-        unanswered = `"${gate.step}" waits for an answer no rule in the case gives`;
-        break;
-      }
-      const { choice, rule } = answer;
-      answers.push({ step: gate.step, choice, rule, ...(answer.text !== undefined && { text: answer.text }) });
-      // An approval is the thumbs-up of the standard setting: it allows exactly the protected files the plan lists.
-      // Any other choice carries its rule's words: the answer to a question, or the reason a plan is rejected.
-      await engine.answerGate(runId, gate.step, choice, choice === "approve" ? await allowLineOf(store, runId) : answer.text ?? "");
+    const gate = standing(await store.events(runId)).gate;
+    if (!gate) break;
+    const answer = answerFor(c.answers, gate);
+    if (!answer) {
+      unanswered = `"${gate.step}" waits for an answer no rule in the case gives`;
+      break;
     }
-    if (unanswered === null) state = await input.drive(runId);
+    const { choice, rule } = answer;
+    answers.push({ step: gate.step, choice, rule, ...(answer.text !== undefined && { text: answer.text }) });
+    // An approval is the thumbs-up of the standard setting: it allows exactly the protected files the plan lists.
+    // Any other choice carries its rule's words: the answer to a question, or the reason a plan is rejected.
+    await engine.answerGate(runId, gate.step, choice, choice === "approve" ? await allowLineOf(store, runId) : answer.text ?? "");
+    state = await input.drive(runId);
   }
   // Nobody will answer, so the run is closed and its workspace removed; the trial ended at the question.
   if (unanswered !== null) {

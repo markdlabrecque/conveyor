@@ -2,8 +2,8 @@
 // in progress from when Conveyor takes it until its pull or merge request is merged
 // or closed; a stopped one stays until it is started again or closed, and a
 // cancelled one leaves. The page places each at its station and draws it.
-import type { Artifacts, Bundle, Event, GateRow, Manifest, RunRow, SqliteJournal, StepRow } from "@conveyor/kernel";
-import { CAP_REASON, hashOf, projectTicketNumber } from "@conveyor/kernel";
+import type { Artifacts, Bundle, Event, GateRow, Manifest, RunRow, RunStanding, SqliteJournal, StepRow } from "@conveyor/kernel";
+import { planId, projectTicketNumber, runKind, standing } from "@conveyor/kernel";
 
 /** The stations of the line, in order. */
 export const STATIONS = ["In line", "Plan", "Your answer", "Build", "Check", "Review", "Pull request"] as const;
@@ -81,7 +81,7 @@ interface Ended { finishedAt: number; times: (number | null)[]; mergedAt: number
 export interface NowCache { known: Map<string, Known>; ended: Map<string, Ended> }
 export const nowCache = (): NowCache => ({ known: new Map(), ended: new Map() });
 
-const isRevision = (run: RunRow) => run.workflow.startsWith("revise-");
+const isRevision = (run: RunRow) => runKind(run.workflow) !== "new";
 const stopped = (run: RunRow) => run.state === "needs_person" || run.state === "failed";
 const short = (text: unknown) => (typeof text === "string" && text ? (text.length > 420 ? `${text.slice(0, 420)}…` : text) : null);
 const firstLine = (text: string | null) => short(text?.split("\n")[0]);
@@ -129,52 +129,41 @@ function changeOf(events: Event[]): NowTicket["change"] {
 type Position = Pick<NowTicket, "state" | "station" | "step" | "since" | "resumeAt" | "text" | "plan">;
 const strings = (value: unknown): string[] => (Array.isArray(value) && value.every((v) => typeof v === "string") ? value : []);
 
-/** Where a run that has not ended stands. */
-function live(run: RunRow, events: Event[], steps: StepRow[], gates: GateRow[]): Position {
+/** Where a run that has not ended stands, in the page's words. */
+function live(run: RunRow, events: Event[], where: RunStanding): Position {
   const at = (state: NowState, station: number, step: string | null, since: number, text: string | null = null, resumeAt: number | null = null): Position =>
     ({ state, station, step, since, text, resumeAt });
-  const output = (names: string[]) =>
-    steps.filter((s) => names.includes(s.step) && s.status === "succeeded").at(-1)?.output as
-      { summary?: string; question?: string; steps?: unknown; files?: unknown; risks?: unknown } | null | undefined;
-  const open = gates.find((g) => g.answeredAt === null);
-  if (open) {
-    const plan = output(["plan", "refine", "replan"]);
-    if (open.step === "approve") {
-      // The same id as planId in trackers/src/intake.ts, which POST /api/approve checks.
-      const id = hashOf({ run: run.runId, step: open.step, visit: open.visit, question: open.question }).slice(0, 10);
-      const summary = plan?.summary ?? open.question;
-      return { ...at("plan", YOU, open.step, open.openedAt, short(summary)),
-        plan: { id, summary, steps: strings(plan?.steps), files: strings(plan?.files), risks: strings(plan?.risks) } };
+  const { gate, hold, answered } = where;
+  if (gate) {
+    const plan = where.plan?.output as { summary?: string; question?: string; steps?: unknown; files?: unknown; risks?: unknown } | null | undefined;
+    if (gate.step === "approve") {
+      const summary = plan?.summary ?? gate.question;
+      return { ...at("plan", YOU, gate.step, gate.openedAt, short(summary)),
+        plan: { id: where.plan?.id ?? planId(run, gate), summary, steps: strings(plan?.steps), files: strings(plan?.files), risks: strings(plan?.risks) } };
     }
-    if (open.step === "clarify") return at("question", YOU, open.step, open.openedAt, short(plan?.question ?? open.question));
-    return at("protected", YOU, open.step, open.openedAt, short(open.question));
+    if (gate.step === "clarify") return at("question", YOU, gate.step, gate.openedAt, short(plan?.question ?? gate.question));
+    return at("protected", YOU, gate.step, gate.openedAt, short(gate.question));
   }
-  const started = steps.toSorted((a, b) => a.startedAt - b.startedAt);
-  const last = started.at(-1);
-  if (run.state === "parked") {
-    const parked = events.findLast((e) => e.type === "run.parked")!;
-    const step = String(parked.payload.step ?? last?.step ?? "");
-    return at("paused", stationOf(step), step, parked.at, firstLine(run.reason), run.resumeAt ?? null);
+  if (hold?.parked) {
+    const step = hold.step ?? where.current?.step ?? where.last?.step ?? "";
+    return at("paused", stationOf(step), step, hold.since, firstLine(hold.reason), hold.resumeAt);
   }
-  if (run.state === "queued" && run.reason?.startsWith(CAP_REASON)) {
-    return at("held", LINE, null, events.findLast((e) => e.type === "run.held")!.at, run.reason);
-  }
+  if (hold) return at("held", LINE, null, hold.since, hold.reason);
   // Answered, and not yet taken up again: the engine still calls the run waiting.
-  const answered = gates.filter((g) => g.answeredAt !== null).sort((a, b) => a.answeredAt! - b.answeredAt!).at(-1);
   if (run.state === "waiting" && answered) {
     const approved = answered.step === "approve" && answered.choice === "approve";
     const next = approved ? BUILD : answered.step === "protect" ? CHECK : answered.step === "protectCheck" ? REVIEW : PLAN;
-    return at(approved ? "approved" : "line", next, null, answered.answeredAt!);
+    return at(approved ? "approved" : "line", next, null, answered.at);
   }
   if (run.state === "queued") {
     const retried = events.findLast((e) => e.type === "run.retried");
     return at("line", LINE, null, retried?.at ?? run.createdAt);
   }
-  const current = started.findLast((s) => s.status === "running" || s.status === "waiting");
+  const { current, last } = where;
   const step = current ?? last;
   // Before its first step a run is provisioning; between two it is at the one it finished.
   const station = step ? stationOf(step.step) : isRevision(run) ? BUILD : PLAN;
-  const since = current?.startedAt ?? last?.finishedAt ?? events.findLast((e) => e.type === "run.started" || e.type === "run.resumed")?.at ?? run.createdAt;
+  const since = current?.startedAt ?? last?.at ?? events.findLast((e) => e.type === "run.started" || e.type === "run.resumed")?.at ?? run.createdAt;
   return at(station === YOU || station === LINE ? "planning" : WORKING[station]!, station === YOU ? PLAN : station, step?.step ?? null, since);
 }
 
@@ -188,7 +177,7 @@ const stop = (run: RunRow, steps: StepRow[]): Position => {
 function delivered(base: RunRow, events: Event[], revisions: RunRow[], stepsOf: (runId: string) => StepRow[]): Position & { runId: string } {
   const observed = events.findLast((e) => e.type === "change.observed");
   const done = revisions.filter((r) => r.state === "delivered");
-  const newest = revisions.filter((r) => !r.workflow.endsWith("catch-up")).at(-1);
+  const newest = revisions.filter((r) => runKind(r.workflow) === "revision").at(-1);
   if (newest && stopped(newest) && !done.some((r) => r.createdAt > newest.createdAt) && !(observed && observed.at > newest.finishedAt!)) {
     return { ...stop(newest, stepsOf(newest.runId)), runId: newest.runId };
   }
@@ -262,7 +251,7 @@ export async function now(store: SqliteJournal, artifacts: Artifacts, cache: Now
     let position: Position & { runId: string };
     let revision: number | null = null;
     if (base.finishedAt === null) {
-      position = { ...live(base, events, stepsOf(base.runId), gates.get(base.runId) ?? []), runId: base.runId };
+      position = { ...live(base, events, standing(events)), runId: base.runId };
     } else if (!source) {
       // Nothing follows this ticket, so nothing would ever take it off the page once its run has ended.
       continue;
@@ -272,9 +261,9 @@ export async function now(store: SqliteJournal, artifacts: Artifacts, cache: Now
       position = { ...stop(base, stepsOf(base.runId)), runId: base.runId };
     } else if (underWay) {
       const its = await store.events(underWay.runId);
-      position = { ...live(underWay, its, stepsOf(underWay.runId), gates.get(underWay.runId) ?? []), runId: underWay.runId };
-      const revise = (await known(store, artifacts, cache, underWay.runId, its)).manifest.ticket.revise;
-      if (revise && !revise.catchUp) revision = revise.round;
+      const where = standing(its);
+      position = { ...live(underWay, its, where), runId: underWay.runId };
+      if (where.revision && !where.revision.catchUp) revision = where.revision.round;
     } else position = delivered(base, events, revisions, stepsOf);
 
     const issueUrl = issueLink(source, gitlabUrl);

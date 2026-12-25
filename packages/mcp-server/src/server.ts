@@ -3,8 +3,8 @@
 import { fromJsonSchema, McpServer, ResourceNotFoundError, ResourceTemplate, type ServerContext } from "@modelcontextprotocol/server";
 import {
   bothNames, byEitherName,
-  compare, GROUPS, loadDefinitions, parseSince, parseTraceparent, stats, validate, ValidationError, VERSION, workflowOf, workflowsOf, workflowTitle,
-  type Definitions, type Group, type RunRow, type StepRow, type Ticket,
+  compare, GROUPS, loadDefinitions, parseSince, parseTraceparent, standing, stats, validate, ValidationError, VERSION, workflowOf, workflowsOf, workflowTitle,
+  type Definitions, type Group, type RunRow, type Ticket,
 } from "@conveyor/kernel";
 import { askTools } from "@conveyor/ask";
 import type { Conveyor } from "./conveyor.ts";
@@ -74,9 +74,10 @@ export function createServer({ engine, root, scheduler, check }: Conveyor): McpS
 
   const openGates = async (runId?: string) => {
     const open = [];
-    for (const gate of await engine.store.gates(runId)) {
-      if (gate.answeredAt !== null || (await engine.store.run(gate.runId))?.finishedAt) continue;
-      open.push({ run_id: gate.runId, step: gate.step, question: gate.question, choices: gate.choices, expiresAt: new Date(gate.expiresAt).toISOString() });
+    for (const run of await engine.store.runs()) {
+      if ((runId !== undefined && run.runId !== runId) || run.finishedAt !== null) continue;
+      const gate = standing(await engine.store.events(run.runId)).gate;
+      if (gate) open.push({ run_id: gate.runId, step: gate.step, question: gate.question, choices: gate.choices, expiresAt: new Date(gate.expiresAt).toISOString() });
     }
     return open;
   };
@@ -86,9 +87,9 @@ export function createServer({ engine, root, scheduler, check }: Conveyor): McpS
     if ((await openGates(runId)).length) await scheduler.settled(runId);
   };
 
-  const position = (run: RunRow, steps: StepRow[]) => {
-    const current = run.finishedAt === null ? steps.findLast((s) => s.finishedAt === null) : undefined;
-    return current ? { step: current.step, status: current.status, visit: current.visit, attempt: current.attempts } : null;
+  const position = async (run: RunRow) => {
+    const current = run.finishedAt === null ? standing(await engine.store.events(run.runId)).current : null;
+    return current ? { step: current.step, status: current.status, visit: current.visit, attempt: current.attempt } : null;
   };
 
   tool<{ project: string; ticket: Partial<Ticket> & { id: string; title: string }; commit?: string }>(
@@ -122,7 +123,7 @@ export function createServer({ engine, root, scheduler, check }: Conveyor): McpS
       const run = await existing(run_id);
       const steps = await engine.store.steps(run_id);
       return {
-        run, position: position(run, steps), manifest: await engine.manifest(run_id), steps,
+        run, position: await position(run), manifest: await engine.manifest(run_id), steps,
         gates: await openGates(run_id), resources: resources(run_id),
       };
     },
@@ -280,7 +281,7 @@ export function createServer({ engine, root, scheduler, check }: Conveyor): McpS
         }
         return {
           commit: run.definitions, graph: workflow, mermaid: mermaid(workflow, steps),
-          run: { run_id: run.runId, state: run.state, position: position(run, rows), steps },
+          run: { run_id: run.runId, state: run.state, position: await position(run), steps },
         };
       }
       if (!args.workflow) throw new Error("give a workflow id or a run_id");

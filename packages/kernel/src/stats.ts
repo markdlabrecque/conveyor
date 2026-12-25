@@ -1,6 +1,6 @@
 // The measures, computed from the journal's projections.
 import { bothNames } from "./names.ts";
-import { CAP_REASON } from "./scheduler.ts";
+import { standing } from "./standing.ts";
 import type { Event, GateRow, JournalStore, RunRow, StepRow } from "./journal.ts";
 
 export const GROUPS = ["workflow", "step", "project", "model", "commit", "approval"] as const;
@@ -16,7 +16,7 @@ export interface RunMeasures {
   cancelled: number;
   /** Runs stopped by a usage limit, which go on by themselves. */
   parked: number;
-  /** Runs held back by the daily cap. */
+  /** Queued runs held back by the daily cap or an unreachable model. */
   held: number;
   /** Delivered against needs_person and failed. */
   deliveryRate: number | null;
@@ -99,7 +99,7 @@ export const outcomeOf = (events: Event[]): Outcome | null => {
 
 const fixRoundsOf = (steps: StepRow[]) => new Set(steps.filter((s) => s.round > 0).map((s) => `${s.loop} ${s.round}`)).size;
 
-function runMeasures(runs: RunRow[], steps: StepRow[], gates: GateRow[], outcomes: Map<string, Outcome>): RunMeasures {
+function runMeasures(runs: RunRow[], steps: StepRow[], gates: GateRow[], outcomes: Map<string, Outcome>, held: Set<string>): RunMeasures {
   const decided = runs.flatMap((r) => outcomes.get(r.runId) ?? []);
   const ended = runs.filter((r) => r.finishedAt !== null);
   const count = (state: string) => runs.filter((r) => r.state === state).length;
@@ -112,7 +112,7 @@ function runMeasures(runs: RunRow[], steps: StepRow[], gates: GateRow[], outcome
     failed: count("failed"),
     cancelled: count("cancelled"),
     parked: count("parked"),
-    held: runs.filter((r) => r.state === "queued" && r.reason?.startsWith(CAP_REASON)).length,
+    held: runs.filter((r) => held.has(r.runId)).length,
     deliveryRate: share(ended.filter((r) => r.state !== "cancelled"), (r) => r.state === "delivered"),
     merged: decided.filter((o) => o.state === "merged").length,
     closedUnmerged: decided.filter((o) => o.state === "closed").length,
@@ -225,6 +225,11 @@ export async function stats(store: JournalStore, by: Group[] = ["workflow"], fil
     const outcome = run.state === "delivered" ? outcomeOf(await store.events(run.runId)) : null;
     if (outcome) outcomes.set(run.runId, outcome);
   }
+  const held = new Set<string>();
+  for (const run of runs) {
+    const hold = run.state === "queued" ? standing(await store.events(run.runId)).hold : null;
+    if (hold && !hold.parked) held.add(run.runId);
+  }
 
   // How each run's plan was approved: by a person ("person"), by an approver's label ("label"), or never asked ("none").
   const approvals = new Map<string, string>();
@@ -268,7 +273,7 @@ export async function stats(store: JournalStore, by: Group[] = ["workflow"], fil
     spentLast24hUsd: await store.spent(Date.now() - 86_400_000),
     runs: runRows.map(({ group: g, items }) => {
       const ids = new Set(items.map((r) => r.runId));
-      return { group: g, measures: runMeasures(items, steps.filter((s) => ids.has(s.runId)), gates.filter((x) => ids.has(x.runId)), outcomes) };
+      return { group: g, measures: runMeasures(items, steps.filter((s) => ids.has(s.runId)), gates.filter((x) => ids.has(x.runId)), outcomes, held) };
     }),
     steps: stepRows.map(({ group: g, items }) => ({ group: g, measures: stepMeasures(items, gates) })),
   };

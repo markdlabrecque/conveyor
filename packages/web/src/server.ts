@@ -12,8 +12,8 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import {
   bothNames,
-  Artifacts, formatMeasure, healthLine, loadDefinitions, pageOrigin, queue, readHealth, revParse, runFigures, SqliteJournal, stats, ticketMatches,
-  type Bundle, type Manifest, type RunRow, type StepRow,
+  Artifacts, formatMeasure, healthLine, loadDefinitions, pageOrigin, queue, readHealth, revParse, runFigures, runKind, SqliteJournal, standing, stats, ticketMatches,
+  type Bundle, type Manifest, type RunRow,
 } from "@conveyor/kernel";
 import { tailscaleLogin } from "./identity.ts";
 import { layout } from "./layout.ts";
@@ -59,13 +59,13 @@ const cells = (names: readonly string[], measures: object | null) =>
     return [name, { value, text: formatMeasure(name, value) }];
   }));
 
-const inProgress = (step: StepRow) => step.status === "running" || step.status === "waiting";
-const currentStep = (run: RunRow, steps: StepRow[]) =>
-  run.finishedAt === null ? steps.filter((s) => s.runId === run.runId).findLast(inProgress) : undefined;
+const inProgress = (step: { status: string }) => step.status === "running" || step.status === "waiting";
+/** The step an unfinished run is at; only those runs' events are read. */
+const currentStep = async (store: SqliteJournal, run: RunRow) =>
+  run.finishedAt === null ? standing(await store.events(run.runId)).current : null;
 
 async function runList(store: SqliteJournal) {
-  const steps = await store.steps();
-  return (await store.runs()).reverse().map((run) => ({ ...run, current: currentStep(run, steps)?.step ?? null }));
+  return Promise.all((await store.runs()).reverse().map(async (run) => ({ ...run, current: (await currentStep(store, run))?.step ?? null })));
 }
 
 async function runView(store: SqliteJournal, artifacts: Artifacts, key: string) {
@@ -78,7 +78,7 @@ async function runView(store: SqliteJournal, artifacts: Artifacts, key: string) 
   const rows = await store.steps(runId);
   const measured = await stats(store, ["step"], { run: runId });
   const whole = await stats(store, ["workflow"], { run: runId });
-  const current = currentStep(run, rows);
+  const current = await currentStep(store, run);
   const graph = layout(bundle.workflow);
   const steps = Object.fromEntries(Object.keys(bundle.workflow.steps).map((id) => {
     const visits = rows.filter((r) => r.step === id);
@@ -114,7 +114,7 @@ const gitLines = (factory: string | undefined, args: string[]) =>
 const isCommit = (id: string) => /^[0-9a-f]{7,64}$/.test(id);
 const commitOf = (run: { definitions: string | null }) => run.definitions ?? "unpinned";
 /** A revision changes a merge request that is already open; every other workflow takes a new ticket. */
-const kindOf = (workflow: string) => (workflow.startsWith("revise-") ? "revision" : "new");
+const kindOf = (workflow: string) => (runKind(workflow) === "new" ? "new" : "revision");
 
 /** A commit's time and subject never change, so git is asked once. */
 const commitLines = new Map<string, string>();

@@ -6,13 +6,12 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { hashOf, type Json } from "@conveyor/kernel";
+import { hashOf, PLAN_STEPS, type Json } from "@conveyor/kernel";
 import { loadCases, type BenchCase } from "../cases.ts";
 import { missed, type Expects } from "./expects.ts";
 import { startsDir, type StartDef } from "./start.ts";
 
 /** The steps whose answer is a plan: `refine` and `replan` revise `plan`, and the newest of the three is the one that was approved. */
-const PLAN_STEPS = ["plan", "refine", "replan"];
 
 interface JournalStep { step: string; visit: number; status: string; startedAt: number; output: Json }
 

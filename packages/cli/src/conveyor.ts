@@ -11,7 +11,7 @@ import {
 } from "@conveyor/bench";
 import {
   acquire, Artifacts, checkProject, MERGED_LOOKED_AT, clean as cleanUp, compare, diskUsed, durationMs, Engine, formatCheck, formatMeasure, gateLimitMs, GROUPS, healthLine, loadDefinitions, lockPath, LocalExecutor, migrateTickets,
-  DEFAULT_CONCURRENCY, parseAllowHost, parseSince, parseTicket, queue, readHealth, type TokenHealth, replay, repoPath, Scheduler, SqliteJournal, stats, ticketPrefixOf, byEitherName, dropEnv, factoryHolder, namedEnv, namedFolder, otherTicketPrefix, validate, ValidationError, VERSION, workflowOf, writeHealth,
+  DEFAULT_CONCURRENCY, parseAllowHost, parseSince, parseTicket, queue, readHealth, type TokenHealth, replay, repoPath, Scheduler, SqliteJournal, standing, stats, ticketPrefixOf, byEitherName, dropEnv, factoryHolder, namedEnv, namedFolder, otherTicketPrefix, validate, ValidationError, VERSION, workflowOf, writeHealth,
   type Executor, type Group, type PollHealth, type Project, type Workflow,
 } from "@conveyor/kernel";
 import { McpSteps, writeLock } from "@conveyor/mcp-steps";
@@ -1062,9 +1062,9 @@ async function main(): Promise<number> {
     case "gate": {
       const conveyor = engine();
       if (first === "list") {
-        for (const gate of await conveyor.store.gates()) {
-          if (gate.answeredAt !== null || (await conveyor.store.run(gate.runId))?.finishedAt) continue;
-          console.log(`${gate.runId}  ${gate.step}  [${gate.choices.join("|")}]  ${gate.question}`);
+        for (const run of await conveyor.store.runs()) {
+          const gate = run.finishedAt === null ? standing(await conveyor.store.events(run.runId)).gate : null;
+          if (gate) console.log(`${gate.runId}  ${gate.step}  [${gate.choices.join("|")}]  ${gate.question}`);
         }
         return 0;
       }

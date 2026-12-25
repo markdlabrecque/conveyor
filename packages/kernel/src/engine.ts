@@ -24,7 +24,7 @@ import type { Loaded } from "./load.ts";
 import { classify, type ErrorClass } from "./errors.ts";
 import { exportTrace, traceparent } from "./otel.ts";
 import { route, type Decision } from "./router.ts";
-import { OUTAGE_REASON } from "./scheduler.ts";
+import { finals, OUTAGE_REASON, standing } from "./standing.ts";
 import { asJson, changeSize, evaluate, redact, sizeBefore, targetOf, tooBig, type ChangeLimits, type RuleInput } from "./rules.ts";
 import { mismatch, outputSchema } from "./schema.ts";
 import type {
@@ -125,19 +125,6 @@ export class ValidationError extends Error {
     super(`definitions are not valid:\n${errors.map((e) => `  ${e}`).join("\n")}`);
     this.errors = errors;
   }
-}
-
-/**
- * The final step finishes that still count. A retry keeps the first `keep` of them
- * and the steps after it start over; the events themselves stay in the journal.
- */
-export function finals(events: Event[]): Event[] {
-  const kept: Event[] = [];
-  for (const e of events) {
-    if (e.type === "step.finished" && e.payload.final) kept.push(e);
-    else if (e.type === "run.retried") kept.length = Math.min(kept.length, e.payload.keep);
-  }
-  return kept;
 }
 
 /**
@@ -499,10 +486,10 @@ export class Engine {
     const release = await this.store.claim(runId);
     if (!release) throw new Error(`run "${runId}" is busy in another process`);
     try {
-      const gate = (await this.store.gates(runId)).find((g) => g.step === step && g.answeredAt === null);
-      if (!gate || (await this.store.run(runId))?.finishedAt) throw new Error(`run "${runId}" is not waiting at "${step}"`);
+      const gate = standing(await this.store.events(runId)).gate;
+      if (gate?.step !== step || (await this.store.run(runId))?.finishedAt) throw new Error(`run "${runId}" is not waiting at "${step}"`);
       if (!gate.choices.includes(choice)) throw new Error(`"${choice}" is not one of: ${gate.choices.join(", ")}`);
-      if (Date.now() > gate.expiresAt) throw new Error(`the gate "${step}" has expired; resume the run to end it`);
+      if (gate.expired) throw new Error(`the gate "${step}" has expired; resume the run to end it`);
       await this.store.append(runId, { type: "gate.answered", step, payload: { visit: gate.visit, choice, comment, ...(traceparent && { traceparent }) } });
     } finally {
       await release();
@@ -724,7 +711,7 @@ export class Engine {
         const why = lost ? `${OUTAGE_REASON} at "${id}": ${redact(result.error!).split("\n")[0]!.slice(0, 300)}` : `usage limit at "${id}"`;
         await this.store.append(runId, {
           type: "run.parked", step: id, attempt,
-          payload: { visit, step: id, resumeAt: result.resumeAt, reason: `${why}; goes on at ${new Date(result.resumeAt!).toISOString()}` },
+          payload: { visit, step: id, cause: lost ? "outage" : "limit", resumeAt: result.resumeAt, reason: `${why}; goes on at ${new Date(result.resumeAt!).toISOString()}` },
         });
         return "parked";
       }
