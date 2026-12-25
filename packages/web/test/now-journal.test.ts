@@ -55,7 +55,8 @@ test("after a retry from the plan the page shows the new plan, with the id Appro
     { type: "run.finished", payload: { state: "needs_person", reason: "no answer before the timeout" } },
     { type: "run.retried", payload: { keep: 0, from: "plan" } }, { type: "run.started" },
     ...step("plan", 1, { summary: "C", steps: ["c"] }),
-    ...opened(1),
+    // A poll has posted the new plan on its ticket, so it is the person's (CNV-53).
+    ...opened(1), { type: "ticket.asked", step: "approve", payload: { visit: 1 } },
   ]);
   const gate = events.findLast((e) => e.type === "gate.opened")!;
   assert.equal(ticket.state, "plan");

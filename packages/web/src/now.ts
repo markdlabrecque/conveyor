@@ -129,16 +129,19 @@ function changeOf(events: Event[]): NowTicket["change"] {
 type Position = Pick<NowTicket, "state" | "station" | "step" | "since" | "resumeAt" | "text" | "plan">;
 const strings = (value: unknown): string[] => (Array.isArray(value) && value.every((v) => typeof v === "string") ? value : []);
 
-/** Where a run that has not ended stands, in the page's words. */
-function live(run: RunRow, events: Event[], where: RunStanding): Position {
+/** Where a run that has not ended stands, in the page's words. `polled` says a poll follows its ticket. */
+function live(run: RunRow, events: Event[], where: RunStanding, polled: boolean): Position {
   const at = (state: NowState, station: number, step: string | null, since: number, text: string | null = null, resumeAt: number | null = null): Position =>
     ({ state, station, step, since, text, resumeAt });
   const { gate, hold, answered } = where;
   if (gate) {
     const plan = where.plan?.output as { summary?: string; question?: string; steps?: unknown; files?: unknown; risks?: unknown } | null | undefined;
     if (gate.step === "approve") {
+      // The Approve button refuses a plan until a poll has posted it on its ticket (`#pageGate` in intake.ts).
+      const posted = events.findLast((e) => e.type === "ticket.asked" && e.step === gate.step && e.payload.visit === gate.visit);
+      if (polled && !posted) return at("planning", PLAN, gate.step, gate.openedAt);
       const summary = plan?.summary ?? gate.question;
-      return { ...at("plan", YOU, gate.step, gate.openedAt, short(summary)),
+      return { ...at("plan", YOU, gate.step, posted?.at ?? gate.openedAt, short(summary)),
         plan: { id: where.plan?.id ?? planId(run, gate), summary, steps: strings(plan?.steps), files: strings(plan?.files), risks: strings(plan?.risks) } };
     }
     if (gate.step === "clarify") return at("question", YOU, gate.step, gate.openedAt, short(plan?.question ?? gate.question));
@@ -251,7 +254,7 @@ export async function now(store: SqliteJournal, artifacts: Artifacts, cache: Now
     let position: Position & { runId: string };
     let revision: number | null = null;
     if (base.finishedAt === null) {
-      position = { ...live(base, events, standing(events)), runId: base.runId };
+      position = { ...live(base, events, standing(events), source !== null), runId: base.runId };
     } else if (!source) {
       // Nothing follows this ticket, so nothing would ever take it off the page once its run has ended.
       continue;
@@ -262,7 +265,7 @@ export async function now(store: SqliteJournal, artifacts: Artifacts, cache: Now
     } else if (underWay) {
       const its = await store.events(underWay.runId);
       const where = standing(its);
-      position = { ...live(underWay, its, where), runId: underWay.runId };
+      position = { ...live(underWay, its, where, source !== null), runId: underWay.runId };
       if (where.revision && !where.revision.catchUp) revision = where.revision.round;
     } else position = delivered(base, events, revisions, stepsOf);
 
