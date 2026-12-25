@@ -64,6 +64,8 @@ function status(ticket) {
 export function action(ticket) {
   const { state, issueUrl, change } = ticket;
   if (state === "plan") return ["Review plan", `#/plans/${ticket.runId}`, false];
+  // A made-up ticket has no tracker or change request to open.
+  if (ticket.demo) return null;
   if (state === "question" || state === "protected") return issueUrl && [`Answer on ${forge(ticket)}`, issueUrl, true];
   if (state === "stop") return issueUrl && ["Open ticket", issueUrl, true];
   if (!["conflict", "checks", "pr"].includes(state) || !change) return null;
@@ -133,7 +135,7 @@ function token(ticket, { onPlans = false, active = false } = {}) {
   const attributes = onPlans ? { class: `token${tone}${active ? " active" : ""}`, id: `p-${ticket.runId}`, ...(active ? { "aria-current": "true" } : {}) } : { class: `token${tone}`, "data-key": key };
   return h("div", attributes,
     url ? h("a", { class: "id", href: url, target: "_blank", rel: "noreferrer", "aria-label": `${id} in the tracker` }, id) : h("span", { class: "id" }, id),
-    onPlans ? h("span", { class: "title" }, ticket.title || ticket.ticket) : h("a", { class: "title", id: `t-${key}`, href: `#/runs/${ticket.runId}` }, ticket.title || ticket.ticket),
+    onPlans || ticket.demo ? h("span", { class: "title" }, ticket.title || ticket.ticket) : h("a", { class: "title", id: `t-${key}`, href: `#/runs/${ticket.runId}` }, ticket.title || ticket.ticket),
     h("span", { class: "status" }, `${status(ticket)} · ${duration(Date.now() - ticket.since)}`),
     // A ticket's own buttons and links go here.
     move ? h("span", { class: "acts" }, h("a", { id: `a-${key}`, href: move[1], ...(move[2] ? { target: "_blank", rel: "noreferrer" } : {}), "aria-label": `${move[0]}: ${ticket.title}` }, move[0])) : null,
@@ -145,7 +147,11 @@ function token(ticket, { onPlans = false, active = false } = {}) {
     ] : []));
 }
 
-export function nowPage({ tickets, usual, lastMerged }) {
+/** The page's heading, marked while demo mode is on. */
+const heading = (text, demo) => h("h2", {}, text, demo ? h("span", { class: "demo-badge" }, "Demo") : null);
+const DEMO_LEAD = "Demo mode: these tickets are made up; no real work is under way. ";
+
+export function nowPage({ tickets, usual, lastMerged, demo }) {
   const merged = lastMerged
     ? `The last ticket, ${named(lastMerged.project)} ${lastMerged.ticket}, was merged ${duration(Date.now() - lastMerged.at)} ago. ` : "";
   const lead = tickets.length
@@ -163,22 +169,22 @@ export function nowPage({ tickets, usual, lastMerged }) {
     return node;
   });
   return [
-    h("h2", {}, "Tickets in progress across all projects"),
+    heading("Tickets in progress across all projects", demo),
     tickets.length ? null : h("p", { class: "nothing" }, "Nothing is in progress"),
-    h("p", { class: "lead" }, lead),
+    h("p", { class: "lead" }, `${demo ? DEMO_LEAD : ""}${lead}`),
     h("div", { class: "line" }, h("div", { class: "loop", "aria-hidden": "true" }, h("span", {}, "a revision goes back to Build")), ...stations),
   ].filter(Boolean);
 }
 
-export function plansPage({ tickets }, activeRunId = null) {
+export function plansPage({ tickets, demo }, activeRunId = null) {
   const pending = pendingPlans(tickets);
   if (!pending.length) {
-    return [h("h2", {}, "Plans waiting for approval"),
+    return [heading("Plans waiting for approval", demo),
       h("p", { class: "nothing" }, "No plan waits for approval."),
       h("p", { class: "lead" }, h("a", { href: "#/now" }, "See the tickets in progress"))];
   }
   return [
-    h("h2", {}, "Plans waiting for approval"),
+    heading("Plans waiting for approval", demo),
     h("p", { class: "lead" }, `${count(pending.length, "plan")} waiting, the longest wait first. Approving starts the build and goes back to Now.`),
     h("div", { class: "plans" }, ...pending.map((t) => token(t, { onPlans: true, active: t.runId === activeRunId }))),
   ];

@@ -1,0 +1,87 @@
+// Demo mode: made-up tickets in progress, so the Now and Plans pages look busy without
+// real work. Every title, number, plan, question and usual time here is made up on
+// purpose, and shown only when `convey serve --demo` is on. Nothing is written to the
+// journal or a tracker, and no run is started.
+import { STATIONS, STEP_STATIONS, type Now, type NowState, type NowTicket } from "./now.ts";
+
+/** Made-up titles that read like real tickets. Demo content only. */
+export const DEMO_TITLES = [
+  "Fix duplicate rows in the CSV export",
+  "Add retry with backoff to the webhook sender",
+  "Show the last sync time on the dashboard",
+  "Trim whitespace from email addresses at sign-up",
+  "Paginate the audit log API",
+  "Keep the sidebar collapsed after a reload",
+  "Handle daylight saving time in the weekly report",
+  "Return 404 instead of 500 for a missing invoice",
+  "Add a dark theme to the settings page",
+  "Speed up the search index rebuild",
+  "Remove the deprecated v1 billing endpoint",
+  "Validate the postcode before saving an address",
+  "Log the request id with every error",
+  "Sort the project list by last activity",
+  "Allow uploading PNG avatars up to 5 MB",
+  "Fix the broken link in the password reset email",
+  "Cache the exchange rates for an hour",
+  "Make the date picker start on Monday",
+  "Add an index on orders.customer_id",
+  "Stop sending reminders for cancelled bookings",
+  "Show a warning before deleting a shared folder",
+  "Upgrade the image resizer to the new library",
+  "Escape quotes in exported report names",
+  "Add keyboard shortcuts to the review screen",
+  "Count only active users in the seat limit",
+  "Explain the rate limit in the 429 response",
+  "Retry failed payouts the next morning",
+  "Fill in the country from the browser's locale",
+  "Fix the off-by-one in the monthly usage chart",
+  "Let admins export the member list",
+] as const;
+
+/** Example projects, not taken for real ones. */
+export const DEMO_LEFT_OUT = ["sample", "pilot"];
+
+/** The states a ticket at each station may be in. */
+const STATES: NowState[][] = [["line", "held"], ["planning"], ["plan", "question"], ["building"], ["checking"], ["reviewing"], ["pr", "checks"]];
+const MINUTE = 60_000;
+/** Made-up middle times at each station. */
+const USUAL = [6, 14, 95, 22, 11, 9, 240].map((m) => m * MINUTE);
+const COUNT = 8;
+
+/** The made-up tickets in progress under `projects`, at random stations. */
+export function demoNow(projects: string[], random: () => number = Math.random, at = Date.now()): Now {
+  const real = projects.filter((p) => !DEMO_LEFT_OUT.includes(p));
+  if (!real.length) return { tickets: [], usual: STATIONS.map(() => null), lastMerged: null, demo: true };
+  const pick = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!;
+  const titles: string[] = [...DEMO_TITLES];
+  const used = new Set<string>();
+  const tickets = Array.from({ length: COUNT }, (_, i): NowTicket => {
+    const title = titles.splice(Math.floor(random() * titles.length), 1)[0]!;
+    const project = pick(real);
+    let key: string;
+    do key = `${project.slice(0, 3).toUpperCase()}-${100 + Math.floor(random() * 900)}`; while (used.has(`${project}/${key}`));
+    used.add(`${project}/${key}`);
+    const station = Math.floor(random() * STATIONS.length);
+    const state = pick(STATES[station]!);
+    const steps = Object.keys(STEP_STATIONS).filter((s) => STEP_STATIONS[s] === station);
+    const step = station === 0 ? null : state === "plan" ? "approve" : state === "question" ? "clarify" : pick(steps);
+    const since = at - Math.round((2 + random() * 180) * MINUTE);
+    const ticket: NowTicket = {
+      project, ticket: key, title, state, station, step,
+      revision: null, runId: `demo-${i}`, startedAt: since - Math.round(random() * 240 * MINUTE), since, resumeAt: null,
+      text: null, forge: null, issueUrl: null, change: null, demo: true,
+    };
+    if (state === "plan") {
+      const summary = `${title}, with a test that shows it.`;
+      ticket.text = summary;
+      ticket.plan = {
+        id: `demo-${i}`, summary, risks: [],
+        steps: ["Find where it happens and write a failing test", "Make the change", "Run the tests and tidy up"],
+        files: ["src/handler.ts", "test/handler.test.ts"],
+      };
+    }
+    if (state === "question") ticket.text = `Should "${title}" apply to existing records as well, or only to new ones?`;
+    return ticket;
+  });
+  return { tickets: tickets.sort((a, b) => a.since - b.since), usual: USUAL, lastMerged: null, demo: true };
+}

@@ -548,3 +548,4 @@ svg.graph .succeeded rect, svg.graph .running rect, svg.graph .waiting rect, svg
 .down .tread { inset: 10px 3px; background: repeating-linear-gradient(25deg, var(--surface) 0 5px, transparent 5px 14px); }
 .down .wheel.start { left: 2px; }
 .down .wheel.end { right: 2px; }
+.demo-badge { display: inline-block; margin-left: 10px; padding: 2px 9px; border-radius: var(--r-pill); background: var(--a); color: var(--on-a); font: 600 11.5px/1.4 var(--mono); letter-spacing: .04em; text-transform: uppercase; vertical-align: middle; }
