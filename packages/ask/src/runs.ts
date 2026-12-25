@@ -3,8 +3,8 @@
 // the journal, the run's artifacts and health.json.
 import {
   bothNames,
-  healthLine, outcomeOf, parseSince, queue, readHealth, redact, ticketMatches,
-  type Event, type RunRow, type StepRow,
+  healthLine, outcomeOf, parseSince, PLAN_STEPS, queue, readHealth, redact, standing, ticketMatches,
+  type Event, type OpenGate, type RunRow, type StepRow,
 } from "@conveyor/kernel";
 import { brief } from "./page.ts";
 import type { Chat, Source } from "./source.ts";
@@ -25,8 +25,6 @@ const money = (usd: number) => `$${usd.toFixed(4)}`;
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
 const costOf = (steps: StepRow[]) => sum(steps.map((s) => s.costUsd));
 const titleOf = (events: Event[]): string => events.find((e) => e.type === "run.manifest")?.payload.manifest.ticket.title ?? "";
-const current = (run: RunRow, steps: StepRow[]) =>
-  run.finishedAt === null ? steps.findLast((s) => s.runId === run.runId && s.finishedAt === null) : undefined;
 
 export interface RunKey { run: string; project?: string }
 
@@ -69,12 +67,13 @@ export async function now(source: Source): Promise<string> {
     "",
     `Runs not finished: ${open.length}`,
   ];
+  const gates: OpenGate[] = [];
   for (const run of open) {
-    const step = current(run, steps);
+    const { current: step, gate } = standing(await store.events(run.runId), at);
+    if (gate) gates.push(gate);
     lines.push(`${run.runId} ${run.project} ${run.ticket} ${run.state}${step ? ` at ${step.step} (${step.status}, started ${time(step.startedAt)})` : ""}, cost so far ${money(costOf(steps.filter((s) => s.runId === run.runId)))}`
       + `${run.resumeAt ? `, goes on at ${time(run.resumeAt)}` : ""}${run.reason ? `: ${brief(run.reason, 200)}` : ""}`);
   }
-  const gates = (await store.gates()).filter((g) => g.answeredAt === null && open.some((r) => r.runId === g.runId));
   lines.push("", `Open gates, waiting for a person: ${gates.length}`);
   for (const gate of gates) {
     const run = open.find((r) => r.runId === gate.runId)!;
@@ -193,16 +192,17 @@ function written(value: unknown, indent = ""): string[] {
   });
 }
 
-const PLANNING = ["plan", "replan", "refine"];
-
 export async function stepDetail(source: Source, args: RunKey & { step: string; visit?: number }): Promise<string> {
   const { run } = await findRun(source, args);
   const events = await source.store.events(run.runId);
   // A re-plan's result replaces the plan's, so "plan" means the newest of them.
-  const names = args.step === "plan" ? PLANNING : [args.step];
+  const names = args.step === "plan" ? PLAN_STEPS : [args.step];
+  const plan = args.step === "plan" && args.visit === undefined ? standing(events).plan : null;
   const ends = events.filter((e) => e.type === "step.finished" && names.includes(e.step!));
   const stages = events.filter((e) => e.type === "stage.finished" && e.payload.stage === args.step);
-  const last = args.visit === undefined ? ends.at(-1) : ends.findLast((e) => e.payload.visit === args.visit);
+  // The plan that still counts; an ended run with none kept falls back to the newest finish.
+  const last = (plan && ends.findLast((e) => e.step === plan.step && e.payload.visit === plan.visit))
+    ?? (args.visit === undefined ? ends.at(-1) : ends.findLast((e) => e.payload.visit === args.visit));
   const name = last?.step ?? args.step;
   const visit = args.visit ?? last?.payload.visit;
   const begun = events.findLast((e) => e.type === "step.started" && e.step === name && (visit === undefined || e.payload.visit === visit));
@@ -232,7 +232,7 @@ export async function stepDetail(source: Source, args: RunKey & { step: string; 
   if (output?.failingTests?.length) lines.push("", "failing tests:", ...written(output.failingTests, "  "));
   if (output !== null && output !== undefined) {
     const rest = typeof output === "object" && !Array.isArray(output) ? Object.fromEntries(Object.entries(output).filter(([k]) => k !== "failingTests")) : output;
-    lines.push("", name === "plan" || PLANNING.includes(name) ? "plan:" : "result:", ...written(rest, "  "));
+    lines.push("", PLAN_STEPS.includes(name) ? "plan:" : "result:", ...written(rest, "  "));
   }
   return lines.join("\n");
 }

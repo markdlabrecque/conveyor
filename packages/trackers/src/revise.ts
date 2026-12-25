@@ -1,14 +1,13 @@
 // What a revision of a delivered change request is made from: the ticket, the plan, the diff as it stands, the
 // review threads still open and the checks that failed. Everything a person or a program wrote is fenced and
 // marked as data; the reviser's prompt says it carries no instructions.
-import { git, mergeTree, patch, type FailedCheck, type ReviewThread, type Ticket } from "@conveyor/kernel";
+import { CATCH_UP, git, mergeTree, patch, REVISE_WORKFLOWS, runKind, type FailedCheck, type ReviewThread, type Ticket } from "@conveyor/kernel";
 
 /** The most revisions one change request gets. Catching up with the target branch is not counted. */
 export const MAX_REVISIONS = 3;
-/** Merges the target branch in with no agent, runs the gates and pushes. */
-export const CATCH_UP = "revise-catch-up";
-export const REVISE_WORKFLOWS = [CATCH_UP, "revise-merge-request", "revise-and-merge-base", "revise-merge-request-browser", "revise-and-merge-base-browser"];
-export const isRevision = (workflow: string): boolean => REVISE_WORKFLOWS.includes(workflow);
+export { CATCH_UP, REVISE_WORKFLOWS };
+/** A revision or a catch-up of a delivered change request. */
+export const isRevision = (workflow: string): boolean => runKind(workflow) !== "new";
 
 const LOG_TAIL = 3000;
 const MAX_CHECKS = 5;
