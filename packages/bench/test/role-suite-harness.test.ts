@@ -8,7 +8,7 @@ import { cpSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { before, test } from "node:test";
 import type { AgentBackend } from "@conveyor/kernel";
-import { decideOneRole, formatRoleReport, formatRolePlan, loadCases, loadStarts, loadSuite, planRoleBench, runRole, runRoleBench, type RoleSuite, type StartScore } from "@conveyor/bench";
+import { decideOneRole, formatRoleReport, formatRolePlan, loadCases, loadStarts, loadSuite, planRoleBench, runRole, runRoleBench, savedRoleReport, type RoleSuite, type StartScore } from "@conveyor/bench";
 import { exampleBackend } from "./role-support.ts";
 import { browsingExecutor, playedRoles } from "./roles-support.ts";
 import { factoryWithTwoPrompts } from "./support.ts";
@@ -205,4 +205,21 @@ test("a role no start measures falls back to its round's whole-run verdict", asy
   const played = await model(made, []);
   const report = await runRoleBench({ factory: made.factory, data: made.data, definitions: made.a, suite: suiteOf([["checker"]]), agent: played.backend, executor: browsingExecutor() });
   assert.deepEqual([report.verdicts[0]!.role, report.verdicts[0]!.basis, report.verdicts[0]!.oneRole, report.verdicts[0]!.verdict], ["checker", "rounds", null, "switch"]);
+});
+
+// Intent: CNV-31 bug 2. Labelled reviews that all fail, as with an expired sign-in, end the review stage; the run still
+// writes its report, and the reviewer keeps its model, as its labelled set was never fully reviewed.
+test("labelled reviews that keep failing stop the run but it still writes its report, and the reviewer keeps Opus", async () => {
+  const made = factoryWithTwoPrompts({ change: (factory) => cpSync(join(ROOT, "packages/trackers/test/fixtures/reviews"), join(factory, "packages/trackers/test/fixtures/reviews"), { recursive: true }) });
+  const played = await model(made, []);
+  let asked = 0;
+  const ask = async () => { asked++; throw new Error("not signed in"); };
+  const stops: number[] = [];
+  const report = await runRoleBench({ factory: made.factory, data: made.data, definitions: made.a, suite: suiteOf([["reviewer"]]), agent: played.backend, ask, onStop: (spent) => stops.push(spent) });
+  assert.equal(asked, 3, "three failures in a row end the reviews");
+  assert.equal(stops.length, 1);
+  const reviewer = report.verdicts[0]!;
+  assert.equal(reviewer.verdict, "keep");
+  assert.match(reviewer.why.join(" "), /labelled fault set is not fully reviewed/);
+  assert.notEqual(await savedRoleReport(made.data, report.definitions), null);
 });

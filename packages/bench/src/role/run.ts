@@ -4,7 +4,7 @@
 // A writing role is judged by the case's gates and the start's check on that commit in a fresh workspace; a reading role by
 // a check over its output. A trial whose input does not hash to the start's pin, or that fails for a reason that is not the model's
 // (an expired login, an outage), is void and never scored.
-import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -13,6 +13,7 @@ import {
 import { TicketDeliverer, LocalForge } from "@conveyor/trackers";
 import type { BenchCase } from "../cases.ts";
 import { loadCases } from "../cases.ts";
+import { current, missing, readTrials, runLedger, type VoidOutcome } from "../ledger.ts";
 import { caseWorkflow, ticketCeiling } from "../cost.ts";
 import { variantSlug, withModels } from "../models.ts";
 import { catches } from "../review/score.ts";
@@ -90,12 +91,17 @@ const slug = (id: string) => id.replace("/", ".");
 
 export const roleResultsDir = (data: string, commit: string, role: string, model: string) => join(data, "role", commit, `${role}=${model}`);
 
-export async function savedRoleTrials(data: string, commit: string, role: string, model: string): Promise<RoleTrial[]> {
-  const dir = roleResultsDir(data, commit, role, model);
-  if (!existsSync(dir)) return [];
-  const out: RoleTrial[] = [];
-  for (const name of (await readdir(dir)).filter((n) => n.endsWith(".json")).sort()) out.push(JSON.parse(await readFile(join(dir, name), "utf8")));
-  return out;
+export const savedRoleTrials = (data: string, commit: string, role: string, model: string): Promise<RoleTrial[]> => readTrials(roleResultsDir(data, commit, role, model));
+
+const keyOf = (t: RoleTrial) => ({ id: t.start, hash: t.startHash, trial: t.trial });
+
+/** Each start's saved trials at its current hash, scored: how many ran, passed and what they cost. */
+export async function roleScores(data: string, commit: string, role: string, model: string, starts: Start[]): Promise<{ start: string; trials: number; passed: number; costUsd: number }[]> {
+  const saved = await savedRoleTrials(data, commit, role, model);
+  return starts.map((s) => {
+    const own = current({ saved, keyOf }, s);
+    return { start: s.id, trials: own.length, passed: own.filter((t) => t.passed).length, costUsd: own.reduce((t, r) => t + r.costUsd, 0) };
+  });
 }
 
 /** The starts of a role, chosen by `case/name` or by name; an unknown one is refused. */
@@ -141,9 +147,8 @@ export async function planRole(options: Pick<RoleOptions, "factory" | "data" | "
   const model = options.model ?? agentDef(loaded.definitions, options.role).model;
   const saved = await savedRoleTrials(options.data, loaded.commit, options.role, model);
   const rows = starts.map((s) => {
-    const have = saved.filter((t) => t.start === s.id && t.startHash === s.hash).length;
-    const missing = Math.max(0, options.trials - have);
-    return { id: s.id, missing, minutes: missing * startMinutes(loaded.definitions, s) };
+    const left = missing({ slots: starts, saved, keyOf, trials: options.trials, fill: true }, s);
+    return { id: s.id, missing: left, minutes: left * startMinutes(loaded.definitions, s) };
   });
   return { commit: loaded.commit, model, starts: rows, minutes: rows.reduce((t, r) => t + r.minutes, 0) };
 }
@@ -160,47 +165,26 @@ export async function runRole(options: RoleOptions): Promise<RoleRun> {
   const overrides = model === agentDef(loaded.definitions, options.role).model ? {} : { [options.role]: model };
   const swapped = withModels(loaded.definitions, overrides);
   const run = await prepare(options.data, options.scratch ?? options.data, options.executor, options.warn);
-  const results: RoleTrial[] = [];
-  const voided: VoidTrial[] = [];
   const baselines = new Map<string, Promise<string[]>>();
   const dir = roleResultsDir(options.data, commit, options.role, model);
-  const next = new Map<string, number>();
-  const saved = await savedRoleTrials(options.data, commit, options.role, model);
-  for (const s of starts) next.set(s.id, saved.filter((t) => t.start === s.id && t.startHash === s.hash).length);
-  let spent = 0;
-  let stopped = false;
-  let halted: string | null = null;
-  const leftOut: { start: string; trial: number }[] = [];
-  for (let n = 1; n <= options.trials && !halted; n++) {
-    for (const s of starts) {
-      if (halted) break;
-      // Saved trials for this start hash are the first ones; only the missing are run.
-      if (next.get(s.id)! >= n) continue;
-      const number = next.get(s.id)! + 1;
-      if (options.stopAtUsd !== undefined && spent >= options.stopAtUsd) {
-        stopped = true;
-        leftOut.push({ start: s.id, trial: number });
-        continue;
-      }
-      const result = await trial({ run, options, start: s, commit, model, definitions: swapped, number, baselines });
-      if ("void" in result) {
-        voided.push(result);
-        spent += result.costUsd;
-        if (result.halt) halted = `${result.start} #${result.trial}: ${result.void}`;
-        options.onVoid?.(result);
-        continue;
-      }
-      next.set(s.id, number);
-      spent += result.costUsd;
+  const ledger = await runLedger({
+    slots: starts, saved: await savedRoleTrials(options.data, commit, options.role, model), keyOf, trials: options.trials, fill: true,
+    ...(options.stopAtUsd !== undefined && { stopAtUsd: options.stopAtUsd }),
+    run: (s, number) => trial({ run, options, start: s, commit, model, definitions: swapped, number, baselines }),
+    costOf: (t) => t.costUsd,
+    save: async (s, result) => {
       await mkdir(dir, { recursive: true });
-      await writeFile(join(dir, `${slug(s.id)}-${s.hash.slice(0, 10)}-${String(number).padStart(3, "0")}.json`), `${JSON.stringify(result, null, 2)}\n`);
-      results.push(result);
-      options.onTrial?.(result);
-    }
-  }
-  if (stopped) options.onStop?.({ stopAtUsd: options.stopAtUsd!, spentUsd: spent, leftOut });
-  return { commit, model, trials: results, voided, stopped, halted };
+      await writeFile(join(dir, `${slug(s.id)}-${s.hash.slice(0, 10)}-${String(result.trial).padStart(3, "0")}.json`), `${JSON.stringify(result, null, 2)}\n`);
+    },
+    ...(options.onTrial && { onTrial: options.onTrial }),
+    onVoid: (v) => options.onVoid?.(voidTrial(v)),
+  });
+  const voided = ledger.voided.map(voidTrial);
+  if (ledger.stop) options.onStop?.({ stopAtUsd: ledger.stop.stopAtUsd, spentUsd: ledger.stop.spentUsd, leftOut: ledger.stop.leftOut.map((l) => ({ start: l.id, trial: l.trial })) });
+  return { commit, model, trials: ledger.trials, voided, stopped: ledger.stop !== null, halted: ledger.halted };
 }
+
+const voidTrial = (v: VoidOutcome & { id: string; trial: number }): VoidTrial => ({ start: v.id, trial: v.trial, void: v.void, costUsd: v.costUsd, halt: v.halt });
 
 interface Prepared { engine: Engine; store: SqliteJournal; watch: { current: AgentBackend }; data: string; scratch: string }
 
@@ -274,7 +258,7 @@ export async function pinStarts(options: { factory: string; data: string; scratc
   return { changed, skipped };
 }
 
-async function trial({ run, options, start, commit, model, definitions, number, baselines }: TrialInput): Promise<RoleTrial | VoidTrial> {
+async function trial({ run, options, start, commit, model, definitions, number, baselines }: TrialInput): Promise<RoleTrial | VoidOutcome> {
   const c = start.case;
   const work = join(options.scratch ?? options.data, "work", `${slug(start.id)}-${variantSlug(commit, { [options.role]: model })}-${number}`);
   try {
@@ -282,7 +266,7 @@ async function trial({ run, options, start, commit, model, definitions, number, 
     const { runId, measured } = played;
     const rows = await run.store.steps(runId);
     const sum = (f: (r: (typeof rows)[number]) => number) => rows.reduce((t, r) => t + f(r), 0);
-    const voided = (why: string, halt: boolean): VoidTrial => ({ start: start.id, trial: number, void: why, costUsd: sum((r) => r.costUsd), halt });
+    const voided = (why: string, halt: boolean): VoidOutcome => ({ void: why, costUsd: sum((r) => r.costUsd), halt });
     if (measured.drift) return voided(`its input no longer hashes to the pin (${measured.drift.actual.slice(0, 12)}, pinned ${measured.drift.expected.slice(0, 12)}); run convey bench pin`, false);
     const workflow = workflowOf(played.withProject, `bench-${c.id}`, c.workflow)!;
     // Only what the model itself did scores against it: an answer that does not fit its schema, or a limit of the step's own.

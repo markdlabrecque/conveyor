@@ -11,7 +11,7 @@ import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { loadDefinitions } from "@conveyor/kernel";
+import { loadDefinitions, StepError } from "@conveyor/kernel";
 import {
   askReviewer, catches, loadReviewSet, reviewSetDir, namesFile, namesFix, pendingReviews, formatScores, renderReview, reviewStep, runReviewBench, saturation, savedReviews, scoreModel,
   type Label, type ReviewItem,
@@ -235,8 +235,20 @@ test("three failed reviews in a row end the run instead of trying every diff", a
   const items = loadReviewSet(setFolder([item("a-1"), item("b-1"), item("c-1"), item("d-1")])).items;
   let calls = 0;
   const ask = async () => { calls++; throw new Error("not signed in"); };
-  await assert.rejects(runReviewBench({ data: scratch("review-data"), definitions, commit: "c", items, models: ["m"], trials: 1, ask }), /three reviews in a row failed; the last: not signed in/);
-  assert.equal(calls, 3);
+  const data = scratch("review-data");
+  const run = await runReviewBench({ data, definitions, commit: "c", items, models: ["m"], trials: 1, ask });
+  assert.match(run.halted ?? "", /three trials in a row were void; the last: not signed in/);
+  assert.deepEqual([calls, run.failed, run.ran.length, (await savedReviews(data, "c", "m")).length], [3, 3, 0, 0]);
+});
+
+test("a review a usage limit stops halts the run at once: no further review starts", async () => {
+  const { definitions } = await loadDefinitions(ROOT, { dirty: true });
+  const items = loadReviewSet(setFolder([item("a-1"), item("b-1")])).items;
+  let calls = 0;
+  const ask = async () => { calls++; throw new StepError("usage limit reached", "limit", { resumeAt: Date.now() + 3_600_000 }); };
+  const run = await runReviewBench({ data: scratch("review-data"), definitions, commit: "c", items, models: ["m"], trials: 1, ask });
+  assert.equal(calls, 1);
+  assert.match(run.halted ?? "", /^m\/a-1 #1: usage limit reached/);
 });
 
 // The command line, with the real factory at a commit of its own and the played `claude`.

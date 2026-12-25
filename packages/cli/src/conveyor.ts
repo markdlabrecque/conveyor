@@ -7,7 +7,7 @@ import { parseArgs } from "node:util";
 import { Agents, PI_PROVIDERS, type PiOptions } from "@conveyor/agent";
 import { askService } from "@conveyor/ask-agent";
 import {
-  ceiling, checkCases, formatChecks, formatRolePlan, formatRoleReport, formatRoleScores, loadSuite, pinStarts, planRole, runRole, savedRoleTrials, startsFor, planRoleBench, runRoleBench, compareBench, describePlan, formatCeiling, formatComparison, formatScores, formatTrials, keepReadme, lastingPlaces, loadCases, loadReviewSet, parseModelFlags, pendingReviews, pinCases, reviewSetDir, writeRealStarts, reviewStep, runBench, runReviewBench, savedResults, savedReviews, scoreModel, withModels,
+  ceiling, checkCases, formatChecks, formatRolePlan, formatRoleReport, formatRoleScores, loadSuite, pinStarts, planRole, roleScores, runRole, startsFor, planRoleBench, runRoleBench, compareBench, describePlan, formatCeiling, formatComparison, formatScores, formatTrials, keepReadme, lastingPlaces, loadCases, loadReviewSet, parseModelFlags, pendingReviews, pinCases, reviewSetDir, writeRealStarts, reviewStep, runBench, runReviewBench, savedResults, savedReviews, scoreModel, withModels,
 } from "@conveyor/bench";
 import {
   acquire, Artifacts, checkProject, MERGED_LOOKED_AT, clean as cleanUp, compare, diskUsed, durationMs, Engine, formatCheck, formatMeasure, gateLimitMs, GROUPS, healthLine, loadDefinitions, lockPath, LocalExecutor, migrateTickets,
@@ -475,15 +475,19 @@ async function benchCommand(sub: string | undefined, a: string | undefined, b: s
     else console.log(`definitions ${commit?.slice(0, 12)}${Object.keys(models).length ? `\nmodels ${Object.entries(models).map(([r, m]) => `${r}=${m}`).join(" ")}` : ""}\n${formatCeiling(most, trials, cases.length)}`);
     return 2;
   }
+  let halted: string | null = null;
   const ran = await runBench({
     factory: root, data, scratch, trials, ...(flags.definitions && { definitions: flags.definitions }), models, ...(only && { cases: only }),
     agent: new Agents({ mcp, warn, pi: piSettings() }), executor: executor(), warn, ...(stopAt !== undefined && { stopAtUsd: stopAt }),
     onStop: (s) => { if (!flags.json) console.log(`stopped at $${s.spentUsd.toFixed(2)} (limit $${s.stopAtUsd}); not started: ${s.leftOut.map((l) => `${l.case} #${l.trial}`).join(", ")}`); },
     onTrial: (r) => { if (!flags.json) console.log(`${r.case} #${r.trial}: ${r.passed ? "passed" : `failed, ${r.why}`}`); },
+    onVoid: (v) => { if (!flags.json) console.log(`${v.id} #${v.trial}: void, ${v.void}`); },
+    onHalt: (why) => { halted = why; },
   });
   if (flags.json) print(ran);
   else console.log(`\n${formatTrials(ran)}`);
-  return 0;
+  if (halted) console.error(`Halted, no further trial started: ${halted}`);
+  return halted ? 1 : 0;
 }
 
 /** `bench role <role>`: one role from fixed starts. Without --yes it prints the most it could cost; with it, runs the trials not saved and prints each start's passes. */
@@ -516,11 +520,7 @@ async function benchRole(data: string, scratch: string, role: string | undefined
     onVoid: (v) => { if (!flags.json) console.log(`${v.start} #${v.trial}: void, ${v.void}`); },
     onStop: (s) => console.error(`stopped at $${s.spentUsd.toFixed(2)} (limit $${s.stopAtUsd}); not started: ${s.leftOut.map((l) => `${l.start} #${l.trial}`).join(", ")}`),
   });
-  const saved = await savedRoleTrials(data, run.commit, role, run.model);
-  const scored = (await startsFor(root, role, starts)).map((s) => {
-    const own = saved.filter((t) => t.start === s.id && t.startHash === s.hash);
-    return { start: s.id, trials: own.length, passed: own.filter((t) => t.passed).length, costUsd: own.reduce((t, r) => t + r.costUsd, 0) };
-  });
+  const scored = await roleScores(data, run.commit, role, run.model, await startsFor(root, role, starts));
   if (flags.json) print({ ran: true, definitions: run.commit, role, model: run.model, scored, voided: run.voided, halted: run.halted });
   else console.log(`\n${formatRoleScores(role, run.model, scored, run.voided)}${run.halted ? `\nHalted, no further trial started: ${run.halted}` : ""}`);
   return run.halted ? 1 : 0;
@@ -576,6 +576,7 @@ async function benchReview(data: string): Promise<number> {
   if (!items.length) throw new Error(`there are no labelled diffs to review in ${reviewSetDir(root)}`);
   const input = { data, commit, items, models, trials };
   const pending = (await pendingReviews(input)).length;
+  let halted: string | null = null;
   if (flags.yes && pending) {
     const run = await runReviewBench({
       ...input, definitions, ...(stopAt !== undefined && { stopAtUsd: stopAt }),
@@ -583,6 +584,7 @@ async function benchReview(data: string): Promise<number> {
       onFailure: (id, model, error) => console.error(`${model} ${id}: ${error.message}`),
     });
     if (run.stopped) console.error(`stopped at $${run.stopped.spentUsd.toFixed(2)} (limit $${stopAt}); ${run.stopped.leftOut} reviews not started`);
+    halted = run.halted;
   }
   const scores = [];
   for (const model of models) scores.push(scoreModel(model, set.items, await savedReviews(data, commit, model)));
@@ -591,6 +593,10 @@ async function benchReview(data: string): Promise<number> {
   else {
     console.log(`definitions ${commit.slice(0, 12)}; ${describePlan(items, left)}\n\n${formatScores(scores, set.dropped)}`);
     if (left && !flags.yes) console.log("\nNothing ran. Run again with --yes to run the missing reviews; they spend the model's allowance.");
+  }
+  if (halted) {
+    console.error(`Halted, no further review started: ${halted}`);
+    return 1;
   }
   return left && !flags.yes ? 2 : 0;
 }

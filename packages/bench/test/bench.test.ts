@@ -6,12 +6,12 @@
 // cases, git, the gates, the local forge and the hidden checks are real; only the
 // model is played, by a function of the implementer's prompt.
 import assert from "node:assert/strict";
-import { appendFileSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { before, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { git as kernelGit, loadDefinitions, SqliteJournal } from "@conveyor/kernel";
+import { git as kernelGit, loadDefinitions, SqliteJournal, StepError } from "@conveyor/kernel";
 import { caseWorkflow, ceiling, compareBench, formatComparison, lastingPlaces, loadCases, parseModelFlags, materialize, RECORDS_README, runBench, savedResults, ticketCeiling, type TrialResult } from "@conveyor/bench";
 import { EDGES, factoryWithTwoPrompts, filesHolding, git, playedBench, spyExecutor, type Seen } from "./support.ts";
 import { scratch } from "../../kernel/test/scratch.ts";
@@ -490,4 +490,41 @@ test("two variants of one commit never prepare a trial in the same folder, and a
   const stops = readdirSync(join(made.data, "stops"));
   assert.equal(stops.length, 1);
   assert.match(stops[0]!, new RegExp(`^${made.b.slice(0, 12)}-[0-9a-f]{8}-`));
+});
+
+// Intent: CNV-31 bug 1. A run parked by a usage limit or an outage says nothing of the model: the trial is void, never saved
+// or scored, and no further trial starts. A parked result an older bench saved stays readable and is not counted.
+test("a trial whose run a usage limit parks is void: nothing is saved, the run halts, and an old parked file is not counted", async () => {
+  const made = factoryWithTwoPrompts();
+  const c = (await loadCases(made.factory)).find((x) => x.id === "small-fix")!;
+  const dir = join(made.data, "results", made.b);
+  mkdirSync(dir, { recursive: true });
+  const legacy = { case: "small-fix", trial: 1, definitions: made.b, caseHash: c.hash, state: "parked", passed: false, why: "ended parked", costUsd: 0.01 };
+  writeFileSync(join(dir, "small-fix-001.json"), JSON.stringify(legacy));
+  const limited = { run: async () => { throw new StepError("usage limit reached", "limit", { resumeAt: Date.now() + 3_600_000 }); } };
+  const voids: { void: string; halt: boolean; trial: number }[] = [];
+  const halts: string[] = [];
+  const options = { factory: made.factory, data: made.data, definitions: made.b, trials: 2, fill: true, cases: ["small-fix"] };
+  const ran = await runBench({ ...options, agent: limited, onVoid: (v) => voids.push(v), onHalt: (h) => halts.push(h) });
+  assert.deepEqual(ran, []);
+  assert.equal(voids.length, 1, "the halt starts no second trial");
+  assert.equal(voids[0]!.halt, true);
+  assert.match(voids[0]!.void, /usage limit/);
+  assert.match(halts[0]!, /^small-fix #2: usage limit/);
+  assert.deepEqual((await savedResults(made.data)).map((r) => [r.trial, r.state]), [[1, "parked"]], "the old file is still read, and nothing new is saved");
+  // Fill does not count the old parked trial: both trials run, numbered after it.
+  const filled = await runBench({ ...options, agent: playedBench() });
+  assert.deepEqual(filled.map((r) => r.trial), [2, 3]);
+});
+
+test("compare ignores parked results saved by an older bench", async () => {
+  const made = factoryWithTwoPrompts();
+  const options = { factory: made.factory, data: made.data, trials: 2, cases: ["small-fix"], agent: playedBench() };
+  await runBench({ ...options, definitions: made.a });
+  await runBench({ ...options, definitions: made.b });
+  const results = await savedResults(join(made.data));
+  const parked = results.filter((r) => r.definitions === made.a).map((r) => ({ ...r, trial: r.trial + 10, state: "parked" as const }));
+  const compared = compareBench([...results, ...parked], made.a.slice(0, 8), made.b.slice(0, 8));
+  assert.deepEqual([compared.trialsA, compared.trialsB], [2, 2]);
+  assert.equal(compared.cases[0]!.a.trials, 2);
 });
