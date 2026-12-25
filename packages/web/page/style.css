@@ -537,7 +537,7 @@ svg.graph .succeeded rect, svg.graph .running rect, svg.graph .waiting rect, svg
 .deck .crate.hi { box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 35%, transparent); }
 .token.hi { box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 35%, transparent), var(--card-shadow-hover); }
 .token.travels { z-index: 5; }
-.more { position: absolute; top: 0; left: 0; width: 28px; margin-left: -14px; text-align: center; color: var(--muted); font: 600 12px/1.4 var(--font); }
+.belt-more { position: absolute; top: 0; left: 0; width: 28px; margin-left: -14px; text-align: center; color: var(--muted); font: 600 12px/1.4 var(--font); }
 .crane { position: absolute; top: 0; left: 0; z-index: 6; color: var(--wait); }
 .crane svg { position: absolute; top: 0; left: 0; overflow: visible; fill: currentColor; }
 .crane circle { fill: var(--muted); }
