@@ -1,6 +1,6 @@
-// A workflow's graph as a Mermaid flowchart, drawn from the same plain data the
-// runner walks. With a run, each step also shows where it got to.
-import type { FlowNode, Workflow } from "@conveyor/kernel";
+// A workflow's graph as a Mermaid flowchart, drawn from the moves the router can
+// make, as the kernel works them out. With a run, each step also shows where it got to.
+import { END, moves, START, type Condition, type Move, type Workflow } from "@conveyor/kernel";
 
 export interface StepNumbers {
   status: "running" | "succeeded" | "failed" | "error" | "waiting";
@@ -12,8 +12,6 @@ export interface StepNumbers {
   outputTokens: number;
   turns: number;
 }
-
-interface Exit { from: string; label?: string }
 
 const text = (value: string) => value.replaceAll('"', "#quot;").replaceAll("\n", " ");
 
@@ -49,54 +47,42 @@ export function mermaid(workflow: Workflow, run?: { [step: string]: StepNumbers 
   };
   const edge = (from: string, to: string, label?: string, arrow = "-->") =>
     lines.push(`  ${from} ${arrow}${label ? `|"${text(label)}"|` : ""} ${to}`);
-  const enter = (entries: Exit[], to: string) => entries.forEach((e) => edge(e.from, to, e.label));
-
-  const walk = (nodes: FlowNode[], entries: Exit[]): Exit[] => {
-    for (const node of nodes) {
-      if (typeof node === "string") {
-        const step = id(node);
-        enter(entries, step);
-        entries = [{ from: step }];
-      } else if ("stop" in node) {
-        enter(entries, end(node.stop));
-        entries = [];
-      } else if ("settle" in node) {
-        const { update, check, fix, review, max } = node.settle;
-        const [merge, gate, repair, look] = [id(update), id(check), id(fix), id(review)];
-        enter(entries, merge);
-        edge(merge, gate, "merged cleanly");
-        edge(merge, repair, "conflicts");
-        edge(gate, repair, `fails, at most ${max} ${max === 1 ? "round" : "rounds"}`, "-.->");
-        edge(repair, gate, undefined, "-.->");
-        edge(gate, look, "after a fix", "-.->");
-        entries = [{ from: merge, label: "nothing new" }, { from: gate }, { from: look }];
-      } else if ("loop" in node) {
-        const { step, onFail, max, until } = node.loop;
-        const head = id(step);
-        enter(entries, head);
-        const goal = until ? `${until.field} ${until.op}${until.value === undefined ? "" : ` ${JSON.stringify(until.value)}`}` : "passed";
-        let last = head;
-        for (const [index, repair] of onFail.entries()) {
-          const next = id(repair);
-          edge(last, next, index ? undefined : `until ${goal}, at most ${max} ${max === 1 ? "round" : "rounds"}, then needs_person`, "-.->");
-          last = next;
-        }
-        for (const ask of node.loop.asks ?? []) edge(id(ask.gate), id(ask.step), "a person is asked first", "-.->");
-        edge(last, head, undefined, "-.->");
-        entries = [{ from: head, label: goal }];
-      } else {
-        const { on, cases } = node.branch;
-        const arms: [string, FlowNode[]][] = Object.entries(cases).map(([value, arm]) => [`${on} = ${value}`, arm]);
-        if (node.branch.else) arms.push([`${on} otherwise`, node.branch.else]);
-        entries = arms.flatMap(([label, arm]) => walk(arm, entries.map((e) => ({ from: e.from, label }))));
-      }
+  const rounds = (max: number) => `at most ${max} ${max === 1 ? "round" : "rounds"}`;
+  const goal = (until?: Condition) => until ? `${until.field} ${until.op}${until.value === undefined ? "" : ` ${JSON.stringify(until.value)}`}` : "passed";
+  const label = (m: Move): string | undefined => {
+    if (m.arm) return m.arm.value === undefined ? `${m.arm.on} otherwise` : `${m.arm.on} = ${m.arm.value}`;
+    if (m.then) return `until ${goal(m.until)}, ${rounds(m.max ?? 1)}, then ${m.then}`;
+    switch (m.why) {
+      case "merged": return "merged cleanly";
+      case "conflicts": return "conflicts";
+      case "fails": return m.max === undefined ? "fails" : `fails, ${rounds(m.max)}`;
+      case "notYet": return "not yet";
+      case "afterFix": return "after a fix";
+      case "asks": return "a person is asked first";
+      case "approved": return "approved";
+      case "declined": return "declined";
+      case "nothingNew": return "nothing new";
+      case "next": return m.until && goal(m.until);
     }
-    return entries;
   };
 
+  const found = moves(workflow);
+  const spots = new Map(found.spots.map((s) => [s.id, s]));
+  const node = (at: string) => {
+    if (at === START) return "start";
+    if (at === END) return end("delivered");
+    const spot = spots.get(at)!;
+    return spot.stop ? end(spot.stop) : id(at);
+  };
+  const aside = (at: string) => spots.get(at)?.aside ?? false;
+  const dashed = new Set<Move["why"]>(["fails", "notYet", "afterFix", "asks", "declined", "approved"]);
   lines.push('  start(["start"])');
-  const exits = walk(workflow.flow, [{ from: "start" }]);
-  if (exits.length) enter(exits, end("delivered"));
+  for (const m of found.moves) {
+    // Moves within a loop are dashed; the ways into and out of one are not.
+    const inside = m.back || dashed.has(m.why) || (m.why === "next" && aside(m.from) && aside(m.to));
+    const [from, to] = [node(m.from), node(m.to)];
+    edge(from, to, label(m), inside ? "-.->" : "-->");
+  }
   if (run) {
     lines.push(
       "  classDef succeeded stroke:#2e7d32,stroke-width:2px",

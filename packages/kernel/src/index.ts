@@ -29,6 +29,8 @@ export type { TicketMigration } from "./migrate-tickets.ts";
 export { replay } from "./replay.ts";
 export type { Difference, Replay } from "./replay.ts";
 export { route, Divergence } from "./router.ts";
+export { END, mostVisits, moves, START } from "./moves.ts";
+export type { Move, Moves, Spot, Why } from "./moves.ts";
 export { DEFAULT_CONCURRENCY, Scheduler } from "./scheduler.ts";
 export { CAP_REASON, CATCH_UP, finals, holdCause, OUTAGE_REASON, PLAN_STEPS, planId, REVISE_WORKFLOWS, runKind, standing } from "./standing.ts";
 export type { Hold, HoldCause, OpenGate, RunKind, RunStanding } from "./standing.ts";

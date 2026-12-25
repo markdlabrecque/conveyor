@@ -20,7 +20,7 @@ export class Divergence extends Error {
 }
 
 /** The most times one failed gate asks a person before its failure goes on to the fixer. */
-const MAX_ASKS = 3;
+export const MAX_ASKS = 3;
 
 export function route(flow: Workflow, history: readonly StepRecord[]): Decision {
   let cursor = 0;
