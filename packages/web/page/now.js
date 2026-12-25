@@ -172,7 +172,7 @@ export function nowPage({ tickets, usual, lastMerged, demo }) {
     heading("Tickets in progress across all projects", demo),
     tickets.length ? null : h("p", { class: "nothing" }, "Nothing is in progress"),
     h("p", { class: "lead" }, `${demo ? DEMO_LEAD : ""}${lead}`),
-    h("div", { class: "line" }, h("div", { class: "loop", "aria-hidden": "true" }, h("span", {}, "a revision goes back to Build")), ...stations),
+    h("div", { class: "line" }, ...stations),
   ].filter(Boolean);
 }
 
