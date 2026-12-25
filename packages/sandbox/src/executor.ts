@@ -255,7 +255,7 @@ export class DockerExecutor implements Executor {
       "--entrypoint", "sh", image, "-c", "while :; do sleep 3600 & wait $!; done",
     ]);
 
-    await docker(["exec", container, "sh", "-c", 'git config --file /tmp/conveyor.gitconfig user.name Conveyor && git config --file /tmp/conveyor.gitconfig user.email conveyor@localhost']);
+    await docker(["exec", container, ...withUmask(["sh", "-c", 'git config --file /tmp/conveyor.gitconfig user.name Conveyor && git config --file /tmp/conveyor.gitconfig user.email conveyor@localhost'])]);
     await workspace.cloneIn();
   }
 }
@@ -304,10 +304,19 @@ async function openRoute(proxy: string, model: DockerExecutorOptions["model"], d
   };
 }
 
+/**
+ * Wraps a command run by `docker exec` in a work container or box so that files it makes are writable only by
+ * their owner. Under Docker 29 `docker exec` starts with umask 0000 though the container's main process has 0022,
+ * which failed FLG-6. Because of `exec`, the command keeps the same process, pipes, signals and exit code.
+ */
+export function withUmask(args: string[]): string[] {
+  return ["sh", "-c", 'umask 022; exec "$@"', "sh", ...args];
+}
+
 /** `docker exec` with its pipes left open. Variables are named, never put on the command line. */
 function execSpawn(container: string, args: string[], env: { [name: string]: string }): ChildProcessWithoutNullStreams {
   const names = Object.keys(env).flatMap((name) => ["--env", name]);
-  return spawn("docker", ["exec", "--interactive", ...names, container, ...args], { env: { ...process.env, ...env } });
+  return spawn("docker", ["exec", "--interactive", ...names, container, ...withUmask(args)], { env: { ...process.env, ...env } });
 }
 
 async function startService(runId: string, network: string, name: string, service: Service): Promise<void> {
@@ -386,7 +395,7 @@ class ContainerWorkspace implements SandboxWorkspace {
   }
 
   #exec(args: string[], options: Parameters<typeof tryDocker>[1] = {}): Promise<DockerResult> {
-    return tryDocker(["exec", ...(options.input === undefined ? [] : ["--interactive"]), this.container, ...args], options);
+    return tryDocker(["exec", ...(options.input === undefined ? [] : ["--interactive"]), this.container, ...withUmask(args)], options);
   }
 
   async #shell(script: string, args: string[] = [], options: Parameters<typeof tryDocker>[1] = {}): Promise<string> {
