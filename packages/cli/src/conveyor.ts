@@ -11,17 +11,18 @@ import {
 } from "@conveyor/bench";
 import {
   acquire, Artifacts, checkProject, MERGED_LOOKED_AT, clean as cleanUp, compare, diskUsed, durationMs, Engine, formatCheck, formatMeasure, gateLimitMs, GROUPS, healthLine, loadDefinitions, lockPath, LocalExecutor, migrateTickets,
-  DEFAULT_CONCURRENCY, parseAllowHost, parseSince, parseTicket, queue, readHealth, type TokenHealth, replay, repoPath, Scheduler, SqliteJournal, standing, stats, ticketPrefixOf, byEitherName, dropEnv, factoryHolder, namedEnv, namedFolder, otherTicketPrefix, validate, ValidationError, VERSION, workflowOf, writeHealth,
+  DEFAULT_CONCURRENCY, parseAllowHost, parseSince, parseTicket, queue, readHealth, type TokenHealth, replay, repoPath, Scheduler, SqliteJournal, standing, stats, byEitherName, dropEnv, factoryHolder, namedEnv, namedFolder, validate, ValidationError, VERSION, workflowOf, writeHealth,
   type Executor, type Group, type PollHealth, type Project, type Workflow,
 } from "@conveyor/kernel";
 import { McpSteps, writeLock } from "@conveyor/mcp-steps";
 import { DockerExecutor, conveyorImages } from "@conveyor/sandbox";
 import {
-  DEFAULT_SERVER, foreignCopy, GitHubApp, GitHubForge, GitHubTickets, GitLabForge, GitLabTickets, Intake, INTAKE_LABEL, LocalForge, projectTicketNumber, TicketDeliverer,
+  DEFAULT_SERVER, foreignCopy, GitHubApp, Intake, LocalForge, projectTicketNumber, TicketDeliverer,
 } from "@conveyor/trackers";
 import { viewHandler } from "@conveyor/web";
 import { connect } from "./github-connect.ts";
 import { setupProject } from "./project-setup.ts";
+import { leftForAnother, mergedBasesReader, signIn, type Credentials } from "./sign-in.ts";
 import * as service from "./service.ts";
 import { renewToken, TokenWatch } from "./token-renewal.ts";
 
@@ -182,15 +183,19 @@ function secret(name: service.CredentialName, take = false): string | undefined 
 const githubToken = secret("github-token", true);
 const githubAppId = secret("github-app-id", true);
 const githubAppKey = secret("github-app-key", true);
-const githubApp = githubAppId && githubAppKey ? new GitHubApp({ appId: githubAppId, privateKey: githubAppKey, ...(namedEnv("GITHUB_API") && { api: namedEnv("GITHUB_API")! }) }) : undefined;
+const githubApi = namedEnv("GITHUB_API");
+const githubApp = githubAppId && githubAppKey ? new GitHubApp({ appId: githubAppId, privateKey: githubAppKey, ...(githubApi && { api: githubApi }) }) : undefined;
 dropEnv("GITHUB_API");
-/** Whether Conveyor can sign in to GitHub: as its app, or with a personal token. */
-const githubSignedIn = !!(githubApp || githubToken);
 const gitlabToken = secret("gitlab-token", true);
 /** The GitLab token in use. A renewal replaces it, and every client reads it afresh. */
 let gitlabLive = gitlabToken ?? "";
 const gitlabServer = namedEnv("GITLAB_URL") || DEFAULT_SERVER;
 dropEnv("GITLAB_URL");
+/** What Conveyor signs in to a project's tracker with; `signIn(project, credentials)` decides which, if any. */
+const credentials: Credentials = {
+  ...(githubToken && { githubToken }), ...(githubApp && { githubApp }), ...(githubApi && { githubApi }),
+  ...(gitlabToken && { gitlabToken: () => gitlabLive }), gitlabServer,
+};
 
 function executor(): Executor {
   const name = flags.executor ?? (namedEnv("EXECUTOR") || "docker");
@@ -221,40 +226,11 @@ function docker(): DockerExecutor {
 
 const warn = (message: string) => console.error(`warning: ${message}`);
 
-/** A GitHub project's repository, or null when its tracker is another kind. */
-function github(project: Project): { repository: string; label: string; prefix: string; otherPrefix?: string; token?: string; app?: GitHubApp; api?: string } | null {
-  const { kind, repository, label } = project.tracker ?? {};
-  if (kind !== "github") return null;
-  return {
-    repository: typeof repository === "string" ? repository : "",
-    label: typeof label === "string" && label ? label : INTAKE_LABEL,
-    prefix: ticketPrefixOf(project),
-    ...(otherTicketPrefix(project) && { otherPrefix: otherTicketPrefix(project)! }),
-    // The app, when there is one, signs in; a personal token keeps working without it.
-    ...(githubApp ? { app: githubApp } : githubToken ? { token: githubToken } : {}),
-  };
-}
-
-/** A GitLab project's path, or null when its tracker is another kind. */
-function gitlab(project: Project): { repository: string; label: string; prefix: string; otherPrefix?: string; token?: () => string; server: string } | null {
-  const { kind, repository, label } = project.tracker ?? {};
-  if (kind !== "gitlab") return null;
-  return {
-    repository: typeof repository === "string" ? repository : "",
-    label: typeof label === "string" && label ? label : INTAKE_LABEL,
-    prefix: ticketPrefixOf(project),
-    ...(otherTicketPrefix(project) && { otherPrefix: otherTicketPrefix(project)! }),
-    server: gitlabServer,
-    ...(gitlabToken && { token: () => gitlabLive }),
-  };
-}
-
 /** The forge a project's `tracker` names. A local one is a bare repository, its path relative to the factory. */
 const deliverer = new TicketDeliverer((project) => {
-  const hosted = github(project);
-  if (hosted) return new GitHubForge(hosted);
-  const lab = gitlab(project);
-  if (lab) return new GitLabForge(lab);
+  const access = signIn(project, credentials);
+  if (access.tracker) return access.tracker.forge();
+  if (access.hosted) throw new Error(`delivery to ${access.repository} needs to sign in: ${access.reason}`);
   const { kind, path } = project.tracker ?? {};
   if (kind !== "local" || typeof path !== "string" || !path) {
     throw new Error('delivery needs tracker: { kind: "github", repository: "<owner/name>" }, { kind: "gitlab", repository: "<group/name>" } or { kind: "local", path: "<a bare git repository>" }');
@@ -267,15 +243,13 @@ const deliverer = new TicketDeliverer((project) => {
  * is used as it is, when it is one the poll will accept.
  */
 async function updateCopy(project: Project): Promise<void> {
-  const hosted = github(project);
-  const lab = gitlab(project);
-  const where = hosted ?? lab;
-  if (!where) return;
-  if (hosted ? githubSignedIn : lab!.token) {
+  const where = signIn(project, credentials);
+  if (!where.hosted) return;
+  if (where.tracker) {
     console.error(`updating the copy of ${where.repository}`);
-    return (hosted ? new GitHubForge(hosted) : new GitLabForge(lab!)).mirror(project.repo);
+    return where.tracker.forge().mirror(project.repo);
   }
-  const variable = service.CREDENTIALS[hosted ? "github-token" : "gitlab-token"];
+  const variable = where.missing!;
   if (!existsSync(project.repo)) throw new Error(`there is no copy of ${where.repository} yet, and ${variable} is not set: set it, and this command makes the copy`);
   const foreign = await foreignCopy(project.repo, where.repository);
   if (foreign) throw new Error(foreign);
@@ -754,7 +728,7 @@ async function serveCommand(): Promise<void> {
     if (run.finishedAt !== null) continue;
     const project = (await conveyor.bundle(run.runId)).project;
     if (stopping) return;
-    if ((github(project) && !githubToken) || (gitlab(project) && !gitlabToken)) {
+    if (leftForAnother(signIn(project, credentials))) {
       warn(`${run.runId} is left for a process that has the tracker's token`);
       continue;
     }
@@ -799,33 +773,28 @@ async function poll(served: { engine: Engine; scheduler: Scheduler }, onHealth: 
   const loaded = await loadDefinitions(root).catch((error) => void warn(`no intake: ${(error as Error).message}`));
   if (stopping()) return null;
   const projects = Object.values(loaded?.definitions.projects ?? {});
-  const watching = (kind: string, token: string | boolean | undefined, variable: string) => {
-    const found = projects.filter((p) => (kind === "github" ? github(p) : gitlab(p)));
-    const unpaused = found.filter((p) => !p.paused);
-    if (unpaused.length && !token) warn(`no intake for ${unpaused.map((p) => p.id).join(", ")}: ${variable} is not set`);
-    return token ? found : [];
-  };
-  const watched = [...watching("github", githubSignedIn, "CONVEYOR_GITHUB_TOKEN or a GitHub App"), ...watching("gitlab", gitlabToken, "CONVEYOR_GITLAB_TOKEN")];
+  const access = projects.map((project) => ({ project, ...signIn(project, credentials) }));
+  const unwatched = new Map<string, string[]>();
+  for (const { project, hosted, tracker, reason } of access) {
+    if (hosted && !tracker && !project.paused) unwatched.set(reason!, [...(unwatched.get(reason!) ?? []), project.id]);
+  }
+  for (const [reason, ids] of unwatched) warn(`no intake for ${ids.join(", ")}: ${reason}`);
+  const watched = access.filter((a) => a.tracker);
   if (!watched.length) return null;
   const intake = new Intake({
     engine: served.engine,
     scheduler: served.scheduler,
     root,
     tracker: (project) => {
-      const hosted = githubSignedIn ? github(project) : null;
-      if (hosted) return { source: new GitHubTickets(hosted), forge: new GitHubForge(hosted), label: hosted.label };
-      const lab = gitlabToken ? gitlab(project) : null;
-      return lab && { source: new GitLabTickets(lab), forge: new GitLabForge(lab), label: lab.label };
+      const { tracker } = signIn(project, credentials);
+      return tracker && { source: tracker.tickets(), forge: tracker.forge(), label: tracker.label };
     },
     owns: (id, project) => projectTicketNumber(id, project) !== null,
     onHealth,
     warn,
   });
   intake.start();
-  for (const project of watched) {
-    const where = github(project) ?? gitlab(project)!;
-    console.log(`intake: ${where.repository}, label ${where.label}`);
-  }
+  for (const where of watched) console.log(`intake: ${where.repository}, label ${where.label}`);
   return intake;
 }
 
@@ -1032,15 +1001,15 @@ async function main(): Promise<number> {
       if (!found) throw new Error(`project "${second}" does not exist`);
       const project = { ...found, repo: repoPath(root, dataDir, found.repo) };
       await updateCopy(project);
-      const hosted = github(project);
-      const lab = gitlab(project);
-      const reader = hosted?.token ? new GitHubForge(hosted) : lab?.token ? new GitLabForge(lab) : null;
+      const access = signIn(project, credentials);
+      const reader = mergedBasesReader(access);
       const report = await checkProject({
-        ...(reader?.recentMergedBases && { mergedBases: () => reader.recentMergedBases!(MERGED_LOOKED_AT) }),
+        ...("read" in reader && { mergedBases: () => reader.read(MERGED_LOOKED_AT) }),
         executor: executor(), project, environment: byEitherName(definitions.environments, project.environment)!,
         dir: join(dataDir, "checks"), id: `check-${Date.now().toString(36)}`, log: (line) => console.error(line),
         gateMs: gateLimitMs(definitions, found),
       });
+      if ("skipped" in reader && access.hosted) report.warnings.push(`merged bases not looked at: ${reader.skipped}`);
       if (flags.json) print(report);
       else console.log(formatCheck(report));
       return report.ready ? 0 : 1;
@@ -1078,7 +1047,7 @@ async function main(): Promise<number> {
       await conveyor.answerGate(second, third, flags.choice, flags.comment);
       // Without the token this process could not deliver: the one polling goes on with the run.
       const answered = (await conveyor.bundle(second)).project;
-      if ((!githubSignedIn && github(answered)) || (!gitlabToken && gitlab(answered))) {
+      if (leftForAnother(signIn(answered, credentials))) {
         console.log(`${second}: answered; the process polling the tracker goes on with it`);
         return 0;
       }
