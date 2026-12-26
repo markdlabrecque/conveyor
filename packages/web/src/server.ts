@@ -12,12 +12,13 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import {
   bothNames,
-  Artifacts, formatMeasure, healthLine, loadDefinitions, pageOrigin, queue, readHealth, revParse, runFigures, SqliteJournal, stats, ticketMatches,
-  type Bundle, type Manifest, type RunRow, type StepRow,
+  Artifacts, formatMeasure, healthLine, loadDefinitions, pageOrigin, queue, readHealth, revParse, runFigures, runKind, SqliteJournal, standing, stats, ticketMatches,
+  type Bundle, type Manifest, type RunRow,
 } from "@conveyor/kernel";
 import { tailscaleLogin } from "./identity.ts";
 import { layout } from "./layout.ts";
-import { now, nowCache } from "./now.ts";
+import { demoNow } from "./demo.ts";
+import { now, nowCache, type Now } from "./now.ts";
 import { workflowList, type WorkflowList } from "./workflows.ts";
 
 const FILES: { [path: string]: [string, string] } = {
@@ -27,6 +28,7 @@ const FILES: { [path: string]: [string, string] } = {
   "/belt.js": ["belt.js", "text/javascript; charset=utf-8"],
   "/measures.js": ["measures.js", "text/javascript; charset=utf-8"],
   "/clutter.js": ["clutter.js", "text/javascript; charset=utf-8"],
+  "/contents.js": ["contents.js", "text/javascript; charset=utf-8"],
   "/workflows.js": ["workflows.js", "text/javascript; charset=utf-8"],
   "/ask.js": ["ask.js", "text/javascript; charset=utf-8"],
   "/answer.js": ["answer.js", "text/javascript; charset=utf-8"],
@@ -58,13 +60,13 @@ const cells = (names: readonly string[], measures: object | null) =>
     return [name, { value, text: formatMeasure(name, value) }];
   }));
 
-const inProgress = (step: StepRow) => step.status === "running" || step.status === "waiting";
-const currentStep = (run: RunRow, steps: StepRow[]) =>
-  run.finishedAt === null ? steps.filter((s) => s.runId === run.runId).findLast(inProgress) : undefined;
+const inProgress = (step: { status: string }) => step.status === "running" || step.status === "waiting";
+/** The step an unfinished run is at; only those runs' events are read. */
+const currentStep = async (store: SqliteJournal, run: RunRow) =>
+  run.finishedAt === null ? standing(await store.events(run.runId)).current : null;
 
 async function runList(store: SqliteJournal) {
-  const steps = await store.steps();
-  return (await store.runs()).reverse().map((run) => ({ ...run, current: currentStep(run, steps)?.step ?? null }));
+  return Promise.all((await store.runs()).reverse().map(async (run) => ({ ...run, current: (await currentStep(store, run))?.step ?? null })));
 }
 
 async function runView(store: SqliteJournal, artifacts: Artifacts, key: string) {
@@ -77,7 +79,7 @@ async function runView(store: SqliteJournal, artifacts: Artifacts, key: string) 
   const rows = await store.steps(runId);
   const measured = await stats(store, ["step"], { run: runId });
   const whole = await stats(store, ["workflow"], { run: runId });
-  const current = currentStep(run, rows);
+  const current = await currentStep(store, run);
   const graph = layout(bundle.workflow);
   const steps = Object.fromEntries(Object.keys(bundle.workflow.steps).map((id) => {
     const visits = rows.filter((r) => r.step === id);
@@ -113,7 +115,7 @@ const gitLines = (factory: string | undefined, args: string[]) =>
 const isCommit = (id: string) => /^[0-9a-f]{7,64}$/.test(id);
 const commitOf = (run: { definitions: string | null }) => run.definitions ?? "unpinned";
 /** A revision changes a merge request that is already open; every other workflow takes a new ticket. */
-const kindOf = (workflow: string) => (workflow.startsWith("revise-") ? "revision" : "new");
+const kindOf = (workflow: string) => (runKind(workflow) === "new" ? "new" : "revision");
 
 /** A commit's time and subject never change, so git is asked once. */
 const commitLines = new Map<string, string>();
@@ -191,6 +193,8 @@ export interface ViewOptions {
   approvals?: Approvals;
   /** The user Tailscale's daemon runs as, whose connections alone may say who is asking. Root when not set. */
   proxyUid?: number;
+  /** Off unless set: /api/now then shows made-up tickets under the registered projects, and approves nothing. */
+  demo?: boolean;
 }
 
 /** A request's JSON body, or null when it is not a small JSON object. */
@@ -246,6 +250,16 @@ export function viewHandler(options: ViewOptions) {
     });
   };
 
+  // Made once per start, so the made-up tickets do not reshuffle on each read; remade if the projects could not be loaded.
+  let demo: Promise<Now> | undefined;
+  const demoTickets = () => {
+    const mine = demo ??= (async () => demoNow(options.factory ? (await workflows(options.factory)).projects.map((p) => p.id) : []))();
+    return mine.catch((error) => {
+      if (demo === mine) demo = undefined;
+      throw error;
+    });
+  };
+
   const data = async (url: URL, request: IncomingMessage): Promise<unknown> => {
     const open = journal();
     if (url.pathname === "/api/health") {
@@ -255,6 +269,7 @@ export function viewHandler(options: ViewOptions) {
     }
     if (url.pathname === "/api/runs") return open ? runList(open) : [];
     if (url.pathname === "/api/now") {
+      if (options.demo) return demoTickets();
       return open ? inProgressFor(open, request) : { tickets: [], usual: [], lastMerged: null };
     }
     if (url.pathname === "/api/measures") {
@@ -286,6 +301,9 @@ export function viewHandler(options: ViewOptions) {
       const page = pageOrigin(request.headers.host, options.allowHost);
       if (!page) return json(403, { error: "unknown host" });
       const url = new URL(request.url ?? "/", "http://127.0.0.1");
+      if (request.method === "POST" && url.pathname === "/api/approve" && options.demo) {
+        return json(409, { error: "This is a demo: made-up plans cannot be approved, and nothing was." });
+      }
       if (request.method === "POST" && url.pathname === "/api/approve" && options.approvals) {
         // Only the page itself may ask: another site's page sends its own origin.
         if (request.headers.origin !== page) return json(403, { error: "Only this page, opened through Tailscale Serve, may approve." });

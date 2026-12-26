@@ -4,11 +4,9 @@ import { bothNames } from "./names.ts";
 import type { Engine } from "./engine.ts";
 import type { RunRow } from "./journal.ts";
 import type { RunState } from "./types.ts";
+import { CAP_REASON, holdCause, OUTAGE_REASON, standing } from "./standing.ts";
 
-/** What a held run's reason starts with, so that it is said once. */
-export const CAP_REASON = "daily cap";
-/** What the reason of a run parked or held by an unreachable model starts with. */
-export const OUTAGE_REASON = "model unreachable";
+export { CAP_REASON, OUTAGE_REASON };
 
 /** Runs at once, when nothing sets another number. */
 export const DEFAULT_CONCURRENCY = 2;
@@ -97,7 +95,7 @@ export class Scheduler {
     for (const run of await this.#engine.store.runs()) {
       if (!this.#submitted.has(run.runId)) continue;
       if (run.state === "parked") at = Math.min(at, run.resumeAt ?? this.#now());
-      else if (run.state === "queued" && (run.reason?.startsWith(CAP_REASON) || run.reason?.startsWith(OUTAGE_REASON))) at = Math.min(at, this.#now() + HELD_RECHECK_MS);
+      else if (run.state === "queued" && holdCause(run.reason) !== null) at = Math.min(at, this.#now() + HELD_RECHECK_MS);
     }
     if (at === Infinity) return;
     // A timer holds at most 2^31 ms; an earlier look just finds the run still parked and sets it again.
@@ -123,18 +121,18 @@ export class Scheduler {
     if (run.state === "queued") {
       // A parked run is the one that finds out when the model answers again.
       if (outage && !(await this.#engine.store.cancelRequested(run.runId))) {
-        if (!run.reason?.startsWith(OUTAGE_REASON)) {
+        if (holdCause(run.reason) !== "outage") {
           await this.#engine.store.append(run.runId, {
-            type: "run.held", payload: { reason: `${OUTAGE_REASON}: no new run starts until it answers again` },
+            type: "run.held", payload: { cause: "outage", reason: `${OUTAGE_REASON}: no new run starts until it answers again` },
           });
         }
         return false;
       }
       if (!cap) return true;
       // Said once in the journal, where the run list, the stats and the web page read it.
-      if (!run.reason?.startsWith(CAP_REASON)) {
+      if (holdCause(run.reason) !== "cap") {
         await this.#engine.store.append(run.runId, {
-          type: "run.held", payload: { reason: cap.reason, capUsd: this.#cap, spentUsd: cap.spent },
+          type: "run.held", payload: { cause: "cap", reason: cap.reason, capUsd: this.#cap, spentUsd: cap.spent },
         });
       }
       return false;
@@ -142,8 +140,7 @@ export class Scheduler {
     if (run.state === "running") return true;
     if (run.state === "parked") return (run.resumeAt ?? 0) <= this.#now() || (await this.#engine.store.cancelRequested(run.runId));
     if (run.state !== "waiting") return false;
-    const open = (await this.#engine.store.gates(run.runId)).filter((g) => g.answeredAt === null);
-    return (await this.#engine.store.cancelRequested(run.runId)) || open.every((g) => g.expiresAt < Date.now());
+    return (await this.#engine.store.cancelRequested(run.runId)) || (standing(await this.#engine.store.events(run.runId)).gate?.expired ?? true);
   }
 
   /** Drives every runnable run (or only those named) until none is left. */

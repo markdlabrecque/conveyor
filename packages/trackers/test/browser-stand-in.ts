@@ -3,7 +3,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { LocalExecutor, type BrowseRequest, type Browsed, type CheckFile, type CheckResult, type Executor, type Measure, type TestRun, type Workspace } from "@conveyor/kernel";
-import { commitAll, write } from "./support.ts";
+import { commitAll, PILOT_WORKFLOW, write } from "./support.ts";
 
 const fixture = (name: string) => readFileSync(new URL(`../../kernel/test/fixtures/browser/${name}.png`, import.meta.url));
 export const DIGEST = `mcr.microsoft.com/playwright:v1.59.1-noble@sha256:${"b0ab6f3c".repeat(8)}`;
@@ -74,7 +74,7 @@ export const prepared = (made: { repo: string; factory: string }) => {
   write(made.repo, { "package-lock.json": JSON.stringify({ lockfileVersion: 3, packages: { "node_modules/@playwright/test": { version: "1.59.1" } } }) });
   commitAll(made.repo, "chore: lock Playwright");
   const file = join(made.factory, "factory/projects/pilot.ts");
-  writeFileSync(file, readFileSync(file, "utf8").replace('workflow: "ticket-to-merge-request",', 'workflow: "ticket-to-merge-request-browser",'));
+  writeFileSync(file, readFileSync(file, "utf8").replace(PILOT_WORKFLOW, 'workflow: "ticket-to-merge-request-browser",'));
   commitAll(made.factory, "chore: browser workflow");
 };
 

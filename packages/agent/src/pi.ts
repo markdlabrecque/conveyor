@@ -3,11 +3,11 @@
 // which starts the image's pinned Claude Code, so the plan token stays in the proxy and the same route serves both.
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import {
-  classify, mismatch, StepError, VERSION, type AgentBackend, type ChangeLimits, type ChangeSize, type ErrorClass, type Json, type McpCaller, type McpSession, type Schema, type Usage,
-} from "@conveyor/kernel";
+import { StepError, VERSION, type AgentBackend, type Json, type McpCaller, type McpSession, type Usage } from "@conveyor/kernel";
 import { PI_EXTENSION_DIR, PI_NODE_DIR, PI_VERSION, type ModelRoute, type SandboxWorkspace } from "@conveyor/sandbox";
-import { allowance, checks, goingOn, instructions, readOnlyChecks, renderPrompt, sizeLimit, turnLimit } from "./prompt.ts";
+import {
+  closeMcp, LAST_ASK_TURNS, modelProblem, openMcp, prepare, runSession, SessionRecord, writeFile, type Ask, type Backend, type Reply,
+} from "./session.ts";
 
 /** The provider of the captain's extension, the only way a Claude setup token reaches Pi. */
 export const PI_EXTENSION_PROVIDER = "pi-claude-subscription";
@@ -37,8 +37,6 @@ const PI_PATH = `/usr/local/bin:/usr/bin:/bin:${PI_NODE_DIR}`;
 /** The file the extension's tool server runs from, started as `node <file>`. */
 const TOOL_SERVER = `${PI_EXTENSION_DIR}/src/mcp-schema-server.cjs`;
 const STOP_SECONDS = 10;
-/** The turns of the one ask at an agent's turn limit. */
-const LAST_ASK_TURNS = 3;
 const EXTENSION_FILE = new URL("../pi/conveyor-extension.mjs", import.meta.url);
 
 /** Claude Code's tool names, as Pi names them. A tool with no entry is not run by Pi. */
@@ -57,24 +55,6 @@ export function providerProblem(provider: string, routeEnv: { [name: string]: st
   return null;
 }
 
-/** What one answer of the model's service means for the step, from its status and headers alone. */
-export function answerClass(status: number, headers: { [name: string]: string }, now: number, margin: number): { errorClass: ErrorClass; resumeAt?: number; stop?: true } | null {
-  if (status < 400) return null;
-  // Its text may be Anthropic's notice about extra usage: the run stops and the text is reported as it is.
-  if (status === 400) return { errorClass: "refused", stop: true };
-  if (status === 401 || status === 403) return { errorClass: "engine" };
-  if (status === 429) {
-    const state = headers["anthropic-ratelimit-unified-status"];
-    if (state === "rejected") {
-      const reset = Number(headers["anthropic-ratelimit-unified-reset"]);
-      return { errorClass: "limit", resumeAt: Number.isFinite(reset) && reset > 0 ? reset * 1000 + margin : now + 3_600_000 };
-    }
-    return { errorClass: "passing" };
-  }
-  if (status === 529 || status >= 500) return { errorClass: "passing" };
-  return { errorClass: "engine" };
-}
-
 /** An LF-only line splitter: a carriage return or U+2028 inside a JSON line is not a line end. */
 export class Lines {
   #rest = "";
@@ -87,35 +67,8 @@ export class Lines {
 
 interface Answer { status: number; headers: { [name: string]: string } }
 
-class Step {
-  transcript: string[] = [];
-  turns = 0;
-  costUsd = 0;
-  inputTokens = 0;
-  outputTokens = 0;
-  readonly deadline: number;
-  readonly request: Request;
-  readonly route: ModelRoute;
-  readonly mcp: Map<string, McpSession>;
-  constructor(request: Request, route: ModelRoute, mcp: Map<string, McpSession>) {
-    this.request = request;
-    this.route = route;
-    this.mcp = mcp;
-    this.deadline = Date.now() + request.agent.limits!.minutes * 60_000;
-  }
-  get usage(): Usage {
-    return { inputTokens: this.inputTokens, outputTokens: this.outputTokens, costUsd: this.costUsd, turns: this.turns };
-  }
-  get text(): string {
-    let text = `${this.transcript.join("\n")}\n`;
-    for (const [name, value] of Object.entries(this.route.env)) if (name !== "ANTHROPIC_BASE_URL") text = text.replaceAll(value, "[route token]");
-    return text;
-  }
-  fail(reason: string, errorClass?: ErrorClass, resumeAt?: number, limit?: "turns"): Error {
-    const found = errorClass ? { errorClass, ...(resumeAt !== undefined && { resumeAt }) } : classify(reason);
-    return new StepError(reason, found.errorClass, { ...(found.resumeAt !== undefined && { resumeAt: found.resumeAt }), ...(limit && { limit }), usage: this.usage, transcript: this.text });
-  }
-}
+/** What a Pi process reports into and calls out to. */
+interface Host { record: SessionRecord; mcp: Map<string, McpSession>; signal: AbortSignal; model: string }
 
 /** One Pi process, kept for the whole step so that its session is never reloaded. */
 class Process {
@@ -127,6 +80,8 @@ class Process {
   cap = 0;
   aborted = false;
   killed = false;
+  /** Set when Pi answered from another model than the one asked for. */
+  refused: string | null = null;
   #settle: (() => void) | null = null;
   #exited = false;
   readonly #child;
@@ -134,13 +89,13 @@ class Process {
   readonly #calls: Promise<void>[] = [];
   readonly #exit: Promise<number>;
 
-  readonly #step: Step;
+  readonly #step: Host;
   readonly #workspace: SandboxWorkspace;
 
-  constructor(step: Step, workspace: SandboxWorkspace, args: string[], env: { [name: string]: string }, dir: string) {
+  constructor(step: Host, workspace: SandboxWorkspace, args: string[], env: { [name: string]: string }, dir: string, deadline: number) {
     this.#step = step;
     this.#workspace = workspace;
-    const seconds = Math.max(1, Math.ceil((step.deadline - Date.now()) / 1000));
+    const seconds = Math.max(1, Math.ceil((deadline - Date.now()) / 1000));
     this.#pidFile = `${dir}/pid`;
     this.#child = workspace.spawn(["sh", "-c", 'echo $$ > "$1"; shift; exec "$@"', "sh", this.#pidFile, "timeout", "--signal=TERM", `--kill-after=${STOP_SECONDS}`, String(seconds), ...args], env);
     const lines = new Lines();
@@ -166,7 +121,7 @@ class Process {
         resolve(code ?? 128);
       });
     });
-    step.request.signal.addEventListener("abort", () => this.stop(), { once: true });
+    step.signal.addEventListener("abort", () => this.stop(), { once: true });
   }
 
   get exited(): boolean {
@@ -208,7 +163,7 @@ class Process {
 
   #answered(answer: Answer): void {
     this.answers.push(answer);
-    this.#step.transcript.push(JSON.stringify({ type: "conveyor.response", ...answer }));
+    this.#step.record.transcript.push(JSON.stringify({ type: "conveyor.response", ...answer }));
     // A 400 ends the step now: nothing is sent again, whatever Pi would do next.
     if (answer.status === 400) this.stop();
   }
@@ -218,28 +173,33 @@ class Process {
     try {
       message = JSON.parse(line);
     } catch {
-      return void this.#step.transcript.push(line);
+      return void this.#step.record.transcript.push(line);
     }
     if (message.type === "extension_ui_request" && message.method === "input" && message.title === "conveyor-mcp") {
       return void this.#calls.push(this.#relay(message));
     }
     // A picture is kept as an artifact by name; its bytes are not repeated in the transcript.
-    if (message.type !== "message_update" && message.type !== "tool_execution_update") this.#step.transcript.push(line.replace(/"data":"[A-Za-z0-9+/=]{200,}"/g, '"data":"[picture]"'));
+    if (message.type !== "message_update" && message.type !== "tool_execution_update") this.#step.record.transcript.push(line.replace(/"data":"[A-Za-z0-9+/=]{200,}"/g, '"data":"[picture]"'));
     if (message.type === "message_end" && message.message?.role === "assistant") {
-      const { usage, errorMessage, stopReason } = message.message;
+      const { usage, errorMessage, stopReason, model } = message.message;
+      const record = this.#step.record;
       if (usage) {
-        this.#step.inputTokens += (usage.input ?? 0) + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0);
-        this.#step.outputTokens += usage.output ?? 0;
-        this.#step.costUsd += usage.cost?.total ?? 0;
+        record.inputTokens += (usage.input ?? 0) + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0);
+        record.outputTokens += usage.output ?? 0;
+        record.costUsd += usage.cost?.total ?? 0;
+      }
+      if (model && model !== this.#step.model) {
+        this.refused ??= modelProblem("Pi", this.#step.model, model);
+        return this.stop();
       }
       // A request that Conveyor's own abort cut off is not an error, and not a turn.
       if (stopReason === "aborted") return;
       if (stopReason === "error" || errorMessage) this.errors.push(String(errorMessage ?? "the model's service answered with an error"));
-      else this.#step.turns++;
+      else record.turns++;
     } else if (message.type === "tool_execution_end" && message.toolName === "StructuredOutput" && !message.isError) {
       this.result = message.result?.details;
     } else if (message.type === "turn_end") {
-      if (this.result === undefined && !this.aborted && this.#step.turns >= this.cap) this.abort();
+      if (this.result === undefined && !this.aborted && this.#step.record.turns >= this.cap) this.abort();
     } else if (message.type === "agent_settled") {
       this.#settle?.();
     }
@@ -252,7 +212,7 @@ class Process {
       const { server, tool, args } = JSON.parse(message.placeholder);
       const session = this.#step.mcp.get(server);
       if (!session) return reply({ error: `no MCP server ${server}` });
-      const result = (await session.call(tool, args ?? {}, this.#step.request.signal)) as Message;
+      const result = (await session.call(tool, args ?? {}, this.#step.signal)) as Message;
       if (result?.isError) return reply({ error: JSON.stringify(result.content ?? result) });
       reply({ content: Array.isArray(result?.content) ? result.content : [{ type: "text", text: JSON.stringify(result) }] });
     } catch (error) {
@@ -270,6 +230,59 @@ function pictures(request: Request): { prompt: string; images: Message[] } {
   return { prompt: labels.join("\n"), images };
 }
 
+/** Pi as a session backend: one rpc process for the whole step, its turns counted here, its minutes ended by an abort. */
+class PiBackend implements Backend {
+  record: SessionRecord;
+  proc: Process | undefined;
+  #timer: NodeJS.Timeout | undefined;
+  readonly #start: (deadline: number) => Process;
+  readonly #request: Request;
+
+  constructor(request: Request, record: SessionRecord, start: (deadline: number) => Process) {
+    this.#request = request;
+    this.record = record;
+    this.#start = start;
+  }
+
+  async ask(text: string, { first, lastAsk, deadline }: Ask): Promise<Reply> {
+    const limits = this.#request.agent.limits!;
+    if (!this.proc) {
+      this.proc = this.#start(deadline);
+      const proc = this.proc;
+      this.#timer = setTimeout(() => proc.abort(), Math.max(0, deadline - Date.now()));
+    }
+    const proc = this.proc;
+    const { prompt: labels, images } = first ? pictures(this.#request) : { prompt: "", images: [] };
+    proc.cap = lastAsk ? limits.turns + LAST_ASK_TURNS : limits.turns;
+    proc.aborted = false;
+    proc.result = undefined;
+    proc.errors = [];
+    const before = proc.answers.length;
+    proc.send({ type: "prompt", message: labels ? `${text}\n\n${labels}` : text, ...(images.length && { images }) });
+    await proc.settled();
+    if (proc.refused) return { kind: "refused", reason: proc.refused };
+    const failed = proc.answers.slice(before).find((answer) => answer.status >= 400);
+    if (failed) {
+      return { kind: "failed", reason: `the model's service answered ${failed.status}${proc.errors[0] ? `: ${proc.errors[0]}` : ""}`, status: failed.status, headers: failed.headers };
+    }
+    if (Date.now() >= deadline - 1000) return { kind: "timeout" };
+    if (proc.exited && proc.result === undefined) return { kind: "ended", reason: proc.errors[0] ?? `Pi ended without a result: ${proc.stderr.trim()}` };
+    // Pi refuses a result that does not match the schema and stops when the same refusal repeats: that is an invalid result.
+    if (proc.errors.length && proc.result === undefined) {
+      const error = proc.errors[0]!;
+      return /StructuredOutput failed \d+ times/.test(error) ? { kind: "invalid", problem: error } : { kind: "failed", reason: error };
+    }
+    if (proc.result !== undefined) return { kind: "output", value: proc.result };
+    if (proc.aborted) return { kind: "turns" };
+    return { kind: "invalid", problem: "no result was returned through StructuredOutput" };
+  }
+
+  async close(): Promise<void> {
+    clearTimeout(this.#timer);
+    await this.proc?.close().catch(() => {});
+  }
+}
+
 export class PiAgent implements AgentBackend {
   #options: PiOptions;
 
@@ -278,31 +291,19 @@ export class PiAgent implements AgentBackend {
   }
 
   async run(request: Request): Promise<{ output: Json; usage: Usage; transcript: string }> {
-    const { agent, input, schema, signal, traceparent, servers, lock, gates, services } = request;
-    const packages = request.packages ?? [];
-    const workspace = request.workspace as Partial<SandboxWorkspace>;
-    if (!workspace.openModelRoute || !workspace.hostRepo) throw new Error("agent steps run in a container: use the docker executor");
-    if (!agent.limits) throw new Error(`agent "${agent.name}" has no limits`);
+    const { agent, schema, signal, traceparent } = request;
+    const { workspace, limits, prompt, system, files } = await prepare(request);
     const provider = this.#options.provider ?? PI_EXTENSION_PROVIDER;
     const unknownTool = agent.tools.find((tool) => !PI_TOOLS[tool]);
     if (unknownTool) throw new StepError(`Pi has no tool for "${unknownTool}", which agent "${agent.name}" names`, "refused");
-    const prompt = [renderPrompt(agent.prompt.text ?? "", input), ...(request.continues ? [goingOn(request.continues)] : [])].join("\n\n");
-    const told = await instructions(workspace.hostRepo);
-    const canRun = agent.tools.includes("Bash");
-    const size = sizeLimit(input.changeLimits as unknown as ChangeLimits | undefined, { canRun, size: input.changeSize as unknown as (ChangeSize & { against: string }) | undefined });
-    const limit = agent.atTurnLimit ? turnLimit(agent.limits.turns) : "";
-    const system = [told.text, allowance((input.allowedProtected ?? []) as string[]), size, limit, canRun ? checks(gates, services) : readOnlyChecks(gates, services, packages)].filter(Boolean).join("\n\n");
 
     const mcp = new Map<string, McpSession>();
     const dir = `/tmp/conveyor-pi-${randomBytes(8).toString("hex")}`;
     let route: ModelRoute | undefined;
-    let proc: Process | undefined;
+    let backend: PiBackend | undefined;
     try {
-      for (const server of servers) {
-        if (!this.#options.mcp) throw new Error(`agent "${agent.name}" names MCP servers and this backend has no MCP client`);
-        mcp.set(server.name, await this.#options.mcp.open({ server, lock, signal, traceparent }));
-      }
-      route = await (workspace as SandboxWorkspace).openModelRoute();
+      await openMcp(request, this.#options.mcp, mcp);
+      route = await workspace.openModelRoute();
       // Before anything that costs: the credential must be one this provider may carry.
       const problem = providerProblem(provider, route.env);
       if (problem) throw new StepError(problem, "refused");
@@ -318,11 +319,11 @@ export class PiAgent implements AgentBackend {
       const tools = [...mcp.entries()].flatMap(([server, session]) => session.tools.map((tool) => ({
         server, tool: tool.name, name: `mcp__${server}__${tool.name}`, description: tool.description, inputSchema: tool.inputSchema,
       })));
-      await this.#write(workspace as SandboxWorkspace, `${dir}/config.json`, JSON.stringify({ schema, tools }));
-      await this.#write(workspace as SandboxWorkspace, `${dir}/conveyor-extension.mjs`, await readFileText());
+      await writeFile(workspace, `${dir}/config.json`, JSON.stringify({ schema, tools }));
+      await writeFile(workspace, `${dir}/conveyor-extension.mjs`, await readFileText());
       // Pi's own retry is off: the engine's retries are journaled and fixed.
-      await this.#write(workspace as SandboxWorkspace, `${dir}/pi/settings.json`, JSON.stringify({ retry: { enabled: false, maxRetries: 0, provider: { maxRetries: 0 } } }));
-      if (system) await this.#write(workspace as SandboxWorkspace, `${dir}/instructions.md`, system);
+      await writeFile(workspace, `${dir}/pi/settings.json`, JSON.stringify({ retry: { enabled: false, maxRetries: 0, provider: { maxRetries: 0 } } }));
+      if (system) await writeFile(workspace, `${dir}/instructions.md`, system);
 
       const names = [...agent.tools.map((t) => PI_TOOLS[t]!), "StructuredOutput", ...tools.map((t) => t.name)];
       const args = [
@@ -339,93 +340,28 @@ export class PiAgent implements AgentBackend {
         CLAUDE_AGENT_SDK_CLIENT_APP: `conveyor/${VERSION}`, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
         PATH: PI_PATH,
       };
-      const step = new Step(request, route, mcp);
-      step.transcript.push(JSON.stringify({
+      const record = new SessionRecord(route.env);
+      record.transcript.push(JSON.stringify({
         type: "conveyor.step", backend: "pi", agentVersion: PI_VERSION, provider, model: agent.model, thinking: this.#options.thinking ?? "medium", tools: names, mcp: agent.mcp,
-        limits: agent.limits, traceparent, instructions: told.files, system, prompt, schema,
+        limits: agent.limits, traceparent, instructions: files, system, prompt, schema,
         ...(request.pictures && { pictures: request.pictures.map(({ label, artifact }) => ({ label, artifact })) }),
       }));
-      proc = new Process(step, workspace as SandboxWorkspace, args, env, dir);
-      const output = await this.#result(step, proc, prompt, request, schema);
-      return { output, usage: step.usage, transcript: step.text };
+      const host = { record, mcp, signal, model: agent.model };
+      backend = new PiBackend(request, record, (deadline) => new Process(host, workspace, args, env, dir, deadline));
+      const output = await runSession(backend, {
+        prompt, limits, ...(agent.atTurnLimit && { atTurnLimit: agent.atTurnLimit }), schema, signal,
+        margin: this.#options.resumeMarginMs ?? 60_000, deadline: Date.now() + limits.minutes * 60_000,
+      });
+      return { output, usage: record.usage, transcript: record.text };
     } finally {
-      await proc?.close().catch(() => {});
+      await backend?.close();
       if (route) {
         await route.close();
         // Whatever the extension left in its home, temp and config folders goes with the step's own folder.
         await request.workspace.run(`rm -rf ${dir}`, AbortSignal.timeout(30_000)).catch(() => {});
       }
-      await Promise.all([...mcp.values()].map((server) => server.close().catch(() => {})));
+      await closeMcp(mcp);
     }
-  }
-
-  async #result(step: Step, proc: Process, prompt: string, request: Request, schema: Schema): Promise<Json> {
-    const { agent, signal } = request;
-    const limits = agent.limits!;
-    const margin = this.#options.resumeMarginMs ?? 60_000;
-    const { prompt: labels, images } = pictures(request);
-    let message = labels ? `${prompt}\n\n${labels}` : prompt;
-    let attach: Message[] = images;
-    let repair = false;
-    let lastAsk = false;
-    const outOfTurns = () => step.fail(`the agent reached its limit of ${limits.turns} turns`, "limit", undefined, "turns");
-    const timer = setTimeout(() => proc.abort(), Math.max(0, step.deadline - Date.now()));
-    try {
-      for (;;) {
-        proc.cap = lastAsk ? limits.turns + LAST_ASK_TURNS : limits.turns;
-        proc.aborted = false;
-        proc.result = undefined;
-        proc.errors = [];
-        const before = proc.answers.length;
-        proc.send({ type: "prompt", message, ...(attach.length && { images: attach }) });
-        attach = [];
-        await proc.settled();
-        if (signal.aborted) throw step.fail((signal.reason as Error).message);
-        for (const answer of proc.answers.slice(before)) {
-          const found = answerClass(answer.status, answer.headers, Date.now(), margin);
-          if (!found) continue;
-          const reason = `the model's service answered ${answer.status}${proc.errors[0] ? `: ${proc.errors[0]}` : ""}`;
-          if (found.stop) throw step.fail(`${reason}. The run is stopped: this may be Anthropic's notice about extra usage, and the prompt is not changed to avoid it`, found.errorClass);
-          throw step.fail(reason, found.errorClass, found.resumeAt);
-        }
-        if (Date.now() >= step.deadline - 1000) throw step.fail(`the agent reached its limit of ${limits.minutes} minutes`, "limit");
-        if (proc.exited && proc.result === undefined) {
-          const reason = proc.errors[0] ?? `Pi ended without a result: ${proc.stderr.trim()}`;
-          throw step.fail(reason);
-        }
-        // Pi refuses a result that does not match the schema and stops when the same refusal repeats: that is an invalid result.
-        if (proc.errors.length && proc.result === undefined) throw step.fail(proc.errors[0]!, /StructuredOutput failed \d+ times/.test(proc.errors[0]!) ? "invalid" : undefined);
-
-        let problem: string;
-        if (proc.result !== undefined) {
-          const found = mismatch(schema, proc.result);
-          if (!found) return proc.result;
-          problem = found;
-        } else if (proc.aborted) {
-          if (!agent.atTurnLimit || lastAsk) throw outOfTurns();
-          lastAsk = true;
-          message = agent.atTurnLimit;
-          continue;
-        } else {
-          problem = "no result was returned through StructuredOutput";
-        }
-        if (lastAsk) throw outOfTurns();
-        if (repair) throw step.fail(`the result is still invalid after one repair: ${problem}`, "invalid");
-        if (Date.now() >= step.deadline - 1000 || step.turns >= limits.turns) throw step.fail(`the result is invalid and the agent reached its limits before a repair: ${problem}`, "invalid");
-        repair = true;
-        message = `Your result was not valid: ${problem}\nReturn a result that matches the required schema, by calling StructuredOutput.`;
-      }
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  async #write(workspace: SandboxWorkspace, path: string, text: string): Promise<void> {
-    const child = workspace.spawn(["sh", "-c", 'cat > "$1"', "sh", path]);
-    child.stdin.on("error", () => {});
-    child.stdin.end(text);
-    const code = await new Promise((resolve, reject) => child.on("error", reject).on("close", resolve));
-    if (code !== 0) throw new Error(`could not write ${path} in the run's container`);
   }
 }
 

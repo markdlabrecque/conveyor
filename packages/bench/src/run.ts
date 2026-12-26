@@ -2,17 +2,18 @@
 // model answering for the agents and the case's rule answering the human gates.
 // The hidden checks run only after the run has ended, in a fresh workspace made
 // from the delivered tree, with the hidden files added in a commit the run never saw.
-import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
   byEitherName,
-  Engine, git, loadDefinitions, LocalExecutor, protectedFiles, SqliteJournal, stats, validate, ValidationError,
+  Engine, git, loadDefinitions, LocalExecutor, protectedFiles, SqliteJournal, standing, stats, validate, ValidationError,
   type AgentBackend, type Definitions, type EndState, type Executor, type Project, type RunState, type Ticket, type Workspace,
 } from "@conveyor/kernel";
 import { branchOf, LocalForge, TicketDeliverer } from "@conveyor/trackers";
 import { HIDDEN_DIR, loadCases, materialize, moveTarget, type AnswerRule, type BenchCase } from "./cases.ts";
 import { caseWorkflow } from "./cost.ts";
+import { readTrials, runLedger, type VoidOutcome, type Voided } from "./ledger.ts";
 import { variantKey, variantSlug, withModels, type ModelOverrides } from "./models.ts";
 
 export interface TrialResult {
@@ -76,6 +77,10 @@ export interface BenchOptions {
   /** Called once when the stop left trials out. */
   onStop?: (stop: BenchStop) => void;
   onTrial?: (result: TrialResult) => void;
+  /** A trial parked by a usage limit or an outage: void, never saved or scored. Its `id` is the case. */
+  onVoid?: (result: Voided) => void;
+  /** Called once when a void trial stopped the run: no further trial starts. */
+  onHalt?: (reason: string) => void;
 }
 
 export interface BenchStop {
@@ -90,15 +95,11 @@ export const resultsDir = (data: string, variant: string) => join(data, "results
 
 export async function savedResults(data: string, commit?: string): Promise<TrialResult[]> {
   const commits = commit ? [commit] : existsSync(join(data, "results")) ? await readdir(join(data, "results")) : [];
-  const out: TrialResult[] = [];
-  for (const c of commits) {
-    if (!existsSync(resultsDir(data, c))) continue;
-    for (const name of (await readdir(resultsDir(data, c))).filter((n) => n.endsWith(".json")).sort()) {
-      out.push(JSON.parse(await readFile(join(resultsDir(data, c), name), "utf8")));
-    }
-  }
-  return out;
+  return (await Promise.all(commits.map((c) => readTrials<TrialResult>(resultsDir(data, c))))).flat();
 }
+
+/** Whether a saved result is scored: one an older bench saved of a run a usage limit or an outage parked is read, never counted. */
+export const countsAsTrial = (r: TrialResult) => r.state !== "parked";
 
 /**
  * The choice a case gives a gate, the words that go with it and the rule that gave it. A gate no rule covers is
@@ -161,42 +162,26 @@ export async function runBench(options: BenchOptions): Promise<TrialResult[]> {
     ...(options.executor && { executor: options.executor }),
     ...(options.warn && { warn: options.warn }),
   });
-  const results: TrialResult[] = [];
-  const next = new Map<string, number>();
   const saved = await savedResults(data, variant);
-  // File numbers never reuse a name, so they count every saved trial; what is already measured counts only the case as it is now.
-  const toRun = new Map<string, number>();
-  for (const c of cases) {
-    next.set(c.id, saved.filter((r) => r.case === c.id).length);
-    toRun.set(c.id, options.fill ? Math.max(0, options.trials - saved.filter((r) => r.case === c.id && r.caseHash === c.hash).length) : options.trials);
-  }
-  let spent = 0;
-  let stop: BenchStop | null = null;
-  for (let n = 1; n <= options.trials; n++) {
-    for (const c of cases) {
-      if (n > toRun.get(c.id)!) continue;
-      const number = next.get(c.id)! + 1;
-      next.set(c.id, number);
-      if (options.stopAtUsd !== undefined && spent >= options.stopAtUsd) {
-        stop ??= { stopAtUsd: options.stopAtUsd, spentUsd: spent, leftOut: [] };
-        stop.leftOut.push({ case: c.id, trial: number });
-        continue;
-      }
-      const result = await trial({ engine, store, watch, options, c, commit, overrides, definitions: swapped, number, scratch });
-      spent += result.costUsd;
+  const ledger = await runLedger({
+    slots: cases, saved, keyOf: (r) => ({ id: r.case, hash: r.caseHash, trial: r.trial }), counts: countsAsTrial,
+    trials: options.trials, fill: options.fill ?? false, ...(options.stopAtUsd !== undefined && { stopAtUsd: options.stopAtUsd }),
+    run: (c, number) => trial({ engine, store, watch, options, c, commit, overrides, definitions: swapped, number, scratch }),
+    costOf: (r) => r.costUsd,
+    save: async (c, result) => {
       await mkdir(resultsDir(data, variant), { recursive: true });
       await writeFile(join(resultsDir(data, variant), `${c.id}-${String(result.trial).padStart(3, "0")}.json`), `${JSON.stringify(result, null, 2)}\n`);
-      results.push(result);
-      options.onTrial?.(result);
-    }
-  }
-  if (stop) {
-    stop.spentUsd = spent;
+    },
+    ...(options.onTrial && { onTrial: options.onTrial }), ...(options.onVoid && { onVoid: options.onVoid }),
+  });
+  if (ledger.stop) {
+    const stop: BenchStop = { stopAtUsd: ledger.stop.stopAtUsd, spentUsd: ledger.stop.spentUsd, leftOut: ledger.stop.leftOut.map((l) => ({ case: l.id, trial: l.trial })) };
     await mkdir(join(data, "stops"), { recursive: true });
     await writeFile(join(data, "stops", `${variantSlug(commit, overrides)}-${new Date().toISOString().replace(/[:.]/g, "-")}.json`), `${JSON.stringify(stop, null, 2)}\n`);
     options.onStop?.(stop);
   }
-  return results;
+  if (ledger.halted) options.onHalt?.(ledger.halted);
+  return ledger.trials;
 }
 
 interface TrialInput {
@@ -205,7 +190,7 @@ interface TrialInput {
 
 /** The `allow:` line a thumbs-up on the newest plan stands for, or none when it lists no protected file. */
 async function allowLineOf(store: SqliteJournal, runId: string): Promise<string> {
-  const plan = (await store.steps(runId)).filter((s) => ["plan", "refine", "replan"].includes(s.step) && s.status === "succeeded").at(-1);
+  const plan = standing(await store.events(runId)).plan;
   const files = (plan?.output as { files?: unknown } | null | undefined)?.files;
   const found = protectedFiles({}, Array.isArray(files) ? files.filter((f): f is string => typeof f === "string") : []);
   return found.length ? `allow: ${found.join(", ")}` : "";
@@ -223,21 +208,19 @@ export async function driveAnswering(input: {
   const answers: TrialResult["answers"] = [];
   let unanswered: string | null = null;
   for (let round = 0; state === "waiting" && unanswered === null && round < 20; round++) {
-    const open = (await store.gates(runId)).filter((g) => g.answeredAt === null);
-    if (!open.length) break;
-    for (const gate of open) {
-      const answer = answerFor(c.answers, gate);
-      if (!answer) {
-        unanswered = `"${gate.step}" waits for an answer no rule in the case gives`;
-        break;
-      }
-      const { choice, rule } = answer;
-      answers.push({ step: gate.step, choice, rule, ...(answer.text !== undefined && { text: answer.text }) });
-      // An approval is the thumbs-up of the standard setting: it allows exactly the protected files the plan lists.
-      // Any other choice carries its rule's words: the answer to a question, or the reason a plan is rejected.
-      await engine.answerGate(runId, gate.step, choice, choice === "approve" ? await allowLineOf(store, runId) : answer.text ?? "");
+    const gate = standing(await store.events(runId)).gate;
+    if (!gate) break;
+    const answer = answerFor(c.answers, gate);
+    if (!answer) {
+      unanswered = `"${gate.step}" waits for an answer no rule in the case gives`;
+      break;
     }
-    if (unanswered === null) state = await input.drive(runId);
+    const { choice, rule } = answer;
+    answers.push({ step: gate.step, choice, rule, ...(answer.text !== undefined && { text: answer.text }) });
+    // An approval is the thumbs-up of the standard setting: it allows exactly the protected files the plan lists.
+    // Any other choice carries its rule's words: the answer to a question, or the reason a plan is rejected.
+    await engine.answerGate(runId, gate.step, choice, choice === "approve" ? await allowLineOf(store, runId) : answer.text ?? "");
+    state = await input.drive(runId);
   }
   // Nobody will answer, so the run is closed and its workspace removed; the trial ended at the question.
   if (unanswered !== null) {
@@ -266,7 +249,7 @@ export async function setUpWork(c: BenchCase, definitions: Definitions, work: st
   return { repo, forge, withProject };
 }
 
-async function trial({ engine, store, watch, options, c, commit, overrides, definitions, number, scratch }: TrialInput): Promise<TrialResult> {
+async function trial({ engine, store, watch, options, c, commit, overrides, definitions, number, scratch }: TrialInput): Promise<TrialResult | VoidOutcome> {
   const work = join(scratch, "work", `${c.id}-${variantSlug(commit, overrides)}-${number}`);
   const { repo, forge, withProject } = await setUpWork(c, definitions, work, scratch);
 
@@ -277,6 +260,13 @@ async function trial({ engine, store, watch, options, c, commit, overrides, defi
   const { state, answers, unanswered } = await driveAnswering({ engine, store, runId, c, drive: (id) => engine.drive(id) });
 
   const run = (await store.run(runId))!;
+  // A usage limit or an outage parks the run: that says nothing of the model, and another trial would meet it too.
+  if (state === "parked") {
+    const costUsd = (await store.steps(runId)).reduce((t, r) => t + r.costUsd, 0);
+    await engine.cancel(runId);
+    await rm(work, { recursive: true, force: true });
+    return { void: run.reason ?? "parked", costUsd, halt: true };
+  }
   const reason = unanswered ?? run.reason;
   const deliver = (await store.steps(runId)).find((s) => s.kind === "deliver" && s.status === "succeeded");
   const branch = deliver ? (deliver.output as { branch: string }).branch : null;

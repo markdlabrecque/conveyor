@@ -28,6 +28,7 @@ test("a command step runs in a hardened container that sees no credential, host 
     claude: step("claude --version"),
     change: step("echo 'Titles are trimmed.' > CHANGES.md; (sleep 600 >/dev/null 2>&1 &)"),
     after: step("cat CHANGES.md; for f in /proc/[0-9]*/cmdline; do tr '\\0' ' ' < $f; echo; done"),
+    mask: step("umask; touch masked; stat -c %a masked"),
   }, { ANTHROPIC_API_KEY: CANARY, CLAUDE_CODE_OAUTH_TOKEN: CANARY, CONVEYOR_CANARY: CANARY });
   assert.equal(run.state, "delivered", run.err);
   const out = await outputs(box, run.id);
@@ -51,6 +52,7 @@ test("a command step runs in a hardened container that sees no credential, host 
   assert.ok(out.claude!.output.startsWith(`${CLAUDE_CODE_VERSION} `), out.claude!.output);
   assert.match(out.after!.output, /Titles are trimmed\./);
   assert.doesNotMatch(out.after!.output, /sleep 600/, "a process a step left behind ended with the step");
+  assert.equal(out.mask!.output, "0022\n644", "a file a step creates is writable only by its owner");
 
   // The results came out to a bare repository here, and the project's own was not touched.
   const host = join(box.data, "runs", run.id, "repo.git");

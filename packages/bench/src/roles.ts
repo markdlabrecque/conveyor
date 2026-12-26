@@ -12,7 +12,7 @@ import { loadCases } from "./cases.ts";
 import { compareBench, type Side } from "./compare.ts";
 import { caseWorkflow, ceiling } from "./cost.ts";
 import { rolesOf, variantKey, withModels, type ModelOverrides } from "./models.ts";
-import { runBench, savedResults, type TrialResult } from "./run.ts";
+import { countsAsTrial, runBench, savedResults, type TrialResult } from "./run.ts";
 import { planRole, runRole, savedRoleTrials, type RoleTrial, type VoidTrial } from "./role/run.ts";
 import { loadStarts } from "./role/start.ts";
 import { decideOneRole, missedFaults, type OneRoleVerdict, type StartScore, type StartSide } from "./role/verdict.ts";
@@ -234,7 +234,7 @@ export interface RoleBenchOptions {
 /** The first `trials` saved results of each case as it is now, for one variant: later extras of a bigger run do not tilt a comparison. */
 function counted(results: TrialResult[], cases: BenchCase[], key: string, trials: number): TrialResult[] {
   return cases.flatMap((c) => results
-    .filter((r) => r.case === c.id && r.caseHash === c.hash && variantKey(r.definitions, r.overrides ?? {}) === key)
+    .filter((r) => r.case === c.id && r.caseHash === c.hash && countsAsTrial(r) && variantKey(r.definitions, r.overrides ?? {}) === key)
     .sort((a, b) => a.trial - b.trial).slice(0, trials));
 }
 
@@ -308,7 +308,9 @@ export async function runRoleBench(options: RoleBenchOptions): Promise<RoleRepor
       factory: options.factory, data, ...(options.scratch && { scratch: options.scratch }), trials: suite.trials, fill: true, definitions: plan.commit, models, cases: caseIds, agent: options.agent,
       ...(options.executor && { executor: options.executor }), ...(options.warn && { warn: options.warn }), stopAtUsd: room(),
       onStop: () => { stopped = true; },
+      onHalt: () => { stopped = true; },
       onTrial: (r) => { spent += r.costUsd; options.onTrial?.(r); },
+      onVoid: (v) => { spent += v.costUsd; },
     });
   };
 
@@ -339,7 +341,8 @@ export async function runRoleBench(options: RoleBenchOptions): Promise<RoleRepor
         ...(options.ask && { ask: options.ask }), ...(options.onReview && { onReview: options.onReview }),
       });
       spent += reviewed.ran.reduce((s, t) => s + t.costUsd, 0);
-      if (reviewed.stopped) stopped = true;
+      // Failed reviews are void and leave the labelled set short: the reviewer keeps its model, and the report is still written.
+      if (reviewed.stopped || reviewed.halted) stopped = true;
     }
     const [a, b] = await Promise.all(models.map(async (m) => scoreModel(m, set.items, await savedReviews(data, plan.commit, m))));
     scores = { baseline: a!, swapped: b!, complete: set.items.length > 0 && (await pendingReviews(input)).length === 0 };

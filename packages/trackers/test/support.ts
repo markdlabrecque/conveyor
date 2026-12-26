@@ -12,6 +12,9 @@ export { commitAll, git, write };
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 
+/** The workflow line of the pilot project in a box: careful-development, which always waits for a person at `approve`. */
+export const PILOT_WORKFLOW = 'workflow: "careful-development",';
+
 export const ticket = (name: "slug-spaces" | "impossible"): Ticket =>
   parseTicket(JSON.parse(readFileSync(join(ROOT, "examples/tickets", `${name}.json`), "utf8")));
 
@@ -19,7 +22,7 @@ export const ticket = (name: "slug-spaces" | "impossible"): Ticket =>
 export function approvers(made: { factory: string }, logins: string[], approval?: string, protectedOk?: string): void {
   const file = join(made.factory, "factory/projects/pilot.ts");
   write(made.factory, {
-    "factory/projects/pilot.ts": readFileSync(file, "utf8").replace('workflow: "ticket-to-merge-request",', `workflow: "ticket-to-merge-request",\n  approvers: ${JSON.stringify(logins)},${approval ? `\n  approval: ${JSON.stringify(approval)},` : ""}${protectedOk ? `\n  protectedOk: ${JSON.stringify(protectedOk)},` : ""}`),
+    "factory/projects/pilot.ts": readFileSync(file, "utf8").replace(PILOT_WORKFLOW, `${PILOT_WORKFLOW}\n  approvers: ${JSON.stringify(logins)},${approval ? `\n  approval: ${JSON.stringify(approval)},` : ""}${protectedOk ? `\n  protectedOk: ${JSON.stringify(protectedOk)},` : ""}`),
   });
   commitAll(made.factory, "chore: name the approvers");
 }
@@ -27,7 +30,7 @@ export function approvers(made: { factory: string }, logins: string[], approval?
 /** Adds settings to the pilot project, as lines of its definition, and commits that to the factory. */
 export function configure(made: { factory: string }, lines: string): void {
   const file = join(made.factory, "factory/projects/pilot.ts");
-  write(made.factory, { "factory/projects/pilot.ts": readFileSync(file, "utf8").replace('workflow: "ticket-to-merge-request",', `workflow: "ticket-to-merge-request",\n  ${lines}`) });
+  write(made.factory, { "factory/projects/pilot.ts": readFileSync(file, "utf8").replace(PILOT_WORKFLOW, `${PILOT_WORKFLOW}\n  ${lines}`) });
   commitAll(made.factory, "chore: configure the project");
 }
 
@@ -39,9 +42,9 @@ export function box(): { base: string; factory: string; data: string; repo: stri
   const example = join(factory, ".conveyor/example");
   mkdirSync(example, { recursive: true });
   cpSync(join(ROOT, "factory"), join(factory, "factory"), { recursive: true });
-  // The real pilot is paused; the played trackers play it, so it is watched here.
+  // The real pilot is paused; the played trackers play it, so it is watched here. Its runs wait for plan approval.
   const pilot = join(factory, "factory/projects/pilot.ts");
-  writeFileSync(pilot, readFileSync(pilot, "utf8").replace("  paused: true,\n", ""));
+  writeFileSync(pilot, readFileSync(pilot, "utf8").replace("  paused: true,\n", "").replace('workflow: "ticket-to-merge-request",', PILOT_WORKFLOW));
   write(factory, { ".gitignore": ".conveyor/\n" });
   git(factory, "init", "--quiet", "--initial-branch=main");
   commitAll(factory, "chore: add the factory");

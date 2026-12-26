@@ -81,7 +81,8 @@ for (const kind of ["github", "gitlab"] as const) {
     assert.deepEqual(
       [plan.project, plan.ticket, plan.title, plan.state, STATIONS[plan.station], plan.step, plan.text, plan.runId, plan.startedAt],
       ["pilot", id, "Slugs keep extra spaces as dashes", "plan", "Your answer", "approve", "Trim the title and join words with one dash.", first!.runId, first!.createdAt]);
-    assert.equal(plan.since, (await run.engine.store.gates(first!.runId))[0]!.openedAt);
+    // It became the person's when the plan was posted on the ticket, not when the gate opened.
+    assert.equal(plan.since, (await run.events()).find((e) => e.type === "ticket.asked" && e.step === "approve")!.at);
     // The id is the one in the tracker comment, which POST /api/approve accepts.
     assert.deepEqual(plan.plan, { id: t.plan(), summary: "Trim the title and join words with one dash.", steps: ["Change slug()", "Add a test"], files: ["src/slug.js"], risks: [] });
     assert.equal(plan.issueUrl, kind === "github" ? "https://github.com/markdlabrecque/foundry-pilot/issues/7" : `https://git.example.com/${PROJECT}/-/issues/7`);
@@ -104,6 +105,68 @@ for (const kind of ["github", "gitlab"] as const) {
     assert.deepEqual(after.usual.map((ms) => ms !== null), [true, true, true, true, true, true, true]);
   });
 }
+
+/** Waits until the first run has `count` approve gates, the newest unanswered, and gives that one. */
+async function approveGate(run: Awaited<ReturnType<typeof start>>["run"], count: number) {
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    const runId = (await run.runs())[0]!.runId;
+    const gates = (await run.engine.store.gates(runId)).filter((g) => g.step === "approve");
+    if (gates.length === count && gates.at(-1)!.answeredAt === null && (await run.runs())[0]!.state === "waiting") return gates.at(-1)!;
+    assert.ok(Date.now() < deadline, "no plan waited");
+    await new Promise((done) => setTimeout(done, 20));
+  }
+}
+
+const asked = async (run: Awaited<ReturnType<typeof start>>["run"]) =>
+  (await run.events()).filter((e) => e.type === "ticket.asked" && e.step === "approve");
+
+test("a plan stays at Plan until it is on its ticket", async () => {
+  const { run, ticket } = await start();
+  await run.poll();
+  const gate = await approveGate(run, 1);
+  assert.deepEqual(await asked(run), []);
+  const waiting = (await ticket())!;
+  assert.deepEqual([...place(waiting)!, waiting.step, waiting.plan, waiting.text, waiting.since], ["planning", "Plan", "approve", undefined, null, gate.openedAt]);
+
+  await run.tick();
+  const posted = (await ticket())!;
+  assert.deepEqual(place(posted), ["plan", "Your answer"]);
+  assert.ok(posted.plan);
+  assert.equal(posted.since, (await asked(run))[0]!.at);
+});
+
+test("a second plan after a rejection waits for its own posting", async () => {
+  const { t, run, ticket } = await start();
+  await run.tick();
+  t.say("alice", "/convey reject one");
+  await run.poll();
+  await approveGate(run, 2);
+  assert.equal((await asked(run)).length, 1);
+  const waiting = (await ticket())!;
+  assert.deepEqual([...place(waiting)!, waiting.plan], ["planning", "Plan", undefined]);
+
+  await run.tick();
+  const posted = (await ticket())!;
+  assert.deepEqual(place(posted), ["plan", "Your answer"]);
+  assert.ok(posted.plan);
+  assert.equal(posted.since, (await asked(run))[1]!.at);
+});
+
+test("a run no poll follows shows its plan at once", async () => {
+  const { t, run, read } = await start();
+  await run.tick();
+  const loaded = await loadDefinitions(t.made.factory);
+  const made = (await run.engine.manifest((await run.runs())[0]!.runId)).ticket;
+  await run.engine.cancel((await run.runs())[0]!.runId);
+  const runId = await run.engine.createRun({ loaded, root: t.made.factory, project: "pilot", ticket: { ...made, id: "LOCAL-1" } });
+  await new Scheduler(run.engine, {}).drain([runId]);
+  assert.ok((await run.engine.store.gates(runId)).some((g) => g.step === "approve" && g.answeredAt === null));
+  assert.ok(!(await run.engine.store.events(runId)).some((e) => e.type === "ticket.asked"));
+  const n = (await read()).tickets.find((x) => x.ticket === "LOCAL-1")!;
+  assert.deepEqual([n.state, STATIONS[n.station], n.runId, n.forge], ["plan", "Your answer", runId, null]);
+  assert.ok(n.plan);
+});
 
 test("a change request closed unmerged takes the ticket off and is not the last merged", async () => {
   const { t, run, read, delivered } = await start();
@@ -234,6 +297,7 @@ describe("a stopped ticket", () => {
   test("shows once when it is started again, counting from the new run", async () => {
     const { t, run, ticket } = await rejected();
     t.issue.labels.splice(0, t.issue.labels.length, "conveyor:ready");
+    await run.tick();
     await run.tick();
     const [, second] = (await run.runs()).sort((a, b) => a.createdAt - b.createdAt);
     const n = (await ticket())!;

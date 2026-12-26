@@ -5,11 +5,9 @@
 // credential.
 import { randomBytes } from "node:crypto";
 import { createInterface } from "node:readline";
-import {
-  classify, mismatch, StepError, type AgentBackend, type ChangeLimits, type ChangeSize, type ErrorClass, type Json, type McpCaller, type McpSession, type Schema, type Usage,
-} from "@conveyor/kernel";
+import type { AgentBackend, Json, McpCaller, McpSession, Usage } from "@conveyor/kernel";
 import type { ModelRoute, SandboxWorkspace } from "@conveyor/sandbox";
-import { allowance, checks, goingOn, instructions, readOnlyChecks, renderPrompt, sizeLimit, turnLimit } from "./prompt.ts";
+import { closeMcp, modelProblem, openMcp, prepare, runSession, SessionRecord, writeFile, type Ask, type Backend, type Reply } from "./session.ts";
 
 export interface ClaudeCodeOptions {
   /** Needed by agents that name MCP servers. */
@@ -27,8 +25,6 @@ type Message = { [key: string]: any };
 const CLAUDE = "/usr/local/bin/claude";
 /** How long Claude Code is given to report after being interrupted, before it is killed. */
 const STOP_SECONDS = 10;
-/** The turns of the one ask at an agent's turn limit: the result, and room for a response that does not call for it. */
-const LAST_ASK_TURNS = 3;
 
 /** Keeps Claude Code to what the definition says: one model, one attempt at a valid result, nothing found on its own. */
 export const FIXED_ENV = {
@@ -60,9 +56,9 @@ interface Invocation {
   refused: string | null;
 }
 
-/** One step's use of the backend: its limits are spent across the first try and the repair. */
-class Step {
-  transcript: string[] = [];
+/** Claude Code as a session backend: each ask is one `claude` invocation, resumed in the same session. */
+class ClaudeBackend implements Backend {
+  record: SessionRecord;
   turns = new Set<string>();
   session: string | null = null;
   /**
@@ -70,66 +66,56 @@ class Step {
    * Code asks once by itself for the result a text answer left out, and that
    * is the step's one repair.
    */
-  reminded = false;
+  #reminded = false;
   /** When the subscription's limit lifts, in seconds, as Claude Code reported it with the limit. */
   limitResetsAt: number | null = null;
-  costUsd = 0;
-  inputTokens = 0;
-  outputTokens = 0;
-  readonly deadline: number;
   readonly request: Request;
   readonly workspace: SandboxWorkspace;
-  readonly route: ModelRoute;
   readonly env: { [name: string]: string };
   readonly mcp: Map<string, McpSession>;
   readonly dir: string;
-  /** Waited past a usage limit's reset time, so that the first request after it is not the one that sees it lift. */
-  readonly margin: number;
+  readonly systemFile: string | null;
 
-  constructor(request: Request, route: ModelRoute, env: { [name: string]: string }, mcp: Map<string, McpSession>, dir: string, margin: number) {
-    this.margin = margin;
+  constructor(request: Request, record: SessionRecord, env: { [name: string]: string }, mcp: Map<string, McpSession>, dir: string, systemFile: string | null) {
     this.request = request;
+    this.record = record;
     this.workspace = request.workspace as SandboxWorkspace;
-    this.route = route;
     this.env = env;
     this.mcp = mcp;
     this.dir = dir;
-    this.deadline = Date.now() + request.agent.limits!.minutes * 60_000;
+    this.systemFile = systemFile;
   }
 
-  get usage(): Usage {
-    return { inputTokens: this.inputTokens, outputTokens: this.outputTokens, costUsd: this.costUsd, turns: this.turns.size };
-  }
+  reminded = () => this.#reminded;
 
-  /** The one-time token is dead by now; it is still kept out of what is stored. */
-  get text(): string {
-    let text = `${this.transcript.join("\n")}\n`;
-    for (const [name, value] of Object.entries(this.route.env)) {
-      if (name !== "ANTHROPIC_BASE_URL") text = text.replaceAll(value, "[route token]");
+  async ask(message: string, { first, turnsLeft, deadline }: Ask): Promise<Reply> {
+    const run = await this.invoke(first ? withPictures(message, this.request.pictures ?? []) : message, turnsLeft, deadline);
+    const { result } = run;
+    if (run.refused) return { kind: "refused", reason: run.refused };
+    if (run.timedOut) return { kind: "timeout" };
+    if (!result) return { kind: "ended", reason: `Claude Code ended without a result: ${run.stderr.trim()}` };
+    if (result.subtype === "error_max_turns") return { kind: "turns" };
+    if (result.subtype === "error_max_structured_output_retries") {
+      return { kind: "invalid", problem: String(result.errors?.[0] ?? "it did not match the schema").replace(/^.*?last StructuredOutput error: /, "") };
     }
-    return text;
+    if (result.subtype !== "success" || result.is_error) {
+      // Claude Code names an API error by its status, and a subscription's limit by its kind and reset time.
+      const status = Number(result.api_error_status);
+      const resetsAt = Number(this.limitResetsAt ?? result.api_error_params?.rate_limit_info?.resetsAt);
+      return {
+        kind: "failed", reason: `Claude Code failed: ${result.result ?? result.errors?.join("; ") ?? result.subtype}`,
+        ...(Number.isFinite(status) && status > 0 && { status }),
+        ...(result.api_error === "usage_limit_reached" && { usageLimit: true, ...(Number.isFinite(resetsAt) && { resetsAt }) }),
+      };
+    }
+    if (result.structured_output === undefined) return { kind: "invalid", problem: "no result was returned through StructuredOutput" };
+    return { kind: "output", value: result.structured_output };
   }
 
-  /** An error that says which kind it is, so that the engine retries, parks or ends the run by it. */
-  fail(reason: string, errorClass?: ErrorClass, resumeAt?: number, limit?: "turns"): Error {
-    const found = errorClass ? { errorClass, ...(resumeAt !== undefined && { resumeAt }) } : classify(reason);
-    return new StepError(reason, found.errorClass, {
-      ...(found.resumeAt !== undefined && { resumeAt: found.resumeAt }), ...(limit && { limit }), usage: this.usage, transcript: this.text,
-    });
-  }
-
-  /** The limit that leaves no room for another try, or null. */
-  spent(): string | null {
-    const { turns, minutes } = this.request.agent.limits!;
-    if (this.turns.size >= turns) return `its limit of ${turns} turns`;
-    if (Date.now() >= this.deadline - 1000) return `its limit of ${minutes} minutes`;
-    return null;
-  }
-
-  async invoke(prompt: string | Message[], systemFile: string | null, turns?: number): Promise<Invocation> {
+  async invoke(prompt: string | Message[], turns: number, deadline: number): Promise<Invocation> {
     const { agent, schema, signal } = this.request;
-    const limits = agent.limits!;
-    const seconds = Math.max(1, Math.ceil((this.deadline - Date.now()) / 1000));
+    const systemFile = this.systemFile;
+    const seconds = Math.max(1, Math.ceil((deadline - Date.now()) / 1000));
     const servers = Object.fromEntries([...this.mcp.keys()].map((name) => [name, { type: "sdk", name }]));
     const args = [
       CLAUDE, "--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
@@ -140,7 +126,7 @@ class Step {
       // The container is the boundary: a tool the definition names is used without asking.
       "--permission-mode", "bypassPermissions", "--permission-prompts", "none",
       // --max-turns is not in the help of 2.1.347; the journeys check that it holds.
-      "--max-turns", String(turns ?? limits.turns - this.turns.size),
+      "--max-turns", String(turns),
       ...(systemFile ? ["--append-system-prompt-file", systemFile] : []),
       ...(this.session ? ["--resume", this.session] : []),
     ];
@@ -186,22 +172,23 @@ class Step {
       try {
         message = JSON.parse(line);
       } catch {
-        return void this.transcript.push(line);
+        return void this.record.transcript.push(line);
       }
       if (message.type === "control_request") return void calls.push(this.#answer(message, send));
       if (message.type === "control_response" || message.type === "keep_alive") return;
-      this.transcript.push(line);
+      this.record.transcript.push(line);
       const info = message.rate_limit_info ?? message.api_error_params?.rate_limit_info;
       if (info?.status === "rejected" && Number.isFinite(Number(info.resetsAt))) this.limitResetsAt = Number(info.resetsAt);
       if (message.type === "system" && message.subtype === "init") {
         this.session = message.session_id;
         const missing = agent.tools.filter((tool) => !message.tools.includes(tool));
         const down = (message.mcp_servers as Message[]).filter((s) => s.status !== "connected").map((s) => s.name);
-        if (message.model !== agent.model) refuse(`Claude Code would use model "${message.model}", not "${agent.model}"`);
+        if (message.model !== agent.model) refuse(modelProblem("Claude Code", agent.model, message.model));
         else if (missing.length) refuse(`Claude Code has no tool ${missing.map((t) => `"${t}"`).join(", ")}`);
         else if (down.length) refuse(`Claude Code could not connect MCP server ${down.join(", ")}`);
       } else if (message.type === "assistant" && message.message?.model !== "<synthetic>") {
         this.turns.add(message.message.id);
+        this.record.turns = this.turns.size;
         if (!message.parent_tool_use_id) {
           const uses = (message.message.content as Message[]).some((block) => block.type === "tool_use");
           called.set(message.message.id, uses || called.get(message.message.id) === true);
@@ -228,7 +215,7 @@ class Step {
       child.kill("SIGKILL");
     }
     this.#count(result, seen);
-    this.reminded ||= [...called.values()].slice(0, -1).includes(false);
+    this.#reminded ||= [...called.values()].slice(0, -1).includes(false);
     // 124 is `timeout` saying it interrupted; a kill after that reads 137.
     const timedOut = code === 124 || (code === 137 && Date.now() - started >= seconds * 1000);
     return { result, timedOut, stderr, refused };
@@ -239,14 +226,14 @@ class Step {
     const models = Object.values((result?.modelUsage ?? {}) as { [model: string]: Message });
     if (result && models.length) {
       const sum = (...keys: string[]) => models.reduce((n, m) => n + keys.reduce((k, key) => k + (m[key] ?? 0), 0), 0);
-      this.costUsd = result.total_cost_usd;
-      this.inputTokens = sum("inputTokens", "cacheReadInputTokens", "cacheCreationInputTokens");
-      this.outputTokens = sum("outputTokens");
+      this.record.costUsd = result.total_cost_usd;
+      this.record.inputTokens = sum("inputTokens", "cacheReadInputTokens", "cacheCreationInputTokens");
+      this.record.outputTokens = sum("outputTokens");
       return;
     }
     for (const usage of seen.values()) {
-      this.inputTokens += (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0);
-      this.outputTokens += usage.output_tokens ?? 0;
+      this.record.inputTokens += (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0);
+      this.record.outputTokens += usage.output_tokens ?? 0;
     }
   }
 
@@ -295,118 +282,42 @@ export class ClaudeCode implements AgentBackend {
   }
 
   async run(request: Request): Promise<{ output: Json; usage: Usage; transcript: string }> {
-    const { agent, input, schema, signal, traceparent, runId, servers, lock, gates, services } = request;
-    const packages = request.packages ?? [];
-    const workspace = request.workspace as Partial<SandboxWorkspace>;
-    if (!workspace.openModelRoute || !workspace.hostRepo) throw new Error("agent steps run in a container: use the docker executor");
-    if (!agent.limits) throw new Error(`agent "${agent.name}" has no limits`);
-    // Before anything that costs: a prompt that cannot be filled ends the step.
-    const prompt = [renderPrompt(agent.prompt.text ?? "", input), ...(request.continues ? [goingOn(request.continues)] : [])].join("\n\n");
-    const told = await instructions(workspace.hostRepo);
-    const canRun = agent.tools.includes("Bash");
-    const size = sizeLimit(input.changeLimits as unknown as ChangeLimits | undefined, { canRun, size: input.changeSize as unknown as (ChangeSize & { against: string }) | undefined });
-    const limit = agent.atTurnLimit ? turnLimit(agent.limits.turns) : "";
-    const system = [told.text, allowance((input.allowedProtected ?? []) as string[]), size, limit, canRun ? checks(gates, services) : readOnlyChecks(gates, services, packages)].filter(Boolean).join("\n\n");
-
+    const { agent, schema, signal, traceparent, runId } = request;
+    const { workspace, limits, prompt, system, files } = await prepare(request);
     const mcp = new Map<string, McpSession>();
     const dir = `/tmp/conveyor-agent-${randomBytes(8).toString("hex")}`;
     let route: ModelRoute | undefined;
     try {
-      for (const server of servers) {
-        if (!this.#options.mcp) throw new Error(`agent "${agent.name}" names MCP servers and this backend has no MCP client`);
-        mcp.set(server.name, await this.#options.mcp.open({ server, lock, signal, traceparent }));
-      }
+      await openMcp(request, this.#options.mcp, mcp);
       // Its own config folder, empty, so that no step sees an earlier one's sessions.
       const made = await request.workspace.run(`mkdir -m 700 ${dir}`, signal);
       if (made.exitCode !== 0) throw new Error(`could not make the agent's folder: ${made.output}`);
       const systemFile = system ? `${dir}/instructions.md` : null;
-      if (systemFile) await this.#write(workspace as SandboxWorkspace, systemFile, system);
+      if (systemFile) await writeFile(workspace, systemFile, system);
 
       route = await workspace.openModelRoute();
       const env = { ...FIXED_ENV, ...route.env, CLAUDE_CONFIG_DIR: dir, ...this.#telemetry(route, traceparent, runId) };
-      const step = new Step(request, route, env, mcp, dir, this.#options.resumeMarginMs ?? 60_000);
-      step.transcript.push(JSON.stringify({
+      const record = new SessionRecord(route.env);
+      const deadline = Date.now() + limits.minutes * 60_000;
+      record.transcript.push(JSON.stringify({
         type: "conveyor.step", model: agent.model, tools: agent.tools, mcp: agent.mcp, limits: agent.limits,
-        traceparent, instructions: told.files, system, prompt, schema,
+        traceparent, instructions: files, system, prompt, schema,
         // What was attached, by name and artifact: the bytes are kept there.
         ...(request.pictures && { pictures: request.pictures.map(({ label, artifact }) => ({ label, artifact })) }),
       }));
-      const output = await this.#result(step, withPictures(prompt, request.pictures ?? []), systemFile, schema);
-      return { output, usage: step.usage, transcript: step.text };
+      const backend = new ClaudeBackend(request, record, env, mcp, dir, systemFile);
+      const output = await runSession(backend, {
+        prompt, limits, ...(agent.atTurnLimit && { atTurnLimit: agent.atTurnLimit }), schema, signal, margin: this.#options.resumeMarginMs ?? 60_000, deadline,
+      });
+      return { output, usage: record.usage, transcript: record.text };
     } finally {
       if (route) {
         await this.#forward(route);
         await route.close();
         await request.workspace.run(`rm -rf ${dir}`, AbortSignal.timeout(30_000)).catch(() => {});
       }
-      await Promise.all([...mcp.values()].map((server) => server.close().catch(() => {})));
+      await closeMcp(mcp);
     }
-  }
-
-  /**
-   * The first try, and the one repair in the same session when its result is invalid. An agent with `atTurnLimit` that
-   * runs out of turns is asked that once, in the same session; with no valid result then, the step fails at its limit.
-   */
-  async #result(step: Step, prompt: string | Message[], systemFile: string | null, schema: Schema): Promise<Json> {
-    const limits = step.request.agent.limits!;
-    let message = prompt;
-    let repair = false;
-    let lastAsk = false;
-    const outOfTurns = () => step.fail(`the agent reached its limit of ${limits.turns} turns`, "limit", undefined, "turns");
-    for (;;) {
-      const run = await step.invoke(message, systemFile, lastAsk ? LAST_ASK_TURNS : undefined);
-      const { signal } = step.request;
-      // Stopped by the step's timeout or a cancel: what was used is still recorded.
-      if (signal.aborted) throw step.fail((signal.reason as Error).message);
-      const { result } = run;
-      if (run.refused) throw step.fail(run.refused, "refused");
-      if (run.timedOut) throw step.fail(`the agent reached its limit of ${limits.minutes} minutes`, "limit");
-      if (!result) throw step.fail(`Claude Code ended without a result: ${run.stderr.trim()}`);
-      if (result.subtype === "error_max_turns") {
-        const { atTurnLimit } = step.request.agent;
-        if (!atTurnLimit || lastAsk) throw outOfTurns();
-        lastAsk = true;
-        message = atTurnLimit;
-        continue;
-      }
-
-      let problem: string;
-      if (result.subtype === "error_max_structured_output_retries") {
-        problem = String(result.errors?.[0] ?? "it did not match the schema").replace(/^.*?last StructuredOutput error: /, "");
-      } else if (result.subtype !== "success" || result.is_error) {
-        const reason = `Claude Code failed: ${result.result ?? result.errors?.join("; ") ?? result.subtype}`;
-        // Claude Code names an API error by its status, and a subscription's limit by its kind and reset time.
-        if (result.api_error === "usage_limit_reached") {
-          const at = Number(step.limitResetsAt ?? result.api_error_params?.rate_limit_info?.resetsAt);
-          const resumeAt = Number.isFinite(at) && at > 0 ? at * 1000 + step.margin : undefined;
-          throw step.fail(reason, "limit", resumeAt ?? classify(reason).resumeAt ?? Date.now() + 3_600_000);
-        }
-        if (classify(reason).errorClass === "unreachable") throw step.fail(reason, "unreachable");
-        const status = Number(result.api_error_status);
-        if (status === 429 || status === 529 || status >= 500) throw step.fail(reason, "passing");
-        throw step.fail(reason);
-      } else if (result.structured_output === undefined) {
-        problem = "no result was returned through StructuredOutput";
-      } else {
-        const found = mismatch(schema, result.structured_output);
-        if (!found) return result.structured_output;
-        problem = found;
-      }
-      if (lastAsk) throw outOfTurns();
-      if (repair || step.reminded) throw step.fail(`the result is still invalid after one repair: ${problem}`, "invalid");
-      const spent = step.spent();
-      if (spent) throw step.fail(`the result is invalid and the agent reached ${spent} before a repair: ${problem}`, "invalid");
-      repair = true;
-      message = `Your result was not valid: ${problem}\nReturn a result that matches the required schema, by calling StructuredOutput.`;
-    }
-  }
-
-  async #write(workspace: SandboxWorkspace, path: string, text: string): Promise<void> {
-    const child = workspace.spawn(["sh", "-c", 'cat > "$1"', "sh", path]);
-    child.stdin.on("error", () => {});
-    child.stdin.end(text);
-    const code = await new Promise((resolve, reject) => child.on("error", reject).on("close", resolve));
-    if (code !== 0) throw new Error(`could not write ${path} in the run's container`);
   }
 
   /** Claude Code's telemetry goes to the run's proxy, which holds it for this process. */

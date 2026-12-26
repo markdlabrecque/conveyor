@@ -4,7 +4,7 @@
 // restarted process neither starts nor tells anything twice.
 import { resolve } from "node:path";
 import {
-  BACKOFF_FROM, backoff, bothNames, byEitherName, git, hasEitherName, otherTicketPrefix, projectTicketNumber, pagesOf, type BrowserOutput, type Json, hashOf, history, loadDefinitions, protectedFiles, redact, repoPath, type ChangeRequest, type Engine, type Event, type Forge, type GateRow,
+  BACKOFF_FROM, backoff, bothNames, byEitherName, git, hasEitherName, otherTicketPrefix, projectTicketNumber, pagesOf, type BrowserOutput, type Json, hashOf, history, loadDefinitions, protectedFiles, redact, repoPath, type ChangeRequest, type Engine, type Event, type Forge, type GateRow, type OpenGate, planId, standing as runStanding,
   type PollHealth, type Project, type ReviewForge, type RuleResult, type RunRow, type Scheduler, type Ticket, type TicketComment, type TicketSource,
 } from "@conveyor/kernel";
 import { meansCommand, parseCommand, readCommands, readTrusted, type Given } from "./commands.ts";
@@ -35,7 +35,7 @@ export const PROTECT_STEPS: readonly string[] = ["protect", "protectCheck"];
 
 /** The files the newest plan lists. */
 function plannedFiles(events: Event[]): string[] {
-  const plan = history(events).findLast((r) => ["plan", "refine", "replan"].includes(r.step) && r.status === "succeeded")?.output as { files?: unknown } | null | undefined;
+  const plan = runStanding(events).plan?.output as { files?: unknown } | null | undefined;
   return Array.isArray(plan?.files) ? plan.files.filter((f): f is string => typeof f === "string") : [];
 }
 
@@ -268,8 +268,8 @@ export class Intake {
     if (!project || !approver) return no(403, `${identity} is not an approver of this project.`);
     const tracker = owns(run.ticket, project) && !project.paused ? this.#options.tracker(project) : null;
     if (!tracker) return no(409, "Conveyor is not watching this ticket.");
-    const gate = (await engine.store.gates(runId)).find((g) => g.answeredAt === null);
-    if (!gate || gate.step !== PLAN_STEP || run.finishedAt !== null || Date.now() > gate.expiresAt) return no(409, "No plan of this run waits for approval.");
+    const gate = runStanding(await engine.store.events(runId)).gate;
+    if (!gate || gate.step !== PLAN_STEP || run.finishedAt !== null || gate.expired) return no(409, "No plan of this run waits for approval.");
     const events = await engine.store.events(runId);
     // Once the plan is on the ticket it has passed the checks that can end a run before anyone answers.
     if (!events.some((e) => e.type === "ticket.asked" && e.step === gate.step && e.payload.visit === gate.visit)) return no(409, "The plan is not on its ticket yet.");
@@ -339,7 +339,7 @@ export class Intake {
    */
   async #undeliverable(run: RunRow, tracker: Tracker): Promise<boolean> {
     const { engine } = this.#options;
-    const gate = (await engine.store.gates(run.runId)).find((g) => g.answeredAt === null);
+    const gate = runStanding(await engine.store.events(run.runId)).gate;
     if (gate?.step !== PLAN_STEP) return false;
     const events = await engine.store.events(run.runId);
     if (!events.some((e) => e.type === "ticket.refused")) {
@@ -371,7 +371,7 @@ export class Intake {
       return;
     }
     if (await this.#undeliverable(run, tracker)) return;
-    const openGate = async () => (await engine.store.gates(run.runId)).find((g) => g.answeredAt === null);
+    const openGate = async () => runStanding(await engine.store.events(run.runId)).gate;
     let gate = await openGate();
     // The gate may have opened since the label was looked at: it is decided before the plan's comment says what it waits for.
     if (gate) {
@@ -432,8 +432,8 @@ export class Intake {
    */
   async #fast(run: RunRow, project: Project, tracker: Tracker, approvers: Set<string>): Promise<void> {
     const { engine, scheduler } = this.#options;
-    const gate = (await engine.store.gates(run.runId)).find((g) => g.answeredAt === null);
-    if (!gate || gate.step !== PLAN_STEP || Date.now() > gate.expiresAt) return;
+    const gate = runStanding(await engine.store.events(run.runId)).gate;
+    if (!gate || gate.step !== PLAN_STEP || gate.expired) return;
     const events = await engine.store.events(run.runId);
     const label = project.noPlanReviewLabel ?? NO_PLAN_REVIEW_LABEL;
     const decided = events.find((e) => e.type === "ticket.fast" && e.payload.visit === gate.visit);
@@ -470,8 +470,7 @@ export class Intake {
     try {
       await engine.answerGate(run.runId, gate.step, "approve", "");
     } catch (error) {
-      const now = (await engine.store.gates(run.runId)).find((g) => g.step === gate.step && g.visit === gate.visit);
-      if (now?.answeredAt === null) throw error;
+      if (await this.#stillOpen(run, gate)) throw error;
       return;
     }
     await engine.store.append(run.runId, {
@@ -496,7 +495,7 @@ export class Intake {
     const events = await engine.store.events(run.runId);
     const used = new Set(events.filter((e) => e.type === "ticket.command").map((e) => String(e.payload.comment)));
     const comments = await tracker.source.comments!(run.ticket);
-    let gate: GateRow | undefined = (await engine.store.gates(run.runId)).find((g) => g.answeredAt === null);
+    let gate: OpenGate | null | undefined = runStanding(await engine.store.events(run.runId)).gate;
     const form = project.approval ?? "command";
     const given = readCommands(comments, {
       approvers, from: run.createdAt, used,
@@ -515,7 +514,7 @@ export class Intake {
         return;
       }
       // Only what was written while the gate was open, and before it ran out, answers it.
-      if (!gate || comment.createdAt < Math.floor(gate.openedAt / 1000) * 1000 || comment.createdAt > gate.expiresAt || Date.now() > gate.expiresAt) continue;
+      if (!gate || comment.createdAt < Math.floor(gate.openedAt / 1000) * 1000 || comment.createdAt > gate.expiresAt || gate.expired) continue;
       if (command.name === "approve" && command.plan !== planId(run, gate)) {
         await this.#help(run, gate, comment, "That approval names another plan.", tracker, project);
         await note(one, "ignored", "it names another plan");
@@ -534,9 +533,8 @@ export class Intake {
       try {
         await engine.answerGate(run.runId, gate.step, command.name, words);
       } catch (error) {
-        const now = (await engine.store.gates(run.runId)).find((g) => g.step === gate!.step && g.visit === gate!.visit);
         // Still open: the run was busy, and the comment is read again next time.
-        if (now?.answeredAt === null) throw error;
+        if (await this.#stillOpen(run, gate)) throw error;
         await note(one, "ignored", "another answer came first");
         gate = undefined;
         continue;
@@ -548,7 +546,7 @@ export class Intake {
     if (gate && form !== "command" && gate.choices.includes("approve") && tracker.source.reactions) {
       if (await this.#thumbsUp(run, gate, approvers, used, tracker, project, events)) return;
     }
-    if (!gate || Date.now() > gate.expiresAt) return;
+    if (!gate || gate.expired) return;
     // Only once the question is on the ticket: before that, nobody was answering it.
     const at = ({ type, step, payload }: Event, of: string) => type === of && step === gate!.step && payload.visit === gate!.visit;
     const asked = events.find((e) => at(e, "ticket.asked"));
@@ -571,9 +569,15 @@ export class Intake {
    * gave it while the gate was open and the comment was never edited. The comment is the gate's own, so a
    * reaction on an older plan's comment is never read. Whether it answered.
    */
-  async #thumbsUp(run: RunRow, gate: GateRow, approvers: Set<string>, used: Set<string>, tracker: Tracker, project: Project, events: Event[]): Promise<boolean> {
+  /** Whether this gate is still the run's open one, after an answer to it failed. */
+  async #stillOpen(run: RunRow, gate: GateRow): Promise<boolean> {
+    const open = runStanding(await this.#options.engine.store.events(run.runId)).gate;
+    return open?.step === gate.step && open.visit === gate.visit;
+  }
+
+  async #thumbsUp(run: RunRow, gate: OpenGate, approvers: Set<string>, used: Set<string>, tracker: Tracker, project: Project, events: Event[]): Promise<boolean> {
     const { engine, scheduler } = this.#options;
-    if (Date.now() > gate.expiresAt) return false;
+    if (gate.expired) return false;
     const found = await tracker.source.reactions!(run.ticket, `${run.runId}:${gate.step}:${gate.visit}`);
     if (!found || found.edited) return false;
     const from = Math.floor(gate.openedAt / 1000) * 1000;
@@ -601,8 +605,7 @@ export class Intake {
     try {
       await engine.answerGate(run.runId, gate.step, "approve", allowed.length ? allowLine(allowed) : "");
     } catch (error) {
-      const now = (await engine.store.gates(run.runId)).find((g) => g.step === gate.step && g.visit === gate.visit);
-      if (now?.answeredAt === null) throw error;
+      if (await this.#stillOpen(run, gate)) throw error;
       await note("ignored", "another answer came first");
       return true;
     }
@@ -941,8 +944,9 @@ export class Intake {
     // Always worked on together with the newest target branch: a branch can merge cleanly and still not build with it.
     const { head, base, behind, conflicts } = standing;
     const original = (await engine.manifest(run.runId)).ticket;
-    const past = history(await engine.store.events(run.runId));
-    const plan = past.findLast((r) => ["plan", "refine", "replan"].includes(r.step) && r.status === "succeeded")?.output;
+    const events = await engine.store.events(run.runId);
+    const past = history(events);
+    const plan = runStanding(events).plan?.output;
     const implemented = past.findLast((r) => r.step === "implement" && r.status === "succeeded")?.output;
     const pages = project.browser ? pagesOf(plan, implemented) : [];
     // A refused read of the checks must not stop a revision: it goes on without them, and says so.
@@ -1074,9 +1078,7 @@ export function endText(run: RunRow, events: Event[], noun: string = "pull reque
   ].join("\n");
 }
 
-/** Names the plan a gate asks about, so that an answer to an old plan cannot answer a new one. */
-export const planId = (run: Pick<RunRow, "runId">, gate: Pick<GateRow, "step" | "visit" | "question">): string =>
-  hashOf({ run: run.runId, step: gate.step, visit: gate.visit, question: gate.question }).slice(0, 10);
+export { planId };
 
 /** The commands that answer a gate, as a list. */
 const answers = (run: RunRow, gate: GateRow, form: Project["approval"] = "command"): string[] => (gate.choices.includes("approve")

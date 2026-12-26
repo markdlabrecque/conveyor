@@ -34,4 +34,6 @@ export default project("fleet", {
     { name: "doctest", run: "cargo test --workspace --doc --locked --offline" },
   ],
   workflow: "ticket-to-merge-request",
+  // A ticket labelled conveyor:careful always waits for a person to approve its plan.
+  labels: { "conveyor:careful": "careful-development" },
 });

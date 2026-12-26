@@ -129,3 +129,40 @@ test("the repository's sample project offers the quick workflow by label", async
   const verify = quick.flow.find((n) => typeof n === "object" && "loop" in n && n.loop.step === "verify") as { loop: { max: number } };
   assert.equal(verify.loop.max, 1);
 });
+
+test("careful-development holds the standard workflow's steps and flow, and always waits for a person at approve", async () => {
+  const { definitions } = await loadDefinitions(ROOT, { dirty: true });
+  const careful = definitions.workflows["careful-development"]!;
+  const standard = definitions.workflows["ticket-to-merge-request"]!;
+  assert.equal(careful.title, "Careful development");
+  assert.deepEqual(careful.steps, standard.steps);
+  assert.deepEqual(careful.flow, standard.flow);
+  assert.equal(careful.steps.approve!.kind, "human");
+  const approve = careful.flow.find((n) => typeof n === "object" && "loop" in n && n.loop.step === "approve") as { loop: { onFail: string | string[] } };
+  assert.deepEqual([approve.loop.onFail].flat(), ["replan"]);
+});
+
+test("conveyor, fleet, pilot and sample run careful-development for tickets labelled conveyor:careful", async () => {
+  const { definitions } = await loadDefinitions(ROOT, { dirty: true });
+  assert.deepEqual(validate(definitions).filter((e) => /workflow/.test(e)), []);
+  for (const id of ["conveyor", "fleet", "pilot", "sample"]) {
+    const project = definitions.projects[id]!;
+    assert.equal(selectWorkflow(project, ticket(["conveyor:careful"])), "careful-development", id);
+    assert.equal(selectWorkflow(project, ticket()), "ticket-to-merge-request", id);
+    assert.ok(workflowsOf(project).includes("careful-development"), id);
+  }
+  for (const id of ["registry", "seymour"]) {
+    const project = definitions.projects[id];
+    if (project) assert.equal(workflowsOf(project).includes("careful-development"), false, id);
+  }
+});
+
+test("the browser workflow builds on careful-development and keeps its approve step", async () => {
+  const { definitions } = await loadDefinitions(ROOT, { dirty: true });
+  const careful = definitions.workflows["careful-development"]!;
+  const browser = definitions.workflows["ticket-to-merge-request-browser"]!;
+  for (const step of Object.keys(careful.steps)) assert.ok(Object.hasOwn(browser.steps, step), step);
+  assert.equal(browser.steps.approve!.kind, "human");
+  assert.deepEqual(browser.steps.approve, careful.steps.approve);
+  assert.ok(Object.values(browser.steps).some((s) => s.kind === "browser"));
+});

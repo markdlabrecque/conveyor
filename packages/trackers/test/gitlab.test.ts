@@ -158,7 +158,7 @@ const NOT_VISIBLE: [number, unknown] = [400, { message: { source_branch: ["does 
 /** A run brought through approval to its delivery, with the workflow's 30 second wait between tries cut short. */
 async function delivering(refusals: [number, unknown][]) {
   const { made, gitlab, process } = await setup();
-  const file = "factory/workflows/ticket-to-merge-request.ts";
+  const file = "factory/workflows/careful-development.ts";
   const text = readFileSync(join(made.factory, file), "utf8");
   assert.match(text, /backoff: "30s"/);
   write(made.factory, { [file]: text.replaceAll('backoff: "30s"', 'backoff: "10ms"') });

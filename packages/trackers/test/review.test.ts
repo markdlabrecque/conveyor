@@ -383,7 +383,7 @@ for (const kind of ["github", "gitlab"] as const) {
       const outcomes = (await run.engine.store.events(root!.runId)).filter((e) => e.type === "change.outcome");
       assert.equal(outcomes.length, 1, "recorded once");
       assert.deepEqual([outcomes[0]!.payload.state, outcomes[0]!.payload.peopleCommits, outcomes[0]!.payload.revisions], ["merged", 1, 1]);
-      const row = (await stats(run.engine.store, ["workflow"])).runs.find((r) => r.group.workflow === "ticket-to-merge-request")!.measures;
+      const row = (await stats(run.engine.store, ["workflow"])).runs.find((r) => r.group.workflow === "careful-development")!.measures;
       assert.deepEqual([row.merged, row.closedUnmerged, row.mergedRate, row.peopleCommitRate, row.revisions], [1, 0, 1, 1, 1]);
     });
 

@@ -22,10 +22,11 @@ type is not changed; `convey validate` reports it. Quote strings that hold `{{â€
 
 ## Copied into a project
 
-`convey project setup <id> --repo <path>` copies the careful and quick defaults, `ticket-to-merge-request.yaml` and
-`quick-merge-request.yaml` from [workflows-yaml/](workflows-yaml/), into `factory/workflows/<id>/`. They are copied as
-YAML, not TypeScript. It also writes `factory/projects/<id>.ts`, which names both copies, with the quick copy used for the
-`conveyor:quick` label.
+`convey project setup <id> --repo <path>` copies three defaults, `ticket-to-merge-request.yaml`,
+`careful-development.yaml` and `quick-merge-request.yaml` from [workflows-yaml/](workflows-yaml/), into
+`factory/workflows/<id>/`. They are copied as YAML, not TypeScript. It also writes `factory/projects/<id>.ts`, which names
+all three copies, with the standard copy as the default, the careful copy used for the `conveyor:careful` label and the
+quick copy for the `conveyor:quick` label.
 
 - Each copy's `id` gets the project id in front (`shop-ticket-to-merge-request`). A project's own workflow may not
   take a shared id, and the shared defaults are still loaded.

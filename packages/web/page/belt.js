@@ -163,7 +163,7 @@ function place() {
   deck.style.setProperty("--box", `${Math.min(42, at.apart - 3)}px`);
   const last = at.stations.at(-1);
   belt.style.height = at.down ? `${last.offsetTop + 32}px` : "";
-  for (const node of deck.querySelectorAll(".more")) node.remove();
+  for (const node of deck.querySelectorAll(".belt-more")) node.remove();
   const over = at.stations.map(() => 0);
   for (const [key, box] of boxes) {
     const where = held.get(key);
@@ -173,7 +173,7 @@ function place() {
   }
   over.forEach((count, station) => {
     if (!count) return;
-    const more = html("span", "more");
+    const more = html("span", "belt-more");
     more.textContent = `+${count}`;
     const { x, y } = at.point(station, 0);
     more.style.transform = moveTo(x + (at.down ? 24 : 0), at.down ? y + SPOTS * at.apart - 6 : 44);

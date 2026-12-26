@@ -23,12 +23,12 @@ header.scrolled { box-shadow: var(--bar-shadow); }
 .brand:hover .mark { transform: rotate(-6deg) scale(1.06); }
 .mark rect { fill: var(--mark-bg); } .mark path { fill: var(--mark-fg); }
 h1 { margin: 0; font: var(--h1); letter-spacing: var(--h1-track); text-transform: var(--h1-case); }
-nav { position: relative; isolation: isolate; align-self: stretch; display: flex; align-items: stretch; gap: var(--nav-gap); }
-nav a { display: flex; align-items: center; gap: 7px; padding: 0 var(--nav-pad); min-height: var(--bar-h); color: var(--bar-muted); font: var(--nav-font); letter-spacing: var(--nav-track); text-transform: var(--nav-case); text-decoration: none; white-space: nowrap; transition: color var(--fast); }
-nav a:hover, nav a[aria-current] { color: var(--bar-text); }
+header nav { position: relative; isolation: isolate; align-self: stretch; display: flex; align-items: stretch; gap: var(--nav-gap); }
+header nav a { display: flex; align-items: center; gap: 7px; padding: 0 var(--nav-pad); min-height: var(--bar-h); color: var(--bar-muted); font: var(--nav-font); letter-spacing: var(--nav-track); text-transform: var(--nav-case); text-decoration: none; white-space: nowrap; transition: color var(--fast); }
+header nav a:hover, header nav a[aria-current] { color: var(--bar-text); }
 /* The marker slides to the page in view: the script sets where and how wide. */
-nav:not(:has(a[aria-current]:not([hidden])))::after { opacity: 0; }
-nav::after { content: ""; position: absolute; z-index: -1; left: 0; bottom: var(--ink-bottom); height: var(--ink-h); width: var(--ink-w, 0); border-radius: var(--ink-r); background: var(--ink); transform: translateX(var(--ink-x, 0)); transition: transform var(--med) var(--ease), width var(--med) var(--ease); }
+header nav:not(:has(a[aria-current]:not([hidden])))::after { opacity: 0; }
+header nav::after { content: ""; position: absolute; z-index: -1; left: 0; bottom: var(--ink-bottom); height: var(--ink-h); width: var(--ink-w, 0); border-radius: var(--ink-r); background: var(--ink); transform: translateX(var(--ink-x, 0)); transition: transform var(--med) var(--ease), width var(--med) var(--ease); }
 .count { display: inline-grid; place-items: center; min-width: 19px; height: 19px; padding: 0 5px; border-radius: var(--r-pill); background: var(--b); color: var(--on-b); font: 600 11.5px/1 var(--mono); animation: pop var(--slow) var(--spring) both; }
 .tools { margin-left: auto; display: flex; align-items: center; gap: 8px; }
 
@@ -189,9 +189,7 @@ details ul { margin: 4px 0; padding-left: 20px; }
 .plot i.old { background: var(--g); }
 
 /* Now: every ticket in progress at its step along one line. Orange stops are a person's. */
-.line { position: relative; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); margin: 100px 0 24px; }
-.loop { position: absolute; left: 50%; right: calc(100% / 14); top: -44px; height: 58px; border: var(--loop-w) dashed var(--loop); border-bottom: 0; border-radius: var(--loop-r) var(--loop-r) 0 0; }
-.loop span { position: absolute; top: -10px; left: 50%; transform: translate(-50%); padding: 0 10px; background: var(--bg); color: var(--muted); font: var(--loop-font); letter-spacing: var(--label-track); text-transform: var(--loop-case); white-space: nowrap; }
+.line { position: relative; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); margin: 56px 0 24px; }
 .station { position: relative; padding: 70px 5px 0; min-width: 0; }
 /* The belt's leg under each station. */
 .station::before { content: ""; position: absolute; top: 59px; left: calc(50% - 2px); width: 4px; height: 8px; background: var(--line-2); }
@@ -274,7 +272,6 @@ main.fresh > * { animation: rise var(--slow) var(--ease) both; animation-delay: 
 main.fresh .token { animation: var(--token-in) var(--slow) var(--ease) both; animation-delay: calc(var(--i, 0) * var(--step) + 160ms); }
 main.fresh .belt { animation: draw var(--slow) var(--ease) both; transform-origin: left; }
 main.fresh .crate { animation: fade var(--slow) var(--ease) 200ms both; }
-main.fresh .loop { animation: fade var(--slow) var(--ease) 520ms both; }
 main.fresh .parts i { animation: grow-x var(--slow) var(--ease) both; animation-delay: calc(var(--i, 0) * 18ms + 120ms); }
 main.fresh .col i { animation: grow-y var(--slow) var(--ease) both; animation-delay: calc(var(--i, 0) * 22ms + 120ms); }
 main.fresh .pill { animation: pop var(--med) var(--spring) both; animation-delay: calc(var(--i, 0) * 14ms + 100ms); }
@@ -314,7 +311,6 @@ main.fresh svg.graph path.edge { animation: fade var(--slow) var(--ease) 360ms b
 /* A narrow main column: the line turns to run down the page. */
 @container main (max-width: 760px) {
   .line { grid-template-columns: minmax(0, 1fr); margin-top: 20px; }
-  .loop { display: none; }
   .station { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 0 10px; padding: 0 0 18px; align-content: start; min-height: calc(var(--boxes, 0) * 36px + 18px); }
   .station::before { display: none; }
   .station.empty { padding-bottom: 8px; }
@@ -345,8 +341,8 @@ main.fresh svg.graph path.edge { animation: fade var(--slow) var(--ease) 360ms b
   :root:root { --pad: 16px; }
   header { column-gap: 10px; }
   .brand { flex: 1; min-height: var(--bar-h); }
-  nav { order: 3; flex-basis: 100%; margin: 0 calc(var(--pad) * -1); padding: 0 6px; border-top: 1px solid var(--bar-line); }
-  nav a { flex: 1; justify-content: center; min-height: 44px; padding: 0 4px; }
+  header nav { order: 3; flex-basis: 100%; margin: 0 calc(var(--pad) * -1); padding: 0 6px; border-top: 1px solid var(--bar-line); }
+  header nav a { flex: 1; justify-content: center; min-height: 44px; padding: 0 4px; }
   #ask-toggle, #theme { min-height: 40px; min-width: 40px; }
   #health { position: static; order: 2; flex: 0 0 calc(100% + var(--pad) * 2); box-sizing: border-box; height: auto; min-height: var(--strip-h); margin: 0 calc(var(--pad) * -1); padding: 8px var(--pad); flex-wrap: wrap; white-space: normal; gap: 2px 14px; }
   #health::before { margin-right: -4px; }
@@ -364,6 +360,14 @@ main.fresh svg.graph path.edge { animation: fade var(--slow) var(--ease) 360ms b
 .note { background: var(--raised); border-left: 3px solid var(--a); padding: 8px 12px; border-radius: 4px; }
 .source { font-size: 12px; border: 1px solid var(--line); border-radius: 10px; padding: 1px 8px; white-space: nowrap; }
 .source.custom { border-color: var(--b); }
+/* Each project has its own table: fixed widths keep the columns in line down the page. */
+.workflows table { table-layout: fixed; min-width: 960px; }
+.workflows th:nth-child(1) { width: 28%; }
+.workflows th:nth-child(2) { width: 27%; }
+.workflows th:nth-child(3) { width: 9%; }
+.workflows th:nth-child(4) { width: 18%; }
+.workflows th:nth-child(5) { width: 18%; }
+.workflows td { white-space: normal; overflow-wrap: anywhere; }
 
 /* The desktop app's own screen (desktop/ui): what it shows while Conveyor cannot be reached. The same tokens, one column. */
 body.status { min-height: 100vh; display: flex; flex-direction: column; }
@@ -425,7 +429,6 @@ form .buttons { margin-top: 6px; }
   --pill-r: 99px; --bar-thick: 12px; --bar-r: 99px; --col-r: 9px 9px 0 0; --chart-bg: var(--surface);
   --tip-bg: #25211c; --tip-text: #f6f2ec; --tip-shadow: 0 14px 34px -10px #25211c80;
   --summary: 500 17px/1.3 var(--display); --summary-case: none; --fold-bg: var(--surface);
-  --loop: var(--line-2); --loop-w: 1.5px; --loop-r: 30px; --loop-font: italic 400 13.5px/1 var(--display); --loop-case: none;
  
   --stop-name: 600 14px/1.35 var(--font); --stop-track: 0; --stop-case: none;
   --card: var(--surface); --card-border: 1px solid var(--line); --card-top: 1px solid var(--line); --card-left: 1px solid var(--line); --card-shadow: var(--soft); --card-shadow-hover: var(--soft-2);
@@ -446,7 +449,7 @@ form .buttons { margin-top: 6px; }
 body { background-image: radial-gradient(900px 420px at 12% -8%, color-mix(in srgb, var(--a) 9%, transparent), transparent 70%), radial-gradient(800px 420px at 96% -6%, color-mix(in srgb, var(--b) 9%, transparent), transparent 70%); background-repeat: no-repeat; }
 header { -webkit-backdrop-filter: blur(14px) saturate(1.3); backdrop-filter: blur(14px) saturate(1.3); }
 h1, h2, .big, .nothing, .tile b, .token .title, summary { font-optical-sizing: auto; }
-nav::after { box-shadow: 0 1px 2px #5a402014, 0 4px 12px -4px #5a402033, 0 0 0 1px var(--line); }
+header nav::after { box-shadow: 0 1px 2px #5a402014, 0 4px 12px -4px #5a402033, 0 0 0 1px var(--line); }
 .count { min-width: 20px; height: 20px; }
 button { padding: 6px 14px; }
 .turn { padding: 2px 0; }
@@ -494,7 +497,7 @@ svg.graph .succeeded rect, svg.graph .running rect, svg.graph .waiting rect, svg
   .token .allows { padding: 5px 7px; }
 }
 /* A phone: the tab row is lower than the bar, so the pill sits in it. */
-@media (max-width: 720px) { nav { --ink-bottom: 4px; } }
+@media (max-width: 720px) { header nav { --ink-bottom: 4px; } }
 @container main (max-width: 760px) { .line { margin-top: 24px; } }
 
 /* A plan to review on the Plans page: its summary, steps, files and risks, and the plan opened from Now. */
@@ -529,7 +532,7 @@ svg.graph .succeeded rect, svg.graph .running rect, svg.graph .waiting rect, svg
 .deck .crate.hi { box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 35%, transparent); }
 .token.hi { box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 35%, transparent), var(--card-shadow-hover); }
 .token.travels { z-index: 5; }
-.more { position: absolute; top: 0; left: 0; width: 28px; margin-left: -14px; text-align: center; color: var(--muted); font: 600 12px/1.4 var(--font); }
+.belt-more { position: absolute; top: 0; left: 0; width: 28px; margin-left: -14px; text-align: center; color: var(--muted); font: 600 12px/1.4 var(--font); }
 .crane { position: absolute; top: 0; left: 0; z-index: 6; color: var(--wait); }
 .crane svg { position: absolute; top: 0; left: 0; overflow: visible; fill: currentColor; }
 .crane circle { fill: var(--muted); }
@@ -540,3 +543,15 @@ svg.graph .succeeded rect, svg.graph .running rect, svg.graph .waiting rect, svg
 .down .tread { inset: 10px 3px; background: repeating-linear-gradient(25deg, var(--surface) 0 5px, transparent 5px 14px); }
 .down .wheel.start { left: 2px; }
 .down .wheel.end { right: 2px; }
+/* The Measures page's table of contents (CNV-27). */
+.toc { margin: 0 0 16px; padding: 11px 14px 12px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--fold-bg); }
+.toc > .muted { display: block; margin-bottom: 6px; font: var(--label); letter-spacing: var(--label-track); text-transform: var(--label-case); }
+.toc ul { margin: 0; padding: 0; list-style: none; }
+.toc > ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px var(--tile-gap); }
+.toc li > a { font-weight: 500; }
+.toc li li { margin-top: 2px; font-size: 12.5px; }
+.toc li li > a { font-weight: 400; color: var(--muted); }
+.toc li li > a:hover { color: var(--link); }
+[data-jump] { scroll-margin-top: calc(var(--bar-h) + 16px); }
+[data-jump]:focus:not(:focus-visible) { outline: none; }
+.demo-badge { display: inline-block; margin-left: 10px; padding: 2px 9px; border-radius: var(--r-pill); background: var(--a); color: var(--on-a); font: 600 11.5px/1.4 var(--mono); letter-spacing: .04em; text-transform: uppercase; vertical-align: middle; }

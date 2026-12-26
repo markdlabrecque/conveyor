@@ -1,9 +1,9 @@
-// The standard workflow with the browser step between verify and review: the old and the new version of the app are
+// Careful development (it always waits for plan approval) with the browser step between verify and review: the old and the new version of the app are
 // photographed, and a new version that does not start goes to the fixer, up to 2 rounds, as a failed gate does. After
 // a review's rework the step runs again, with the same rounds; its newest result is what the delivery shows.
 import { agent, deliver, withBrowser, workflow, type Json, type Schema } from "@conveyor/kernel";
 import { checker, fixer, judge } from "../agents/agents.ts";
-import base, { Change } from "./ticket-to-merge-request.ts";
+import base, { Change } from "./careful-development.ts";
 
 const texts = { type: "array", items: { type: "string" } };
 // What the checker hands on: the checks (files of Playwright tests, each with the number of the point it tests), visual faults it names, and notes.

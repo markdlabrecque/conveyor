@@ -1,4 +1,5 @@
-# The YAML twin of factory/workflows/ticket-to-merge-request.ts: the same workflow, as data. To use it, copy it into
+# The YAML twin of factory/workflows/ticket-to-merge-request.ts: the same workflow, as data. For now it matches
+# careful-development.yaml under its own id. To use it, copy it into
 # factory/workflows/ in place of the .ts file. The spec is docs/workflows-yaml.md.
 id: ticket-to-merge-request
 title: Ticket to merge request

@@ -3,6 +3,7 @@
 // them; the charts draw each run's own figures. Text reaches the page through
 // textContent alone.
 import { newestRuns, outcome, resultRows } from "./clutter.js";
+import { contents, JUMP_HREF } from "./contents.js";
 
 const mins = (ms) => {
   const m = ms / 60_000;
@@ -157,8 +158,15 @@ export function measuresPage(data, reload) {
       button.addEventListener("click", () => choose({ [key]: value }));
       return button;
     }));
+  /** What the page drew, in order, for its table of contents. Each part records itself, so a new one gets its link with no second edit. */
+  const marks = [];
   const fold = (id, title, ...children) => {
-    const node = h("details", { id }, h("summary", { id: `${id}-summary` }, title), children);
+    const toc = children[0]?.toc === true;
+    if (toc) {
+      children.shift();
+      marks.push({ id, title, level: 1 });
+    }
+    const node = h("details", toc ? { id, tabindex: "-1", "data-jump": "" } : { id }, h("summary", { id: `${id}-summary` }, title), children);
     node.open = open.has(id);
     node.addEventListener("toggle", () => (node.open ? open.add(id) : open.delete(id)));
     return node;
@@ -190,12 +198,12 @@ export function measuresPage(data, reload) {
     return tipped(h("button", { type: "button", class: "how", id: `how-${name}`, "aria-label": `How ${title} is counted` }, "i"),
       `${title}: how it is counted`, `${counted} Also called ${was}. convey stats: ${cell.text}.`);
   };
-  const tile = (name) => h("div", { class: "tile", "data-measure": name },
-    h("h3", {}, MEASURES[name][0]), how(name), h("b", {}, written(name, data.measures[name])), h("p", {}, MEASURES[name][1]));
-  const question = (title, big, line, chart, names) => h("section", { class: "q" },
+  const tile = (name) => (marks.push({ id: `m-${name}`, title: MEASURES[name][0], level: 2 }), h("div", { class: "tile", id: `m-${name}`, tabindex: "-1", "data-jump": "", "data-measure": name },
+    h("h3", {}, MEASURES[name][0]), how(name), h("b", {}, written(name, data.measures[name])), h("p", {}, MEASURES[name][1])));
+  const question = (key, title, big, line, chart, names) => (marks.push({ id: `q-${key}`, title, level: 1 }), h("section", { class: "q", id: `q-${key}`, tabindex: "-1", "data-jump": "" },
     h("h2", {}, title),
     h("div", { class: "qb" }, h("div", {}, h("div", { class: "big" }, big), h("p", { class: "muted" }, line)), chart),
-    h("div", { class: "tiles" }, names.map(tile)));
+    h("div", { class: "tiles" }, names.map(tile))));
 
   const runs = data.runs;
   const ended = runs.filter((r) => r.durationMs !== null);
@@ -230,7 +238,7 @@ export function measuresPage(data, reload) {
   function results() {
     const counted = ended.filter((r) => r.state !== "cancelled");
     const chart = roving(h("div", {}, resultRows(runs).map(resultRow)), ".share [data-tip]");
-    return question("Do tickets get finished?",
+    return question("results", "Do tickets get finished?",
       counted.length ? `${counted.filter((r) => r.state === "delivered").length} of ${counted.length}` : "–",
       "finished runs delivered a merge request. Cancelled runs are left out.",
       chart, ["deliveryRate", "mergedRate", "peopleCommitRate", "revisions"]);
@@ -251,7 +259,7 @@ export function measuresPage(data, reload) {
     });
     const total = sum(ended.map((r) => r.durationMs));
     const legend = [["k-work", "Conveyor working"], ["k-wait", "Waiting for you"], ["k-idle", "Paused or starting up"]];
-    return question("Where does the time go?",
+    return question("time", "Where does the time go?",
       total ? `${Math.round((sum(ended.map((r) => r.gateWaitMs)) / total) * 100)}%` : "–",
       "of all finished runs' time was spent waiting for your answer.",
       h("div", {}, h("div", { class: "legend" }, legend.map(([kind, text]) => h("span", {}, h("i", { class: kind }), text))), chart),
@@ -269,7 +277,7 @@ export function measuresPage(data, reload) {
         h("div", { class: "col" }, h("span", {}, String(b.length)), sized("i", {}, { height: `${(b.length / tallest) * 82}%` })),
         `${rounds(i)}: ${b.length} run${b.length === 1 ? "" : "s"}`, b.map((r) => r.ticket).join(", ") || "None.")))),
       h("div", { class: "under" }, bins.map((_, i) => h("span", {}, rounds(i)))));
-    return question("How much gets redone?",
+    return question("repairs", "How much gets redone?",
       checked.length ? `${bins[0].length} of ${checked.length}` : "–",
       "runs that got as far as the checks needed no repairs.",
       chart, ["verifyFirstTryRate", "fixRounds", "ruleBlocks", "reviewBlockRate", "unstableGates"]);
@@ -287,7 +295,7 @@ export function measuresPage(data, reload) {
           `${usd(r.costUsd)}${r.durationMs === null ? " so far" : ""}`, about(r))))),
         h("div", { class: "ends" }, h("span", {}, `Older: ${date(shown[0].createdAt)}`), h("span", {}, `Newer: ${date(shown.at(-1).createdAt)}`)));
     });
-    return question("What does it cost?", written("costUsd", data.measures.costUsd), "for an average finished run, at list price.",
+    return question("cost", "What does it cost?", written("costUsd", data.measures.costUsd), "for an average finished run, at list price.",
       chart, ["costUsd", "inputTokens", "outputTokens"]);
   }
 
@@ -337,7 +345,7 @@ export function measuresPage(data, reload) {
         title, `${nameOf(older.id)}: ${written(name, a)}. ${nameOf(newer.id)}: ${written(name, b)}. ${counted} Also called ${was}.`),
         h("div", { class: "n" }, `${written(name, a)} → ${written(name, b)}`));
     });
-    return fold("compare", "Compare two versions",
+    return fold("compare", "Compare two versions", { toc: true },
       h("p", { class: "muted" }, "A version is one commit of Conveyor that runs took their workflows, agent instructions and project settings from."),
       h("div", { class: "filters versions" }, pick("older", "Compare", older), pick("newer", "with", newer)),
       h("div", { class: "note" }, h("b", {}, verdict[0]), verdict[1]),
@@ -350,17 +358,43 @@ export function measuresPage(data, reload) {
   }
 
   const projects = [["", "All"], ...data.projects.map((p) => [p, p])];
-  return [
-    h("div", { class: "filters" },
-      segment("Project", "project", projects),
-      segment("Work", "kind", [["new", "New tickets"], ["revision", "Follow-up changes"]]),
-      h("span", { class: "muted" }, `${runs.length} run${runs.length === 1 ? "" : "s"}`)),
+  const rest = [
     ...(runs.length ? [results(), time(), repairs(), cost()] : [h("p", { class: "muted" }, "No runs match these filters.")]),
     comparison(),
-    fold("every-run", "Every run as a table", table(["Ticket", "Project", "Version", "Result", "Start to finish", "Waiting for you", "Cost", "Repair rounds", "Started"],
+    fold("every-run", "Every run as a table", { toc: true }, table(["Ticket", "Project", "Version", "Result", "Start to finish", "Waiting for you", "Cost", "Repair rounds", "Started"],
       [...runs].reverse().map((r) => [h("a", { href: `#/runs/${r.runId}` }, r.ticket), r.project, String(version(r.definitions).number), OUTCOMES[outcome(r)][0],
         r.durationMs === null ? "–" : mins(r.durationMs), mins(r.gateWaitMs), usd(r.costUsd), String(r.fixRounds), date(r.createdAt)]))),
-    fold("per-step", "Per step, average per execution", table(["Workflow", "Step", ...Object.values(STEP_COLUMNS)],
+    fold("per-step", "Per step, average per execution", { toc: true }, table(["Workflow", "Step", ...Object.values(STEP_COLUMNS)],
       data.steps.map((s) => [s.workflow, s.step, ...Object.keys(STEP_COLUMNS).map((m) => s.measures[m].text)]))),
   ];
+  const filters = h("div", { class: "filters" },
+    segment("Project", "project", projects),
+    segment("Work", "kind", [["new", "New tickets"], ["revision", "Follow-up changes"]]),
+    h("span", { class: "muted" }, `${runs.length} run${runs.length === 1 ? "" : "s"}`));
+  return [tableOfContents(marks), filters, ...rest];
+}
+
+/** One link per part the page drew. A jump stays on #/measures, so the timed redraw keeps it: the place and the focus both hold. */
+function tableOfContents(marks) {
+  const link = ({ id, title }) => h("a", { href: JUMP_HREF, "data-to": id, id: `toc-${id}` }, title);
+  const nav = h("nav", { class: "toc", "aria-label": "On this page" },
+    h("span", { class: "muted" }, "On this page"),
+    h("ul", {}, contents(marks).map((group) => h("li", {}, link(group),
+      group.items.length ? h("ul", {}, group.items.map((item) => h("li", {}, link(item)))) : null))));
+  nav.addEventListener("click", (event) => {
+    const to = event.target.closest?.("a[data-to]");
+    if (!to || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    const target = document.getElementById(to.dataset.to);
+    if (!target) return;
+    // A fold around or at the target opens, and stays open across redraws.
+    for (let fold = target.closest("details"); fold; fold = fold.parentElement?.closest("details")) {
+      fold.open = true;
+      open.add(fold.id);
+    }
+    // No smooth scrolling, so that a timed redraw cannot catch the page halfway.
+    target.scrollIntoView({ block: "start" });
+    target.focus({ preventScroll: true });
+  });
+  return nav;
 }
