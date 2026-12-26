@@ -202,8 +202,8 @@ export function validateWorkflow(flow: Workflow, definitions: Definitions): stri
     }
     return schema;
   };
-  const enter = (id: string, done: Set<string>) => {
-    use(id);
+  const enter = (id: string, done: Set<string>, again = false) => {
+    if (!again) use(id);
     const step = flow.steps[id];
     if (!step) return;
     for (const path of stepReferences(step)) {
@@ -256,7 +256,8 @@ export function validateWorkflow(flow: Workflow, definitions: Definitions): stri
         done.add(step);
         const inside = new Set(done);
         for (const id of onFail ?? []) {
-          enter(id, inside);
+          // A person's step that has run before the loop may be asked again when it fails, such as a question re-asked.
+          enter(id, inside, done.has(id) && flow.steps[id]?.kind === "human");
           inside.add(id);
         }
         for (const ask of asks ?? []) {
@@ -343,6 +344,10 @@ function checkStep(id: string, step: StepDef, definitions: Definitions, report: 
   if (step.kind === "gate" && Array.isArray(step.gates) && !step.gates.length) error("has no gate commands");
   if (step.kind === "gate" && Array.isArray(step.gates)) for (const problem of gateProblems(step.gates)) error(problem);
   if (step.kind === "human" && !step.choices?.length) error("has no choices");
+  if (step.kind === "human" && step.auto !== undefined) {
+    if (step.auto !== "unprotected") error('has an auto value other than "unprotected"');
+    else if (!step.choices?.includes("approve")) error("can go on by itself only when it can be approved");
+  }
   if (step.kind === "agent" && !step.agent) return error("has no agent");
   const agent = step.kind === "agent" ? step.agent : step.kind === "browser" ? step.judge : undefined;
   if (agent) {

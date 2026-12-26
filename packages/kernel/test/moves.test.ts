@@ -52,7 +52,8 @@ test("the most visits of the shipped workflow: rounds, the largest arm, and a pe
   const { definitions } = await loadDefinitions(ROOT, { dirty: true });
   const visits = mostVisits(definitions.workflows["ticket-to-merge-request"]!);
   assert.deepEqual(Object.fromEntries(visits), {
-    baseline: 1, plan: 1, clarify: 1, refine: 1, approve: 3, replan: 2, implement: 1,
+    // A question still open after its answer is asked again, at most 2 more times.
+    baseline: 1, plan: 1, clarify: 3, refine: 3, approve: 3, replan: 2, implement: 1,
     // verify runs 3 times, and after each up to 3 yeses each run it again.
     verify: 12, fix: 2, protect: 9,
     review: 2, rework: 1, recheck: 4, protectCheck: 3,

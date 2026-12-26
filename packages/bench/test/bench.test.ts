@@ -195,24 +195,25 @@ test("a case's hidden check runs after the run ended, from the delivered tree pl
     factory: made.factory, data: made.data, definitions: made.b, trials: 1, cases: ["docs-change"], agent: playedBench(),
     executor: spyExecutor((spec) => order.push(spec.runId.endsWith("-check") ? "check" : "run")),
   });
-  // The run is provisioned before and after the plan is approved; the check comes last, once.
-  assert.deepEqual(order, ["run", "run", "check"]);
+  // The plan goes on by itself, so the run is provisioned once; the check comes last, once.
+  assert.deepEqual(order, ["run", "check"]);
   const store = new SqliteJournal(join(made.data, "journal.sqlite"));
   assert.equal((await store.run(result!.runId))!.state, "delivered");
   assert.equal(result!.hidden!.exitCode, 0);
 });
 
 test("the most agent minutes a run could take come from the agents' limits and how often the flow can run them", async () => {
-  const { definitions } = await loadDefinitions(ROOT);
+  const { definitions } = await loadDefinitions(ROOT, { dirty: true });
   const workflow = definitions.workflows["ticket-to-merge-request"]!;
   const per = ticketCeiling(workflow);
-  // planner 10 once, 10 to refine after an answer and 10 in each of 2 replans; implementer 30 in each of 3 tries; fixer 20 in 2 verify rounds and 1 rework; reviewer 10 in a review that can run twice; and, when the target branch moved, mender 20 in each of 3 tries and rereview 10, each in 2 rounds.
-  assert.deepEqual(per.agents.map((a) => [a.step, a.runs, a.minutes]), [["plan", 1, 10], ["refine", 1, 10], ["replan", 2, 20], ["implement", 1, 90], ["fix", 2, 40], ["review", 2, 20], ["rework", 1, 20], ["mend", 2, 120], ["rereview", 2, 20]]);
-  assert.equal(per.minutes, 350);
+  // planner 10 once, 10 to refine after each of up to 3 answers and 10 in each of 2 replans; implementer 30 in each of 3 tries; fixer 20 in 2 verify rounds and 1 rework; reviewer 10 in a review that can run twice; and, when the target branch moved, mender 20 in each of 3 tries and rereview 10, each in 2 rounds.
+  assert.deepEqual(per.agents.map((a) => [a.step, a.runs, a.minutes]), [["plan", 1, 10], ["refine", 3, 30], ["replan", 2, 20], ["implement", 1, 90], ["fix", 2, 40], ["review", 2, 20], ["rework", 1, 20], ["mend", 2, 120], ["rereview", 2, 20]]);
+  assert.equal(per.minutes, 370);
   const cases = await loadCases(ROOT);
   const most = ceiling(definitions, cases, 3);
-  // 30 cases of 350 minutes (the six real ones among them), three browser cases of 550 and three revision cases of 170, each 3 times.
-  assert.deepEqual([most.tickets, most.minutes], [108, 3 * (30 * 350 + 3 * 550 + 3 * 170)]);
+  // 27 cases of 370 minutes (the six real ones among them), three that reject a plan on careful-development at 350, three
+  // browser cases of 550 and three revision cases of 170, each 3 times.
+  assert.deepEqual([most.tickets, most.minutes], [108, 3 * (27 * 370 + 3 * 350 + 3 * 550 + 3 * 170)]);
 });
 
 test("a bench case may name one project's own workflow", async () => {
@@ -234,13 +235,13 @@ test("convey bench run prints the most minutes it could take and starts nothing 
   });
   const text = cli("bench", "run", "--trials", "2");
   assert.equal(text.status, 2, text.stderr);
-  assert.match(text.stdout, /36 cases x 2 trials = 72 tickets.\nUp to 25320 agent minutes, from the agents' limits\. Nothing limits the cost/);
+  assert.match(text.stdout, /36 cases x 2 trials = 72 tickets.\nUp to 26400 agent minutes, from the agents' limits\. Nothing limits the cost/);
   assert.match(text.stdout, /Nothing ran\. Run again with --yes/);
   const json = cli("bench", "run", "--trials", "1", "--case", "small-fix,docs-change", "--definitions", made.a, "--json");
   assert.equal(json.status, 2);
   assert.deepEqual(
     (({ ran, cases, trials, minutes, tickets }) => ({ ran, cases, trials, minutes, tickets }))(JSON.parse(json.stdout)),
-    { ran: false, cases: 2, trials: 1, minutes: 700, tickets: 2 },
+    { ran: false, cases: 2, trials: 1, minutes: 740, tickets: 2 },
   );
   assert.equal(cli("bench", "run", "--case", "nope").status, 1);
   // Nothing was written: no journal, no results.

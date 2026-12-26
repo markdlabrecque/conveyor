@@ -84,10 +84,11 @@ test("/api/workflows lists the factory's projects and their workflows", async ()
 });
 
 test("the factory's own workflows give their steps, who does each and where a failure sends them", () => {
-  const brief = (flow: Workflow) => lineStops(flow).map((s) => [s.id, s.who, s.back ? `${s.back.step} ${s.back.max}` : "", s.asks ? "asks" : ""].join(" ").trim());
+  const brief = (flow: Workflow) => lineStops(flow).map((s) => [s.id, s.who, s.back ? `${s.back.step} ${s.back.max}` : "", s.asks ? "asks" : "", s.auto ? "auto" : ""].join(" ").replace(/ +/g, " ").trim());
   const line = ["baseline machine", "plan agent", "approve person replan 2", "implement agent", "verify machine fix 2 asks"];
   const tail = ["review agent rework 1", "update machine mend 2", "deliver machine"];
-  assert.deepEqual(brief(standard), [...line, ...tail]);
+  // The standard workflow asks a repeated question again, and approves a plan with no protected files by itself.
+  assert.deepEqual(brief(standard), ["baseline machine", "plan agent clarify 2", "approve person replan 2 auto", ...line.slice(3), ...tail]);
   assert.deepEqual(brief(careful), [...line, ...tail]);
   assert.deepEqual(brief(browser), [...line, "browse machine fix 2", "checks machine fix 2", ...tail]);
   assert.deepEqual(brief(quick), ["baseline machine", "plan agent", "implement agent", "verify machine fix 1 asks", "deliver machine"]);
@@ -125,6 +126,14 @@ test("a step the page does not know keeps its place in the line and the columns,
     "If the change touches a protected file the plan did not list, a person is asked.",
   ]);
   assert.match(explain(lineStops(standard)[2]).ifs[0], /at most 2 times/);
+  assert.equal(explain(lineStops(standard)[2]).does,
+    "Goes on by itself when the plan lists no protected files; otherwise a person approves the plan, or rejects it with a reason.");
+  assert.equal(explain(lineStops(careful)[2]).does, "A person approves the plan, or rejects it with a reason.");
+  assert.deepEqual(explain(lineStops(standard)[1]).ifs, [
+    "If the plan has a question, it waits for an answer, then the plan is made again with it.",
+    "If the plan still has a question, it asks again, at most 2 times, then a person is needed.",
+  ]);
+  assert.equal(explain(lineStops(careful)[1]).ifs.length, 1);
 });
 
 /** A stand-in for the page's document: enough of the DOM for the Workflows page, and clicks through stored listeners. */
@@ -218,4 +227,18 @@ test("an open step stays open when the page is drawn again with changed data", (
   assert.equal(button(again, "wl-build-plan").attributes["aria-expanded"], "false");
   assert.match(again.map(text).join(" "), /Runs the project's checks on the change\./);
   assert.match(again.map(text).join(" "), /gamma/);
+});
+
+test("the standard workflow's approve step says it is done by a person only when the plan lists protected files", () => {
+  const defs = definitions();
+  defs.workflows.build = { ...standard, id: "build", title: "Build and test" };
+  const page = drawn(workflowList(defs));
+  const approve = page.flatMap((n) => all(n, (b) => b.tag === "button" && b.attributes.id === "wl-build-approve"))[0]!;
+  Object.assign(globalThis, { document: { createElement, createElementNS: (_: string, tag: string) => createElement(tag) } });
+  try {
+    approve.listeners.click!.forEach((f) => f());
+  } finally {
+    delete (globalThis as { document?: unknown }).document;
+  }
+  assert.match(page.map(text).join(" "), /done by a person when the plan lists protected files Goes on by itself when the plan lists no protected files;/);
 });

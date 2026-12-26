@@ -6,6 +6,7 @@
     "title": "Show whole dollars on the menu",
     "body": "Menu prices show cents, such as $4.50. Show them rounded to whole dollars, such as $5."
   },
+  "workflow": "careful-development",
   "gates": [
     {
       "name": "test",

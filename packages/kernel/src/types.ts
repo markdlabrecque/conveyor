@@ -61,7 +61,11 @@ export type StepDef = StepBase & (
   | { kind: "gate"; gates: GateCommand[] | { from: "project" }; record?: "baseline" }
   | { kind: "agent"; agent: AgentDef; in: string[]; out?: Schema; /** How often a try that used up its turns is followed by one that goes on from its files. */ continues?: number; /** The input, a browser step's output, whose pictures the agent is shown with its prompt. */ pictures?: string; }
   | { kind: "mcp"; server: string; tool: string; args: { [key: string]: Json }; out?: Schema }
-  | { kind: "human"; question: string; choices: string[] }
+  | {
+    kind: "human"; question: string; choices: string[];
+    /** "unprotected": at its first visit the engine approves by itself (recorded `via: "auto"`) when the plan lists no protected files. */
+    auto?: "unprotected";
+  }
   | { kind: "deliver"; in: string[] }
   /** Merges the target branch as it is now into the run's change, leaving any conflict markers in the files. */
   | { kind: "update" }
