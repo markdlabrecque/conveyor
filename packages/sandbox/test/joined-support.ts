@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { DockerExecutor } from "@conveyor/sandbox";
 import { played } from "../../trackers/test/harness.ts";
-import { commitAll } from "../../trackers/test/support.ts";
+import { commitAll, PILOT_WORKFLOW } from "../../trackers/test/support.ts";
 import { containers } from "./browse-support.ts";
 import { scratch } from "../../kernel/test/scratch.ts";
 
@@ -68,7 +68,7 @@ export const adapt = (repository: () => string, environment: string) => (made: {
   const text = readFileSync(file, "utf8")
     .replace('environment: "node-24",', `environment: ${JSON.stringify(environment)},`)
     .replace(/gates: \[[\s\S]*?\n {2}\],/, 'gates: [{ name: "check", run: "node -e 0" }],')
-    .replace('workflow: "ticket-to-merge-request",', 'workflow: "ticket-to-merge-request-browser",');
+    .replace(PILOT_WORKFLOW, 'workflow: "ticket-to-merge-request-browser",');
   writeFileSync(file, text);
   commitAll(made.factory, "chore: browser workflow");
 };

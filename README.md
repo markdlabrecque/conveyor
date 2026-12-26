@@ -68,6 +68,7 @@ Priority 1 is the most urgent. Waiting runs start by priority; at one priority, 
 
 `snapshot`, `provision`, `setup`, `baseline`, `plan`, `clarify` and `refine` (only when the plan asks a question), `approve` (with `replan`, at most 2 rounds), `implement`, `verify` (with `fix`, at most 2 rounds), `review` (with `rework` and `recheck`, once), `update` (with `remerged`, `mend` and `rereview` when the target branch moved), `deliver`, `teardown`
 
+- `factory/workflows/careful-development.ts` holds these same steps and always waits for a person at `approve`. For now the standard workflow is careful-development under its own id; the browser workflow builds on careful-development, and the conveyor, fleet, pilot and sample projects run it for tickets labelled `conveyor:careful`.
 - `snapshot`, `provision`, `setup` and `teardown` are the engine's part of every run. They are journal events (`stage.started`, `stage.finished`), not steps: the measures and the web page count steps.
 - A person approves the plan (`approve`), then reviews the merge request. Rejecting a plan sends the reason to the planner for a new plan, at most 2 times, then the run ends as `needs_person`. A plan that asks a question waits at `clarify` (`--choice answer --comment <text>`) and is made again with the answer.
 - A step with `revises: "plan"` (`replan`, `refine`) replaces that step's result for every later read, so later steps read the newest plan by its id while each step still runs once in the flow.
@@ -95,12 +96,12 @@ A project names its forge in `tracker`: `{ kind: "local", path }`, with `path` r
 
 A project lists the workflows it offers in `workflows`; `workflow` is the default, and `labels` maps a ticket label to one of the listed workflows (the first label the ticket has wins). A label that picks a workflow not in the list is an error. A project with only `workflow` and `labels` works as before.
 
-`factory/workflows/quick-merge-request.ts` is the quick-and-dirty one for small, low-risk tickets: `baseline`, `plan` (with `clarify` and `refine`), `implement`, `verify` (with `fix`, once, and `protect`), `deliver`. It has no plan approval, no review, no browser step and no `update` before delivery, so a protected file the plan lists is caught only when `verify` asks. The sample project offers it for tickets labelled `conveyor:quick`:
+`factory/workflows/quick-merge-request.ts` is the quick-and-dirty one for small, low-risk tickets: `baseline`, `plan` (with `clarify` and `refine`), `implement`, `verify` (with `fix`, once, and `protect`), `deliver`. It has no plan approval, no review, no browser step and no `update` before delivery, so a protected file the plan lists is caught only when `verify` asks. The sample project offers it for tickets labelled `conveyor:quick`, and careful-development for tickets labelled `conveyor:careful`:
 
 ```ts
 workflow: "ticket-to-merge-request",
-workflows: ["ticket-to-merge-request", "quick-merge-request"],
-labels: { "conveyor:quick": "quick-merge-request" },
+workflows: ["ticket-to-merge-request", "careful-development", "quick-merge-request"],
+labels: { "conveyor:careful": "careful-development", "conveyor:quick": "quick-merge-request" },
 ```
 
 Shared workflows are in `factory/workflows/`. A project's own workflows go in `factory/workflows/<project id>/`: only that project can list or run them, no other project sees them, and their ids may not repeat a shared one. Only workflows may be defined in such a folder, and a folder that names no project is an error.

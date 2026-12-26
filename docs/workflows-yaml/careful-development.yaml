@@ -1,0 +1,123 @@
+# The YAML twin of factory/workflows/careful-development.ts: the workflow that always waits for a person to approve the
+# plan, as data. A full copy, because `extends` cannot change a flow. To use it, copy it into
+# factory/workflows/ in place of the .ts file. The spec is docs/workflows-yaml.md.
+id: careful-development
+title: Careful development
+steps:
+  baseline: { kind: gate, gates: project, record: baseline, timeout: 30m }
+  plan:
+    kind: agent
+    agent: planner
+    retries: 2
+    backoff: 30s
+    out: &Plan
+      type: object
+      required: [summary, steps, files, risks, needs_input]
+      additionalProperties: false
+      properties:
+        summary: &text { type: string }
+        steps: &texts { type: array, items: { type: string } }
+        files: *texts
+        risks: *texts
+        needs_input: { type: boolean }
+        question: *text
+        points: *texts
+        pages: &Pages
+          type: array
+          items:
+            type: object
+            required: [address, name, signIn]
+            additionalProperties: false
+            properties: { address: *text, name: *text, signIn: { type: boolean } }
+        too_big: &TooBig
+          type: object
+          required: [files, lines, why]
+          additionalProperties: false
+          description: Leave out unless Conveyor gave a size limit and the whole work cannot fit in it.
+          properties:
+            files: { type: integer, description: Files the whole change would touch. }
+            lines: { type: integer, description: "Added plus removed lines of the whole change, tests included." }
+            why: { type: string, description: "Which parts take the room, and how the work could be split into smaller tickets." }
+        missing_packages:
+          type: array
+          items: { type: string }
+          description: "Leave out unless the change needs packages that no lockfile in the repository holds: their names only, such as left-pad."
+  clarify: { kind: human, question: "{{ticket.id}}, {{ticket.title}}: Conveyor needs an answer.\n{{plan.question}}", choices: [answer], timeout: 7d }
+  refine: { kind: agent, agent: refiner, in: [plan, clarify], out: *Plan, revises: plan, retries: 2, backoff: 30s }
+  approve:
+    kind: human
+    question: "Approve the plan for {{ticket.id}}, {{ticket.title}}?\n{{plan.summary}}\nSteps: {{plan.steps}}\nRisks: {{plan.risks}}\n{{browsing.text}}Protected files this plan lists: {{protected.files}}\nFailing before this change, with no test report to tell old failures from new ones: {{baseline.unchecked}}"
+    timeout: 7d
+  replan: { kind: agent, agent: replanner, in: [plan, approve], out: *Plan, revises: plan, retries: 2, backoff: 30s }
+  protect: { kind: human, question: "{{ticket.id}}, {{ticket.title}}: the change touches protected files the plan did not list: {{verify.askProtected}}\nAllow them?", timeout: 7d }
+  protectCheck: { kind: human, question: "{{ticket.id}}, {{ticket.title}}: after the fixes the change touches protected files the plan did not list: {{recheck.askProtected}}\nAllow them?", timeout: 7d }
+  implement:
+    kind: agent
+    agent: implementer
+    in: [plan]
+    continues: 2
+    retries: 2
+    backoff: 30s
+    out: &Change
+      type: object
+      required: [summary, tests_added, notes, made_up]
+      additionalProperties: false
+      properties:
+        summary: *text
+        tests_added: *texts
+        notes: *texts
+        made_up: &MadeUp
+          type: array
+          items:
+            type: object
+            required: [file, stands_for, capture]
+            additionalProperties: false
+            properties: { file: *text, stands_for: *text, capture: *text }
+        pages: *Pages
+        too_big: *TooBig
+  verify: { kind: gate, gates: project, timeout: 30m }
+  fix: { kind: agent, agent: fixer, in: [plan, verify], out: *Change, retries: 2, backoff: 30s }
+  review:
+    kind: agent
+    agent: reviewer
+    in: [diff, rework.made_up?]
+    retries: 2
+    backoff: 30s
+    out: &Review
+      type: object
+      required: [blocking, notes, made_up]
+      additionalProperties: false
+      properties: { blocking: *texts, notes: *texts, made_up: *MadeUp }
+  rework: { kind: agent, agent: fixer, in: [plan, review], out: *Change, retries: 2, backoff: 30s }
+  recheck: { kind: gate, gates: project, timeout: 30m }
+  update: { kind: update, timeout: 5m, retries: 2, backoff: 30s }
+  remerged: { kind: gate, gates: project, timeout: 30m }
+  mend:
+    kind: agent
+    agent: mender
+    in: [plan, update, remerged?, rereview?]
+    continues: 2
+    retries: 2
+    backoff: 30s
+    out:
+      type: object
+      required: [summary, tests_added, notes, made_up]
+      additionalProperties: false
+      properties: { summary: *text, tests_added: *texts, notes: *texts, made_up: *MadeUp }
+  rereview: { kind: agent, agent: reviewer, in: [diff, rework.made_up?], out: *Review, retries: 2, backoff: 30s }
+  deliver: { kind: deliver, in: [plan, implement, fix?, review, rework?, mend?, rereview?], timeout: 5m, retries: 2, backoff: 30s }
+flow:
+  - baseline
+  - plan
+  - branch: { on: plan.needs_input, cases: { true: [clarify, refine], false: [] } }
+  - loop: { step: approve, onFail: replan, max: 2, until: { field: approve.choice, op: eq, value: approve } }
+  - implement
+  - loop: { step: verify, onFail: fix, max: 2, asks: [{ gate: verify, step: protect, when: { field: verify.askProtected, op: notEmpty } }] }
+  - loop:
+      step: review
+      onFail: [rework, recheck]
+      max: 1
+      until: { field: review.blocking, op: empty }
+      asks: [{ gate: recheck, step: protectCheck, when: { field: recheck.askProtected, op: notEmpty } }]
+  - settle: { update: update, check: remerged, fix: mend, review: rereview, until: { field: rereview.blocking, op: empty }, max: 2 }
+  - deliver

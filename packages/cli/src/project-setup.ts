@@ -7,8 +7,8 @@ import { yamlDocuments } from "@conveyor/kernel";
 
 /** The YAML twins of the shipped workflows (docs/workflows-yaml/), which a test proves equal the TypeScript ones. */
 export const DEFAULTS_DIR = fileURLToPath(new URL("../../../docs/workflows-yaml/", import.meta.url));
-/** The careful default, then the quick one. */
-export const COPIED = ["ticket-to-merge-request.yaml", "quick-merge-request.yaml"] as const;
+/** The default, the careful one, then the quick one. */
+export const COPIED = ["ticket-to-merge-request.yaml", "careful-development.yaml", "quick-merge-request.yaml"] as const;
 export const NOT_COPIED: Record<string, string> = {
   "ticket-to-merge-request-browser": "needs browser settings in the project that setup cannot fill in; it stays Conveyor's shared one",
   "revise-merge-request": "revise runs pick fixed workflow ids, so a project's copy would never run; it stays Conveyor's shared one",
@@ -52,7 +52,7 @@ export async function setupProject({ root, id, repo, environment = "node-24", br
     const path = join(folder, file);
     (await create(join(root, path), copies[i]!) ? result.written : result.kept).push(path);
   }
-  const [careful, quick] = ids.map((x) => `${id}-${x}`) as [string, string];
+  const [standard, careful, quick] = ids.map((x) => `${id}-${x}`) as [string, string, string];
   const s = JSON.stringify;
   const projectFile = `import { project } from "@conveyor/kernel";
 
@@ -62,9 +62,9 @@ export default project(${s(id)}, {
   repo: ${s(repo)},${branch === undefined ? "" : `\n  branch: ${s(branch)},`}
   environment: ${s(environment)},
   gates: [{ name: "test", run: "npm test" }],
-  workflow: ${s(careful)},
-  workflows: [${s(careful)}, ${s(quick)}],
-  labels: { "conveyor:quick": ${s(quick)} },
+  workflow: ${s(standard)},
+  workflows: [${s(standard)}, ${s(careful)}, ${s(quick)}],
+  labels: { "conveyor:careful": ${s(careful)}, "conveyor:quick": ${s(quick)} },
 });
 `;
   await mkdir(join(root, "factory", "projects"), { recursive: true });
