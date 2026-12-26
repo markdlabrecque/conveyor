@@ -15,8 +15,15 @@ const PROTECTED = "If the change touches a protected file the plan did not list,
 /** What each known step does, and what happens when it fails, from its stop. */
 const STEPS = {
   baseline: () => ["Runs the project's checks on the code as it is, so that old failures are not held against the change."],
-  plan: () => ["Reads the ticket and writes a plan.", "If the plan has a question, it waits for an answer, then the plan is made again with it."],
-  approve: (b) => ["A person approves the plan, or rejects it with a reason.", b && `A rejected plan is made again from the reason, ${times(b.max)}.`],
+  plan: (b) => [
+    "Reads the ticket and writes a plan.", "If the plan has a question, it waits for an answer, then the plan is made again with it.",
+    b && `If the plan still has a question, it asks again, ${times(b.max)}, then a person is needed.`,
+  ],
+  approve: (b, s) => [
+    s.auto ? "Goes on by itself when the plan lists no protected files; otherwise a person approves the plan, or rejects it with a reason."
+      : "A person approves the plan, or rejects it with a reason.",
+    b && `A rejected plan is made again from the reason, ${times(b.max)}.`,
+  ],
   implement: () => ["Makes the change the plan describes."],
   verify: (b, s) => ["Runs the project's checks on the change.", b && `If they fail, an agent fixes the change and they run again, ${times(b.max)}.`, s.asks && PROTECTED],
   browse: (b) => ["Photographs the old and the new version of the app in a browser.", b && `If the new version does not start, an agent fixes it, ${times(b.max)}.`, AGAIN],
@@ -26,6 +33,7 @@ const STEPS = {
   deliver: () => ["Opens the merge request."],
 };
 const DOES = { agent: "An agent does this step.", person: "Waits for a person.", machine: "Conveyor runs this step." };
+const AUTO_BY = "done by a person when the plan lists protected files";
 const DONE_BY = { agent: "done by an agent", person: "done by a person", machine: "done by Conveyor" };
 
 /** A stop's sentences: what it does first, then what happens when it fails. A step the page does not know says who does it. */
@@ -99,7 +107,7 @@ function card(line, lines, cols) {
     at.button.setAttribute("aria-expanded", "true");
     const { does, ifs } = explain(at.stop);
     const make = (where) => h("div", { class: `wl-what wl-${where}` },
-      h("div", {}, h("b", {}, at.stop.id), h("span", { class: "wl-who" }, DONE_BY[at.stop.who] ?? DONE_BY.machine)),
+      h("div", {}, h("b", {}, at.stop.id), h("span", { class: "wl-who" }, at.stop.auto ? AUTO_BY : DONE_BY[at.stop.who] ?? DONE_BY.machine)),
       h("div", {}, h("p", {}, does), ifs.map((text) => h("p", { class: "wl-if" }, text))));
     // Both are drawn; the container rule on main shows the one that fits.
     panels = [make("in"), make("out")];

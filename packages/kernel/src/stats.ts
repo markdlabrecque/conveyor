@@ -231,13 +231,15 @@ export async function stats(store: JournalStore, by: Group[] = ["workflow"], fil
     if (hold && !hold.parked) held.add(run.runId);
   }
 
-  // How each run's plan was approved: by a person ("person"), by an approver's label ("label"), or never asked ("none").
+  // How each run's plan was approved: by an approver's label ("label"), by the engine because nothing needed a person
+  // ("auto"), by a person ("person"), or never asked ("none").
   const approvals = new Map<string, string>();
   if (by.includes("approval")) {
     for (const run of runs) {
       const events = await store.events(run.runId);
       const label = events.some((e) => e.type === "ticket.command" && e.payload.via === "label" && e.payload.outcome === "applied");
-      approvals.set(run.runId, label ? "label" : gates.some((g) => g.runId === run.runId && g.choice === "approve") ? "person" : "none");
+      const auto = events.some((e) => e.type === "gate.answered" && e.payload.via === "auto");
+      approvals.set(run.runId, label ? "label" : auto ? "auto" : gates.some((g) => g.runId === run.runId && g.choice === "approve") ? "person" : "none");
     }
   }
   const value = (key: Group, run: RunRow, step?: StepRow): string =>

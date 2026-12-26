@@ -371,6 +371,7 @@ export class Intake {
       return;
     }
     if (await this.#undeliverable(run, tracker)) return;
+    await this.#tell(run, project, tracker);
     const openGate = async () => runStanding(await engine.store.events(run.runId)).gate;
     let gate = await openGate();
     // The gate may have opened since the label was looked at: it is decided before the plan's comment says what it waits for.
@@ -389,6 +390,19 @@ export class Intake {
   async #base(project: Project): Promise<string | undefined> {
     if (project.branch) return project.branch;
     return git(repoPath(this.#options.root, this.#options.engine.dataDir, project.repo), "symbolic-ref", "--short", "HEAD").then((s) => s.trim() || undefined, () => undefined);
+  }
+
+  /** Posts a plan that Conveyor went ahead with by itself on the ticket, once per gate: no person was asked. */
+  async #tell(run: RunRow, project: Project, tracker: Tracker): Promise<void> {
+    const { engine } = this.#options;
+    const events = await engine.store.events(run.runId);
+    const auto = events.findLast((e) => e.type === "gate.answered" && e.step === PLAN_STEP && e.payload.via === "auto");
+    if (!auto || events.some((e) => e.type === "ticket.told" && e.step === PLAN_STEP && e.payload.visit === auto.payload.visit)) return;
+    const gate = (await engine.store.gates(run.runId)).find((g) => g.step === PLAN_STEP && g.visit === auto.payload.visit);
+    if (!gate) return;
+    // The comment's key is the gate's, so that a restart before the journal heard of it posts nothing twice.
+    await tracker.source.comment(run.ticket, goingAheadText(run, gate, await this.#base(project)) + mention(project), `${run.runId}:${gate.step}:${gate.visit}`);
+    await engine.store.append(run.runId, { type: "ticket.told", step: gate.step, payload: { visit: gate.visit } });
   }
 
   /** Posts a waiting gate's question on the ticket, once. */
@@ -692,6 +706,8 @@ export class Intake {
     const { engine } = this.#options;
     const events = await engine.store.events(run.runId);
     if (told(events)) return;
+    // A run that went ahead by itself and ended before a poll saw it tells its plan first.
+    if (run.workflow !== CATCH_UP && !isRevision(run.workflow)) await this.#tell(run, project, tracker);
     // A run that was retried ends again, and is told again; its comment key then names which end.
     const ends = events.filter((e) => e.type === "run.finished");
     const key = ends.length > 1 ? `${run.runId}:${ends.at(-1)!.seq}` : run.runId;
@@ -1128,6 +1144,33 @@ function lateText(run: RunRow, gate: GateRow, fast: FastDecision): string {
   return [
     ...(fast.outcome === "given" ? [goingText(fast), "", "- Stop it: `/convey cancel`"] : [keptText(fast), "", "The plan still waits for approval."]),
     "", "<details><summary>For agents</summary>", "", `Run: ${run.runId}`, `Step: ${gate.step} (visit ${gate.visit})`, "", "</details>", "",
+  ].join("\n");
+}
+
+/** The comment for a plan Conveyor went ahead with by itself, as it lists no protected files and asks nothing. */
+export function goingAheadText(run: RunRow, gate: GateRow, base?: string): string {
+  const lines = gate.question.split("\n");
+  return [
+    "Conveyor is going ahead with this plan.",
+    "",
+    ...lines.slice(0, 2).map((l) => shortened(l, 300)),
+    ...lines.filter((l) => /^(Acceptance points|Pages to look at in a browser): /.test(l)).map((l) => shortened(l, 400)),
+    ...(base ? ["", `The change will be based on \`${base}\` and delivered to it.`] : []),
+    "",
+    "- Stop it: `/convey cancel`",
+    "",
+    "<details><summary>For agents</summary>",
+    "",
+    `Run: ${run.runId}`,
+    `Step: ${gate.step} (visit ${gate.visit})`,
+    "Approved by: Conveyor, as the plan lists no protected files",
+    "",
+    "~~~~text",
+    gate.question,
+    "~~~~",
+    "",
+    "</details>",
+    "",
   ].join("\n");
 }
 

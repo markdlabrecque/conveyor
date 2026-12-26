@@ -26,7 +26,9 @@ type is not changed; `convey validate` reports it. Quote strings that hold `{{â€
 `careful-development.yaml` and `quick-merge-request.yaml` from [workflows-yaml/](workflows-yaml/), into
 `factory/workflows/<id>/`. They are copied as YAML, not TypeScript. It also writes `factory/projects/<id>.ts`, which names
 all three copies, with the standard copy as the default, the careful copy used for the `conveyor:careful` label and the
-quick copy for the `conveyor:quick` label.
+quick copy for the `conveyor:quick` label. The standard copy is careful-development with two changes: its `approve` has
+`auto: unprotected`, and its plan asks a question again while one is open (the `refine` loop below). The careful copy
+always waits for a person at `approve`.
 
 - Each copy's `id` gets the project id in front (`shop-ticket-to-merge-request`). A project's own workflow may not
   take a shared id, and the shared defaults are still loaded.
@@ -58,7 +60,7 @@ step whose output this one replaces under that name) and `optional` (a failure l
 | `gate` | `gates`: `project`, or a list of `{ name, run, report: { format: junit, path } }`; `record: baseline` | |
 | `agent` | `agent`, `in`, `out`, `continues`, `pictures` | `in: []`; `timeout` is the agent's `limits.minutes` + 1, rounded up |
 | `mcp` | `server`, `tool`, `args`, `out` | `args: {}` |
-| `human` | `question`, `choices` | `choices: [approve, reject]` |
+| `human` | `question`, `choices`, `auto` | `choices: [approve, reject]` |
 | `deliver` | `in` | `in: []` |
 | `update` | none | |
 | `browser` | `in`, `checks`, `judge` | `in: []` |
@@ -68,6 +70,11 @@ step whose output this one replaces under that name) and `optional` (a failure l
   that runs out of turns may go on in; `pictures` names the browser step whose pictures it is shown.
 - `question` is a template: `{{ticket.id}}`, `{{plan.summary}}` and the like.
 - `gates: project` is the project's own gates (`projectGates` in TypeScript).
+- `auto: unprotected` (the only value; anything else fails validation, as does a step whose `choices` lack `approve`):
+  at the step's first visit, when the newest plan lists no protected files, the engine approves it itself and the run
+  goes on without waiting. The journal records `gate.opened`, then `gate.answered` with `choice: approve` and
+  `via: auto`. A plan that lists a protected file, and a later visit (a plan made again after a rejection), wait for a
+  person as without it.
 
 ```yaml
 steps:
@@ -119,6 +126,10 @@ A flow is a list of nodes, run in order:
 - `settle: { update, check, fix, review, until, max }`: merges the newest target branch in, runs `check`, then `fix` and
   `review` until `until` holds, at most `max` fixes;
 - `stop: needs_person`, `failed` or `cancelled`.
+
+A loop's `onFail` may name a human step the flow ran before it: the standard workflow asks a question again with
+`loop: { step: refine, onFail: clarify, max: 2, until: { field: refine.needs_input, op: eq, value: false } }` after
+`clarify`, so a plan that still has a question after its answer asks again, at most 2 more times, then needs a person.
 
 A condition is `{ field, op, value }`, with `op` one of `eq`, `ne` (both compare with `value`), `empty` and `notEmpty`.
 

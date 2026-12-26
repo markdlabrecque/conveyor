@@ -31,7 +31,8 @@ async function through(work: Ticket, rest: Turn[]) {
     backends: { agent: new ClaudeCode(), deliver: new TicketDeliverer((p) => new LocalForge(join(made.factory, p.tracker!.path as string))) },
   });
   const loaded = await loadDefinitions(made.factory);
-  const runId = await engine.createRun({ loaded, root: made.factory, project: "sample", ticket: work });
+  // careful-development, which always waits for a person at approve.
+  const runId = await engine.createRun({ loaded, root: made.factory, project: "sample", ticket: work, workflow: "careful-development" });
   const waiting = await engine.drive(runId);
   assert.equal(waiting, "waiting", JSON.stringify((await engine.store.events(runId)).at(-1)?.payload));
   turns.splice(0, turns.length, ...rest);

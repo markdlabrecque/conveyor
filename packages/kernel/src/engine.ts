@@ -18,7 +18,7 @@ import { runChecks, SECOND_LOOK, type ChecksOutput } from "./ticket-checks.ts";
 import { git, mergeTree, revParse } from "./git.ts";
 import { repoPath } from "./repo-path.ts";
 import { parseJunit, type TestReport, type TestStatus } from "./junit.ts";
-import { limitsTold, stepInput, fitOf } from "./input.ts";
+import { limitsTold, plannedProtected, stepInput, fitOf } from "./input.ts";
 import type { Event, JournalStore } from "./journal.ts";
 import type { Loaded } from "./load.ts";
 import { classify, type ErrorClass } from "./errors.ts";
@@ -651,16 +651,19 @@ export class Engine {
     };
 
     if (step.kind === "human") {
-      const opened = mine.find((e) => e.type === "gate.opened");
+      let opened = mine.find((e) => e.type === "gate.opened");
+      // A gate that may go on by itself does at its first visit when the plan lists no protected file; a re-plan waits.
+      const auto = step.auto === "unprotected" && visit === 1 && !plannedProtected(bundle.workflow, bundle.project, past).length;
       if (!opened) {
         const input = stepInput(bundle.workflow, bundle.project, manifest.ticket, past, id);
         await started(input);
-        await append("gate.opened", {
+        opened = await append("gate.opened", {
           question: input.question, choices: step.choices, expiresAt: Date.now() + durationMs(step.timeout)!,
         });
-        return "waiting";
+        if (!auto) return "waiting";
       }
-      const answered = mine.find((e) => e.type === "gate.answered");
+      let answered = mine.find((e) => e.type === "gate.answered");
+      if (!answered && auto) answered = await append("gate.answered", { choice: "approve", comment: "", via: "auto" });
       if (answered) {
         await finished({ status: "succeeded", output: { choice: answered.payload.choice, comment: answered.payload.comment } }, true);
       } else if (Date.now() > opened.payload.expiresAt) {

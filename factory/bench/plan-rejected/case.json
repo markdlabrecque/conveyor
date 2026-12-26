@@ -8,6 +8,7 @@
     "labels": [],
     "priority": 3
   },
+  "workflow": "careful-development",
   "gates": [
     {
       "name": "test",

@@ -22,6 +22,8 @@ export interface LineStop {
   back?: { step: string; max: number };
   /** A person is asked when the change touches a protected file the plan did not list. */
   asks?: true;
+  /** A person's step that goes on by itself unless the plan lists protected files. */
+  auto?: true;
 }
 
 /** One workflow as a line of steps, with the projects that use it. */
@@ -54,12 +56,14 @@ export function lineStops(flow: Workflow): LineStop[] {
   const into = (step: string) => (Object.hasOwn(FOLD, step) && main.includes(FOLD[step]!) ? FOLD[step]! : step);
   return main.filter((step) => into(step) === step).map((id): LineStop => {
     const here = (from: string) => main.includes(from) && into(from) === id;
-    const kind = flow.steps[id]!.kind;
+    const step = flow.steps[id]!;
+    const kind = step.kind;
     const back = all.find((m) => !m.back && here(m.from) && (m.max !== undefined || m.then === "needs_person"));
     return {
       id, who: kind === "human" ? "person" : kind === "agent" ? "agent" : "machine",
       ...(back && { back: { step: /^fix[A-Z]/.test(back.to) ? "fix" : back.to, max: back.max ?? 1 } }),
       ...(all.some((m) => m.why === "asks" && here(m.from)) && { asks: true as const }),
+      ...(step.kind === "human" && step.auto === "unprotected" && { auto: true as const }),
     };
   });
 }
