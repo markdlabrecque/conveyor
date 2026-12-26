@@ -1,14 +1,20 @@
 // Intent: CNV-13 - "A workflows tab in the desktop app to see the available workflows for each project";
 // "Per project: name, slug, default marker, which labels pick it"; "UI notes custom workflows are per project".
+// CNV-69 - "Show each workflow as a line of steps": one card per workflow, its steps from the loaded definitions, who does
+// each, how often a failure sends it back, which projects use it; an open step stays open when the page refreshes itself.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { request } from "node:http";
 import { after, before, test } from "node:test";
 import type { Definitions, Project, Workflow } from "@conveyor/kernel";
-import { serveView, workflowList } from "@conveyor/web";
+import { lineStops, serveView, workflowList, type WorkflowList } from "@conveyor/web";
 import { sandbox } from "../../kernel/test/support.ts";
+import browser from "../../../factory/workflows/ticket-to-merge-request-browser.ts";
+import careful from "../../../factory/workflows/careful-development.ts";
+import quick from "../../../factory/workflows/quick-merge-request.ts";
+import standard from "../../../factory/workflows/ticket-to-merge-request.ts";
 // @ts-expect-error The page's own script, served as it is.
-import { WORKFLOWS_NOTE, workflowRows, workflowsPage } from "../page/workflows.js";
+import { columns, explain, WORKFLOWS_NOTE, workflowsPage } from "../page/workflows.js";
 
 const flow = (id: string, extra: object = {}): Workflow => ({ type: "workflow", id, steps: {}, flow: [], ...extra });
 const project = (id: string, extra: Partial<Project> & { workflows?: string[] }): Project =>
@@ -69,34 +75,147 @@ test("/api/workflows lists the factory's projects and their workflows", async ()
     ["greeter", [["fix-and-test", true, []], ["docs-change", false, ["documentation"]]]],
     ["handbook", [["docs-change", true, []]]],
   ]);
+  assert.deepEqual(data.lines.map((l: { slug: string; projects: { id: string }[]; stops: unknown[] }) =>
+    [l.slug, l.projects.map((p) => p.id), l.stops.length > 0]), [
+    ["docs-change", ["greeter", "handbook"], true],
+    ["fix-and-test", ["greeter"], true],
+  ]);
   assert.equal((await get("/workflows.js")).status, 200);
 });
 
-test("the page has a Workflows tab, and the page says custom workflows are not shared", () => {
-  const html = readFileSync(new URL("../page/index.html", import.meta.url), "utf8");
-  assert.match(html, /<a href="#\/workflows" id="nav-workflows">Workflows<\/a>/);
-  const list = workflowList(definitions());
-  assert.deepEqual(workflowRows(list.projects[0]), [
-    ["Build and test", "build", "✓", "—", "Shared"],
-    ["docs", "docs", "", "documentation", "Shared"],
-    ["hotfix", "hotfix", "", "urgent, p0", "Custom to this project"],
-  ]);
+test("the factory's own workflows give their steps, who does each and where a failure sends them", () => {
+  const brief = (flow: Workflow) => lineStops(flow).map((s) => [s.id, s.who, s.back ? `${s.back.step} ${s.back.max}` : "", s.asks ? "asks" : ""].join(" ").trim());
+  const line = ["baseline machine", "plan agent", "approve person replan 2", "implement agent", "verify machine fix 2 asks"];
+  const tail = ["review agent rework 1", "update machine mend 2", "deliver machine"];
+  assert.deepEqual(brief(standard), [...line, ...tail]);
+  assert.deepEqual(brief(careful), [...line, ...tail]);
+  assert.deepEqual(brief(browser), [...line, "browse machine fix 2", "checks machine fix 2", ...tail]);
+  assert.deepEqual(brief(quick), ["baseline machine", "plan agent", "implement agent", "verify machine fix 1 asks", "deliver machine"]);
+});
 
-  type Node = { tag: string; children: (Node | string)[]; setAttribute(): void; append(...c: (Node | string)[]): void };
-  const text = (node: Node | string): string => (typeof node === "string" ? node : node.children.map(text).join(" "));
-  const document = {
-    createElement: (tag: string): Node => {
-      const node: Node = { tag, children: [], setAttribute() {}, append: (...c) => node.children.push(...c) };
-      return node;
+test("a shared workflow is one line with every project that lists it; the same custom slug in two projects is two lines", () => {
+  const defs = definitions();
+  defs.projectWorkflows.beta = { hotfix: flow("hotfix") };
+  defs.projects.beta!.labels = { urgent: "hotfix" };
+  const lines = workflowList(defs).lines;
+  assert.deepEqual(lines.map((l) => [l.slug, l.source, l.projects.map((p) => [p.id, p.paused, p.default, p.labels.join(",")])]), [
+    ["build", "shared", [["alpha", false, true, ""], ["beta", true, true, ""]]],
+    ["docs", "shared", [["alpha", false, false, "documentation"], ["beta", true, false, ""]]],
+    ["hotfix", "custom", [["alpha", false, false, "urgent,p0"]]],
+    ["hotfix", "custom", [["beta", true, false, "urgent"]]],
+  ]);
+});
+
+// lineStops reads only each step's kind.
+const lint = (): Workflow => flow("linted", {
+  steps: { plan: { kind: "agent" }, implement: { kind: "agent" }, lint: { kind: "gate" }, approve: { kind: "human" }, deliver: { kind: "deliver" } },
+  flow: ["plan", "implement", "lint", "deliver"],
+});
+
+test("a step the page does not know keeps its place in the line and the columns, and says who does it", () => {
+  const stops = lineStops(lint());
+  assert.deepEqual(stops.map((s) => [s.id, s.who]), [["plan", "agent"], ["implement", "agent"], ["lint", "machine"], ["deliver", "machine"]]);
+  const lines = [{ stops }, { stops: lineStops(browser) }];
+  assert.deepEqual(columns(lines), ["baseline", "plan", "approve", "implement", "lint", "verify", "browse", "checks", "review", "update", "deliver"]);
+  assert.deepEqual(columns([{ stops }]), ["plan", "implement", "lint", "deliver"]);
+  assert.equal(explain(stops[2]).does, "Conveyor runs this step.");
+  assert.deepEqual(explain({ id: "sign", who: "person", back: { step: "redo", max: 1 } }), { does: "Waits for a person.", ifs: ["If it fails, it goes back to redo, once."] });
+  assert.deepEqual(explain(lineStops(quick)[3]).ifs, [
+    "If they fail, an agent fixes the change and they run again, once.",
+    "If the change touches a protected file the plan did not list, a person is asked.",
+  ]);
+  assert.match(explain(lineStops(standard)[2]).ifs[0], /at most 2 times/);
+});
+
+/** A stand-in for the page's document: enough of the DOM for the Workflows page, and clicks through stored listeners. */
+type Node = {
+  tag: string; children: (Node | string)[]; parent?: Node; attributes: { [name: string]: string }; styles: { [name: string]: string };
+  listeners: { [type: string]: (() => void)[] };
+  setAttribute(name: string, value: string): void; getAttribute(name: string): string | undefined; append(...c: (Node | string)[]): void;
+  remove(): void; addEventListener(type: string, listener: () => void): void; style: { setProperty(name: string, value: string): void };
+};
+const text = (node: Node | string): string => (typeof node === "string" ? node : node.children.map(text).join(" "));
+const all = (node: Node | string, keep: (n: Node) => boolean): Node[] =>
+  typeof node === "string" ? [] : [...(keep(node) ? [node] : []), ...node.children.flatMap((c) => all(c, keep))];
+const createElement = (tag: string): Node => {
+  const node: Node = {
+    tag, children: [], attributes: {}, styles: {}, listeners: {},
+    setAttribute: (name, value) => { node.attributes[name] = String(value); },
+    getAttribute: (name) => node.attributes[name],
+    append: (...c) => {
+      for (const child of c) {
+        if (typeof child !== "string") { child.remove(); child.parent = node; }
+        node.children.push(child);
+      }
     },
+    remove: () => {
+      if (node.parent) node.parent.children = node.parent.children.filter((c) => c !== node);
+      delete node.parent;
+    },
+    addEventListener: (type, listener) => { (node.listeners[type] ??= []).push(listener); },
+    style: { setProperty: (name, value) => { node.styles[name] = value; } },
   };
-  Object.assign(globalThis, { document });
+  return node;
+};
+const drawn = (data: WorkflowList) => {
+  Object.assign(globalThis, { document: { createElement, createElementNS: (_: string, tag: string) => createElement(tag) } });
   try {
-    const shown = (workflowsPage(list) as Node[]).map(text).join(" ");
-    assert.ok(shown.includes(WORKFLOWS_NOTE));
-    assert.match(WORKFLOWS_NOTE, /not shared.*copy its file into that project's workflows by hand/);
-    assert.match(shown, /beta  · paused/);
+    return workflowsPage(data) as Node[];
   } finally {
     delete (globalThis as { document?: unknown }).document;
   }
+};
+
+test("the page has a Workflows tab, and draws a card per workflow with its projects and the note that custom workflows are not shared", () => {
+  const html = readFileSync(new URL("../page/index.html", import.meta.url), "utf8");
+  assert.match(html, /<a href="#\/workflows" id="nav-workflows">Workflows<\/a>/);
+  const defs = definitions();
+  defs.workflows.build = { ...standard, id: "build", title: "Build and test" };
+  defs.workflows.docs = { ...quick, id: "docs" };
+  defs.projects.beta!.labels = { bug: "nowhere" };
+  defs.loadErrors.push("bad.ts: it broke");
+  const page = drawn(workflowList(defs));
+  const shown = page.map(text).join(" ");
+  assert.equal(text(page.at(-1)!), WORKFLOWS_NOTE);
+  assert.match(WORKFLOWS_NOTE, /not shared.*copy its file into that project's workflows by hand/);
+  assert.match(shown, /bad\.ts: it broke/);
+  const cards = page.filter((n) => n.attributes.class === "wl-flow");
+  assert.deepEqual(cards.map((c) => text(all(c, (n) => n.tag === "h3")[0]!)), ["Build and test", "Quick merge request", "hotfix", "nowhere"]);
+  assert.match(text(cards[0]!), /alpha .*beta paused/);
+  assert.match(text(cards[1]!), /Shared .*alpha documentation .*beta paused/);
+  assert.match(text(cards[1]!), /Leaves out approve, review and update\. Only for tickets labelled documentation\./);
+  assert.match(text(cards[2]!), /Custom to alpha .*alpha urgent, p0/);
+  assert.match(text(cards[3]!), /not defined/);
+  assert.equal(all(cards[3]!, (n) => n.tag === "ol").length, 0);
+  // The same step sits in the same column on every card.
+  const column = (card: Node, step: string) => all(card, (n) => n.tag === "li" && text(n).includes(step) && n.styles["--wl-col"] !== undefined)[0]?.styles["--wl-col"];
+  assert.equal(column(cards[0]!, "verify"), column(cards[1]!, "verify"));
+  assert.equal(column(cards[0]!, "verify"), "5");
+  assert.equal(all(cards[0]!, (n) => n.tag === "ol")[0]!.styles["--wl-cols"], "8");
+  assert.match(text(cards[0]!), /approve replan ×2/);
+});
+
+test("an open step stays open when the page is drawn again with changed data", () => {
+  const defs = definitions();
+  defs.workflows.build = { ...standard, id: "build", title: "Build and test" };
+  const first = drawn(workflowList(defs));
+  const button = (page: Node[], id: string) => page.flatMap((n) => all(n, (b) => b.tag === "button" && b.attributes.id === id))[0]!;
+  const verify = button(first, "wl-build-verify");
+  assert.equal(verify.attributes["aria-expanded"], "false");
+  Object.assign(globalThis, { document: { createElement, createElementNS: (_: string, tag: string) => createElement(tag) } });
+  try {
+    verify.listeners.click!.forEach((f) => f());
+  } finally {
+    delete (globalThis as { document?: unknown }).document;
+  }
+  assert.equal(verify.attributes["aria-expanded"], "true");
+  assert.match(first.map(text).join(" "), /done by Conveyor Runs the project's checks on the change\. If they fail, an agent fixes the change and they run again, at most 2 times\./);
+
+  defs.projects.beta!.paused = false;
+  defs.projects.gamma = project("gamma", {});
+  const again = drawn(workflowList(defs));
+  assert.equal(button(again, "wl-build-verify").attributes["aria-expanded"], "true");
+  assert.equal(button(again, "wl-build-plan").attributes["aria-expanded"], "false");
+  assert.match(again.map(text).join(" "), /Runs the project's checks on the change\./);
+  assert.match(again.map(text).join(" "), /gamma/);
 });

@@ -358,16 +358,60 @@ main.fresh svg.graph path.edge { animation: fade var(--slow) var(--ease) 360ms b
   #ask textarea { font-size: 16px; }
 }
 .note { background: var(--raised); border-left: 3px solid var(--a); padding: 8px 12px; border-radius: 4px; }
-.source { font-size: 12px; border: 1px solid var(--line); border-radius: 10px; padding: 1px 8px; white-space: nowrap; }
-.source.custom { border-color: var(--b); }
-/* Each project has its own table: fixed widths keep the columns in line down the page. */
-.workflows table { table-layout: fixed; min-width: 960px; }
-.workflows th:nth-child(1) { width: 28%; }
-.workflows th:nth-child(2) { width: 27%; }
-.workflows th:nth-child(3) { width: 9%; }
-.workflows th:nth-child(4) { width: 18%; }
-.workflows th:nth-child(5) { width: 18%; }
-.workflows td { white-space: normal; overflow-wrap: anywhere; }
+/* The Workflows page: one card per workflow, its projects as boxes and its steps as stops on a belt. */
+.wl-key { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 16px 0 0; color: var(--muted); font-size: 13px; }
+.wl-key span { display: inline-flex; align-items: center; gap: 8px; }
+.wl-key i { width: 13px; height: 13px; border-radius: 50%; background: var(--k); }
+.wl-agent { --k: var(--a); --kt: var(--on-a); } .wl-person { --k: var(--b); --kt: var(--on-b); } .wl-machine { --k: var(--muted); --kt: var(--surface); }
+.wl-key .wl-machine { border-radius: 4px; }
+.wl-flow { margin-top: 20px; padding: 22px 26px 20px; border: 1px solid var(--line); border-radius: 22px; background: var(--surface); box-shadow: var(--soft); }
+.wl-fh { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 28px; }
+.wl-fh > div { min-width: 0; }
+.wl-fh h3 { margin: 0 0 4px; font: 500 22px/1.2 var(--display); letter-spacing: -.01em; color: var(--head); overflow-wrap: anywhere; }
+.wl-code { font: 12.5px/1.4 var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+.wl-src { margin-left: 8px; padding: 1px 8px; border: 1px solid var(--line-2); border-radius: var(--r-pill); font-size: 12px; white-space: nowrap; }
+.wl-riders { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; margin: 2px 0 0; padding: 0; list-style: none; }
+/* A project is a box, as a ticket is on the Now page. */
+.wl-box { position: relative; max-width: 100%; padding: 11px 12px 6px; border: 1.5px solid var(--a); border-radius: 6px 6px 3px 3px; background: color-mix(in srgb, var(--a) 12%, var(--surface)); color: var(--head); font: 600 12.5px/1.2 var(--font); overflow-wrap: anywhere; }
+.wl-box::before { content: ""; position: absolute; left: 0; right: 0; top: 5px; border-top: 1.5px solid color-mix(in srgb, var(--a) 45%, transparent); }
+.wl-box::after { content: ""; position: absolute; top: 0; left: calc(50% - 5px); width: 10px; height: 5px; background: color-mix(in srgb, var(--a) 45%, var(--surface)); }
+.wl-box.wl-paused { border-color: var(--faint); border-style: dashed; background: none; color: var(--muted); }
+.wl-box small { font: 500 11.5px/1.2 var(--mono); color: var(--muted); margin-left: 6px; }
+.wl-box.wl-paused small:first-of-type { font-family: var(--font); color: var(--wait); }
+.wl-track { position: relative; display: grid; grid-template-columns: repeat(var(--wl-cols, 10), minmax(0, 1fr)); margin: 24px 0 0; padding: 0; list-style: none; }
+.wl-track::before { content: ""; position: absolute; top: 9px; left: 5%; right: 5%; height: 20px; margin-inline: -12px; border-radius: 10px; background: repeating-linear-gradient(115deg, var(--surface) 0 5px, transparent 5px 14px) 0 0 / 100% 14px no-repeat content-box, var(--line-2); padding: 3px 10px; opacity: .8; }
+.wl-stop { position: relative; grid-column: var(--wl-col); grid-row: 1; min-width: 0; text-align: center; }
+.wl-stop button { display: block; width: 100%; padding: 0 2px 8px; border: 0; background: none; border-radius: 12px; line-height: 1.3; }
+.wl-stop button:hover, .wl-stop button:active { background: none; transform: none; }
+.wl-disc { display: grid; place-items: center; width: 38px; height: 38px; margin: 0 auto 9px; border-radius: 50%; background: var(--k); color: var(--kt); border: 4px solid var(--surface); transition: transform var(--med) var(--spring); }
+.wl-machine .wl-disc { border-radius: 13px; }
+.wl-disc svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.wl-stop button:hover .wl-disc { transform: translateY(-2px) scale(1.07); }
+.wl-stop [aria-expanded="true"] .wl-disc { box-shadow: 0 0 0 3px color-mix(in srgb, var(--k) 45%, transparent); }
+.wl-stop b { display: block; color: var(--head); font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; }
+.wl-back { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.wl-back::before { content: "↺ "; }
+.wl-what { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 4px 24px; margin-top: 12px; padding: 15px 18px; border-radius: var(--r-m); background: var(--raised); text-align: left; }
+.wl-what b { font: 500 17px/1.3 var(--display); color: var(--head); overflow-wrap: anywhere; }
+.wl-what p { margin: 0 0 4px; } .wl-what p.wl-if { color: var(--muted); font-size: 13.5px; }
+.wl-who { display: block; font: 500 12.5px/1.4 var(--font); color: var(--muted); }
+.wl-what.wl-in { display: none; }
+.wl-skips { margin: 10px 0 0; color: var(--muted); font-size: 13.5px; }
+.wl-skips.bad { color: var(--bad); font-weight: 600; }
+.wl-foot { margin: 24px 0 0; color: var(--muted); font-size: 13.5px; }
+@container main (max-width: 900px) and (min-width: 761px) { .wl-flow { padding-inline: 18px; } .wl-stop b { font-size: 12.5px; } .wl-back { font-size: 11px; } }
+/* Narrow, the line runs top to bottom and an open step opens under itself. */
+@container main (max-width: 760px) {
+  .wl-flow { padding: 18px 16px 12px; border-radius: 18px; }
+  .wl-src { margin-left: 0; display: inline-block; }
+  .wl-track { grid-template-columns: minmax(0, 1fr); margin-top: 18px; }
+  .wl-track::before { top: 12px; bottom: 22px; left: 9px; right: auto; width: 20px; height: auto; margin: 0; padding: 10px 3px; background: repeating-linear-gradient(25deg, var(--surface) 0 5px, transparent 5px 14px) content-box, var(--line-2); }
+  .wl-stop { grid-column: 1; grid-row: auto; text-align: left; }
+  .wl-stop button { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; gap: 0 12px; align-items: center; min-height: 50px; padding: 0; text-align: left; }
+  .wl-disc { margin: 0; } .wl-stop b { font-size: 14.5px; } .wl-back { margin: 0; font-size: 12.5px; }
+  .wl-what.wl-in { display: grid; } .wl-what.wl-out { display: none; }
+  .wl-what { grid-template-columns: minmax(0, 1fr); margin: 2px 0 12px 50px; padding: 12px 14px; }
+}
 
 /* The desktop app's own screen (desktop/ui): what it shows while Conveyor cannot be reached. The same tokens, one column. */
 body.status { min-height: 100vh; display: flex; flex-direction: column; }
