@@ -34,6 +34,8 @@ always waits for a person at `approve`.
   take a shared id, and the shared defaults are still loaded.
 - The project owns its copies: edit them freely. Setup never overwrites a file. Run again, it lists the files it kept
   and writes only the ones missing.
+- Keep the ids `plan`, `refine`, `replan`, `approve`, `clarify`, `protect` and `protectCheck`: Conveyor finds those
+  steps by id, a human step with any other id is rejected for now, and `convey validate` reports a renamed one.
 - The browser and revise variants are not copied and stay Conveyor's shared ones. Revise runs pick fixed workflow ids,
   so a renamed copy would never run, and the browser variant needs `browser` settings that setup cannot fill in.
 

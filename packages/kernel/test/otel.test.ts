@@ -73,7 +73,7 @@ test("the root span links to the traces of the callers who started and steered t
     ticket: { id: "HB-40", title: "Add the travel page" } as Ticket, traceparent: starter,
   });
   assert.equal(await engine.drive(runId), "waiting");
-  await engine.answerGate(runId, "approve", "approve", "", answerer);
+  await engine.answerGate(runId, "protect", "approve", "", answerer);
   assert.equal(await engine.drive(runId), "delivered");
   await store.close();
 

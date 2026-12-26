@@ -97,23 +97,23 @@ test("over stdio a client starts a run, follows it, answers its gate and reads t
 
   const { gates } = await call(client, "gate_list");
   assert.deepEqual(gates.map((g: any) => [g.run_id, g.step, g.question, g.choices]),
-    [[runId, "approve", "Publish the change for Trim spaces from slugs?", ["approve", "reject"]]]);
+    [[runId, "protect", "Publish the change for Trim spaces from slugs?", ["approve", "reject"]]]);
   const described = await call(client, "workflow_describe", { run_id: runId });
-  assert.deepEqual(described.run.position, { step: "approve", status: "waiting", visit: 1, attempt: 1 });
-  assert.match(described.mermaid, /\["approve \(human\)<br\/>waiting, [^\]]*\]:::waiting/);
+  assert.deepEqual(described.run.position, { step: "protect", status: "waiting", visit: 1, attempt: 1 });
+  assert.match(described.mermaid, /\["protect \(human\)<br\/>waiting, [^\]]*\]:::waiting/);
 
-  assert.match(await refused(client, "gate_answer", { run_id: runId, step: "approve", choice: "maybe" }), /is not one of: approve, reject/);
-  await call(client, "gate_answer", { run_id: runId, step: "approve", choice: "approve", comment: "looks right" });
+  assert.match(await refused(client, "gate_answer", { run_id: runId, step: "protect", choice: "maybe" }), /is not one of: approve, reject/);
+  await call(client, "gate_answer", { run_id: runId, step: "protect", choice: "approve", comment: "looks right" });
   const rest = await follow(client, t, runId, undefined, first.after);
   assert.equal(rest.state, "delivered");
   const events = [...first.events, ...rest.events];
   assert.deepEqual(events.map((e) => e.seq), events.map((_, i) => i + 1));
-  assert.deepEqual(events.filter((e) => e.type === "step.finished").map((e) => e.step), ["setup", "implement", "verify", "approve", "publish"]);
+  assert.deepEqual(events.filter((e) => e.type === "step.finished").map((e) => e.step), ["setup", "implement", "verify", "protect", "publish"]);
   assert.equal(events[0].payload.manifest.traceparent, "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01");
 
   const measured = await call(client, "stats_get", { by: ["workflow"] });
   assert.deepEqual(measured.runs.map((r: any) => [r.group.workflow, r.measures.runs, r.measures.delivered]), [["docs-change", 1, 1]]);
-  assert.deepEqual(measured.steps.map((r: any) => r.group.step), ["approve", "implement", "publish", "setup", "verify"]);
+  assert.deepEqual(measured.steps.map((r: any) => r.group.step), ["implement", "protect", "publish", "setup", "verify"]);
 
   const read = async (uri: string) => (await client.readResource({ uri })).contents[0] as { text: string };
   assert.equal(JSON.parse((await read(`conveyor://runs/${runId}/manifest`)).text).workflow, "docs-change");
@@ -265,7 +265,7 @@ test("a gate is answered, and a run cancelled, while the workspace is still bein
   });
 
   for (const [id, name, args, state] of [
-    ["HB-2", "gate_answer", { step: "approve", choice: "approve" }, "delivered"],
+    ["HB-2", "gate_answer", { step: "protect", choice: "approve" }, "delivered"],
     ["HB-3", "run_cancel", {}, "cancelled"],
   ] as const) {
     hold();
