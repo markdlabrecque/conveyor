@@ -209,7 +209,7 @@ test("a service outlives its source, upgrades with a waiting run, goes back from
   await waitFor(() => { const now = sh("systemctl", ["--user", "show", `${name}.service`, "--property=MainPID", "--value"]).stdout.trim(); return now !== pid && Number(now) > 0; }, "systemd restarts it with its source gone");
   assert.ok(existsSync(join(home, "journal.sqlite")));
   assert.equal(conveyor("service", "uninstall").status, 0);
-  const answered = conveyor("gate", "answer", waiting, "approve", "--choice", "approve");
+  const answered = conveyor("gate", "answer", waiting, "protect", "--choice", "approve");
   assert.match(answered.stdout, /docs-change {2}delivered/, answered.stderr);
   const replayed = conveyor("replay", waiting);
   assert.match(replayed.stdout, /the same/, replayed.stdout + replayed.stderr);

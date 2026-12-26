@@ -59,10 +59,10 @@ test("another process can cancel a run in the middle of a step", { timeout: 30_0
 
 test("a gate nobody answers in time ends the run as needs_person", () => {
   const box = sandbox();
-  const waiting = runGraph(box, workflow("ask", { title: "Ask", steps: { approve: human("Ship it?", { timeout: "1ms" }) }, flow: ["approve"] }));
+  const waiting = runGraph(box, workflow("ask", { title: "Ask", steps: { protect: human("Ship it?", { timeout: "1ms" }) }, flow: ["protect"] }));
   const [run] = runsIn(waiting.out);
   assert.equal(run?.state, "waiting");
-  assert.match(box.cli(["gate", "answer", run!.id, "approve", "--choice", "approve"]).err, /has expired/);
+  assert.match(box.cli(["gate", "answer", run!.id, "protect", "--choice", "approve"]).err, /has expired/);
   assert.match(box.cli(["run", "--resume"]).out, /ask {2}needs_person/);
 });
 

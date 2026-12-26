@@ -145,15 +145,15 @@ test("only auto: unprotected is accepted, on a step that can be approved, in Typ
     "factory/workflows/auto-wrong.yaml": `id: auto-wrong
 title: Auto wrong
 steps:
-  ask: { kind: human, question: Go?, timeout: 1d, auto: always }
-  note: { kind: human, question: Noted?, choices: [answer], timeout: 1d, auto: unprotected }
-flow: [ask, note]
+  protect: { kind: human, question: Go?, timeout: 1d, auto: always }
+  protectCheck: { kind: human, question: Noted?, choices: [answer], timeout: 1d, auto: unprotected }
+flow: [protect, protectCheck]
 `,
   });
   commitAll(box.factory, "feat: a workflow that goes on by itself the wrong way");
   const errors = validate((await loadDefinitions(box.factory)).definitions);
-  assert.ok(errors.includes('workflow "auto-wrong": step "ask" has an auto value other than "unprotected"'), errors.join("\n"));
-  assert.ok(errors.includes('workflow "auto-wrong": step "note" can go on by itself only when it can be approved'), errors.join("\n"));
+  assert.ok(errors.includes('workflow "auto-wrong": step "protect" has an auto value other than "unprotected"'), errors.join("\n"));
+  assert.ok(errors.includes('workflow "auto-wrong": step "protectCheck" can go on by itself only when it can be approved'), errors.join("\n"));
   assert.equal((human("Go?", { timeout: "1d", auto: "unprotected" }) as { auto?: string }).auto, "unprotected");
 });
 

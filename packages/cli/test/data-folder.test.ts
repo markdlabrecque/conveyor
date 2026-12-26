@@ -39,7 +39,7 @@ test("stats, replay and gate list read the installed service's runs unless a dat
 
   assert.deepEqual(runs(conveyor(stats)), [1]);
   assert.match(conveyor(["replay", run]).out, /: the same, /);
-  assert.ok(conveyor(["gate", "list"]).out.startsWith(`${run}  approve`));
+  assert.ok(conveyor(["gate", "list"]).out.startsWith(`${run}  protect`));
 
   const other = join(box.base, "other");
   assert.deepEqual(runs(conveyor([...stats, "--data", other])), [], "--data wins");

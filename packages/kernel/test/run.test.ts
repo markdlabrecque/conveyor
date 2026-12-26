@@ -45,11 +45,11 @@ test("two projects run two different workflows, one built with extend", async ()
   const handbook = start(box, "handbook", box.ticket("HB-7"));
   assert.equal(handbook.state, "waiting");
   const listed = box.cli(["gate", "list"]).out;
-  assert.match(listed, /approve {2}\[approve\|reject\] {2}Publish the change for Trim spaces from slugs\?/);
-  const answered = box.cli(["gate", "answer", handbook.id, "approve", "--choice", "approve"]);
+  assert.match(listed, /protect {2}\[approve\|reject\] {2}Publish the change for Trim spaces from slugs\?/);
+  const answered = box.cli(["gate", "answer", handbook.id, "protect", "--choice", "approve"]);
   assert.match(answered.out, /docs-change {2}delivered/);
   const steps = (await trace(box, handbook.id)).map((r) => r.step);
-  assert.deepEqual(steps, ["setup", "implement", "verify", "approve", "publish"]);
+  assert.deepEqual(steps, ["setup", "implement", "verify", "protect", "publish"]);
 
   // Each step that changed the tree left a ref to start the next one from.
   const workspace = join(box.data, "runs", greeter.id, "workspace");
@@ -61,9 +61,9 @@ test("a ticket label picks the project's other workflow, and a rejected gate can
   const box = sandbox();
   const run = start(box, "greeter", box.ticket("GR-2", { labels: ["documentation"] }));
   assert.equal(run.state, "waiting");
-  const answered = box.cli(["gate", "answer", run.id, "approve", "--choice", "reject", "--comment", "wrong page"]);
+  const answered = box.cli(["gate", "answer", run.id, "protect", "--choice", "reject", "--comment", "wrong page"]);
   assert.match(answered.out, /docs-change {2}cancelled/);
-  assert.equal((await trace(box, run.id)).at(-1)!.step, "approve");
+  assert.equal((await trace(box, run.id)).at(-1)!.step, "protect");
 });
 
 test("a failing gate is repaired within the loop, and ends as needs_person when the rounds run out", async () => {
