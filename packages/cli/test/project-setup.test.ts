@@ -31,9 +31,10 @@ test("project setup copies the default workflows in as YAML the project owns", a
   const first = await setup(tmp);
   assert.equal(first.code, 0, first.out);
   const own = join(tmp, "factory/workflows/shop");
-  assert.deepEqual(readdirSync(own).sort(), ["quick-merge-request.yaml", "ticket-to-merge-request.yaml"]);
+  assert.deepEqual(readdirSync(own).sort(), ["careful-development.yaml", "quick-merge-request.yaml", "ticket-to-merge-request.yaml"]);
   assert.ok(existsSync(join(tmp, "factory/projects/shop.ts")));
   assert.match(first.out, /copied factory\/workflows\/shop\/ticket-to-merge-request\.yaml/);
+  assert.match(first.out, /copied factory\/workflows\/shop\/careful-development\.yaml/);
   assert.match(first.out, /copied factory\/workflows\/shop\/quick-merge-request\.yaml/);
   assert.match(first.out, /copied factory\/projects\/shop\.ts/);
   for (const variant of ["ticket-to-merge-request-browser", "revise-merge-request", "revise-merge-request-browser"]) {
@@ -44,8 +45,8 @@ test("project setup copies the default workflows in as YAML the project owns", a
   assert.deepEqual(defs.loadErrors, []);
   assert.deepEqual(validate(defs), []);
   const flows = defs.projectWorkflows!.shop!;
-  assert.deepEqual(Object.keys(flows).sort(), ["shop-quick-merge-request", "shop-ticket-to-merge-request"]);
-  for (const id of ["ticket-to-merge-request", "quick-merge-request"]) {
+  assert.deepEqual(Object.keys(flows).sort(), ["shop-careful-development", "shop-quick-merge-request", "shop-ticket-to-merge-request"]);
+  for (const id of ["ticket-to-merge-request", "careful-development", "quick-merge-request"]) {
     assert.deepEqual(flows[`shop-${id}`]!.steps, defs.workflows[id]!.steps);
     assert.deepEqual(flows[`shop-${id}`]!.flow, defs.workflows[id]!.flow);
   }
@@ -53,6 +54,7 @@ test("project setup copies the default workflows in as YAML the project owns", a
   assert.equal(shop.repo, "../shop");
   assert.equal(selectWorkflow(shop, parseTicket({ id: "T-1", title: "x" })), "shop-ticket-to-merge-request");
   assert.equal(selectWorkflow(shop, parseTicket({ id: "T-2", title: "x", labels: ["conveyor:quick"] })), "shop-quick-merge-request");
+  assert.equal(selectWorkflow(shop, parseTicket({ id: "T-3", title: "x", labels: ["conveyor:careful"] })), "shop-careful-development");
 
   // The project owns its copies: an edit survives setup run again.
   const quick = join(own, "quick-merge-request.yaml");

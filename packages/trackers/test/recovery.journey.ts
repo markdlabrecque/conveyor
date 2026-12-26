@@ -30,10 +30,10 @@ const BRANCH = "conveyor/sa-1-slugs-keep-extra-spaces-as-dashes";
 const containers = (runId: string) =>
   execFileSync("docker", ["ps", "--all", "--format", "{{.Names}}", "--filter", `name=${runId}`], { encoding: "utf8" }).trim();
 
-/** The standard workflow with its fixed wait cut to a second, so that a journey does not sit through it. */
+/** careful-development, which waits for plan approval, with its fixed wait cut to a second, so that a journey does not sit through it. */
 async function standard(root: string): Promise<{ loaded: Awaited<ReturnType<typeof loadDefinitions>>; graph: Workflow }> {
   const loaded = await loadDefinitions(root);
-  const flow = loaded.definitions.workflows["ticket-to-merge-request"]!;
+  const flow = loaded.definitions.workflows["careful-development"]!;
   const steps = Object.fromEntries(Object.entries(flow.steps).map(([id, s]) => [id, s.backoff ? { ...s, backoff: "1s" } : s]));
   return { loaded, graph: { ...flow, steps } };
 }

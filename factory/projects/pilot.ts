@@ -12,6 +12,8 @@ export default project("pilot", {
     { name: "style", run: "node scripts/check-style.mjs" },
   ],
   workflow: "ticket-to-merge-request",
+  // A ticket labelled conveyor:careful always waits for a person to approve its plan.
+  labels: { "conveyor:careful": "careful-development" },
   // The GitLab token was not given this repository, so it is not polled.
   paused: true,
 });

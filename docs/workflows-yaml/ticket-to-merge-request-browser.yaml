@@ -1,8 +1,8 @@
-# The YAML twin of factory/workflows/ticket-to-merge-request-browser.ts: the standard workflow with the browser step,
+# The YAML twin of factory/workflows/ticket-to-merge-request-browser.ts: careful development with the browser step,
 # made with `extends` and `browser`. Copy it into factory/workflows/ in place of the .ts file.
 id: ticket-to-merge-request-browser
 title: Ticket to merge request, with browser
-extends: ticket-to-merge-request
+extends: careful-development
 browser:
   reads: [plan, implement]
   fix:

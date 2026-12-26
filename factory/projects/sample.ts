@@ -12,8 +12,8 @@ export default project("sample", {
     { name: "test", run: "node --test" },
     { name: "style", run: "node scripts/check-style.mjs" },
   ],
-  // The careful default, and the quick one for tickets labelled conveyor:quick.
+  // The default, careful-development for tickets labelled conveyor:careful, and the quick one for tickets labelled conveyor:quick.
   workflow: "ticket-to-merge-request",
-  workflows: ["ticket-to-merge-request", "quick-merge-request"],
-  labels: { "conveyor:quick": "quick-merge-request" },
+  workflows: ["ticket-to-merge-request", "careful-development", "quick-merge-request"],
+  labels: { "conveyor:careful": "careful-development", "conveyor:quick": "quick-merge-request" },
 });
