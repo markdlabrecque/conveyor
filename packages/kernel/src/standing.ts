@@ -9,6 +9,8 @@ import type { Json } from "./types.ts";
 export const CAP_REASON = "daily cap";
 /** What the reason of a run parked or held by an unreachable model starts with. */
 export const OUTAGE_REASON = "model unreachable";
+/** What the reason of a run held while its ticket waits for other tickets starts with. */
+export const LINKS_REASON = "waiting for";
 
 /** The steps that write a plan, in the order a workflow may run them. */
 export const PLAN_STEPS: readonly string[] = ["plan", "refine", "replan"];
@@ -21,11 +23,12 @@ export type RunKind = "new" | "revision" | "catch-up";
 export const runKind = (workflow: string): RunKind =>
   workflow === CATCH_UP ? "catch-up" : REVISE_WORKFLOWS.includes(workflow) ? "revision" : "new";
 
-/** Why a run does not go on: the daily cap, an unreachable model, or a usage limit. */
-export type HoldCause = "cap" | "outage" | "limit";
+/** Why a run does not go on: the daily cap, an unreachable model, a usage limit, or tickets it waits for. */
+export type HoldCause = "cap" | "outage" | "limit" | "links";
 /** The cause a reason sentence names; read only for journals and rows written before causes were. */
 export const holdCause = (reason: string | null | undefined): HoldCause | null =>
-  reason?.startsWith(OUTAGE_REASON) ? "outage" : reason?.startsWith(CAP_REASON) ? "cap" : reason?.startsWith("usage limit") ? "limit" : null;
+  reason?.startsWith(OUTAGE_REASON) ? "outage" : reason?.startsWith(CAP_REASON) ? "cap" : reason?.startsWith("usage limit") ? "limit"
+    : reason?.startsWith(LINKS_REASON) ? "links" : null;
 
 /** The id a plan waiting at this gate is approved by; it changes when the plan is asked again. */
 export const planId = (run: Pick<RunRow, "runId">, gate: Pick<GateRow, "step" | "visit" | "question">): string =>

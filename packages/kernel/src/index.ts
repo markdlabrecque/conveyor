@@ -12,6 +12,9 @@ export type { CommandResult, Executor, RunSpec, Workspace } from "./executor.ts"
 export { git, mergeTree, revParse } from "./git.ts";
 export { alive, processStart } from "./process.ts";
 export type * from "./journal.ts";
+export { LINKS_RUN } from "./journal.ts";
+export { addLinks, openLinks, removeLinks, resolveTicket, waitsFor } from "./links.ts";
+export type { Link, TicketRef } from "./links.ts";
 export { loadDefinitions } from "./load.ts";
 export type { Loaded } from "./load.ts";
 export { yamlDocuments, yamlWorkflow } from "./yaml-workflow.ts";
@@ -34,7 +37,7 @@ export type { Move, Moves, Spot, Why } from "./moves.ts";
 export { DEFAULT_CONCURRENCY, Scheduler } from "./scheduler.ts";
 export { allowLine, answerWaiting, approvalAllows, listedProtected, PLAN_STEP, plannedFiles } from "./answer.ts";
 export type { Answer, Answered } from "./answer.ts";
-export { CAP_REASON, CATCH_UP, finals, holdCause, OUTAGE_REASON, PLAN_STEPS, planId, REVISE_WORKFLOWS, runKind, standing } from "./standing.ts";
+export { CAP_REASON, CATCH_UP, LINKS_REASON, finals, holdCause, OUTAGE_REASON, PLAN_STEPS, planId, REVISE_WORKFLOWS, runKind, standing } from "./standing.ts";
 export type { Hold, HoldCause, OpenGate, RunKind, RunStanding } from "./standing.ts";
 export { SqliteJournal } from "./sqlite.ts";
 export { compare, formatMeasure, outcomeOf, parseSince, runFigures, stats, GROUPS } from "./stats.ts";

@@ -407,7 +407,9 @@ export class Engine {
 
       try {
         const bundle: Bundle = JSON.parse(await this.artifacts.read(runId, manifest.bundle));
-        manifest = await this.#rebase(runId, manifest, bundle, events);
+        const based = await this.#rebase(runId, manifest, bundle, events);
+        if (based === "parked") return "parked";
+        manifest = based;
         await this.store.append(runId, { type: events.some((e) => e.type === "run.started") ? "run.resumed" : "run.started" });
         await this.#markInterrupted(runId, events);
         const workspace = await this.#stage(runId, "provision", () => this.#executor.prepare({
@@ -466,13 +468,21 @@ export class Engine {
     return revParse(project.repo, project.branch ?? "HEAD");
   }
 
-  /** As a run first starts, its base moves to the target branch of that moment. */
-  async #rebase(runId: string, manifest: Manifest, bundle: Bundle, events: Event[]): Promise<Manifest> {
+  /**
+   * As a run first starts, its base moves to the target branch of that moment. A run that waited for other tickets
+   * is parked when the branch cannot be read: the old commit may lack the change it waited for.
+   */
+  async #rebase(runId: string, manifest: Manifest, bundle: Bundle, events: Event[]): Promise<Manifest | "parked"> {
     if (!manifest.follows || events.some((e) => e.type === "run.started" || e.type === "run.based")) return manifest;
     let baseCommit: string;
     try {
       baseCommit = await this.#newest(bundle.project);
     } catch (error) {
+      if (events.some((e) => e.type === "run.held" && Array.isArray(e.payload.waitsFor))) {
+        const reason = `the target branch could not be read: ${(error as Error).message}`;
+        await this.store.append(runId, { type: "run.parked", payload: { reason, resumeAt: Date.now() + 60_000 } });
+        return "parked";
+      }
       this.#warn(`${runId} starts from ${manifest.baseCommit.slice(0, 12)}: the target branch could not be read: ${(error as Error).message}`);
       return manifest;
     }

@@ -29,6 +29,9 @@ npm run convey -- run --project <id> --ticket ticket.json
 npm run convey -- run --resume
 npm run convey -- gate list
 npm run convey -- gate answer <run> <step> --choice approve
+npm run convey -- link <ticket> --after <ticket>...
+npm run convey -- unlink <ticket> --after <ticket>...
+npm run convey -- links
 npm run convey -- cancel <run>
 npm run convey -- retry <run> [--from <step>]
 npm run convey -- serve --daily-cap 40   # no new run once the last 24 hours cost $40 at list price
@@ -227,6 +230,14 @@ One token serves every GitHub project, and one every GitLab project. A project w
 - The token stays in the `serve` process. git gets it through its environment, without this computer's git setup or credential helpers; no run's container sees it.
 - Run one polling process per factory: two would start a run each.
 
+## Tickets that wait for other tickets
+
+`convey link CNV-77 --after CNV-76 [--after CNV-78]` makes CNV-77 wait for those tickets; `convey unlink CNV-77 --after CNV-76` takes a link off, and `convey links` prints each open one (`CNV-77 waits for CNV-76`). The MCP tools `ticket_link`, `ticket_unlink` (`{ticket, after: [...]}`) and `ticket_links` do the same. A ticket id names the one project with a GitHub or GitLab tracker that has it, and a ticket may wait for one in another project. The links are kept in the journal; like `gate list`, these commands use the installed service's data folder when neither `--data` nor `CONVEYOR_HOME` is given.
+
+- A new run of a waiting ticket that has not started stays queued, with the reason `waiting for CNV-76, CNV-78`, until no link of its ticket is open. Revisions, catch-ups and runs that had started are not held.
+- Refused, with nothing recorded: a ticket that waits for itself, a link that would make a cycle (the error lists it, such as `CNV-76 → CNV-77 → CNV-76`), and a waiting ticket whose newest new run is already delivered. A link already open is not recorded again.
+- A run that was held by its links and then released starts from the newest commit of its target branch. When that branch cannot be read, the run is parked for a minute instead of starting from the old commit, which may lack the change it waited for.
+
 ## The browser step
 
 A project with a `browser` setting shows what a change looks like. Its workflow is `ticket-to-merge-request-browser` (and `revise-merge-request-browser`, `revise-and-merge-base-browser` for `/convey revise`): the standard flow with a `browser` step between `verify` and `review`, and again after the `review` loop, so that the pictures are always of the delivered code: when the review changed nothing, the later look reuses the first one, and only a rework makes a new one. The planner, refiner and replanner prompts ask every project for `points` and `pages`; a project with no `browser` setting ignores them and keeps the standard workflows.
@@ -270,7 +281,7 @@ npm run convey -- status    # holder of the lock, last poll per project, last er
 - `--concurrency <n>` on `install` or `upgrade` sets how many runs go at once (default 2). Like `--allow-host`, it is kept in `<data>/service.json`, so later commands keep it without the option. `upgrade --concurrency` with no newer commit restarts the service with the new number. `convey status` shows it.
 - The unit's `PATH` never comes from the shell that runs the command. A first `install` writes Node's folder and the `PATH` of the systemd user manager; after that every command keeps the unit's `Environment=PATH=` line, so you can edit it. `service uninstall` and `install` write it afresh.
 - `replay <run>` without `--definitions` or `--dirty` compares a run with its own recorded definitions. A run recorded before Conveyor gave agents the allowed protected files replays as the same. If such a replay still differs, Conveyor itself has changed: the answer says that the version that recorded the run is needed, and names the commit its definitions came from.
-- `stats`, `replay`, `gate list` and `status` read the installed service's data folder when neither `--data` nor `CONVEYOR_HOME` is given (`--name` for a service not called `conveyor`). The first three name the folder on stderr. Commands that start, change or remove runs (`run`, `gate answer`, `retry`, `cancel`, `clean`) use the checkout's `.conveyor`: give them `--data` to act on the service's runs. A service installed with its own `--data` is not found this way: name that folder.
+- `stats`, `replay`, `gate list`, `link`, `unlink`, `links` and `status` read the installed service's data folder when neither `--data` nor `CONVEYOR_HOME` is given (`--name` for a service not called `conveyor`). All but `status` name the folder on stderr. Commands that start, change or remove runs (`run`, `gate answer`, `retry`, `cancel`, `clean`) use the checkout's `.conveyor`: give them `--data` to act on the service's runs. A service installed with its own `--data` is not found this way: name that folder.
 - `convey status` names the running commit and says when the source has a newer one.
 - A credential is read from stdin and encrypted with `systemd-creds --user` to `~/.config/conveyor/<name>/credentials/<credential>.cred`. The unit names those files in `LoadCredentialEncrypted=` and the service reads them from its credentials directory. A token is never in the unit, its environment, a command line or a log. `CONVEYOR_GITHUB_TOKEN` and the other variables keep working for development, and win over a file.
 - One process serves a factory, and one a data folder: a second `convey serve` on either is refused and names the holder's pid. The factory's lock lives under `$XDG_RUNTIME_DIR`, keyed by the factory's real path; the data folder's is `<data>/serve.lock`. A killed holder's lock is taken over.
@@ -355,7 +366,7 @@ The address takes requests made to `127.0.0.1` or `localhost`, or to the [config
 
 Conveyor's tools over MCP (protocol 2026-07-28; older clients are served too):
 
-`run_start`, `run_get`, `run_list`, `run_events`, `run_cancel`, `run_resume`, `run_retry`, `gate_list`, `gate_answer`, `workflow_list`, `workflow_describe`, `definitions_validate`, `project_list`, `stats_get`
+`run_start`, `run_get`, `run_list`, `run_events`, `run_cancel`, `run_resume`, `run_retry`, `gate_list`, `gate_answer`, `ticket_link`, `ticket_unlink`, `ticket_links`, `workflow_list`, `workflow_describe`, `definitions_validate`, `project_list`, `stats_get`
 
 `gate_answer` approving a plan allows the protected files the plan lists, as a ticket approval, thumbs-up or the page does, except in a project with `protectedOk: "typed"`, where only `allow:` lines typed in its `comment` count.
 

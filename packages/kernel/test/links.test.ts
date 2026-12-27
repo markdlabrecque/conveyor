@@ -1,0 +1,151 @@
+// Intent: CNV-84 - tickets wait for other tickets. The links fold from the journal, refused links record nothing,
+// a new run of a waiting ticket stays queued, and a released run that cannot read its target branch is parked.
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { test } from "node:test";
+import {
+  addLinks, LINKS_RUN, loadDefinitions, openLinks, removeLinks, resolveTicket, Scheduler, SqliteJournal, waitsFor,
+  type Definitions, type Event, type Project,
+} from "@conveyor/kernel";
+import { scratch } from "./scratch.ts";
+import { agentStandIn, forgeStandIn, library } from "./stand-ins.ts";
+import { commitAll, git, sandbox, write } from "./support.ts";
+
+const project = (id: string, tracker?: Project["tracker"]) => ({ id, repo: `../${id}`, environment: "node-24", workflow: "w", ...(tracker && { tracker }) }) as Project;
+const definitions = {
+  projects: {
+    conveyor: project("conveyor", { kind: "github", repository: "o/conveyor" } as never),
+    greeter: project("greeter", { kind: "gitlab", repository: "o/greeter" } as never),
+    loose: project("loose"),
+  },
+} as unknown as Pick<Definitions, "projects">;
+
+const ref = (ticket: string) => ({ project: ticket.startsWith("CNV") ? "conveyor" : "greeter", ticket });
+let seq = 0;
+const event = (type: Event["type"], blocked: string, blocker: string): Event =>
+  ({ runId: LINKS_RUN, seq: ++seq, at: seq, type, step: null, attempt: null, payload: { blocked: ref(blocked), blocker: ref(blocker) } });
+
+test("the links fold in order: added, minus removed or done, and open again when added after done", () => {
+  const links = openLinks([
+    event("link.added", "CNV-77", "CNV-76"), event("link.added", "CNV-77", "GRT-3"), event("link.added", "CNV-78", "CNV-76"),
+    event("link.removed", "CNV-78", "CNV-76"), event("link.done", "CNV-77", "CNV-76"),
+  ]);
+  assert.deepEqual(links, [{ blocked: ref("CNV-77"), blocker: ref("GRT-3") }]);
+  const again = openLinks([event("link.added", "CNV-77", "CNV-76"), event("link.done", "CNV-77", "CNV-76"), event("link.added", "CNV-77", "CNV-76")]);
+  assert.deepEqual(waitsFor(again, "foundry", "CNV-77"), [ref("CNV-76")], "matched by either product name");
+  assert.deepEqual(waitsFor(again, "conveyor", "CNV-76"), []);
+});
+
+test("a ticket resolves to the one project with a tracker that has it; an unknown id is an error naming it", () => {
+  assert.deepEqual(resolveTicket(definitions, "GRT-4"), { project: "greeter", ticket: "GRT-4" });
+  assert.deepEqual(resolveTicket(definitions, "GL-4"), { project: "greeter", ticket: "GRT-4" });
+  assert.throws(() => resolveTicket(definitions, "LS-1"), /no project with a GitHub or GitLab tracker has ticket "LS-1"/);
+});
+
+async function journal(t: { after: (fn: () => Promise<void>) => void }) {
+  const store = new SqliteJournal(join(scratch("links"), "journal.sqlite"));
+  t.after(() => store.close());
+  return store;
+}
+
+test("self-links and cycles of two and three are refused, and nothing is recorded", async (t) => {
+  const store = await journal(t);
+  await assert.rejects(addLinks(store, definitions, "CNV-1", ["CNV-1"], "cli"), /CNV-1 cannot wait for itself/);
+  assert.deepEqual((await addLinks(store, definitions, "CNV-2", ["CNV-1"], "cli")).added, [{ blocked: ref("CNV-2"), blocker: ref("CNV-1") }]);
+  await addLinks(store, definitions, "CNV-3", ["CNV-2"], "mcp");
+  const before = (await store.events(LINKS_RUN)).length;
+  await assert.rejects(addLinks(store, definitions, "CNV-1", ["GRT-9", "CNV-2"], "cli"), /linking CNV-1 after CNV-2 would make a cycle: CNV-1 → CNV-2 → CNV-1/);
+  await assert.rejects(addLinks(store, definitions, "CNV-1", ["CNV-3"], "cli"), /would make a cycle: CNV-1 → CNV-3 → CNV-2 → CNV-1/);
+  assert.equal((await store.events(LINKS_RUN)).length, before);
+  // A link already open is not recorded again.
+  assert.deepEqual(await addLinks(store, definitions, "CNV-2", ["CNV-1"], "cli"), { added: [], already: [{ blocked: ref("CNV-2"), blocker: ref("CNV-1") }] });
+  assert.equal((await store.events(LINKS_RUN)).length, before);
+  assert.equal((await store.events(LINKS_RUN))[1]!.payload.via, "mcp");
+  await removeLinks(store, definitions, "CNV-2", ["CNV-1"]);
+  await assert.rejects(removeLinks(store, definitions, "CNV-2", ["CNV-1"]), /CNV-2 does not wait for CNV-1/);
+});
+
+test("a blocked ticket whose newest new run is delivered is refused; rebuild() reads past the links", async (t) => {
+  const store = await journal(t);
+  const manifest = { project: "greeter", workflow: "fix-and-test", definitions: { commit: null }, ticket: { id: "GRT-5", priority: 3 } };
+  await store.append("r-a-000001", { type: "run.manifest", payload: { manifest } });
+  await store.append("r-a-000001", { type: "run.finished", payload: { state: "delivered", reason: "delivered" } });
+  await addLinks(store, definitions, "GRT-6", ["GRT-5"], "cli");
+  await assert.rejects(addLinks(store, definitions, "GRT-5", ["GRT-4"], "cli"), /GRT-5 is already delivered/);
+  assert.equal((await store.events(LINKS_RUN)).length, 1);
+  const runs = await store.runs();
+  await store.rebuild();
+  assert.deepEqual(await store.runs(), runs);
+  assert.deepEqual(openLinks(await store.events(LINKS_RUN)), [{ blocked: ref("GRT-6"), blocker: ref("GRT-5") }]);
+});
+
+const link = (blocked: string, blocker: string) => ({ blocked: { project: "greeter", ticket: blocked }, blocker: { project: "greeter", ticket: blocker } });
+const held = async (store: SqliteJournal, runId: string) => (await store.events(runId)).filter((e) => e.type === "run.held");
+
+test("a queued new run with an open link stays queued, held once, and starts once the link is removed", async () => {
+  const box = sandbox();
+  const { store, engine, create } = library(box);
+  const runId = await create("greeter", { id: "GRT-2" });
+  await store.append(LINKS_RUN, { type: "link.added", payload: { ...link("GRT-2", "GRT-1"), via: "cli" } });
+  const scheduler = new Scheduler(engine);
+  await scheduler.drain();
+  await scheduler.drain();
+  assert.equal((await store.run(runId))!.state, "queued");
+  assert.equal((await store.run(runId))!.reason, "waiting for GRT-1");
+  assert.deepEqual((await held(store, runId)).map((e) => e.payload), [{ reason: "waiting for GRT-1", cause: "links", waitsFor: [link("GRT-2", "GRT-1").blocker] }]);
+  await store.append(LINKS_RUN, { type: "link.removed", payload: link("GRT-2", "GRT-1") });
+  await scheduler.drain();
+  assert.equal((await store.run(runId))!.state, "delivered");
+  await store.close();
+});
+
+test("a revision run and a run that had started are not held by links", async () => {
+  const box = sandbox();
+  const { store, engine, create } = library(box);
+  const loaded = await loadDefinitions(box.factory);
+  const graph = { ...loaded.definitions.workflows["fix-and-test"]!, id: "revise-merge-request" };
+  const revision = await engine.createRun({ loaded, root: box.factory, project: "greeter", graph, ticket: { id: "GRT-2", title: "Trim spaces from slugs" } as never });
+  const started = await create("greeter", { id: "GRT-2" });
+  await store.append(started, { type: "run.started" });
+  await store.append(started, { type: "run.finished", payload: { state: "failed", reason: "engine error: gone" } });
+  await store.append(started, { type: "run.retried", payload: { keep: 0, from: null, reason: "again" } });
+  await store.append(LINKS_RUN, { type: "link.added", payload: { ...link("GRT-2", "GRT-1"), via: "cli" } });
+  const states = await new Scheduler(engine).drain();
+  assert.equal(states.get(revision), "delivered");
+  assert.equal(states.get(started), "delivered");
+  assert.deepEqual([...await held(store, revision), ...await held(store, started)], []);
+  await store.close();
+});
+
+test("a released run whose target branch cannot be read is parked, then starts from the newest commit", async (t) => {
+  const box = sandbox();
+  let broken = true;
+  const forge = forgeStandIn();
+  const { store, engine, create } = library(box, {
+    backends: {
+      agent: agentStandIn(),
+      deliver: { ...forge, refresh: async () => { if (broken) throw new Error("no network"); } },
+    },
+  });
+  const runId = await create("greeter", { id: "GRT-2" });
+  await store.append(runId, { type: "run.held", payload: { reason: "waiting for GRT-1", cause: "links", waitsFor: [link("GRT-2", "GRT-1").blocker] } });
+  assert.equal(await engine.drive(runId), "parked");
+  const row = (await store.run(runId))!;
+  assert.equal(row.reason, "the target branch could not be read: no network");
+  assert.ok((row.resumeAt ?? 0) > Date.now() + 50_000);
+  assert.equal((await store.events(runId)).some((e) => e.type === "run.started"), false);
+  assert.equal(await engine.drive(runId), "parked", "left alone until its resume time");
+
+  const greeter = join(box.base, "greeter");
+  write(greeter, { "NOTES.md": "GRT-1 landed.\n" });
+  const newest = commitAll(greeter, "feat: GRT-1");
+  broken = false;
+  const now = Date.now;
+  t.mock.method(Date, "now", () => now() + 120_000);
+  assert.equal(await engine.drive(runId), "delivered");
+  const events = await store.events(runId);
+  assert.equal(events.find((e) => e.type === "run.based")?.payload.baseCommit, newest);
+  assert.ok(events.findIndex((e) => e.type === "run.based") < events.findIndex((e) => e.type === "run.started"));
+  assert.equal(git(greeter, "rev-parse", "HEAD"), newest);
+  await store.close();
+});
