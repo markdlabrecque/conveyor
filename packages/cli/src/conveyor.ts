@@ -10,7 +10,7 @@ import {
   ceiling, checkCases, formatChecks, formatRolePlan, formatRoleReport, formatRoleScores, loadSuite, pinStarts, planRole, roleScores, runRole, startsFor, planRoleBench, runRoleBench, compareBench, describePlan, formatCeiling, formatComparison, formatScores, formatTrials, keepReadme, lastingPlaces, loadCases, loadReviewSet, parseModelFlags, pendingReviews, pinCases, reviewSetDir, writeRealStarts, reviewStep, runBench, runReviewBench, savedResults, savedReviews, scoreModel, withModels,
 } from "@conveyor/bench";
 import {
-  acquire, Artifacts, checkProject, MERGED_LOOKED_AT, clean as cleanUp, compare, diskUsed, durationMs, Engine, formatCheck, formatMeasure, gateLimitMs, GROUPS, healthLine, loadDefinitions, lockPath, LocalExecutor, migrateTickets,
+  acquire, answerWaiting, Artifacts, checkProject, MERGED_LOOKED_AT, clean as cleanUp, compare, diskUsed, durationMs, Engine, formatCheck, formatMeasure, gateLimitMs, GROUPS, healthLine, loadDefinitions, lockPath, LocalExecutor, migrateTickets,
   DEFAULT_CONCURRENCY, parseAllowHost, parseSince, parseTicket, queue, readHealth, type TokenHealth, replay, repoPath, Scheduler, SqliteJournal, standing, stats, byEitherName, dropEnv, factoryHolder, namedEnv, namedFolder, validate, ValidationError, VERSION, workflowOf, writeHealth,
   type Executor, type Group, type PollHealth, type Project, type Workflow,
 } from "@conveyor/kernel";
@@ -1044,7 +1044,12 @@ async function main(): Promise<number> {
         return 0;
       }
       if (first !== "answer" || !second || !third || !flags.choice) throw new Error("gate answer <run> <step> --choice <value>");
-      await conveyor.answerGate(second, third, flags.choice, flags.comment);
+      const run = await conveyor.store.run(second);
+      // As the other routes do, the project as committed now; a broken checkout allows nothing extra.
+      const project = run ? await loadDefinitions(root).then((l) => byEitherName(l.definitions.projects, run.project), () => undefined) : undefined;
+      const result = await answerWaiting(conveyor, { runId: second, step: third, choice: flags.choice, words: flags.comment ?? "", project });
+      if (result.outcome === "taken") throw result.error;
+      if (result.allowed.length) console.log(`${second}: approving the plan allows ${result.allowed.join(", ")}`);
       // Without the token this process could not deliver: the one polling goes on with the run.
       const answered = (await conveyor.bundle(second)).project;
       if (leftForAnother(signIn(answered, credentials))) {

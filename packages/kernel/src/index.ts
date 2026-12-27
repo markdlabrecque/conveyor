@@ -32,6 +32,8 @@ export { route, Divergence } from "./router.ts";
 export { END, mostVisits, moves, START } from "./moves.ts";
 export type { Move, Moves, Spot, Why } from "./moves.ts";
 export { DEFAULT_CONCURRENCY, Scheduler } from "./scheduler.ts";
+export { allowLine, answerWaiting, approvalAllows, listedProtected, PLAN_STEP, plannedFiles } from "./answer.ts";
+export type { Answer, Answered } from "./answer.ts";
 export { CAP_REASON, CATCH_UP, finals, holdCause, OUTAGE_REASON, PLAN_STEPS, planId, REVISE_WORKFLOWS, runKind, standing } from "./standing.ts";
 export type { Hold, HoldCause, OpenGate, RunKind, RunStanding } from "./standing.ts";
 export { SqliteJournal } from "./sqlite.ts";

@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
   byEitherName,
-  Engine, git, loadDefinitions, LocalExecutor, protectedFiles, SqliteJournal, standing, stats, validate, ValidationError,
+  allowLine, Engine, git, listedProtected, loadDefinitions, LocalExecutor, SqliteJournal, standing, stats, validate, ValidationError,
   type AgentBackend, type Definitions, type EndState, type Executor, type Project, type RunState, type Ticket, type Workspace,
 } from "@conveyor/kernel";
 import { branchOf, LocalForge, TicketDeliverer } from "@conveyor/trackers";
@@ -190,10 +190,8 @@ interface TrialInput {
 
 /** The `allow:` line a thumbs-up on the newest plan stands for, or none when it lists no protected file. */
 async function allowLineOf(store: SqliteJournal, runId: string): Promise<string> {
-  const plan = standing(await store.events(runId)).plan;
-  const files = (plan?.output as { files?: unknown } | null | undefined)?.files;
-  const found = protectedFiles({}, Array.isArray(files) ? files.filter((f): f is string => typeof f === "string") : []);
-  return found.length ? `allow: ${found.join(", ")}` : "";
+  const found = listedProtected({}, await store.events(runId));
+  return found.length ? allowLine(found) : "";
 }
 
 /**
