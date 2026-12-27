@@ -5,16 +5,21 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { request } from "node:http";
+import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
-import type { Definitions, Project, Workflow } from "@conveyor/kernel";
+import { loadDefinitions, type Definitions, type Project, type Workflow } from "@conveyor/kernel";
 import { lineStops, serveView, workflowList, type WorkflowList } from "@conveyor/web";
 import { sandbox } from "../../kernel/test/support.ts";
-import browser from "../../../factory/workflows/ticket-to-merge-request-browser.ts";
 import careful from "../../../factory/workflows/careful-development.ts";
 import quick from "../../../factory/workflows/quick-merge-request.ts";
 import standard from "../../../factory/workflows/ticket-to-merge-request.ts";
 // @ts-expect-error The page's own script, served as it is.
 import { columns, explain, WORKFLOWS_NOTE, workflowsPage } from "../page/workflows.js";
+
+const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
+// The browser workflow is YAML, so it comes from the repository's loaded definitions.
+const { definitions: shipped } = await loadDefinitions(ROOT, { dirty: true });
+const browser = shipped.workflows["ticket-to-merge-request-browser"]!;
 
 const flow = (id: string, extra: object = {}): Workflow => ({ type: "workflow", id, steps: {}, flow: [], ...extra });
 const project = (id: string, extra: Partial<Project> & { workflows?: string[] }): Project =>
