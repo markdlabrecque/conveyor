@@ -2,7 +2,8 @@
 // changes nothing. A project may name shared workflows (`workflows`) and hold custom
 // ones of its own (`projectWorkflows`); definitions that have neither list the shared
 // table's default and the workflows the project's labels pick.
-import { byEitherName, moves, type Definitions, type Project, type Workflow } from "@conveyor/kernel";
+import { byEitherName, END, moves, START, type Definitions, type Project, type Why, type Workflow } from "@conveyor/kernel";
+import { layout } from "./layout.ts";
 
 export interface WorkflowRow {
   slug: string;
@@ -35,7 +36,24 @@ export interface WorkflowLine {
   missing?: true;
   projects: { id: string; paused: boolean; default: boolean; labels: string[] }[];
   stops: LineStop[];
+  /** Every step and end on a grid, and every move between them; empty when missing or the definition has no flow. */
+  chart: LineChart;
 }
+
+export interface ChartNode {
+  id: string;
+  who: "agent" | "person" | "machine" | "start" | "delivered" | "needs_person" | "end";
+  col: number;
+  row: number;
+  /** The end state a stop spot ends the run as. */
+  label?: string;
+}
+export interface ChartEdge {
+  from: string; to: string; why: Why; back?: true; max?: number; arm?: { on: string; value?: string };
+  /** Once the repair this move starts has used up its rounds, a person is needed. */
+  person?: true;
+}
+export interface LineChart { nodes: ChartNode[]; edges: ChartEdge[] }
 
 export interface WorkflowList {
   projects: { id: string; paused: boolean; workflows: WorkflowRow[] }[];
@@ -66,6 +84,28 @@ export function lineStops(flow: Workflow): LineStop[] {
       ...(step.kind === "human" && step.auto === "unprotected" && { auto: true as const }),
     };
   });
+}
+
+/** The full state machine: `layout()`'s grid one row down, with `start` above it and `delivered` under it. */
+export function lineChart(flow: Workflow): LineChart {
+  if (!Array.isArray(flow.flow)) return { nodes: [], edges: [] };
+  const { spots, moves: all } = moves(flow);
+  const kinds = new Map(spots.map((s) => [s.id, s]));
+  const placed = layout(flow).nodes.map((n): ChartNode => {
+    const spot = kinds.get(n.id)!;
+    const kind = spot.step !== undefined ? flow.steps[spot.step]!.kind : undefined;
+    const who = spot.stop ? (spot.stop === "needs_person" ? "needs_person" : "end") : kind === "human" ? "person" : kind === "agent" ? "agent" : "machine";
+    return { id: n.id, who, col: n.col, row: n.row + 1, ...(spot.stop && { label: spot.stop }) };
+  });
+  const last = Math.max(0, ...placed.map((n) => n.row));
+  const nodes: ChartNode[] = [{ id: "start", who: "start", col: 0, row: 0 }, ...placed, { id: "delivered", who: "delivered", col: 0, row: last + 1 }];
+  const end = (id: string) => (id === START ? "start" : id === END ? "delivered" : id);
+  const edges = all.map((m): ChartEdge => ({
+    from: end(m.from), to: end(m.to), why: m.why,
+    ...(m.back && { back: true as const }), ...(m.max !== undefined && { max: m.max }), ...(m.arm && { arm: m.arm }),
+    ...(m.then === "needs_person" && { person: true as const }),
+  }));
+  return { nodes, edges };
 }
 
 /** Fields the multi-workflow definitions add; optional, so older definitions read the same. */
@@ -104,7 +144,8 @@ export function workflowList(defs: Definitions): WorkflowList {
       if (!line) {
         const custom = row.source === "custom" ? byEitherName(tables.projectWorkflows ?? {}, p.id) : undefined;
         const flow = custom ? custom[row.slug] : Object.hasOwn(defs.workflows, row.slug) ? defs.workflows[row.slug] : undefined;
-        line = { slug: row.slug, title: row.title, source: row.source, ...(row.missing && { missing: true as const }), projects: [], stops: flow ? lineStops(flow) : [] };
+        line = { slug: row.slug, title: row.title, source: row.source, ...(row.missing && { missing: true as const }), projects: [], stops: flow ? lineStops(flow) : [],
+          chart: flow ? lineChart(flow) : { nodes: [], edges: [] } };
         lines.set(key, line);
       }
       line.projects.push({ id: p.id, paused: p.paused, default: row.default, labels: row.labels });

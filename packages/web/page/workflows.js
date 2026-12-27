@@ -1,6 +1,7 @@
-// The Workflows page: one line per workflow, its steps in order as stops on a belt, with the projects that use it.
-// /api/workflows works the steps out from the loaded definitions; this page holds only the wording. It only shows them;
-// text reaches the page through textContent alone.
+// The Workflows page: one line per workflow, its steps in order as stops on a belt, with a summary; a custom workflow
+// names its project. Each opens its own page with a flow chart. /api/workflows works the steps out from the loaded
+// definitions; this page holds only the wording. It only shows them; text reaches the page through textContent alone.
+import { drawChart, geometry } from "./flowchart.js";
 
 export const WORKFLOWS_NOTE = "Custom workflows belong to one project and are not shared. "
   + "To use one in another project, copy its file into that project's workflows by hand.";
@@ -44,6 +45,25 @@ export function explain(stop) {
   return { does, ifs: ifs.filter(Boolean) };
 }
 
+const BEFORE = [["verify", "the project's checks"], ["browse", "pictures of the app in a browser"], ["checks", "browser tests of the ticket's points"],
+  ["review", "a second agent's review"], ["update", "a merge of the newest target branch"]];
+
+/** What a workflow does, in a few sentences worked out from its stops alone. */
+export function summary(stops) {
+  if (!stops.length) return "";
+  const has = (id) => stops.some((s) => s.id === id);
+  const approve = stops.find((s) => s.id === "approve");
+  const before = BEFORE.filter(([id]) => has(id)).map(([, words]) => words);
+  const other = stops.map((s) => s.id).filter((id) => !ORDER.includes(id));
+  return [
+    approve?.auto ? "A person approves the plan only when it lists protected files."
+      : approve ? "A person approves the plan before anything is built." : "Builds without anyone approving the plan.",
+    before.length && `Before delivery: ${list(before)}.`,
+    !has("review") && "No second agent reviews it.",
+    other.length && `Also runs: ${other.join(", ")}.`,
+  ].filter(Boolean).join(" ");
+}
+
 /** The columns every card shares: the known order with each other step after the stop before it, only those some card uses. */
 export function columns(lines) {
   const cols = [...ORDER];
@@ -82,16 +102,24 @@ const keyOf = (line) => (line.source === "custom" ? `${line.projects[0]?.id}/${l
 const idOf = (key, step) => `wl-${key.replace(/[^\w-]/g, "_")}-${step}`;
 /** A slug may break after a hyphen. */
 const slug = (s) => h("span", { class: "wl-code" }, s.split(/(?<=-)/).flatMap((part, i) => (i ? [h("wbr"), part] : [part])));
+const hrefOf = (key) => `#/workflows/${key.split("/").map(encodeURIComponent).join("/")}`;
 const list = (items) => (items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items.at(-1)}` : items[0]);
+
+/** Only a custom workflow names its project, and a missing one, so that the broken project can be found. */
+const riders = (line) => (line.source === "custom" || line.missing
+  ? h("ul", { class: "wl-riders", "aria-label": "Projects that use it" }, line.projects.map((p) => h("li", { class: p.paused ? "wl-box wl-paused" : "wl-box" },
+    p.id, p.paused ? h("small", {}, "paused") : null, !p.default && p.labels.length ? h("small", {}, p.labels.join(", ")) : null)))
+  : null);
+const sourceOf = (line) => (line.source === "custom" ? `Custom to ${line.projects[0]?.id}` : "Shared");
+const told = (line) => (line.missing ? h("p", { class: "bad wl-skips" }, "not defined") : h("p", { class: "wl-sum" }, summary(line.stops)));
 
 function card(line, lines, cols) {
   const key = keyOf(line);
-  const source = line.source === "custom" ? `Custom to ${line.projects[0]?.id}` : "Shared";
   const head = h("div", { class: "wl-fh" },
-    h("div", {}, h("h3", {}, line.title), slug(line.slug), h("span", { class: "wl-src" }, source)),
-    h("ul", { class: "wl-riders", "aria-label": "Projects that use it" }, line.projects.map((p) => h("li", { class: p.paused ? "wl-box wl-paused" : "wl-box" },
-      p.id, p.paused ? h("small", {}, "paused") : null, !p.default && p.labels.length ? h("small", {}, p.labels.join(", ")) : null))));
-  if (line.missing) return h("section", { class: "wl-flow" }, head, h("p", { class: "bad wl-skips" }, "not defined"));
+    h("div", {}, h("h3", {}, h("a", { href: hrefOf(key) }, line.title)), slug(line.slug), h("span", { class: "wl-src" }, sourceOf(line))),
+    riders(line));
+  const more = h("p", { class: "wl-more" }, h("a", { href: hrefOf(key) }, "Flow chart →"));
+  if (line.missing) return h("section", { class: "wl-flow" }, head, told(line), more);
 
   const track = h("ol", { class: "wl-track", "aria-label": `Steps of ${line.title}` });
   track.style.setProperty("--wl-cols", String(cols.length));
@@ -139,21 +167,76 @@ function card(line, lines, cols) {
     const labels = [...new Set(line.projects.flatMap((p) => p.labels))];
     if (labels.length) notes.push(`Only for tickets labelled ${labels.join(", ")}.`);
   }
-  return h("section", { class: "wl-flow" }, head, track, under, notes.length ? h("p", { class: "wl-skips" }, notes.join(" ")) : null);
+  return h("section", { class: "wl-flow" }, head, told(line), track, under, notes.length ? h("p", { class: "wl-skips" }, notes.join(" ")) : null, more);
 }
 
-export function workflowsPage(data) {
+/** The view and the chosen box on each workflow's own page, by line, kept across redraws. */
+const views = new Map();
+const chosen = new Map();
+const VIEWS = [["main", "Main line"], ["full", "Full state machine"]];
+const ENDED = {
+  start: "Where a run begins.", delivered: "The merge request is open and the run is over.",
+  needs_person: "The run stops here and waits for a person.",
+};
+
+/** Below the chart: what the chosen box does, who does it, and where each of its arrows goes. */
+function explained(line, g, id) {
+  const box = g.boxes.find((b) => b.id === id);
+  if (!box) return [h("p", { class: "muted" }, "Choose a box to see what that step does.")];
+  const stop = line.stops.find((s) => s.id === id);
+  const { does, ifs } = stop ? explain(stop) : { does: ENDED[box.who] ?? (DOES[box.who] || `The run ends as ${box.text}.`), ifs: [] };
+  const out = g.arrows.filter((a) => a.from === id).map((a) => `${a.to === id ? "repeats" : `to ${a.to}`}${a.label ? ` (${a.label})` : ""}`);
+  return [
+    h("div", {}, h("b", {}, box.text), h("span", { class: "wl-who" }, stop?.auto ? AUTO_BY : DONE_BY[box.who] ?? "")),
+    h("div", {}, h("p", {}, does), ifs.map((text) => h("p", { class: "wl-if" }, text)),
+      h("p", { class: "wl-if" }, out.length ? `Goes ${out.join("; ")}.` : "The run is over here."),
+      box.tag ? h("p", { class: "wl-if" }, "When its repair has used up its rounds, a person is needed.") : null),
+  ];
+}
+
+function detail(line, key) {
+  const back = h("p", { class: "wl-up" }, h("a", { href: "#/workflows" }, "← All workflows"));
+  const top = [back, h("h2", {}, line.title), h("p", {}, slug(line.slug), h("span", { class: "wl-src" }, sourceOf(line))), riders(line), told(line)].filter(Boolean);
+  if (line.missing) return top;
+  const holder = h("div");
+  const paint = (focus) => {
+    const view = views.get(key) ?? "main";
+    const g = geometry(line, view);
+    const pick = (id) => {
+      if (chosen.get(key) === id) chosen.delete(key); else chosen.set(key, id);
+      paint(idOf(`chart-${key}`, id));
+    };
+    const toggle = h("div", { class: "wl-toggle", role: "group", "aria-label": "Chart" }, VIEWS.map(([name, words]) => {
+      const button = h("button", { type: "button", id: idOf(`view-${key}`, name), "aria-pressed": String(view === name) }, words);
+      button.addEventListener("click", () => { views.set(key, name); paint(idOf(`view-${key}`, name)); });
+      return button;
+    }));
+    const chart = drawChart(g, { chosen: chosen.get(key), choose: pick, idOf: (id) => idOf(`chart-${key}`, id), title: `Flow chart of ${line.title}` });
+    holder.replaceChildren(toggle, KEY(), h("div", { class: "wl-chart scroll" }, chart), h("div", { class: "wl-what wl-panel", "aria-live": "polite" }, explained(line, g, chosen.get(key))));
+    if (focus) globalThis.document.getElementById?.(focus)?.focus?.({ preventScroll: true });
+  };
+  paint();
+  return [...top, holder];
+}
+
+const KEY = () => h("p", { class: "wl-key" },
+  h("span", {}, h("i", { class: "wl-agent" }), "An agent works"), h("span", {}, h("i", { class: "wl-person" }), "Waits for a person"),
+  h("span", {}, h("i", { class: "wl-machine" }), "Conveyor checks or delivers"), h("span", {}, "↺ goes back, at most this many times"));
+
+/** The list of workflows; with a key, that workflow's own page. */
+export function workflowsPage(data, key) {
   const lines = data.lines ?? [];
+  if (key) {
+    const line = lines.find((l) => keyOf(l) === key);
+    return line ? detail(line, key) : [h("p", { class: "wl-up" }, h("a", { href: "#/workflows" }, "← All workflows")), h("h2", {}, "Workflows"), h("p", { class: "bad" }, "No such workflow.")];
+  }
   const cols = columns(lines);
   const errors = data.loadErrors?.length
     ? [h("p", { class: "bad" }, "Problems loading the definitions:"), h("ul", {}, data.loadErrors.map((e) => h("li", {}, e)))] : [];
-  const key = h("p", { class: "wl-key" },
-    h("span", {}, h("i", { class: "wl-agent" }), "An agent works"), h("span", {}, h("i", { class: "wl-person" }), "Waits for a person"),
-    h("span", {}, h("i", { class: "wl-machine" }), "Conveyor checks or delivers"), h("span", {}, "↺ goes back, at most this many times"));
   return [
     h("h2", {}, "Workflows"),
-    h("p", { class: "lead" }, "The line each project's tickets go down. Choose a step to see what it does."),
-    key,
+    h("p", { class: "lead" }, "The lines tickets go down. Choose a step to see what it does."),
+    KEY(),
     ...errors,
     ...(lines.length ? lines.map((line) => card(line, lines, cols)) : [h("p", { class: "muted" }, "No projects are defined.")]),
     h("p", { class: "wl-foot" }, WORKFLOWS_NOTE),
