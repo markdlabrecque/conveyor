@@ -1,8 +1,8 @@
 {
   "name": "@conveyor/agent",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "type": "module",
   "exports": "./src/index.ts",
-  "dependencies": { "@conveyor/kernel": "0.5.0", "@conveyor/sandbox": "0.5.0" }
+  "dependencies": { "@conveyor/kernel": "0.6.0", "@conveyor/sandbox": "0.6.0" }
 }

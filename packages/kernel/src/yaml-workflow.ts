@@ -17,7 +17,7 @@ type Fields = { [key: string]: any };
 const COMMON = ["timeout", "retries", "backoff", "revises", "optional"];
 const KINDS: { [kind: string]: string[] } = {
   command: ["run"], gate: ["gates", "record"], agent: ["agent", "in", "out", "continues", "pictures"], mcp: ["server", "tool", "args", "out"],
-  human: ["question", "choices"], deliver: ["in"], update: [], browser: ["in", "checks", "judge"],
+  human: ["question", "choices", "auto"], deliver: ["in"], update: [], browser: ["in", "checks", "judge"],
 };
 const AGENT = ["name", "model", "prompt", "tools", "mcp", "limits", "atTurnLimit", "backend"];
 const TOP = ["type", "id", "title", "steps", "flow", "extends", "browser", "replace", "insert", "remove"];

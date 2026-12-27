@@ -100,12 +100,20 @@ export function stepInput(flow: Workflow, project: Project, ticket: Ticket, hist
   if (step.kind === "command" && templatePaths(step.run).length) input.command = render(step.run, source);
   if (step.kind === "mcp") input.args = render(step.args, source);
   if (step.kind === "human") {
-    // The plan's files that are protected paths, found by code with the rules' own matcher: a question may show them.
-    const files = (outputs.plan as { files?: string[] } | null | undefined)?.files;
-    const found = protectedFiles((project.rules ?? {}) as RuleSettings, Array.isArray(files) ? files : []);
+    const found = plannedProtected(flow, project, history);
     input.question = render(step.question, { ...source, protected: { files: found.length ? found.join(", ") : "none" }, browsing: { text: browsingText(project, outputs.plan) } });
   }
   return input;
+}
+
+/**
+ * The newest plan's files that are protected paths, found by code with the rules' own matcher: a question may show them,
+ * and a gate that may go on by itself waits when there are any.
+ */
+export function plannedProtected(flow: Workflow, project: Project, history: readonly StepRecord[]): string[] {
+  const plan = history.findLast((r) => r.step === "plan" || flow.steps[r.step]?.revises === "plan")?.output as { files?: unknown } | null | undefined;
+  const files = Array.isArray(plan?.files) ? plan.files.filter((f): f is string => typeof f === "string") : [];
+  return protectedFiles((project.rules ?? {}) as RuleSettings, files);
 }
 
 function ruleInput(flow: Workflow, project: Project, history: readonly StepRecord[]): Json {

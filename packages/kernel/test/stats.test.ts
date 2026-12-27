@@ -30,7 +30,7 @@ before(async () => {
   }
   const docs = await run.create("handbook", { id: "HB-1" });
   await run.engine.drive(docs);
-  await run.engine.answerGate(docs, "approve", "approve");
+  await run.engine.answerGate(docs, "protect", "approve");
   await run.engine.drive(docs);
 
   write(box.factory, { "factory/agents/planner.md": "Plan the smallest change the ticket asks for.\n" });
@@ -77,7 +77,7 @@ test("the wait at a human gate is measured, and the filters narrow the runs", as
   const { runs, steps } = await stats(store, ["project", "step"], { project: "handbook" });
   // Opened, the run noted that it waits, its workspace was torn down (two events), then answered.
   assert.equal(of(runs, { project: "handbook" }).measures.gateWaitMs, 4000);
-  assert.equal(of(steps, { project: "handbook", step: "approve" }).measures.gateWaitMs, 4000);
+  assert.equal(of(steps, { project: "handbook", step: "protect" }).measures.gateWaitMs, 4000);
   assert.deepEqual((await stats(store, ["workflow"], { since: Date.parse("2027-01-01") })).runs, []);
 });
 

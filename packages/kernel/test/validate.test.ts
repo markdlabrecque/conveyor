@@ -282,3 +282,41 @@ test("the convey project merges its own pull requests into develop, by squash", 
   assert.equal(conveyor.branch, "develop");
   assert.equal(conveyor.merge.method, "squash");
 });
+
+// Intent: CNV-33 - Conveyor's code finds the plan, the steps that revise it and the human steps by id, so a renamed
+// one would pass and then quietly change the run; validate refuses it, naming the step and the id to use.
+test("the steps Conveyor finds by id keep their ids", () => {
+  const ask = () => human("Go ahead with {{plan.summary}}?", { timeout: "1d" });
+  const withGate = (d: Definitions, steps: { [id: string]: any }, id: string) => {
+    steps[id] = ask();
+    flowOf(d).splice(1, 0, id);
+  };
+  assert.equal(errorsAfter((d, steps) => withGate(d, steps, "approve")), "");
+  for (const id of ["approve", "clarify", "protect", "protectCheck"]) {
+    assert.equal(errorsAfter((d, steps) => withGate(d, steps, id)), "", id);
+    for (const renamed of [`${id}2`, id.toLowerCase() === id ? id.toUpperCase() : id.toLowerCase(), "ok"]) {
+      assert.match(errorsAfter((d, steps) => withGate(d, steps, renamed)), new RegExp(`step "${renamed}" is a human step.*"approve", "clarify", "protect" or "protectCheck"`), renamed);
+    }
+  }
+  assert.match(errorsAfter((d, steps) => { withGate(d, steps, "approve"); withGate(d, steps, "note"); }), /step "note" is a human step/);
+
+  const rethink = (d: Definitions, steps: { [id: string]: any }, id: string) => {
+    steps[id] = { ...steps.plan, revises: "plan" };
+    flowOf(d).splice(1, 0, id);
+  };
+  assert.match(errorsAfter((d, steps) => rethink(d, steps, "rethink")), /step "rethink" revises "plan", and Conveyor finds such steps by id; name it "refine" or "replan"/);
+  assert.equal(errorsAfter((d, steps) => rethink(d, steps, "refine")), "");
+  assert.equal(errorsAfter((d, steps) => rethink(d, steps, "replan")), "");
+
+  for (const gate of ["approve", "clarify"]) {
+    const renamed = errorsAfter((d, steps) => {
+      withGate(d, steps, gate);
+      const text = JSON.stringify({ steps, flow: flowOf(d) }).replaceAll('"plan"', '"draft"').replaceAll("plan.summary", "draft.summary");
+      const { steps: renamedSteps, flow } = JSON.parse(text);
+      d.workflows["agent-change"]!.steps = renamedSteps;
+      d.workflows["agent-change"]!.flow = flow;
+    });
+    assert.match(renamed, new RegExp(`step "${gate}" waits on a plan.*no step "plan"`), gate);
+    assert.doesNotMatch(renamed, /refers to step|which is not defined/, gate);
+  }
+});

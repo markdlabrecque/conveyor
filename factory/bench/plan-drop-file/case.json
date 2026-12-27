@@ -6,6 +6,7 @@
     "title": "Show the version in the footer",
     "body": "The footer should say which version of the app is running, such as \"v2.3.0\"."
   },
+  "workflow": "careful-development",
   "gates": [
     {
       "name": "test",

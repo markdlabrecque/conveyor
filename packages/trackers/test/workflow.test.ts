@@ -3,7 +3,7 @@
 // merge request text; a ticket whose tests cannot pass ends as needs_person after
 // 2 rounds with the failures attached; a failure already on the base commit is
 // not charged to the run; replaying calls no model - and the plan's answer on
-// human gates, that a person approves the plan first. The factory, the gates, git
+// human gates, that a person approves the plan first (on careful-development; auto-approve.test.ts in kernel covers the default). The factory, the gates, git
 // and the forge are the real ones; only the model is played, in the run's own
 // directory. Containers have their journey beside this file.
 import assert from "node:assert/strict";
@@ -28,7 +28,8 @@ async function start(play: Play, options: { box?: ReturnType<typeof box>; ticket
   });
   const loaded = await loadDefinitions(made.factory);
   const runId = await engine.createRun({
-    loaded, root: made.factory, project: "sample", ticket: options.ticket ?? ticket("slug-spaces"),
+    // careful-development, which always waits for a person at approve: these runs answer the gates themselves.
+    loaded, root: made.factory, project: "sample", ticket: options.ticket ?? ticket("slug-spaces"), workflow: "careful-development",
   });
   const state = await engine.drive(runId);
   const events = () => engine.store.events(runId);

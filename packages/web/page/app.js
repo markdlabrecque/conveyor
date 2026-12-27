@@ -1,8 +1,9 @@
 // Draws what the server read. Text reaches the page through textContent alone.
-// The Now and Plans pages are in now.js, the Measures page in measures.js, the Workflows page in workflows.js.
+// The Now and Plans pages are in now.js, the Measures page in measures.js, the Workflows page in workflows.js, the Event Log in events.js.
 import { advance, busy, cardPlaces, glide, mount, stop } from "./belt.js";
 import { measuresPage, measuresQuery } from "./measures.js";
 import { nowPage, planInHash, plansPage, plansTab } from "./now.js";
+import { eventsPage, placeDays } from "./events.js";
 import { enter } from "./polish.js";
 import { place, recalled, remember } from "./scroll.js";
 import { workflowsPage } from "./workflows.js";
@@ -24,17 +25,6 @@ const table = (head, rows) => el("div", { class: "scroll" }, el("table", {},
 const state = (name) => el("span", { class: name.replaceAll(" ", "-") }, name.replace("_", " "));
 const short = (commit) => (commit === null || commit === "unpinned" ? "unpinned" : commit.slice(0, 12));
 const seconds = (ms) => `${Math.max(0, Math.round(ms / 1000))}s`;
-const plural = (n) => `${n} run${n === 1 ? "" : "s"}`;
-
-function runsPage(runs) {
-  if (!runs.length) return [el("h2", {}, "Event Log"), el("p", {}, "No runs yet. Start one with convey run.")];
-  return [el("h2", {}, "Event Log"), table(["Run", "Ticket", "Project", "Workflow", "State", "Now at", "Definitions", "Started"],
-    runs.map((r) => [
-      el("a", { href: `#/runs/${r.runId}` }, r.runId), r.ticket, r.project, r.workflow,
-      el("span", {}, state(r.state), r.reason && r.state !== "delivered" ? el("div", { class: "muted" }, r.reason) : null),
-      r.current ?? "-", el("code", {}, short(r.definitions)), new Date(r.createdAt).toLocaleString(),
-    ]))];
-}
 
 const W = 180, H = 66, GX = 48, GY = 34, PAD = 8;
 
@@ -155,8 +145,11 @@ async function refresh(picked) {
     problem.hidden = true;
     const elapsing = page === "run" && data.current ? Math.floor(Date.now() / 1000) : 0;
     // The Now and Plans pages say how long each ticket has waited, to the minute.
-    const minute = page === "now" || page === "plans" ? Math.floor(Date.now() / 60_000) : 0;
-    const next = JSON.stringify([hash, data, elapsing, minute]);
+    // The Event Log draws unfinished runs to this minute; their spans' open end grows with every read and is left out.
+    const unfinished = page === "events" && data.some((r) => r.finishedAt === null);
+    const minute = page === "now" || page === "plans" || unfinished ? Math.floor(Date.now() / 60_000) : 0;
+    const compared = page === "events" ? data.map((r) => (r.finishedAt === null ? { ...r, spans: r.spans.map((g, i, all) => (i === all.length - 1 ? { ...g, to: null } : g)) } : r)) : data;
+    const next = JSON.stringify([hash, compared, elapsing, minute]);
     // A redraw would close a list being chosen from.
     if (next === drawn || (!picked && document.activeElement?.tagName === "SELECT")) return;
     // On the Now page the boxes move first, and the cards follow once it is redrawn.
@@ -177,7 +170,8 @@ async function refresh(picked) {
     const before = scrollY;
     const first = shown === "";
     shown = hash;
-    main.replaceChildren(...page === "measures" ? measuresPage(data, () => refresh(true)) : { now: nowPage, plans: (d) => plansPage(d, active), workflows: workflowsPage, events: runsPage, run: runPage }[page](data));
+    main.replaceChildren(...page === "measures" ? measuresPage(data, () => refresh(true)) : { now: nowPage, plans: (d) => plansPage(d, active), workflows: workflowsPage, events: eventsPage, run: runPage }[page](data));
+    if (page === "events") placeDays(main);
     enter(arriving);
     scrollTo(scrollX, place({ arrived, picked: Boolean(picked), first, before, saved: first ? recalled(sessionStorage, hash) : null }));
     // Only on arriving, so that the poll does not keep scrolling.
@@ -238,9 +232,9 @@ history.scrollRestoration = "manual";
 // Not before the first draw: the empty page that is loading would save the top.
 addEventListener("scroll", () => { if (shown !== "") remember(sessionStorage, location.hash || "#/now", scrollY); }, { passive: true });
 addEventListener("hashchange", () => refresh());
-// The measures read the whole journal and the workflows the factory's files; both change seldom, so they are asked for less often.
+// The measures read the whole journal, the workflows the factory's files, and the Event Log every run; they are asked for less often.
 let ticks = 0;
 setInterval(() => {
-  if (!["#/measures", "#/workflows"].includes(location.hash) || ++ticks % 5 === 0) refresh();
+  if (!["#/measures", "#/workflows", "#/events"].includes(location.hash) || ++ticks % 5 === 0) refresh();
 }, 1000);
 refresh();

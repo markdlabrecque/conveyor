@@ -5,6 +5,7 @@ import { workflowOf, workflowsOf } from "./engine.ts";
 import { MODES, RULES } from "./rules.ts";
 import { LEGACY_PREFIXES, TICKET_PREFIX, ticketPrefixOf } from "./ticket-prefix.ts";
 import { outputSchema, schemaError } from "./schema.ts";
+import { PLAN_STEPS } from "./standing.ts";
 import type { Definitions, FlowNode, Project, Schema, StepDef, Workflow } from "./types.ts";
 
 /** A full model id names a version. `opus`, `sonnet` or `-latest` move under a run's feet. */
@@ -19,6 +20,15 @@ const SUBAGENT_TOOLS = ["Agent", "Task", "Workflow"];
 /** Names a prompt or an "in" list gives a meaning of its own, so no step may take them. */
 const RESERVED = ["ticket", "diff", "inputs"];
 const TICKET_FIELDS = ["id", "title", "body", "comments", "labels", "priority"];
+/**
+ * Steps Conveyor's code finds by id, so a project's copy may not rename them: `PLAN_STEPS` (standing.ts) for the
+ * plan and the steps that revise it; `PLAN_STEP` and `PROTECT_STEPS` (trackers/src/intake.ts) and the gate tables in
+ * web/src/now.ts for the human steps. The kernel cannot import trackers, so HUMAN_STEPS copies those; keep them in step.
+ */
+const HUMAN_STEPS = ["approve", "clarify", "protect", "protectCheck"];
+/** Human steps that answer the plan, so the workflow needs a step "plan". */
+const PLAN_GATES = ["approve", "clarify"];
+const PLAN_REVISERS = PLAN_STEPS.filter((id) => id !== "plan");
 
 export function validate(definitions: Definitions): string[] {
   const errors = [...definitions.loadErrors];
@@ -159,6 +169,17 @@ export function validateWorkflow(flow: Workflow, definitions: Definitions): stri
       error(`step "${id}" revises "${step.revises}", and both must be agent steps with the same output schema, or both browser steps`);
     }
   }
+  for (const [id, step] of Object.entries(flow.steps)) {
+    if (step?.kind === "human" && !HUMAN_STEPS.includes(id)) {
+      error(`step "${id}" is a human step, and Conveyor finds those by id; name it "approve", "clarify", "protect" or "protectCheck" (no other human steps for now)`);
+    }
+    if (step?.revises === "plan" && !PLAN_REVISERS.includes(id)) {
+      error(`step "${id}" revises "plan", and Conveyor finds such steps by id; name it ${PLAN_REVISERS.map((r) => `"${r}"`).join(" or ")}`);
+    }
+  }
+  for (const id of PLAN_GATES) {
+    if (flow.steps[id] && !flow.steps["plan"]) error(`step "${id}" waits on a plan, and the workflow has no step "plan"; the planning step's id must be "plan"`);
+  }
 
   const used = new Set<string>();
   const use = (id: string) => {
@@ -202,8 +223,8 @@ export function validateWorkflow(flow: Workflow, definitions: Definitions): stri
     }
     return schema;
   };
-  const enter = (id: string, done: Set<string>) => {
-    use(id);
+  const enter = (id: string, done: Set<string>, again = false) => {
+    if (!again) use(id);
     const step = flow.steps[id];
     if (!step) return;
     for (const path of stepReferences(step)) {
@@ -256,7 +277,8 @@ export function validateWorkflow(flow: Workflow, definitions: Definitions): stri
         done.add(step);
         const inside = new Set(done);
         for (const id of onFail ?? []) {
-          enter(id, inside);
+          // A person's step that has run before the loop may be asked again when it fails, such as a question re-asked.
+          enter(id, inside, done.has(id) && flow.steps[id]?.kind === "human");
           inside.add(id);
         }
         for (const ask of asks ?? []) {
@@ -343,6 +365,10 @@ function checkStep(id: string, step: StepDef, definitions: Definitions, report: 
   if (step.kind === "gate" && Array.isArray(step.gates) && !step.gates.length) error("has no gate commands");
   if (step.kind === "gate" && Array.isArray(step.gates)) for (const problem of gateProblems(step.gates)) error(problem);
   if (step.kind === "human" && !step.choices?.length) error("has no choices");
+  if (step.kind === "human" && step.auto !== undefined) {
+    if (step.auto !== "unprotected") error('has an auto value other than "unprotected"');
+    else if (!step.choices?.includes("approve")) error("can go on by itself only when it can be approved");
+  }
   if (step.kind === "agent" && !step.agent) return error("has no agent");
   const agent = step.kind === "agent" ? step.agent : step.kind === "browser" ? step.judge : undefined;
   if (agent) {

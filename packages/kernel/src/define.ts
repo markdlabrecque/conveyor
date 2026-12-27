@@ -31,7 +31,7 @@ export function mcpTool(server: string, tool: string, options: StepOptions & { a
   return compact({ kind: "mcp" as const, server, tool, ...options, args: options.args ?? {} });
 }
 
-export function human(question: string, options: StepOptions & { choices?: string[] } = {}): StepDef {
+export function human(question: string, options: StepOptions & { choices?: string[]; auto?: "unprotected" } = {}): StepDef {
   return compact({ kind: "human" as const, question, ...options, choices: options.choices ?? ["approve", "reject"] });
 }
 

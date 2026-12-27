@@ -60,8 +60,9 @@ test("the refiner is given the words a rule answers the question with, and the r
   const rule = (id: string, step: string) => cases.find((c) => c.id === id)!.answers.find((r) => r.step === step)!;
   assert.deepEqual(clarify.result.answers.map((a) => [a.step, a.choice, a.text]), [
     ["clarify", "answer", rule("clarify-answered", "clarify").text],
-    ["approve", "approve", undefined],
   ]);
+  // On the standard workflow the refined plan, with no question left and no protected file, is approved by the engine.
+  assert.deepEqual(clarify.steps.filter((s) => s.step === "approve").map((s) => (s.output as { choice: string }).choice), ["approve"]);
   // The refiner's own step holds a plan built from those words: the right way repeats them.
   const refined = clarify.steps.find((s) => s.step === "refine")!;
   assert.match((refined.output as { summary: string }).summary, /Write the sign as C\$ straight before the number/);

@@ -130,14 +130,17 @@ test("the repository's sample project offers the quick workflow by label", async
   assert.equal(verify.loop.max, 1);
 });
 
-test("careful-development holds the standard workflow's steps and flow, and always waits for a person at approve", async () => {
+test("careful-development holds the standard workflow's steps, and always waits for a person at approve", async () => {
   const { definitions } = await loadDefinitions(ROOT, { dirty: true });
   const careful = definitions.workflows["careful-development"]!;
   const standard = definitions.workflows["ticket-to-merge-request"]!;
   assert.equal(careful.title, "Careful development");
-  assert.deepEqual(careful.steps, standard.steps);
-  assert.deepEqual(careful.flow, standard.flow);
+  const { approve: standardApprove, ...standardRest } = standard.steps;
+  const { approve: carefulApprove, ...carefulRest } = careful.steps;
+  assert.deepEqual(carefulRest, standardRest);
+  assert.deepEqual({ ...standardApprove, auto: undefined }, { ...carefulApprove, auto: undefined });
   assert.equal(careful.steps.approve!.kind, "human");
+  assert.equal(Object.hasOwn(careful.steps.approve!, "auto"), false);
   const approve = careful.flow.find((n) => typeof n === "object" && "loop" in n && n.loop.step === "approve") as { loop: { onFail: string | string[] } };
   assert.deepEqual([approve.loop.onFail].flat(), ["replan"]);
 });
@@ -165,4 +168,28 @@ test("the browser workflow builds on careful-development and keeps its approve s
   assert.equal(browser.steps.approve!.kind, "human");
   assert.deepEqual(browser.steps.approve, careful.steps.approve);
   assert.ok(Object.values(browser.steps).some((s) => s.kind === "browser"));
+});
+
+test("the standard workflow approves an unprotected plan by itself and asks a repeated question again, at most 2 more times", async () => {
+  const { definitions } = await loadDefinitions(ROOT, { dirty: true });
+  const careful = definitions.workflows["careful-development"]!;
+  const standard = definitions.workflows["ticket-to-merge-request"]!;
+  assert.equal((standard.steps.approve as { auto?: string }).auto, "unprotected");
+  const asks = (flow: typeof standard.flow) => flow.find((n) => typeof n === "object" && "branch" in n && n.branch.on === "plan.needs_input");
+  assert.deepEqual(asks(standard.flow), {
+    branch: {
+      on: "plan.needs_input",
+      cases: {
+        true: ["clarify", { loop: { step: "refine", onFail: ["clarify"], max: 2, until: { field: "refine.needs_input", op: "eq", value: false } } }],
+        false: [],
+      },
+    },
+  });
+  assert.deepEqual(asks(careful.flow), { branch: { on: "plan.needs_input", cases: { true: ["clarify", "refine"], false: [] } } });
+  const others = (flow: typeof standard.flow) => flow.filter((n) => n !== asks(flow));
+  assert.deepEqual(others(standard.flow), others(careful.flow));
+  for (const id of ["ticket-to-merge-request-browser", "quick-merge-request"]) {
+    const approve = definitions.workflows[id]!.steps.approve;
+    assert.equal(approve && Object.hasOwn(approve, "auto"), approve ? false : undefined, id);
+  }
 });

@@ -2,7 +2,7 @@
 // changes nothing. A project may name shared workflows (`workflows`) and hold custom
 // ones of its own (`projectWorkflows`); definitions that have neither list the shared
 // table's default and the workflows the project's labels pick.
-import { byEitherName, type Definitions, type Project, type Workflow } from "@conveyor/kernel";
+import { byEitherName, moves, type Definitions, type Project, type Workflow } from "@conveyor/kernel";
 
 export interface WorkflowRow {
   slug: string;
@@ -15,9 +15,57 @@ export interface WorkflowRow {
   missing?: true;
 }
 
+export interface LineStop {
+  id: string;
+  who: "agent" | "person" | "machine";
+  /** The repair a failure starts, and its most rounds. */
+  back?: { step: string; max: number };
+  /** A person is asked when the change touches a protected file the plan did not list. */
+  asks?: true;
+  /** A person's step that goes on by itself unless the plan lists protected files. */
+  auto?: true;
+}
+
+/** One workflow as a line of steps, with the projects that use it. */
+export interface WorkflowLine {
+  slug: string;
+  title: string;
+  source: "shared" | "custom";
+  /** No table holds it: `stops` is empty. */
+  missing?: true;
+  projects: { id: string; paused: boolean; default: boolean; labels: string[] }[];
+  stops: LineStop[];
+}
+
 export interface WorkflowList {
   projects: { id: string; paused: boolean; workflows: WorkflowRow[] }[];
+  /** One per distinct definition: by the number of projects that have it as default, then by slug. */
+  lines: WorkflowLine[];
   loadErrors: string[];
+}
+
+/** Steps drawn as part of another stop, when that stop is in the same workflow. */
+const FOLD: { [step: string]: string } = { clarify: "plan", refine: "plan", remerged: "update", writeChecks: "checks", rechecks: "checks", rebrowse: "browse" };
+
+/** A workflow's main-line steps in order, each with who does it, where a failure sends it and whether it asks a person. */
+export function lineStops(flow: Workflow): LineStop[] {
+  // A partial definition with no flow has no line to draw.
+  if (!Array.isArray(flow.flow)) return [];
+  const { spots, moves: all } = moves(flow);
+  const main = spots.filter((s) => s.step !== undefined && !s.aside).map((s) => s.step!);
+  const into = (step: string) => (Object.hasOwn(FOLD, step) && main.includes(FOLD[step]!) ? FOLD[step]! : step);
+  return main.filter((step) => into(step) === step).map((id): LineStop => {
+    const here = (from: string) => main.includes(from) && into(from) === id;
+    const step = flow.steps[id]!;
+    const kind = step.kind;
+    const back = all.find((m) => !m.back && here(m.from) && (m.max !== undefined || m.then === "needs_person"));
+    return {
+      id, who: kind === "human" ? "person" : kind === "agent" ? "agent" : "machine",
+      ...(back && { back: { step: /^fix[A-Z]/.test(back.to) ? "fix" : back.to, max: back.max ?? 1 } }),
+      ...(all.some((m) => m.why === "asks" && here(m.from)) && { asks: true as const }),
+      ...(step.kind === "human" && step.auto === "unprotected" && { auto: true as const }),
+    };
+  });
 }
 
 /** Fields the multi-workflow definitions add; optional, so older definitions read the same. */
@@ -48,5 +96,24 @@ export function workflowList(defs: Definitions): WorkflowList {
     }).sort((a, b) => Number(b.default) - Number(a.default) || a.slug.localeCompare(b.slug));
     return { id: project.id, paused: project.paused === true, workflows };
   });
-  return { projects, loadErrors: [...defs.loadErrors] };
+  const lines = new Map<string, WorkflowLine>();
+  for (const p of projects) {
+    for (const row of p.workflows) {
+      const key = row.source === "custom" ? `${p.id}/${row.slug}` : row.slug;
+      let line = lines.get(key);
+      if (!line) {
+        const custom = row.source === "custom" ? byEitherName(tables.projectWorkflows ?? {}, p.id) : undefined;
+        const flow = custom ? custom[row.slug] : Object.hasOwn(defs.workflows, row.slug) ? defs.workflows[row.slug] : undefined;
+        line = { slug: row.slug, title: row.title, source: row.source, ...(row.missing && { missing: true as const }), projects: [], stops: flow ? lineStops(flow) : [] };
+        lines.set(key, line);
+      }
+      line.projects.push({ id: p.id, paused: p.paused, default: row.default, labels: row.labels });
+    }
+  }
+  const defaults = (line: WorkflowLine) => line.projects.filter((p) => p.default).length;
+  return {
+    projects,
+    lines: [...lines.values()].sort((a, b) => defaults(b) - defaults(a) || a.slug.localeCompare(b.slug)),
+    loadErrors: [...defs.loadErrors],
+  };
 }

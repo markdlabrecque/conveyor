@@ -18,6 +18,7 @@ import {
 import { tailscaleLogin } from "./identity.ts";
 import { layout } from "./layout.ts";
 import { demoNow } from "./demo.ts";
+import { eventsCache, runList } from "./events.ts";
 import { now, nowCache, type Now } from "./now.ts";
 import { workflowList, type WorkflowList } from "./workflows.ts";
 
@@ -29,6 +30,7 @@ const FILES: { [path: string]: [string, string] } = {
   "/measures.js": ["measures.js", "text/javascript; charset=utf-8"],
   "/clutter.js": ["clutter.js", "text/javascript; charset=utf-8"],
   "/contents.js": ["contents.js", "text/javascript; charset=utf-8"],
+  "/events.js": ["events.js", "text/javascript; charset=utf-8"],
   "/workflows.js": ["workflows.js", "text/javascript; charset=utf-8"],
   "/ask.js": ["ask.js", "text/javascript; charset=utf-8"],
   "/answer.js": ["answer.js", "text/javascript; charset=utf-8"],
@@ -64,10 +66,6 @@ const inProgress = (step: { status: string }) => step.status === "running" || st
 /** The step an unfinished run is at; only those runs' events are read. */
 const currentStep = async (store: SqliteJournal, run: RunRow) =>
   run.finishedAt === null ? standing(await store.events(run.runId)).current : null;
-
-async function runList(store: SqliteJournal) {
-  return Promise.all((await store.runs()).reverse().map(async (run) => ({ ...run, current: (await currentStep(store, run))?.step ?? null })));
-}
 
 async function runView(store: SqliteJournal, artifacts: Artifacts, key: string) {
   // A ticket id, new or from before `convey tickets migrate`, gives that ticket's newest run.
@@ -219,6 +217,7 @@ export function viewHandler(options: ViewOptions) {
   const path = join(dataDir, "journal.sqlite");
   const artifacts = new Artifacts(dataDir);
   const seen = nowCache();
+  const runsSeen = eventsCache();
   let store: SqliteJournal | undefined;
   // Null until the first run has made the journal.
   const journal = () => (store ??= existsSync(path) ? new SqliteJournal(path, Date.now, { readOnly: true }) : undefined) ?? null;
@@ -267,7 +266,7 @@ export function viewHandler(options: ViewOptions) {
       const counts = open ? await queue(open) : { queued: 0, running: 0, waiting: 0 };
       return { line: healthLine(counts, health, Date.now()), failing: (health?.polls ?? []).filter((p) => p.lastError || p.tickets?.length).map((p) => p.project), health, queue: counts };
     }
-    if (url.pathname === "/api/runs") return open ? runList(open) : [];
+    if (url.pathname === "/api/runs") return open ? runList(open, runsSeen, Date.now()) : [];
     if (url.pathname === "/api/now") {
       if (options.demo) return demoTickets();
       return open ? inProgressFor(open, request) : { tickets: [], usual: [], lastMerged: null };

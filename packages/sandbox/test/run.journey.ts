@@ -123,12 +123,12 @@ test("a run that waits for a person keeps its tree, and setup only ever sees the
   useEnvironment(box, { image: "node:24-slim", setup: ["test -e CHANGES.md && echo changed > /home/conveyor/seen || echo base > /home/conveyor/seen"] });
   const run = runGraph(box, {
     change: step("echo 'Titles are trimmed.' > CHANGES.md"),
-    approve: human("Ship it?", { timeout: "1h" }),
+    protect: human("Ship it?", { timeout: "1h" }),
     after: step("cat /home/conveyor/seen CHANGES.md"),
   });
   assert.equal(run.state, "waiting");
   assert.deepEqual(objects(run.id), [], "nothing is left running while the run waits");
-  const answered = box.cli(["gate", "answer", run.id, "approve", "--choice", "approve"], DOCKER);
+  const answered = box.cli(["gate", "answer", run.id, "protect", "--choice", "approve"], DOCKER);
   assert.equal(runsIn(answered.out)[0]?.state, "delivered", answered.err + answered.out);
   assert.equal((await outputs(box, run.id)).after!.output, "base\nTitles are trimmed.");
 });
