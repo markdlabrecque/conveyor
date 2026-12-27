@@ -10,7 +10,7 @@ import { clean, sandbox, write } from "../../kernel/test/support.ts";
 
 const CLI = fileURLToPath(new URL("../src/conveyor.ts", import.meta.url));
 
-test("stats, replay and gate list read the installed service's runs unless a data folder is named", () => {
+test("stats, replay, gate list and links read the installed service's runs unless a data folder is named", () => {
   const box = sandbox();
   const made = box.cli(["run", "--project", "handbook", "--ticket", box.ticket("HB-9")]);
   const run = /^(r-\S+)\s+\S+\s+\S+\s+waiting/m.exec(made.out)?.[1];
@@ -40,6 +40,7 @@ test("stats, replay and gate list read the installed service's runs unless a dat
   assert.deepEqual(runs(conveyor(stats)), [1]);
   assert.match(conveyor(["replay", run]).out, /: the same, /);
   assert.ok(conveyor(["gate", "list"]).out.startsWith(`${run}  protect`));
+  assert.match(conveyor(["links"]).err, /^reading the installed service's data: /);
 
   const other = join(box.base, "other");
   assert.deepEqual(runs(conveyor([...stats, "--data", other])), [], "--data wins");

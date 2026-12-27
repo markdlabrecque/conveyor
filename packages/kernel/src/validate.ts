@@ -22,8 +22,8 @@ const RESERVED = ["ticket", "diff", "inputs"];
 const TICKET_FIELDS = ["id", "title", "body", "comments", "labels", "priority"];
 /**
  * Steps Conveyor's code finds by id, so a project's copy may not rename them: `PLAN_STEPS` (standing.ts) for the
- * plan and the steps that revise it; `PLAN_STEP` and `PROTECT_STEPS` (trackers/src/intake.ts) and the gate tables in
- * web/src/now.ts for the human steps. The kernel cannot import trackers, so HUMAN_STEPS copies those; keep them in step.
+ * plan and the steps that revise it; `PLAN_STEP` (answer.ts), `PROTECT_STEPS` (trackers/src/intake.ts) and the gate tables
+ * in web/src/now.ts for the human steps. The kernel cannot import trackers, so HUMAN_STEPS copies those; keep them in step.
  */
 const HUMAN_STEPS = ["approve", "clarify", "protect", "protectCheck"];
 /** Human steps that answer the plan, so the workflow needs a step "plan". */

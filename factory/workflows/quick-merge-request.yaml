@@ -1,4 +1,5 @@
-# The YAML twin of factory/workflows/quick-merge-request.ts. Copy it into factory/workflows/ in place of the .ts file.
+# The quick workflow, for small, low-risk tickets: no plan approval, review, browser step or update before delivery,
+# and one fix round. A project offers it in `workflows` and picks it by a ticket label.
 id: quick-merge-request
 title: Quick merge request
 steps:

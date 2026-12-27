@@ -18,12 +18,14 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { Engine, LocalExecutor, SqliteJournal, type Executor } from "@conveyor/kernel";
 import { conveyor, serveOverHttp } from "@conveyor/mcp-server";
 import { appears, clean, commitAll, git, sandbox, write, type Sandbox } from "../../kernel/test/support.ts";
+import { answeredComment, waitingPlan } from "../../kernel/test/waiting-plan.ts";
 
 const CLI = fileURLToPath(new URL("../../cli/src/conveyor.ts", import.meta.url));
 const MODERN = "2026-07-28";
 
 const TOOLS = [
   "run_start", "run_get", "run_list", "run_events", "run_cancel", "run_resume", "run_retry", "gate_list", "gate_answer",
+  "ticket_link", "ticket_unlink", "ticket_links",
   "workflow_list", "workflow_describe", "definitions_validate", "project_list", "stats_get",
   "now", "find_runs", "run_story", "step_detail", "search_log", "measures", "guide", "settings",
 ];
@@ -82,6 +84,9 @@ test("over stdio a client starts a run, follows it, answers its gate and reads t
   }
   const settings = await client.callTool({ name: "settings", arguments: {} });
   assert.match((settings.content as { text: string }[])[0]!.text, /^Settings committed at [0-9a-f]{12}/);
+  assert.deepEqual(await call(client, "ticket_links"), { links: [] });
+  assert.match(await refused(client, "ticket_link", { ticket: "GRT-2", after: ["GRT-1"] }), /no project with a GitHub or GitLab tracker has ticket "GRT-2"/);
+  assert.match(await refused(client, "ticket_unlink", { ticket: "GRT-2", after: ["GRT-1"] }), /no project with a GitHub or GitLab tracker/);
   assert.deepEqual((await call(client, "project_list")).projects.map((p: any) => [p.id, p.workflow]),
     [["greeter", "fix-and-test"], ["handbook", "docs-change"]]);
   assert.deepEqual((await call(client, "workflow_list")).workflows.map((w: any) => [w.id, w.projects]),
@@ -334,7 +339,7 @@ test("serve --allow-host answers to that name's page, and keeps /mcp on loopback
   const url = await overHttp(t, box, ["--allow-host", name]);
   const host = `${name}:4680`;
   const origin = `https://${host}`;
-  for (const path of ["/", "/measures.js", "/api/runs", "/api/measures", "/api/ask"]) {
+  for (const path of ["/", "/metrics.js", "/api/runs", "/api/measures", "/api/ask"]) {
     assert.equal(await ask(url, path, { host }), 200, path);
     assert.equal(await ask(url, path, { host, origin }), 200, path);
     assert.equal(await ask(url, path, { host: "localhost" }), 200, path);
@@ -356,4 +361,17 @@ test("serve --allow-host answers to that name's page, and keeps /mcp on loopback
 
   const plain = await overHttp(t, sandbox());
   assert.equal(await ask(plain, "/", { host }), 403, "with no name configured");
+});
+
+// CNV-30: gate_answer follows the same protected-files rule as the ticket's routes.
+test("gate_answer approving a plan allows the protected files it lists, and nothing in a typed project", { timeout: 60_000 }, async (t) => {
+  for (const typed of [false, true]) {
+    const box = sandbox();
+    const runId = await waitingPlan(box, ["slug.js", ".gitlab-ci.yml"], typed);
+    const { client } = await stdio(t, box);
+    const answered = await call(client, "gate_answer", { run_id: runId, step: "approve", choice: "approve" });
+    assert.deepEqual(answered, { run_id: runId, step: "approve", choice: "approve", ...(!typed && { allowed: [".gitlab-ci.yml"] }) });
+    assert.equal(await answeredComment(box, runId), typed ? "" : "allow: .gitlab-ci.yml");
+    await client.close();
+  }
 });

@@ -1,58 +1,17 @@
-# The YAML twin of factory/workflows/revise-merge-request.ts: three workflows, one per document. Copy it into
-# factory/workflows/ in place of the .ts file.
-id: revise-merge-request
-title: Revise merge request
-steps:
-  revise:
-    kind: agent
-    agent: reviser
-    continues: 2
-    out: &Change
-      type: object
-      required: [summary, tests_added, notes, made_up]
-      additionalProperties: false
-      properties:
-        summary: &text { type: string }
-        tests_added: &texts { type: array, items: { type: string } }
-        notes: *texts
-        made_up: &MadeUp
-          type: array
-          items: { type: object, required: [file, stands_for, capture], additionalProperties: false, properties: { file: *text, stands_for: *text, capture: *text } }
-        too_big:
-          type: object
-          required: [files, lines, why]
-          additionalProperties: false
-          description: Leave out unless Conveyor gave a size limit and the whole work cannot fit in it.
-          properties:
-            files: { type: integer, description: Files the whole change would touch. }
-            lines: { type: integer, description: "Added plus removed lines of the whole change, tests included." }
-            why: { type: string, description: "Which parts take the room, and how the work could be split into smaller tickets." }
-  verify: { kind: gate, gates: project, timeout: 30m }
-  fix: { kind: agent, agent: fixer, in: [revise, verify], out: *Change }
-  review:
-    kind: agent
-    agent: reviewer
-    in: [diff, rework.made_up?]
-    out: { type: object, required: [blocking, notes, made_up], additionalProperties: false, properties: { blocking: *texts, notes: *texts, made_up: *MadeUp } }
-  rework: { kind: agent, agent: fixer, in: [revise, review], out: *Change }
-  recheck: { kind: gate, gates: project, timeout: 30m }
-  deliver: { kind: deliver, in: [revise, review], timeout: 5m }
-flow:
-  - revise
-  - loop: { step: verify, onFail: fix, max: 2 }
-  - loop: { step: review, onFail: [rework, recheck], max: 1, until: { field: review.blocking, op: empty } }
-  - deliver
----
-# Merges the base branch in first; conflicts are left in the files for the agent.
-id: revise-and-merge-base
-title: Revise merge request on the merged base
+# The revising workflows with the browser step between verify and review. The pictures of a revision are of the pages
+# the first run looked at, compared with the commit the change request was first made on, and are posted in the
+# ticket comment that tells how the revision ended.
+id: revise-merge-request-browser
+title: Revise merge request, with browser
 extends: revise-merge-request
-replace:
-  revise:
+browser:
+  reads: [revise]
+  fix:
     kind: agent
-    agent: reviser
-    in: [merge]
-    continues: 2
+    agent: fixer
+    in: [revise, browse]
+    retries: 2
+    backoff: 30s
     out:
       type: object
       required: [summary, tests_added, notes, made_up]
@@ -64,6 +23,9 @@ replace:
         made_up:
           type: array
           items: { type: object, required: [file, stands_for, capture], additionalProperties: false, properties: { file: *text, stands_for: *text, capture: *text } }
+        pages:
+          type: array
+          items: { type: object, required: [address, name, signIn], additionalProperties: false, properties: { address: *text, name: *text, signIn: { type: boolean } } }
         too_big:
           type: object
           required: [files, lines, why]
@@ -73,15 +35,38 @@ replace:
             files: { type: integer, description: Files the whole change would touch. }
             lines: { type: integer, description: "Added plus removed lines of the whole change, tests included." }
             why: { type: string, description: "Which parts take the room, and how the work could be split into smaller tickets." }
-insert:
-  - id: merge
-    before: revise
-    step: { kind: command, run: "git merge --no-commit --no-ff {{ticket.revise.merge}} || git ls-files --unmerged | grep -q .", timeout: 2m }
 ---
-id: revise-catch-up
-title: Catch up with the base branch
-steps:
-  merge: { kind: command, run: "git merge --no-commit --no-ff {{ticket.revise.merge}}", timeout: 2m }
-  verify: { kind: gate, gates: project, timeout: 30m }
-  deliver: { kind: deliver, timeout: 5m }
-flow: [merge, verify, deliver]
+id: revise-and-merge-base-browser
+title: Revise merge request on the merged base, with browser
+extends: revise-and-merge-base
+browser:
+  reads: [revise]
+  fix:
+    kind: agent
+    agent: fixer
+    in: [revise, browse]
+    retries: 2
+    backoff: 30s
+    out:
+      type: object
+      required: [summary, tests_added, notes, made_up]
+      additionalProperties: false
+      properties:
+        summary: &text { type: string }
+        tests_added: &texts { type: array, items: *text }
+        notes: *texts
+        made_up:
+          type: array
+          items: { type: object, required: [file, stands_for, capture], additionalProperties: false, properties: { file: *text, stands_for: *text, capture: *text } }
+        pages:
+          type: array
+          items: { type: object, required: [address, name, signIn], additionalProperties: false, properties: { address: *text, name: *text, signIn: { type: boolean } } }
+        too_big:
+          type: object
+          required: [files, lines, why]
+          additionalProperties: false
+          description: Leave out unless Conveyor gave a size limit and the whole work cannot fit in it.
+          properties:
+            files: { type: integer, description: Files the whole change would touch. }
+            lines: { type: integer, description: "Added plus removed lines of the whole change, tests included." }
+            why: { type: string, description: "Which parts take the room, and how the work could be split into smaller tickets." }

@@ -2,9 +2,10 @@
 // delivered change before a new ticket, then the oldest; within a global limit and each project's own.
 import { bothNames } from "./names.ts";
 import type { Engine } from "./engine.ts";
-import type { RunRow } from "./journal.ts";
+import { LINKS_RUN, type RunRow } from "./journal.ts";
+import { openLinks, waitsFor, type Link } from "./links.ts";
 import type { RunState } from "./types.ts";
-import { CAP_REASON, holdCause, OUTAGE_REASON, standing } from "./standing.ts";
+import { CAP_REASON, holdCause, LINKS_REASON, OUTAGE_REASON, runKind, standing } from "./standing.ts";
 
 export { CAP_REASON, OUTAGE_REASON };
 
@@ -117,8 +118,18 @@ export class Scheduler {
     };
   }
 
-  async #runnable(run: RunRow, cap: { spent: number; reason: string } | null, outage: boolean): Promise<boolean> {
+  async #runnable(run: RunRow, cap: { spent: number; reason: string } | null, outage: boolean, links: Link[]): Promise<boolean> {
     if (run.state === "queued") {
+      // A new run that has not started waits for its ticket's blockers; revisions and runs that went on are not held.
+      const blockers = runKind(run.workflow) === "new" ? waitsFor(links, run.project, run.ticket) : [];
+      if (blockers.length && !(await this.#engine.store.events(run.runId)).some((e) => e.type === "run.started")
+        && !(await this.#engine.store.cancelRequested(run.runId))) {
+        const reason = `${LINKS_REASON} ${blockers.map((b) => b.ticket).join(", ")}`;
+        if (reason !== run.reason) {
+          await this.#engine.store.append(run.runId, { type: "run.held", payload: { reason, cause: "links", waitsFor: blockers } });
+        }
+        return false;
+      }
       // A parked run is the one that finds out when the model answers again.
       if (outage && !(await this.#engine.store.cancelRequested(run.runId))) {
         if (holdCause(run.reason) !== "outage") {
@@ -161,9 +172,10 @@ export class Scheduler {
       const waiting: RunRow[] = [];
       const cap = await this.#capReached();
       const outage = await this.#engine.store.outage();
+      const links = openLinks(await this.#engine.store.events(LINKS_RUN));
       for (const run of await this.#engine.store.runs()) {
         if (tried.has(run.runId) || (named && !named.has(run.runId))) continue;
-        if (await this.#runnable(run, cap, outage)) waiting.push(run);
+        if (await this.#runnable(run, cap, outage, links)) waiting.push(run);
       }
       // A revision or catch-up is short and finishes a change already made, so it does not queue behind new tickets.
       const revising = new Set<string>();

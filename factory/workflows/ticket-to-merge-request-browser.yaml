@@ -1,5 +1,6 @@
-# The YAML twin of factory/workflows/ticket-to-merge-request-browser.ts: careful development with the browser step,
-# made with `extends` and `browser`. Copy it into factory/workflows/ in place of the .ts file.
+# Careful development (it always waits for plan approval) with the browser step between verify and review: the old
+# and the new version of the app are photographed, and a new version that does not start goes to the fixer, up to 2
+# rounds, as a failed gate does. After a review's rework the step runs again; its newest result is what the delivery shows.
 id: ticket-to-merge-request-browser
 title: Ticket to merge request, with browser
 extends: careful-development

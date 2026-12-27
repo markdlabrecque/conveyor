@@ -1,11 +1,12 @@
-# The YAML twin of factory/workflows/ticket-to-merge-request.ts: the same workflow, as data. It is
-# careful-development.yaml with two changes: `approve` goes on by itself when the plan lists no protected files, and a
-# plan that still has a question after the answer asks again, at most 2 more times. To use it, copy it into
-# factory/workflows/ in place of the .ts file. The spec is docs/workflows-yaml.md.
-id: ticket-to-merge-request
-title: Ticket to merge request
+# Careful development: the workflow that always waits for a person to approve the plan before anything is built.
+# The engine does snapshot, provision, setup and teardown around every run; the steps here are the rest.
+# Dependencies are installed by the environment's setup: a step has no network.
+id: careful-development
+title: Careful development
 steps:
   baseline: { kind: gate, gates: project, record: baseline, timeout: 30m }
+  # Only an overloaded model, a network blip or a failed push is tried again, twice, with a fixed wait.
+  # A usage limit parks the run instead; see the README.
   plan:
     kind: agent
     agent: planner
@@ -23,6 +24,7 @@ steps:
         needs_input: { type: boolean }
         question: *text
         points: *texts
+        # Paths below the app, at most 4 are looked at; a project with no browser step ignores them.
         pages: &Pages
           type: array
           items:
@@ -30,6 +32,7 @@ steps:
             required: [address, name, signIn]
             additionalProperties: false
             properties: { address: *text, name: *text, signIn: { type: boolean } }
+        # An agent told the change-size limit ends the run with this when the whole ticket cannot fit.
         too_big: &TooBig
           type: object
           required: [files, lines, why]
@@ -39,20 +42,26 @@ steps:
             files: { type: integer, description: Files the whole change would touch. }
             lines: { type: integer, description: "Added plus removed lines of the whole change, tests included." }
             why: { type: string, description: "Which parts take the room, and how the work could be split into smaller tickets." }
+        # Packages no lockfile holds end the run before anything is built.
         missing_packages:
           type: array
           items: { type: string }
           description: "Leave out unless the change needs packages that no lockfile in the repository holds: their names only, such as left-pad."
+  # A plan that asks a question waits for the answer, then is made again with it.
   clarify: { kind: human, question: "{{ticket.id}}, {{ticket.title}}: Conveyor needs an answer.\n{{plan.question}}", choices: [answer], timeout: 7d }
   refine: { kind: agent, agent: refiner, in: [plan, clarify], out: *Plan, revises: plan, retries: 2, backoff: 30s }
+  # The human gate: the plan is approved first, and a person reviews the merge request.
   approve:
     kind: human
     question: "Approve the plan for {{ticket.id}}, {{ticket.title}}?\n{{plan.summary}}\nSteps: {{plan.steps}}\nRisks: {{plan.risks}}\n{{browsing.text}}Protected files this plan lists: {{protected.files}}\nFailing before this change, with no test report to tell old failures from new ones: {{baseline.unchecked}}"
     timeout: 7d
-    auto: unprotected
+  # A rejected plan is made again from the reason; later steps read the newest plan as "plan".
   replan: { kind: agent, agent: replanner, in: [plan, approve], out: *Plan, revises: plan, retries: 2, backoff: 30s }
+  # A protected file the plan did not list: a person is asked, and no fix round is spent.
+  # A yes allows exactly those files; a no sends the failure to the fixer, which undoes that part.
   protect: { kind: human, question: "{{ticket.id}}, {{ticket.title}}: the change touches protected files the plan did not list: {{verify.askProtected}}\nAllow them?", timeout: 7d }
   protectCheck: { kind: human, question: "{{ticket.id}}, {{ticket.title}}: after the fixes the change touches protected files the plan did not list: {{recheck.askProtected}}\nAllow them?", timeout: 7d }
+  # Out of turns, the work goes on from its files in a new session, at most 2 times.
   implement:
     kind: agent
     agent: implementer
@@ -68,6 +77,7 @@ steps:
         summary: *text
         tests_added: *texts
         notes: *texts
+        # Files with made-up data where real data was asked for: a step has no network, so it can capture none.
         made_up: &MadeUp
           type: array
           items:
@@ -75,6 +85,7 @@ steps:
             required: [file, stands_for, capture]
             additionalProperties: false
             properties: { file: *text, stands_for: *text, capture: *text }
+        # The implementer may correct `pages`, never the plan's acceptance points.
         pages: *Pages
         too_big: *TooBig
   verify: { kind: gate, gates: project, timeout: 30m }
@@ -90,10 +101,13 @@ steps:
       required: [blocking, notes, made_up]
       additionalProperties: false
       properties: { blocking: *texts, notes: *texts, made_up: *MadeUp }
+  # A blocking finding gets one fix, and the gates run again on what it left.
   rework: { kind: agent, agent: fixer, in: [plan, review], out: *Change, retries: 2, backoff: 30s }
   recheck: { kind: gate, gates: project, timeout: 30m }
+  # The newest target branch is merged in before the delivery, so the change request opens fitting it.
   update: { kind: update, timeout: 5m, retries: 2, backoff: 30s }
   remerged: { kind: gate, gates: project, timeout: 30m }
+  # A fix on a merge of the target branch ends no run: it has no `too_big`.
   mend:
     kind: agent
     agent: mender
@@ -107,15 +121,13 @@ steps:
       additionalProperties: false
       properties: { summary: *text, tests_added: *texts, notes: *texts, made_up: *MadeUp }
   rereview: { kind: agent, agent: reviewer, in: [diff, rework.made_up?], out: *Review, retries: 2, backoff: 30s }
+  # The fixers are read for the made-up data they list.
   deliver: { kind: deliver, in: [plan, implement, fix?, review, rework?, mend?, rereview?], timeout: 5m, retries: 2, backoff: 30s }
 flow:
   - baseline
   - plan
-  - branch:
-      on: plan.needs_input
-      cases:
-        true: [clarify, { loop: { step: refine, onFail: clarify, max: 2, until: { field: refine.needs_input, op: eq, value: false } } }]
-        false: []
+  - branch: { on: plan.needs_input, cases: { true: [clarify, refine], false: [] } }
+  # A rejection goes back to the planner with its reason, at most 2 times; then a person is needed.
   - loop: { step: approve, onFail: replan, max: 2, until: { field: approve.choice, op: eq, value: approve } }
   - implement
   - loop: { step: verify, onFail: fix, max: 2, asks: [{ gate: verify, step: protect, when: { field: verify.askProtected, op: notEmpty } }] }

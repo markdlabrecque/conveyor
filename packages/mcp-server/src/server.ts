@@ -2,7 +2,7 @@
 // definition changes only through a git commit, which definitions_validate reads.
 import { fromJsonSchema, McpServer, ResourceNotFoundError, ResourceTemplate, type ServerContext } from "@modelcontextprotocol/server";
 import {
-  bothNames, byEitherName,
+  addLinks, answerWaiting, bothNames, byEitherName, LINKS_RUN, openLinks, removeLinks,
   compare, GROUPS, loadDefinitions, parseSince, parseTraceparent, standing, stats, validate, ValidationError, VERSION, workflowOf, workflowsOf, workflowTitle,
   type Definitions, type Group, type RunRow, type Ticket,
 } from "@conveyor/kernel";
@@ -211,7 +211,9 @@ export function createServer({ engine, root, scheduler, check }: Conveyor): McpS
 
   tool<{ run_id: string; step: string; choice: string; comment?: string }>(
     "gate_answer",
-    "Record a person's answer to a waiting gate, and let the run go on. Ask the person; do not choose for them.",
+    "Record a person's answer to a waiting gate, and let the run go on. Ask the person; do not choose for them. "
+    + "Approving a plan (step approve) allows the protected files it lists, unless the project sets protectedOk \"typed\"; "
+    + "then only allow: lines typed in comment count.",
     object({
       run_id: RUN_ID,
       step: string("The gate's step id."),
@@ -221,10 +223,34 @@ export function createServer({ engine, root, scheduler, check }: Conveyor): McpS
     false,
     async ({ run_id, step, choice, comment }, context) => {
       await atRest(run_id);
-      await engine.answerGate(run_id, step, choice, comment, traceparentOf(context));
+      const run = await engine.store.run(run_id);
+      // As the other routes do, the project as committed now; a broken checkout allows nothing extra.
+      const project = run ? await definitions().then((d) => byEitherName(d.definitions.projects, run.project), () => undefined) : undefined;
+      const traceparent = traceparentOf(context);
+      const result = await answerWaiting(engine, { runId: run_id, step, choice, words: comment ?? "", project, ...(traceparent && { traceparent }) });
+      if (result.outcome === "taken") throw result.error;
       scheduler.submit(run_id);
-      return { run_id, step, choice };
+      return { run_id, step, choice, ...(result.allowed.length && { allowed: result.allowed }) };
     },
+  );
+
+  const LINK = object({
+    ticket: string("The ticket that waits, such as CNV-77."),
+    after: { type: "array", items: { type: "string" }, minItems: 1, description: "The tickets it waits for, of any project." },
+  }, ["ticket", "after"]);
+  tool<{ ticket: string; after: string[] }>(
+    "ticket_link",
+    "Make a ticket wait for others: its new runs do not start until it no longer does. Self-links, cycles and a delivered ticket are refused.",
+    LINK, false,
+    async ({ ticket, after }) => addLinks(engine.store, (await definitions()).definitions, ticket, after, "mcp"),
+  );
+  tool<{ ticket: string; after: string[] }>(
+    "ticket_unlink", "Make a ticket no longer wait for these tickets.", LINK, false,
+    async ({ ticket, after }) => ({ removed: await removeLinks(engine.store, (await definitions()).definitions, ticket, after) }),
+  );
+  tool<Record<string, never>>(
+    "ticket_links", "Each open link: the ticket that waits (blocked) and the one it waits for (blocker).", object({}), true,
+    async () => ({ links: openLinks(await engine.store.events(LINKS_RUN)) }),
   );
 
   tool<{ commit?: string }>(

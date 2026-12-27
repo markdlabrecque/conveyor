@@ -1,8 +1,8 @@
-// Intent: "I want to be able to communicate a workflow via YAML or Typescript for a project." A YAML workflow loads to
-// the same plain data as TypeScript, with the same checks, and every error names its file.
+// Intent: "I want to be able to communicate a workflow via YAML or Typescript for a project." YAML is the default form and
+// TypeScript still loads; a YAML workflow loads with the same checks, every error names its file, and the shipped
+// workflows are all YAML.
 import assert from "node:assert/strict";
-import { cpSync, mkdtempSync, readdirSync, rmSync, symlinkSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
@@ -11,22 +11,15 @@ import { commitAll, sandbox, write } from "./support.ts";
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 
-test("every shipped TypeScript workflow has a YAML twin that loads to the same data", async (t) => {
-  const tmp = mkdtempSync(join(tmpdir(), "yaml-twins-"));
-  t.after(() => rmSync(tmp, { recursive: true, force: true }));
-  cpSync(join(ROOT, "factory"), join(tmp, "factory"), { recursive: true });
-  const flows = join(tmp, "factory", "workflows");
-  for (const name of readdirSync(flows)) if (name.endsWith(".ts")) rmSync(join(flows, name));
-  for (const name of readdirSync(join(ROOT, "docs", "workflows-yaml"))) cpSync(join(ROOT, "docs", "workflows-yaml", name), join(flows, name));
-  const yaml = (await loadDefinitions(tmp, { dirty: true })).definitions;
-  const ts = (await loadDefinitions(ROOT, { dirty: true })).definitions;
-  assert.deepEqual(yaml.loadErrors, []);
-  assert.deepEqual(ts.loadErrors, []);
-  assert.deepEqual(Object.keys(yaml.workflows).sort(), Object.keys(ts.workflows).sort());
-  assert.deepEqual(yaml.workflows, ts.workflows);
-  assert.deepEqual(yaml.agents, ts.agents);
-  assert.deepEqual(validate(yaml), []);
-  assert.deepEqual(validate(ts), []);
+test("the shipped workflows are all YAML, load without errors and validate", async () => {
+  assert.deepEqual(readdirSync(join(ROOT, "factory", "workflows")).filter((n) => /\.(ts|js|mjs)$/.test(n)), []);
+  const { definitions } = await loadDefinitions(ROOT, { dirty: true });
+  assert.deepEqual(definitions.loadErrors, []);
+  assert.deepEqual(validate(definitions), []);
+  assert.deepEqual(Object.keys(definitions.workflows).sort(), [
+    "careful-development", "quick-merge-request", "revise-and-merge-base", "revise-and-merge-base-browser", "revise-catch-up",
+    "revise-merge-request", "revise-merge-request-browser", "ticket-to-merge-request", "ticket-to-merge-request-browser",
+  ]);
 });
 
 const EVERY = `id: every-kind

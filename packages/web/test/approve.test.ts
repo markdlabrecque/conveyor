@@ -182,6 +182,18 @@ test("a ticket closed since the last poll is not approved", async () => {
   assert.equal(await waiting(), true);
 });
 
+test("a fault while the plan still waits is thrown, not reported as a stale plan", async () => {
+  const { t, run, runId, waiting } = await start("github");
+  const answerGate = run.engine.answerGate.bind(run.engine);
+  run.engine.answerGate = async () => {
+    run.engine.answerGate = answerGate;
+    throw new Error("the journal is full");
+  };
+  await assert.rejects(run.intake.approveFromPage(runId, t.plan(), "alice@github"), /the journal is full/);
+  assert.equal(await waiting(), true);
+  assert.equal((await run.events()).some((e) => e.type === "ticket.command"), false);
+});
+
 test("a project may list for the page only its own approvers", async () => {
   const made = box();
   approvers(made, ["alice"]);

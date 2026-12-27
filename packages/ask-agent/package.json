@@ -4,9 +4,9 @@
   "type": "module",
   "exports": "./src/index.ts",
   "dependencies": {
-    "@conveyor/agent": "0.6.0",
+    "@conveyor/agent": "0.7.0",
     "@conveyor/ask": "*",
-    "@conveyor/kernel": "0.6.0",
-    "@conveyor/sandbox": "0.6.0"
+    "@conveyor/kernel": "0.7.0",
+    "@conveyor/sandbox": "0.7.0"
   }
 }

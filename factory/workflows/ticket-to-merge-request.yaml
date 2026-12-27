@@ -1,8 +1,8 @@
-# The YAML twin of factory/workflows/careful-development.ts: the workflow that always waits for a person to approve the
-# plan, as data. A full copy, because `extends` cannot change a flow. To use it, copy it into
-# factory/workflows/ in place of the .ts file. The spec is docs/workflows-yaml.md.
-id: careful-development
-title: Careful development
+# The standard workflow: careful-development's steps and flow, but it goes on without waiting unless Conveyor needs a person.
+# The engine approves the plan itself at the first visit when the plan lists no protected files, and a plan that still
+# has a question after the answer asks again, at most 2 more times.
+id: ticket-to-merge-request
+title: Ticket to merge request
 steps:
   baseline: { kind: gate, gates: project, record: baseline, timeout: 30m }
   plan:
@@ -48,6 +48,7 @@ steps:
     kind: human
     question: "Approve the plan for {{ticket.id}}, {{ticket.title}}?\n{{plan.summary}}\nSteps: {{plan.steps}}\nRisks: {{plan.risks}}\n{{browsing.text}}Protected files this plan lists: {{protected.files}}\nFailing before this change, with no test report to tell old failures from new ones: {{baseline.unchecked}}"
     timeout: 7d
+    auto: unprotected
   replan: { kind: agent, agent: replanner, in: [plan, approve], out: *Plan, revises: plan, retries: 2, backoff: 30s }
   protect: { kind: human, question: "{{ticket.id}}, {{ticket.title}}: the change touches protected files the plan did not list: {{verify.askProtected}}\nAllow them?", timeout: 7d }
   protectCheck: { kind: human, question: "{{ticket.id}}, {{ticket.title}}: after the fixes the change touches protected files the plan did not list: {{recheck.askProtected}}\nAllow them?", timeout: 7d }
@@ -109,7 +110,11 @@ steps:
 flow:
   - baseline
   - plan
-  - branch: { on: plan.needs_input, cases: { true: [clarify, refine], false: [] } }
+  - branch:
+      on: plan.needs_input
+      cases:
+        true: [clarify, { loop: { step: refine, onFail: clarify, max: 2, until: { field: refine.needs_input, op: eq, value: false } } }]
+        false: []
   - loop: { step: approve, onFail: replan, max: 2, until: { field: approve.choice, op: eq, value: approve } }
   - implement
   - loop: { step: verify, onFail: fix, max: 2, asks: [{ gate: verify, step: protect, when: { field: verify.askProtected, op: notEmpty } }] }

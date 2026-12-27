@@ -15,7 +15,7 @@ const tokens = (v) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `${Mat
 
 // name, explainer, how it is counted, the name it had, and how it is written
 // when that is not `convey stats`' own text.
-const MEASURES = {
+const METRICS = {
   deliveryRate: ["Delivered", "Finished with a merge request for you to look at.",
     "Delivered runs, out of runs that were delivered, failed or stopped for a person. Cancelled runs are left out.", "Delivery rate"],
   mergedRate: ["Merged", "Merge requests that were accepted.",
@@ -62,7 +62,7 @@ const all = new Set();
 /** Outcomes whose tickets the reader opened or closed, against how they start. */
 const turned = new Set();
 
-export function measuresQuery() {
+export function metricsQuery() {
   return `/api/measures?${new URLSearchParams(Object.entries(chosen).filter(([, v]) => v))}`;
 }
 
@@ -136,14 +136,14 @@ function roving(chart, which = "[data-tip]") {
   return chart;
 }
 
-export function measuresPage(data, reload) {
+export function metricsPage(data, reload) {
   hide();
   if (!data.total) return [h("p", {}, "No runs yet. Start one with convey run.")];
 
   const version = (id) => data.versions.find((v) => v.id === (id ?? "unpinned"));
   const date = (at) => new Date(at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   const nameOf = (id) => `Version ${version(id).number}`;
-  const written = (name, cell) => (cell.value === null || !MEASURES[name][4] ? cell.text : MEASURES[name][4](cell.value));
+  const written = (name, cell) => (cell.value === null || !METRICS[name][4] ? cell.text : METRICS[name][4](cell.value));
   const about = (run) => `Ticket ${run.ticket}, ${run.project}. ${OUTCOMES[outcome(run)][0]}. Started ${date(run.createdAt)} on ${nameOf(run.definitions).toLowerCase()}. `
     + `${run.durationMs === null ? "Not finished yet" : `${mins(run.durationMs)} in all`}, ${mins(run.gateWaitMs)} waiting for you, ${usd(run.costUsd)}.`;
 
@@ -193,13 +193,13 @@ export function measuresPage(data, reload) {
   };
 
   const how = (name) => {
-    const [title, , counted, was] = MEASURES[name];
+    const [title, , counted, was] = METRICS[name];
     const cell = data.measures[name];
     return tipped(h("button", { type: "button", class: "how", id: `how-${name}`, "aria-label": `How ${title} is counted` }, "i"),
       `${title}: how it is counted`, `${counted} Also called ${was}. convey stats: ${cell.text}.`);
   };
-  const tile = (name) => (marks.push({ id: `m-${name}`, title: MEASURES[name][0], level: 2 }), h("div", { class: "tile", id: `m-${name}`, tabindex: "-1", "data-jump": "", "data-measure": name },
-    h("h3", {}, MEASURES[name][0]), how(name), h("b", {}, written(name, data.measures[name])), h("p", {}, MEASURES[name][1])));
+  const tile = (name) => (marks.push({ id: `m-${name}`, title: METRICS[name][0], level: 2 }), h("div", { class: "tile", id: `m-${name}`, tabindex: "-1", "data-jump": "", "data-measure": name },
+    h("h3", {}, METRICS[name][0]), how(name), h("b", {}, written(name, data.measures[name])), h("p", {}, METRICS[name][1])));
   const question = (key, title, big, line, chart, names) => (marks.push({ id: `q-${key}`, title, level: 1 }), h("section", { class: "q", id: `q-${key}`, tabindex: "-1", "data-jump": "" },
     h("h2", {}, title),
     h("div", { class: "qb" }, h("div", {}, h("div", { class: "big" }, big), h("p", { class: "muted" }, line)), chart),
@@ -331,7 +331,7 @@ export function measuresPage(data, reload) {
         : files.length > 6
           ? fold("changed-files", `${files.length} files changed in factory/`, h("ul", {}, files.map((f) => h("li", {}, f.replace(/^factory\//, "")))))
           : h("p", { class: "muted" }, `Files changed in factory/: ${files.map((f) => f.replace(/^factory\//, "")).join(", ")}.`));
-    const rows = Object.entries(MEASURES).map(([name, [title, explainer, counted, was]]) => {
+    const rows = Object.entries(METRICS).map(([name, [title, explainer, counted, was]]) => {
       const [a, b] = [older.measures[name], newer.measures[name]];
       const top = name.endsWith("Rate") ? 1 : Math.max(a.value ?? 0, b.value ?? 0) || 1;
       const at = (value) => `${(value / top) * 100}%`;
