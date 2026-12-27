@@ -45,10 +45,10 @@ test("a box carries its ticket's number and its card's colour", () => {
   assert.deepEqual(["stop", "pr", "line", "building"].map((state) => boxTone({ state })), ["stop", "yours", "idle", ""]);
 });
 
-test("the belt's +N marker has its own class, apart from the Measures button's .more", () => {
+test("the belt's +N marker has its own class, apart from the Metrics button's .more", () => {
   const css = readFileSync(new URL("../page/style.css", import.meta.url), "utf8");
   const shared = css.match(/(^|[\s,}])\.more\s*[,{][^}]*}/g) ?? [];
-  assert.ok(shared.length > 0, "the Measures button keeps its .more rule");
+  assert.ok(shared.length > 0, "the Metrics button keeps its .more rule");
   for (const rule of shared) assert.doesNotMatch(rule, /position:\s*absolute/, rule);
   assert.match(css, /\.belt-more\s*\{[^}]*position:\s*absolute/);
   const belt = readFileSync(new URL("../page/belt.js", import.meta.url), "utf8");

@@ -1,4 +1,4 @@
-// What the Measures charts leave folded, so that many runs stay readable. No DOM here, so the tests can import it.
+// What the Metrics charts leave folded, so that many runs stay readable. No DOM here, so the tests can import it.
 
 /** The runs a bar chart starts with. */
 export const NEWEST = 15;

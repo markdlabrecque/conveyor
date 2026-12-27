@@ -71,10 +71,10 @@ test("a finished run's per-step numbers match convey stats for that run", async 
   for (const [id, numbers] of Object.entries(stats)) {
     assert.equal(page.steps[id].status, "succeeded", id);
     assert.equal(String(page.steps[id].executions), numbers.executions, id);
-    for (const name of STEP_COLUMNS) assert.equal(page.steps[id].measures[name].text, numbers[name], `${id} ${name}`);
+    for (const name of STEP_COLUMNS) assert.equal(page.steps[id].metrics[name].text, numbers[name], `${id} ${name}`);
   }
   // The stand-in model states what a plan costs.
-  assert.equal(page.steps.plan.measures.costUsd.text, "$0.0100");
+  assert.equal(page.steps.plan.metrics.costUsd.text, "$0.0100");
   assert.equal(page.steps.verify.executions, 2);
   assert.deepEqual([page.run.state, page.current], ["delivered", null]);
 });
@@ -82,10 +82,10 @@ test("a finished run's per-step numbers match convey stats for that run", async 
 // Intent: FOUN-85's "Figures must match convey stats" and "a comparison of two
 // versions by number and date, defaulting to the newest two, that says what
 // changed and warns when they share no ticket".
-test("the measures page compares the two newest versions, matching convey stats --compare", async () => {
+test("the metrics page compares the two newest versions, matching convey stats --compare", async () => {
   const printed = box.cli(["stats", "--compare", first, second]);
   assert.equal(printed.code, 0, printed.err);
-  const data = await get("/api/measures");
+  const data = await get("/api/metrics");
   const { older, newer } = data.compare;
   assert.deepEqual(data.versions.map((v: any) => [v.number, v.id, v.subject]),
     [[1, first, "feat: use agents for greeter"], [2, second, "feat: ask for smaller plans"]]);
@@ -96,28 +96,28 @@ test("the measures page compares the two newest versions, matching convey stats 
   let compared = 0;
   for (const line of printed.out.split("\nsteps\n")[0]!.split("\n")) {
     const row = /^    (\S+)\s+(\S+)\s+(\S+)$/.exec(line);
-    if (!row || !(row[1]! in older.measures)) continue;
-    assert.deepEqual([older.measures[row[1]!].text, newer.measures[row[1]!].text], [row[2], row[3]], row[1]);
+    if (!row || !(row[1]! in older.metrics)) continue;
+    assert.deepEqual([older.metrics[row[1]!].text, newer.metrics[row[1]!].text], [row[2], row[3]], row[1]);
     compared++;
   }
   assert.equal(compared, 14);
   // Two of the first commit's runs: one delivered, one gave up.
-  assert.deepEqual([older.measures.deliveryRate.text, newer.measures.deliveryRate.text], ["50%", "100%"]);
+  assert.deepEqual([older.metrics.deliveryRate.text, newer.metrics.deliveryRate.text], ["50%", "100%"]);
 });
 
-/** The blocks `convey stats` prints under one heading: a group's line, then its measures. */
+/** The blocks `convey stats` prints under one heading: a group's line, then its metrics. */
 const printedBlocks = (args: string[], heading: "runs" | "steps") => {
   const printed = box.cli(["stats", ...args]);
   assert.equal(printed.code, 0, printed.err);
-  const blocks: { group: string; measures: { [name: string]: string } }[] = [];
+  const blocks: { group: string; metrics: { [name: string]: string } }[] = [];
   let section = "";
   for (const line of printed.out.split("\n")) {
     if (line === "runs" || line === "steps") section = line;
     else if (section !== heading) continue;
-    else if (/^  \S/.test(line)) blocks.push({ group: line.trim(), measures: {} });
+    else if (/^  \S/.test(line)) blocks.push({ group: line.trim(), metrics: {} });
     else {
       const row = /^    (\S+)\s+(\S+)$/.exec(line);
-      if (row) blocks.at(-1)!.measures[row[1]!] = row[2]!;
+      if (row) blocks.at(-1)!.metrics[row[1]!] = row[2]!;
     }
   }
   return blocks;
@@ -127,18 +127,18 @@ const printedBlocks = (args: string[], heading: "runs" | "steps") => {
 // averages. Figures must match convey stats" and "today's per-step averages
 // kept in a folded table".
 test("each run's own figures and the per-step averages match convey stats", async () => {
-  const data = await get("/api/measures");
+  const data = await get("/api/metrics");
   assert.deepEqual(data.runs.map((r: any) => [r.ticket, r.state]), [["GR-2", "delivered"], ["GR-3", "needs_person"], ["GR-4", "delivered"]]);
   const money = (v: number) => `$${v.toFixed(4)}`;
   const time = (ms: number) => (ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`);
   const share = ([part, whole]: number[]) => (whole ? `${((part! / whole) * 100).toFixed(0)}%` : "-");
   for (const run of data.runs) {
-    const [{ measures } = assert.fail("no block")] = printedBlocks(["--run", run.runId], "runs");
+    const [{ metrics } = assert.fail("no block")] = printedBlocks(["--run", run.runId], "runs");
     assert.deepEqual(
       [money(run.costUsd), String(run.inputTokens), String(run.outputTokens), time(run.durationMs), time(run.gateWaitMs),
         String(run.fixRounds), String(run.ruleBlocks), String(run.unstableGates), share(run.firstGates), share(run.reviews)],
       ["costUsd", "inputTokens", "outputTokens", "durationMs", "gateWaitMs", "fixRounds", "ruleBlocks", "unstableGates",
-        "verifyFirstTryRate", "reviewBlockRate"].map((name) => measures[name]),
+        "verifyFirstTryRate", "reviewBlockRate"].map((name) => metrics[name]),
       run.ticket);
     assert.ok(run.checked && run.workingMs > 0 && run.workingMs + run.gateWaitMs <= run.durationMs, run.ticket);
   }
@@ -149,15 +149,15 @@ test("each run's own figures and the per-step averages match convey stats", asyn
   assert.equal(data.steps.length, steps.length);
   for (const row of data.steps) {
     const block = steps.find((b) => b.group === `workflow=${row.workflow} step=${row.step}`);
-    for (const name of STEP_COLUMNS) assert.equal(row.measures[name].text, block?.measures[name], `${row.step} ${name}`);
+    for (const name of STEP_COLUMNS) assert.equal(row.metrics[name].text, block?.metrics[name], `${row.step} ${name}`);
   }
 });
 
 // Intent: FOUN-85's "filters for project and kind of work".
 test("the project and kind of work filters leave only their runs", async () => {
   const counts = async (query: string) => {
-    const data = await get(`/api/measures?${query}`);
-    return [data.runs.length, data.compare.older.runs + data.compare.newer.runs, data.measures.deliveryRate.text];
+    const data = await get(`/api/metrics?${query}`);
+    return [data.runs.length, data.compare.older.runs + data.compare.newer.runs, data.metrics.deliveryRate.text];
   };
   assert.deepEqual(await counts("project=greeter&kind=new"), [3, 3, "67%"]);
   assert.deepEqual(await counts("kind=revision"), [0, 0, "-"]);
@@ -171,8 +171,17 @@ test("a run page asked for by a ticket id shows that ticket's newest run, and an
   assert.equal((await fetch(new URL("/api/runs/GR-999", view.url))).status, 404);
 });
 
+// Intent: CNV-90: the page and its API are called Metrics; an old #/measures link opens it and the old API is gone.
+test("the Metrics tab links to #/metrics, #/measures is sent there, and /api/measures is no longer answered", async () => {
+  const html = readFileSync(new URL("../page/index.html", import.meta.url), "utf8");
+  assert.match(html, /<a href="#\/metrics" id="nav-metrics">Metrics<\/a>/);
+  const app = readFileSync(new URL("../page/app.js", import.meta.url), "utf8");
+  assert.match(app, /if \(location\.hash === "#\/measures"\) history\.replaceState\(null, "", "#\/metrics"\);/);
+  assert.equal((await fetch(new URL("/api/measures", view.url))).status, 404);
+});
+
 test("a commit with no runs is refused with the reason", async () => {
-  const response = await fetch(new URL(`/api/measures?older=${first}&newer=ffffffff`, view.url));
+  const response = await fetch(new URL(`/api/metrics?older=${first}&newer=ffffffff`, view.url));
   assert.equal(response.status, 400);
   assert.match((await response.json() as { error: string }).error, /no runs at definitions commit "ffffffff"/);
 });

@@ -1,5 +1,5 @@
-// The Measures page: four questions, each with its own chart. The averages and
-// the text of every measure are the server's, counted as `convey stats` counts
+// The Metrics page: four questions, each with its own chart. The averages and
+// the text of every metric are the server's, counted as `convey stats` counts
 // them; the charts draw each run's own figures. Text reaches the page through
 // textContent alone.
 import { newestRuns, outcome, resultRows } from "./clutter.js";
@@ -63,7 +63,7 @@ const all = new Set();
 const turned = new Set();
 
 export function metricsQuery() {
-  return `/api/measures?${new URLSearchParams(Object.entries(chosen).filter(([, v]) => v))}`;
+  return `/api/metrics?${new URLSearchParams(Object.entries(chosen).filter(([, v]) => v))}`;
 }
 
 function h(tag, attributes = {}, ...children) {
@@ -194,12 +194,12 @@ export function metricsPage(data, reload) {
 
   const how = (name) => {
     const [title, , counted, was] = METRICS[name];
-    const cell = data.measures[name];
+    const cell = data.metrics[name];
     return tipped(h("button", { type: "button", class: "how", id: `how-${name}`, "aria-label": `How ${title} is counted` }, "i"),
       `${title}: how it is counted`, `${counted} Also called ${was}. convey stats: ${cell.text}.`);
   };
-  const tile = (name) => (marks.push({ id: `m-${name}`, title: METRICS[name][0], level: 2 }), h("div", { class: "tile", id: `m-${name}`, tabindex: "-1", "data-jump": "", "data-measure": name },
-    h("h3", {}, METRICS[name][0]), how(name), h("b", {}, written(name, data.measures[name])), h("p", {}, METRICS[name][1])));
+  const tile = (name) => (marks.push({ id: `m-${name}`, title: METRICS[name][0], level: 2 }), h("div", { class: "tile", id: `m-${name}`, tabindex: "-1", "data-jump": "", "data-metric": name },
+    h("h3", {}, METRICS[name][0]), how(name), h("b", {}, written(name, data.metrics[name])), h("p", {}, METRICS[name][1])));
   const question = (key, title, big, line, chart, names) => (marks.push({ id: `q-${key}`, title, level: 1 }), h("section", { class: "q", id: `q-${key}`, tabindex: "-1", "data-jump": "" },
     h("h2", {}, title),
     h("div", { class: "qb" }, h("div", {}, h("div", { class: "big" }, big), h("p", { class: "muted" }, line)), chart),
@@ -295,7 +295,7 @@ export function metricsPage(data, reload) {
           `${usd(r.costUsd)}${r.durationMs === null ? " so far" : ""}`, about(r))))),
         h("div", { class: "ends" }, h("span", {}, `Older: ${date(shown[0].createdAt)}`), h("span", {}, `Newer: ${date(shown.at(-1).createdAt)}`)));
     });
-    return question("cost", "What does it cost?", written("costUsd", data.measures.costUsd), "for an average finished run, at list price.",
+    return question("cost", "What does it cost?", written("costUsd", data.metrics.costUsd), "for an average finished run, at list price.",
       chart, ["costUsd", "inputTokens", "outputTokens"]);
   }
 
@@ -332,7 +332,7 @@ export function metricsPage(data, reload) {
           ? fold("changed-files", `${files.length} files changed in factory/`, h("ul", {}, files.map((f) => h("li", {}, f.replace(/^factory\//, "")))))
           : h("p", { class: "muted" }, `Files changed in factory/: ${files.map((f) => f.replace(/^factory\//, "")).join(", ")}.`));
     const rows = Object.entries(METRICS).map(([name, [title, explainer, counted, was]]) => {
-      const [a, b] = [older.measures[name], newer.measures[name]];
+      const [a, b] = [older.metrics[name], newer.metrics[name]];
       const top = name.endsWith("Rate") ? 1 : Math.max(a.value ?? 0, b.value ?? 0) || 1;
       const at = (value) => `${(value / top) * 100}%`;
       const both = a.value !== null && b.value !== null;
@@ -365,7 +365,7 @@ export function metricsPage(data, reload) {
       [...runs].reverse().map((r) => [h("a", { href: `#/runs/${r.runId}` }, r.ticket), r.project, String(version(r.definitions).number), OUTCOMES[outcome(r)][0],
         r.durationMs === null ? "–" : mins(r.durationMs), mins(r.gateWaitMs), usd(r.costUsd), String(r.fixRounds), date(r.createdAt)]))),
     fold("per-step", "Per step, average per execution", { toc: true }, table(["Workflow", "Step", ...Object.values(STEP_COLUMNS)],
-      data.steps.map((s) => [s.workflow, s.step, ...Object.keys(STEP_COLUMNS).map((m) => s.measures[m].text)]))),
+      data.steps.map((s) => [s.workflow, s.step, ...Object.keys(STEP_COLUMNS).map((m) => s.metrics[m].text)]))),
   ];
   const filters = h("div", { class: "filters" },
     segment("Project", "project", projects),
@@ -374,7 +374,7 @@ export function metricsPage(data, reload) {
   return [tableOfContents(marks), filters, ...rest];
 }
 
-/** One link per part the page drew. A jump stays on #/measures, so the timed redraw keeps it: the place and the focus both hold. */
+/** One link per part the page drew. A jump stays on #/metrics, so the timed redraw keeps it: the place and the focus both hold. */
 function tableOfContents(marks) {
   const link = ({ id, title }) => h("a", { href: JUMP_HREF, "data-to": id, id: `toc-${id}` }, title);
   const nav = h("nav", { class: "toc", "aria-label": "On this page" },
