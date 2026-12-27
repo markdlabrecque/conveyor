@@ -13,7 +13,7 @@ export { git, mergeTree, revParse } from "./git.ts";
 export { alive, processStart } from "./process.ts";
 export type * from "./journal.ts";
 export { LINKS_RUN } from "./journal.ts";
-export { addLinks, openLinks, removeLinks, resolveTicket, waitsFor } from "./links.ts";
+export { addLinks, openLinks, removeLinks, resolveTicket, UNDER_WAY_NOTE, underWay, waitsFor } from "./links.ts";
 export type { Link, TicketRef } from "./links.ts";
 export { loadDefinitions } from "./load.ts";
 export type { Loaded } from "./load.ts";

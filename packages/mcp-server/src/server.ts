@@ -2,7 +2,7 @@
 // definition changes only through a git commit, which definitions_validate reads.
 import { fromJsonSchema, McpServer, ResourceNotFoundError, ResourceTemplate, type ServerContext } from "@modelcontextprotocol/server";
 import {
-  addLinks, answerWaiting, bothNames, byEitherName, LINKS_RUN, openLinks, removeLinks,
+  addLinks, answerWaiting, bothNames, byEitherName, LINKS_RUN, openLinks, removeLinks, UNDER_WAY_NOTE, underWay,
   compare, GROUPS, loadDefinitions, parseSince, parseTraceparent, standing, stats, validate, ValidationError, VERSION, workflowOf, workflowsOf, workflowTitle,
   type Definitions, type Group, type RunRow, type Ticket,
 } from "@conveyor/kernel";
@@ -242,7 +242,10 @@ export function createServer({ engine, root, scheduler, check }: Conveyor): McpS
     "ticket_link",
     "Make a ticket wait for others: its new runs do not start until it no longer does. Self-links, cycles and a delivered ticket are refused.",
     LINK, false,
-    async ({ ticket, after }) => addLinks(engine.store, (await definitions()).definitions, ticket, after, "mcp"),
+    async ({ ticket, after }) => {
+      const { added, already } = await addLinks(engine.store, (await definitions()).definitions, ticket, after, "mcp");
+      return { added, already, ...(added.length && await underWay(engine.store, added[0]!.blocked) && { note: UNDER_WAY_NOTE }) };
+    },
   );
   tool<{ ticket: string; after: string[] }>(
     "ticket_unlink", "Make a ticket no longer wait for these tickets.", LINK, false,

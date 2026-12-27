@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
-  addLinks, LINKS_RUN, loadDefinitions, openLinks, removeLinks, resolveTicket, Scheduler, SqliteJournal, waitsFor,
+  addLinks, LINKS_RUN, loadDefinitions, openLinks, removeLinks, resolveTicket, Scheduler, SqliteJournal, underWay, waitsFor,
   type Definitions, type Event, type Project,
 } from "@conveyor/kernel";
 import { scratch } from "./scratch.ts";
@@ -147,5 +147,23 @@ test("a released run whose target branch cannot be read is parked, then starts f
   assert.equal(events.find((e) => e.type === "run.based")?.payload.baseCommit, newest);
   assert.ok(events.findIndex((e) => e.type === "run.based") < events.findIndex((e) => e.type === "run.started"));
   assert.equal(git(greeter, "rev-parse", "HEAD"), newest);
+  await store.close();
+});
+
+test("cancel(runId, undefined, relink) names the tickets in run.cancel_requested; underWay is true only for an unfinished started run", async () => {
+  const box = sandbox();
+  const { store, engine, create } = library(box);
+  const runId = await create("greeter", { id: "GRT-2" });
+  const blocked = { project: "greeter", ticket: "GRT-2" };
+  assert.equal(await underWay(store, blocked), false, "queued and never started");
+  await store.append(runId, { type: "run.started" });
+  assert.equal(await underWay(store, blocked), true);
+  assert.equal(await underWay(store, { project: "greeter", ticket: "GRT-3" }), false);
+  assert.equal(await engine.cancel(runId, undefined, ["GRT-1"]), "cancelled");
+  assert.deepEqual((await store.events(runId)).find((e) => e.type === "run.cancel_requested")?.payload, { relink: ["GRT-1"] });
+  assert.equal(await underWay(store, blocked), false, "finished");
+  const plain = await create("greeter", { id: "GRT-4" });
+  await engine.cancel(plain);
+  assert.deepEqual((await store.events(plain)).find((e) => e.type === "run.cancel_requested")?.payload, {});
   await store.close();
 });

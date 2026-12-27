@@ -6,6 +6,7 @@ import { resolve } from "node:path";
 import {
   allowLine, answerWaiting, listedProtected, PLAN_STEP, plannedFiles,
   BACKOFF_FROM, backoff, bothNames, byEitherName, git, hasEitherName, otherTicketPrefix, projectTicketNumber, pagesOf, type BrowserOutput, type Json, hashOf, history, loadDefinitions, redact, repoPath, type ChangeRequest, type Engine, type Event, type Forge, type GateRow, type OpenGate, planId, standing as runStanding,
+  LINKS_RUN, openLinks, ticketMatches, waitsFor, type Link,
   type PollHealth, type Project, type ReviewForge, type RuleResult, type RunRow, type Scheduler, type Ticket, type TicketComment, type TicketSource,
 } from "@conveyor/kernel";
 import { meansCommand, parseCommand, readCommands, readTrusted, type Given } from "./commands.ts";
@@ -92,6 +93,19 @@ const scopeOf = (label: string): string | null => (label.includes("::") ? label.
 const replacedBy = (project: Project, add: string[]): string[] => {
   const scopes = new Set(add.map(scopeOf).filter((s) => s !== null));
   return Object.values(project.tracking?.labels ?? {}).flatMap((change) => change?.add ?? []).filter((l) => !add.includes(l) && scopes.has(scopeOf(l)!));
+};
+
+/** Ticket ids as a sentence lists them: "A", "A and B", "A, B and C". */
+const listed = (ids: string[]): string => (ids.length > 1 ? `${ids.slice(0, -1).join(", ")} and ${ids.at(-1)}` : ids[0] ?? "");
+
+/** The branch a run delivered to, or undefined when it delivered none. */
+const deliveredBranch = (events: Event[]): string | undefined =>
+  (events.findLast((e) => e.type === "step.finished" && e.payload.kind === "deliver" && e.payload.status === "succeeded")?.payload.output as { branch?: string } | undefined)?.branch;
+
+/** The tickets a run was cancelled for because a link was added after it started, or undefined when it was not. */
+const relinked = (events: Event[]): string[] | undefined => {
+  const relink = events.findLast((e) => e.type === "run.cancel_requested")?.payload?.relink;
+  return Array.isArray(relink) && relink.length ? relink.map(String) : undefined;
 };
 
 /** The scoped labels that say a run is under way: they go when it is cancelled or its ticket is closed. */
@@ -317,6 +331,7 @@ export class Intake {
     }
     await each(open, (run: RunRow) => this.#follow(run, project, tracker, loaded));
     await each((await runs()).filter((r) => r.state === "delivered" && !isRevision(r.workflow)), (run: RunRow) => this.#settle(run, project, tracker));
+    await this.#release(project, tracker, loaded);
     const latest = new Map((await runs()).filter((r) => !isRevision(r.workflow)).sort((a, b) => a.createdAt - b.createdAt).map((r) => [r.ticket, r]));
     await each([...latest.values()].filter((r) => r.state === "needs_person" || r.state === "failed"), (run: RunRow) => this.#closed(run, project, tracker));
     const ready: string[] = [];
@@ -362,6 +377,7 @@ export class Intake {
       return;
     }
     if (await this.#undeliverable(run, tracker)) return;
+    await this.#waits(run.runId, run.ticket, project, tracker);
     await this.#tell(run, project, tracker);
     const openGate = async () => runStanding(await engine.store.events(run.runId)).gate;
     let gate = await openGate();
@@ -686,6 +702,17 @@ export class Intake {
     const ends = events.filter((e) => e.type === "run.finished");
     const key = ends.length > 1 ? `${run.runId}:${ends.at(-1)!.seq}` : run.runId;
     const found = await tracker.source.get(run.ticket);
+    // A run cancelled because its ticket was linked after it started goes back to waiting, with nothing for a person to do.
+    const relink = relinked(events);
+    if (found && run.state === "cancelled" && relink) {
+      await tracker.source.comment(run.ticket, `Cancelled because this ticket now waits for ${listed(relink)}. It goes back to waiting; nothing needs doing.`, key);
+      await tracker.source.setLabels(run.ticket, {
+        add: found.open && !hasEitherName(found.ticket.labels, tracker.label) ? [tracker.label] : [],
+        remove: carried(found.ticket.labels, [LABELS.running, LABELS.approval, LABELS.review, LABELS.needsPerson, ...startStages(project)]),
+      });
+      await engine.store.append(run.runId, { type: "ticket.reported", payload: { state: run.state, relink } });
+      return;
+    }
     // A merge with no agent is unasked, so it is told only where it needs a person, which #follow does.
     if (found && run.workflow !== CATCH_UP) {
       if (isRevision(run.workflow)) {
@@ -714,6 +741,100 @@ export class Intake {
       if (run.state === "delivered") await this.#moment(run.ticket, "review", found.ticket.labels, project, tracker);
     }
     await engine.store.append(run.runId, { type: "ticket.reported", payload: { state: run.state } });
+  }
+
+  /** Every run of a ticket of this project, under either name of each. */
+  async #runsOf(project: Project | string, ticket: string): Promise<RunRow[]> {
+    const ids = bothNames(typeof project === "string" ? project : project.id);
+    return (await this.#options.engine.store.runs()).filter((r) => ids.includes(r.project) && ticketMatches(r, ticket));
+  }
+
+  /**
+   * Releases this project's tickets whose blockers were merged or closed, and cancels a run whose ticket was linked
+   * after it started to a blocker still open. Every blocker is looked at before anything is cancelled, so a late link
+   * to a blocker already done is released and leaves the run alone. A blocker that cannot be looked at stays blocking.
+   */
+  async #release(project: Project, tracker: Tracker, loaded: Awaited<ReturnType<typeof loadDefinitions>>): Promise<void> {
+    const { engine, owns } = this.#options;
+    const events = await engine.store.events(LINKS_RUN);
+    const mine = openLinks(events).filter((l) => bothNames(project.id).includes(l.blocked.project) && owns(l.blocked.ticket, project));
+    const open: Link[] = [];
+    for (const link of mine) {
+      try {
+        const state = await this.#blockerState(link, loaded, project);
+        if (state === "open") open.push(link);
+        else if (state !== "unknown") await this.#linkDone(link, state, project, tracker);
+      } catch (error) {
+        this.#ticketFailed(project, link.blocked.ticket, (error as Error).message);
+      }
+    }
+    const key = (l: Link) => JSON.stringify([l.blocked.project, l.blocked.ticket, l.blocker.project, l.blocker.ticket]);
+    const addedAt = (link: Link) => events.findLast((e) => e.type === "link.added" && key(e.payload as unknown as Link) === key(link))?.at ?? 0;
+    for (const ticket of new Set(open.map((l) => l.blocked.ticket))) {
+      try {
+        const links = open.filter((l) => l.blocked.ticket === ticket);
+        for (const run of await this.#runsOf(project, ticket)) {
+          if (run.finishedAt !== null || isRevision(run.workflow)) continue;
+          const started = (await engine.store.events(run.runId)).find((e) => e.type === "run.started");
+          if (!started) continue;
+          // A link older than the run's start, as with a retried run, cancels nothing.
+          const relink = links.filter((l) => addedAt(l) > started.at).map((l) => l.blocker.ticket);
+          if (relink.length) await engine.cancel(run.runId, undefined, relink);
+        }
+      } catch (error) {
+        this.#ticketFailed(project, ticket, (error as Error).message);
+      }
+    }
+  }
+
+  /** How a blocker stands: merged by Conveyor, closed, open, or unknown (no tracker has it), which is told in health. */
+  async #blockerState(link: Link, loaded: Awaited<ReturnType<typeof loadDefinitions>>, project: Project): Promise<"merged" | "closed" | "open" | "unknown"> {
+    const { engine } = this.#options;
+    const { blocked, blocker } = link;
+    const runs = (await this.#runsOf(blocker.project, blocker.ticket)).filter((r) => !isRevision(r.workflow));
+    for (const run of runs) {
+      if ((await engine.store.events(run.runId)).some((e) => e.type === "change.outcome" && e.payload.state === "merged")) return "merged";
+    }
+    const unknown = (why: string) => {
+      this.#ticketFailed(project, blocked.ticket, `waits for ${blocker.ticket}, ${why}`);
+      return "unknown" as const;
+    };
+    // A paused project's tracker is still asked about its tickets.
+    const other = byEitherName(loaded.definitions.projects, blocker.project);
+    const theirs = other ? this.#options.tracker(other) : null;
+    if (!theirs) return unknown("which no tracker of Conveyor's watches");
+    const found = await theirs.source.get(blocker.ticket);
+    if (!found) return unknown("which its tracker no longer has");
+    if (found.open) return "open";
+    for (const run of runs.filter((r) => r.state === "delivered")) {
+      const branch = deliveredBranch(await engine.store.events(run.runId));
+      if (branch && (await theirs.forge.findChangeRequest(branch))?.state === "merged") return "merged";
+    }
+    return "closed";
+  }
+
+  /** The blocker is done: a close without a merge is told on the waiting ticket, the link is closed, and its runs are looked at again. */
+  async #linkDone(link: Link, how: "merged" | "closed", project: Project, tracker: Tracker): Promise<void> {
+    const { engine, scheduler } = this.#options;
+    const { blocked, blocker } = link;
+    if (how === "closed") {
+      await tracker.source.comment(blocked.ticket, `No longer waiting for ${blocker.ticket}: it was closed without a Conveyor merge.${mention(project)}`, `links:${blocker.ticket}:closed`);
+    }
+    await engine.store.append(LINKS_RUN, { type: "link.done", payload: { blocked, blocker, how } });
+    for (const run of await this.#runsOf(project, blocked.ticket)) if (run.finishedAt === null) scheduler.submit(run.runId);
+  }
+
+  /** Tells the ticket of a run that has not started which tickets it waits for, once for each set of them. */
+  async #waits(runId: string, ticket: string, project: Project, tracker: Tracker): Promise<void> {
+    const { engine } = this.#options;
+    const list = waitsFor(openLinks(await engine.store.events(LINKS_RUN)), project.id, ticket).map((b) => b.ticket).sort();
+    if (!list.length) return;
+    const events = await engine.store.events(runId);
+    if (events.some((e) => e.type === "run.started" || e.type === "run.finished")) return;
+    const last = events.findLast((e) => e.type === "ticket.waits")?.payload.waitsFor as string[] | undefined;
+    if (last?.join(",") === list.join(",")) return;
+    await tracker.source.comment(ticket, `Waiting for ${listed(list)} before starting.`, `${runId}:waits:${hashOf(list.join(",")).slice(0, 16)}`);
+    await engine.store.append(runId, { type: "ticket.waits", payload: { waitsFor: list } });
   }
 
   async #revisions(project: Project, ticket: string, branch: string): Promise<Revisions> {
@@ -1008,6 +1129,7 @@ export class Intake {
     const ticket = branch === firsts[0] ? found.ticket : { ...found.ticket, branch };
     const runId = await engine.createRun({ loaded, root, project: project.id, ticket });
     scheduler.submit(runId);
+    await this.#waits(runId, id, project, tracker);
     await this.#markRunning(id, found.ticket.labels, tracker);
     await this.#moment(id, "start", found.ticket.labels, project, tracker);
   }
