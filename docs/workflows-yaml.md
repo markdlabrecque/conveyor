@@ -1,9 +1,9 @@
 # Workflows in YAML
 
-A workflow may be written in YAML as well as TypeScript. YAML is data only: no code runs when it loads. Each document is
+YAML is the default form of a workflow, and TypeScript also loads. YAML is data only: no code runs when it loads. Each document is
 built through the same helpers as the TypeScript (`workflow`, `agent`, `gate`, `extend`, `withBrowser`, â€¦), so it
-becomes the same plain data, with the same defaults, and goes through the same checks. [workflows-yaml/](workflows-yaml/)
-holds a YAML twin of every shipped workflow; a test proves each loads to the same data as its `.ts` original.
+becomes the same plain data, with the same defaults, and goes through the same checks.
+The shipped workflows in `factory/workflows/` are examples.
 
 ## Files
 
@@ -23,7 +23,7 @@ type is not changed; `convey validate` reports it. Quote strings that hold `{{â€
 ## Copied into a project
 
 `convey project setup <id> --repo <path>` copies three defaults, `ticket-to-merge-request.yaml`,
-`careful-development.yaml` and `quick-merge-request.yaml` from [workflows-yaml/](workflows-yaml/), into
+`careful-development.yaml` and `quick-merge-request.yaml` from `factory/workflows/`, into
 `factory/workflows/<id>/`. They are copied as YAML, not TypeScript. It also writes `factory/projects/<id>.ts`, which names
 all three copies, with the standard copy as the default, the careful copy used for the `conveyor:careful` label and the
 quick copy for the `conveyor:quick` label. The standard copy is careful-development with two changes: its `approve` has
