@@ -1,7 +1,7 @@
-// The Measures page's table of contents (CNV-27). No DOM here, so the tests can import it.
+// The Metrics page's table of contents (CNV-27). No DOM here, so the tests can import it.
 
-/** Every jump link's href: the Measures route itself, so that the hash router never reads a jump as another page. */
-export const JUMP_HREF = "#/measures";
+/** Every jump link's href: the Metrics route itself, so that the hash router never reads a jump as another page. */
+export const JUMP_HREF = "#/metrics";
 
 /** Groups the marks the page drew, in order: each level-2 mark goes under the level-1 mark before it. Untitled and repeated ids are dropped. */
 export function contents(marks) {
