@@ -22,7 +22,7 @@ test("CNV-27: a jump link points at the Measures route, so the hash router stays
   assert.equal(JUMP_HREF, "#/measures");
 });
 
-// A small hand-made DOM: the repo has no jsdom. Only what measures.js calls while drawing.
+// A small hand-made DOM: the repo has no jsdom. Only what metrics.js calls while drawing.
 type Node = { tagName: string; attributes: Map<string, string>; children: (Node | string)[]; style: object; hidden?: boolean; open?: boolean };
 const element = (tag: string) => {
   const node = {
@@ -64,9 +64,9 @@ test("CNV-27: the Measures page opens with a link to every section and every mea
     addEventListener() {},
   });
   try {
-    const { measuresPage } = await import("../page/measures.js" as string);
+    const { metricsPage } = await import("../page/metrics.js" as string);
     const check = (runs: object[]) => {
-      const page = measuresPage(fixture(runs), () => {}) as Node[];
+      const page = metricsPage(fixture(runs), () => {}) as Node[];
       const [nav] = page;
       assert.equal(nav!.tagName, "NAV");
       assert.equal(nav!.attributes.get("class"), "toc");

@@ -211,7 +211,7 @@ test("a running run's position moves from step to step", { timeout: 60_000 }, as
 });
 
 test("the page needs nothing from outside this computer", async () => {
-  for (const path of ["/", "/app.js", "/now.js", "/measures.js", "/clutter.js", "/events.js", "/ask.js", "/answer.js", "/style.css", "/theme.js", "/polish.js", "/scroll.js"]) {
+  for (const path of ["/", "/app.js", "/now.js", "/metrics.js", "/clutter.js", "/events.js", "/ask.js", "/answer.js", "/style.css", "/theme.js", "/polish.js", "/scroll.js"]) {
     const response = await fetch(new URL(path, view.url));
     assert.equal(response.status, 200, path);
     assert.match(response.headers.get("content-security-policy")!, /^default-src 'self';/);

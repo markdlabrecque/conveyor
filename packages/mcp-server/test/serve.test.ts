@@ -339,7 +339,7 @@ test("serve --allow-host answers to that name's page, and keeps /mcp on loopback
   const url = await overHttp(t, box, ["--allow-host", name]);
   const host = `${name}:4680`;
   const origin = `https://${host}`;
-  for (const path of ["/", "/measures.js", "/api/runs", "/api/measures", "/api/ask"]) {
+  for (const path of ["/", "/metrics.js", "/api/runs", "/api/measures", "/api/ask"]) {
     assert.equal(await ask(url, path, { host }), 200, path);
     assert.equal(await ask(url, path, { host, origin }), 200, path);
     assert.equal(await ask(url, path, { host: "localhost" }), 200, path);
