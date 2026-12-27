@@ -4,7 +4,8 @@
 // restarted process neither starts nor tells anything twice.
 import { resolve } from "node:path";
 import {
-  BACKOFF_FROM, backoff, bothNames, byEitherName, git, hasEitherName, otherTicketPrefix, projectTicketNumber, pagesOf, type BrowserOutput, type Json, hashOf, history, loadDefinitions, protectedFiles, redact, repoPath, type ChangeRequest, type Engine, type Event, type Forge, type GateRow, type OpenGate, planId, standing as runStanding,
+  allowLine, answerWaiting, listedProtected, PLAN_STEP, plannedFiles,
+  BACKOFF_FROM, backoff, bothNames, byEitherName, git, hasEitherName, otherTicketPrefix, projectTicketNumber, pagesOf, type BrowserOutput, type Json, hashOf, history, loadDefinitions, redact, repoPath, type ChangeRequest, type Engine, type Event, type Forge, type GateRow, type OpenGate, planId, standing as runStanding,
   type PollHealth, type Project, type ReviewForge, type RuleResult, type RunRow, type Scheduler, type Ticket, type TicketComment, type TicketSource,
 } from "@conveyor/kernel";
 import { meansCommand, parseCommand, readCommands, readTrusted, type Given } from "./commands.ts";
@@ -29,21 +30,12 @@ export const NO_PLAN_REVIEW_LABEL = "conveyor:no-plan-review";
 /** What was decided about the label for one visit of the plan's gate, as the journal holds it. */
 export interface FastDecision { outcome: "given" | "kept"; reason?: string; by?: string; label: string }
 
-/** The plan's gate, and the two gates that ask about a protected file the plan did not list. */
-export const PLAN_STEP = "approve";
+/** The plan's gate (kept in the kernel's answer.ts), and the two gates that ask about a protected file the plan did not list. */
+export { allowLine, PLAN_STEP };
 export const PROTECT_STEPS: readonly string[] = ["protect", "protectCheck"];
 
-/** The files the newest plan lists. */
-function plannedFiles(events: Event[]): string[] {
-  const plan = runStanding(events).plan?.output as { files?: unknown } | null | undefined;
-  return Array.isArray(plan?.files) ? plan.files.filter((f): f is string => typeof f === "string") : [];
-}
-
 /** The protected files the newest plan lists, found by code with the rules' own matcher: never a model. */
-export const plannedProtected = (project: Project, events: Event[]): string[] => protectedFiles(project.rules ?? {}, plannedFiles(events));
-
-/** The line that allows exactly these files, in the form an approval's comment carries it. */
-export const allowLine = (files: readonly string[]): string => `allow: ${files.join(", ")}`;
+export const plannedProtected = (project: Project, events: Event[]): string[] => listedProtected(project.rules, events);
 
 /** How long a repository the token was not given waits before it is asked about again. */
 export const RECHECK_MS = 60_000;
@@ -235,7 +227,7 @@ export class Intake {
     const { engine, scheduler } = this.#options;
     const found = await this.#pageGate(runId, identity, await loadDefinitions(this.#options.root));
     if ("refused" in found) return found;
-    const { run, gate, tracker, approver, allows } = found;
+    const { run, gate, tracker, approver, project } = found;
     const stale = (reason: string): PageRefusal => ({ refused: 409, reason });
     if (plan !== planId(run, gate)) return stale("That plan is no longer the one waiting; reload the page.");
     // The ticket may have been closed, or taken back from Conveyor, since the last poll.
@@ -243,14 +235,13 @@ export class Intake {
     if (!ticket?.open || ![tracker.label, LABELS.running, LABELS.approval].some((l) => hasEitherName(ticket.ticket.labels, l))) {
       return stale("The ticket is closed or no longer Conveyor's.");
     }
-    try {
-      await engine.answerGate(runId, gate.step, "approve", allows.length ? allowLine(allows) : "");
-    } catch (error) {
-      return stale((error as Error).message);
-    }
+    // A fault while the plan still waits is thrown; only an answer that came first makes this one stale.
+    const result = await answerWaiting(engine, { runId, step: gate.step, visit: gate.visit, choice: "approve", words: "", project });
+    if (result.outcome === "taken") return stale(result.error.message);
+    const { allowed } = result;
     await engine.store.append(runId, {
       type: "ticket.command",
-      payload: { comment: `page:${gate.step}:${gate.visit}`, command: "approve", outcome: "applied", via: "page", by: approver, identity, ...(allows.length && { allowed: allows }) },
+      payload: { comment: `page:${gate.step}:${gate.visit}`, command: "approve", outcome: "applied", via: "page", by: approver, identity, ...(allowed.length && { allowed }) },
     });
     scheduler.submit(runId);
     return null;
@@ -275,7 +266,7 @@ export class Intake {
     if (!events.some((e) => e.type === "ticket.asked" && e.step === gate.step && e.payload.visit === gate.visit)) return no(409, "The plan is not on its ticket yet.");
     const allows = plannedProtected(project, events);
     if (allows.length && project.protectedOk === "typed") return no(409, "This plan lists protected files, so its allow line must be typed on the ticket.");
-    return { run, gate, tracker, approver, allows };
+    return { run, gate, tracker, approver, allows, project };
   }
 
   /** An error on one ticket: warned, and kept in the project's health until its next poll. */
@@ -481,12 +472,9 @@ export class Intake {
     // Conveyor's own comment for the plan first, so that the ticket shows the plan and how to stop the run.
     await this.#ask(run, gate, project, tracker);
     const comment = `label:${label}:${decision.userId}:${decision.at}`;
-    try {
-      await engine.answerGate(run.runId, gate.step, "approve", "");
-    } catch (error) {
-      if (await this.#stillOpen(run, gate)) throw error;
-      return;
-    }
+    // It never answers a plan that lists a protected file, so nothing is allowed here.
+    const result = await answerWaiting(engine, { runId: run.runId, step: gate.step, visit: gate.visit, choice: "approve", words: "", project });
+    if (result.outcome === "taken") return;
     await engine.store.append(run.runId, {
       type: "ticket.command",
       payload: { comment, author: decision.userId ?? null, command: "approve", outcome: "applied", via: "label", label },
@@ -540,20 +528,15 @@ export class Intake {
         continue;
       }
       // An approval's other lines go with it: an `allow: path` line there is what allows a protected path.
-      let words = command.name === "reject" ? command.reason : command.name === "answer" ? command.text : command.name === "approve" ? command.note ?? "" : "";
-      // Approving a plan allows exactly the protected files it lists, unless the project asks for them to be typed.
-      const allowed = command.name === "approve" && gate.step === PLAN_STEP && project.protectedOk !== "typed" ? plannedProtected(project, events) : [];
-      if (allowed.length) words = [words, allowLine(allowed)].filter(Boolean).join("\n");
-      try {
-        await engine.answerGate(run.runId, gate.step, command.name, words);
-      } catch (error) {
-        // Still open: the run was busy, and the comment is read again next time.
-        if (await this.#stillOpen(run, gate)) throw error;
+      const words = command.name === "reject" ? command.reason : command.name === "answer" ? command.text : command.name === "approve" ? command.note ?? "" : "";
+      // Thrown while still open: the run was busy, and the comment is read again next time.
+      const result = await answerWaiting(engine, { runId: run.runId, step: gate.step, visit: gate.visit, choice: command.name, words, project });
+      if (result.outcome === "taken") {
         await note(one, "ignored", "another answer came first");
         gate = undefined;
         continue;
       }
-      await note(one, "applied", undefined, allowed);
+      await note(one, "applied", undefined, result.allowed);
       gate = undefined;
       scheduler.submit(run.runId);
     }
@@ -583,12 +566,6 @@ export class Intake {
    * gave it while the gate was open and the comment was never edited. The comment is the gate's own, so a
    * reaction on an older plan's comment is never read. Whether it answered.
    */
-  /** Whether this gate is still the run's open one, after an answer to it failed. */
-  async #stillOpen(run: RunRow, gate: GateRow): Promise<boolean> {
-    const open = runStanding(await this.#options.engine.store.events(run.runId)).gate;
-    return open?.step === gate.step && open.visit === gate.visit;
-  }
-
   async #thumbsUp(run: RunRow, gate: OpenGate, approvers: Set<string>, used: Set<string>, tracker: Tracker, project: Project, events: Event[]): Promise<boolean> {
     const { engine, scheduler } = this.#options;
     if (gate.expired) return false;
@@ -615,15 +592,12 @@ export class Intake {
       await note("ignored", "the allow line is needed");
       return true;
     }
-    const allowed = typed ? [] : files;
-    try {
-      await engine.answerGate(run.runId, gate.step, "approve", allowed.length ? allowLine(allowed) : "");
-    } catch (error) {
-      if (await this.#stillOpen(run, gate)) throw error;
+    const result = await answerWaiting(engine, { runId: run.runId, step: gate.step, visit: gate.visit, choice: "approve", words: "", project });
+    if (result.outcome === "taken") {
       await note("ignored", "another answer came first");
       return true;
     }
-    await note("applied", undefined, allowed);
+    await note("applied", undefined, result.allowed);
     scheduler.submit(run.runId);
     return true;
   }

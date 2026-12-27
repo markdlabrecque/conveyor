@@ -18,6 +18,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { Engine, LocalExecutor, SqliteJournal, type Executor } from "@conveyor/kernel";
 import { conveyor, serveOverHttp } from "@conveyor/mcp-server";
 import { appears, clean, commitAll, git, sandbox, write, type Sandbox } from "../../kernel/test/support.ts";
+import { answeredComment, waitingPlan } from "../../kernel/test/waiting-plan.ts";
 
 const CLI = fileURLToPath(new URL("../../cli/src/conveyor.ts", import.meta.url));
 const MODERN = "2026-07-28";
@@ -356,4 +357,17 @@ test("serve --allow-host answers to that name's page, and keeps /mcp on loopback
 
   const plain = await overHttp(t, sandbox());
   assert.equal(await ask(plain, "/", { host }), 403, "with no name configured");
+});
+
+// CNV-30: gate_answer follows the same protected-files rule as the ticket's routes.
+test("gate_answer approving a plan allows the protected files it lists, and nothing in a typed project", { timeout: 60_000 }, async (t) => {
+  for (const typed of [false, true]) {
+    const box = sandbox();
+    const runId = await waitingPlan(box, ["slug.js", ".gitlab-ci.yml"], typed);
+    const { client } = await stdio(t, box);
+    const answered = await call(client, "gate_answer", { run_id: runId, step: "approve", choice: "approve" });
+    assert.deepEqual(answered, { run_id: runId, step: "approve", choice: "approve", ...(!typed && { allowed: [".gitlab-ci.yml"] }) });
+    assert.equal(await answeredComment(box, runId), typed ? "" : "allow: .gitlab-ci.yml");
+    await client.close();
+  }
 });

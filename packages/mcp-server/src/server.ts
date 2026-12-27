@@ -2,7 +2,7 @@
 // definition changes only through a git commit, which definitions_validate reads.
 import { fromJsonSchema, McpServer, ResourceNotFoundError, ResourceTemplate, type ServerContext } from "@modelcontextprotocol/server";
 import {
-  bothNames, byEitherName,
+  answerWaiting, bothNames, byEitherName,
   compare, GROUPS, loadDefinitions, parseSince, parseTraceparent, standing, stats, validate, ValidationError, VERSION, workflowOf, workflowsOf, workflowTitle,
   type Definitions, type Group, type RunRow, type Ticket,
 } from "@conveyor/kernel";
@@ -211,7 +211,9 @@ export function createServer({ engine, root, scheduler, check }: Conveyor): McpS
 
   tool<{ run_id: string; step: string; choice: string; comment?: string }>(
     "gate_answer",
-    "Record a person's answer to a waiting gate, and let the run go on. Ask the person; do not choose for them.",
+    "Record a person's answer to a waiting gate, and let the run go on. Ask the person; do not choose for them. "
+    + "Approving a plan (step approve) allows the protected files it lists, unless the project sets protectedOk \"typed\"; "
+    + "then only allow: lines typed in comment count.",
     object({
       run_id: RUN_ID,
       step: string("The gate's step id."),
@@ -221,9 +223,14 @@ export function createServer({ engine, root, scheduler, check }: Conveyor): McpS
     false,
     async ({ run_id, step, choice, comment }, context) => {
       await atRest(run_id);
-      await engine.answerGate(run_id, step, choice, comment, traceparentOf(context));
+      const run = await engine.store.run(run_id);
+      // As the other routes do, the project as committed now; a broken checkout allows nothing extra.
+      const project = run ? await definitions().then((d) => byEitherName(d.definitions.projects, run.project), () => undefined) : undefined;
+      const traceparent = traceparentOf(context);
+      const result = await answerWaiting(engine, { runId: run_id, step, choice, words: comment ?? "", project, ...(traceparent && { traceparent }) });
+      if (result.outcome === "taken") throw result.error;
       scheduler.submit(run_id);
-      return { run_id, step, choice };
+      return { run_id, step, choice, ...(result.allowed.length && { allowed: result.allowed }) };
     },
   );
 
