@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { yamlDocuments } from "@conveyor/kernel";
 
-/** The YAML twins of the shipped workflows (docs/workflows-yaml/), which a test proves equal the TypeScript ones. */
-export const DEFAULTS_DIR = fileURLToPath(new URL("../../../docs/workflows-yaml/", import.meta.url));
+/** Conveyor's shipped default workflows (factory/workflows/), copied as YAML. */
+export const DEFAULTS_DIR = fileURLToPath(new URL("../../../factory/workflows/", import.meta.url));
 /** The default, the careful one, then the quick one. */
 export const COPIED = ["ticket-to-merge-request.yaml", "careful-development.yaml", "quick-merge-request.yaml"] as const;
 export const NOT_COPIED: Record<string, string> = {

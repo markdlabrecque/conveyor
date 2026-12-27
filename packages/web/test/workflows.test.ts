@@ -12,18 +12,18 @@ import { after, before, test } from "node:test";
 import { loadDefinitions, type Definitions, type Project, type Workflow } from "@conveyor/kernel";
 import { lineChart, lineStops, serveView, workflowList, type WorkflowList } from "@conveyor/web";
 import { sandbox } from "../../kernel/test/support.ts";
-import careful from "../../../factory/workflows/careful-development.ts";
-import quick from "../../../factory/workflows/quick-merge-request.ts";
-import standard from "../../../factory/workflows/ticket-to-merge-request.ts";
 // @ts-expect-error The page's own script, served as it is.
 import { columns, explain, summary, WORKFLOWS_NOTE, workflowsPage } from "../page/workflows.js";
 // @ts-expect-error The page's own script, served as it is.
 import { edgeLabel, geometry } from "../page/flowchart.js";
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
-// The browser workflow is YAML, so it comes from the repository's loaded definitions.
+// The shipped workflows are YAML, so they come from the repository's loaded definitions.
 const { definitions: shipped } = await loadDefinitions(ROOT, { dirty: true });
 const browser = shipped.workflows["ticket-to-merge-request-browser"]!;
+const standard = shipped.workflows["ticket-to-merge-request"]!;
+const careful = shipped.workflows["careful-development"]!;
+const quick = shipped.workflows["quick-merge-request"]!;
 
 const flow = (id: string, extra: object = {}): Workflow => ({ type: "workflow", id, steps: {}, flow: [], ...extra });
 const project = (id: string, extra: Partial<Project> & { workflows?: string[] }): Project =>

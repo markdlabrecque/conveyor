@@ -67,12 +67,12 @@ Priority 1 is the most urgent. Waiting runs start by priority; at one priority, 
 
 ## The standard workflow
 
-`factory/workflows/ticket-to-merge-request.ts` takes a ticket to a branch and a merge request:
+`factory/workflows/ticket-to-merge-request.yaml` takes a ticket to a branch and a merge request:
 
 `snapshot`, `provision`, `setup`, `baseline`, `plan`, `clarify` and `refine` (only when the plan asks a question, asked again at most 2 more times while the plan still has one), `approve` (with `replan`, at most 2 rounds), `implement`, `verify` (with `fix`, at most 2 rounds), `review` (with `rework` and `recheck`, once), `update` (with `remerged`, `mend` and `rereview` when the target branch moved), `deliver`, `teardown`
 
 - Conveyor builds the plan without waiting unless it needs a person: `approve` has `auto: "unprotected"`, so at its first visit the engine approves a plan that lists no protected files by itself (`via: "auto"` in the journal; CLI and MCP runs too). Intake posts that plan on the ticket once, as "Conveyor is going ahead with this plan.", with `/convey cancel` to stop it, and the ticket gets no `conveyor:approval` label. A plan that lists a protected file, and a plan made again after a rejection, wait for a person as before. A plan that asks a question waits at `clarify`; once answered, a plan with no question left goes on by itself, and one that still has a question asks again, at most 2 more times, then the run ends `needs_person`.
-- `factory/workflows/careful-development.ts` holds these same steps and always waits for a person at `approve`, and its plan asks a question once. The standard workflow is built from it; the browser workflow builds on careful-development, and the conveyor, fleet, pilot and sample projects run it for tickets labelled `conveyor:careful`.
+- `factory/workflows/careful-development.yaml` holds these same steps and always waits for a person at `approve`, and its plan asks a question once. The standard workflow is built from it; the browser workflow builds on careful-development, and the conveyor, fleet, pilot and sample projects run it for tickets labelled `conveyor:careful`.
 - `snapshot`, `provision`, `setup` and `teardown` are the engine's part of every run. They are journal events (`stage.started`, `stage.finished`), not steps: the measures and the web page count steps.
 - A person approves the plan (`approve`) where it waits, then reviews the merge request. Rejecting a plan sends the reason to the planner for a new plan, at most 2 times, then the run ends as `needs_person`. A plan that asks a question waits at `clarify` (`--choice answer --comment <text>`) and is made again with the answer.
 - A step with `revises: "plan"` (`replan`, `refine`) replaces that step's result for every later read, so later steps read the newest plan by its id while each step still runs once in the flow.
@@ -100,7 +100,7 @@ A project names its forge in `tracker`: `{ kind: "local", path }`, with `path` r
 
 A project lists the workflows it offers in `workflows`; `workflow` is the default, and `labels` maps a ticket label to one of the listed workflows (the first label the ticket has wins). A label that picks a workflow not in the list is an error. A project with only `workflow` and `labels` works as before.
 
-`factory/workflows/quick-merge-request.ts` is the quick-and-dirty one for small, low-risk tickets: `baseline`, `plan` (with `clarify` and `refine`), `implement`, `verify` (with `fix`, once, and `protect`), `deliver`. It has no plan approval, no review, no browser step and no `update` before delivery, so a protected file the plan lists is caught only when `verify` asks. The sample project offers it for tickets labelled `conveyor:quick`, and careful-development for tickets labelled `conveyor:careful`:
+`factory/workflows/quick-merge-request.yaml` is the quick-and-dirty one for small, low-risk tickets: `baseline`, `plan` (with `clarify` and `refine`), `implement`, `verify` (with `fix`, once, and `protect`), `deliver`. It has no plan approval, no review, no browser step and no `update` before delivery, so a protected file the plan lists is caught only when `verify` asks. The sample project offers it for tickets labelled `conveyor:quick`, and careful-development for tickets labelled `conveyor:careful`:
 
 ```ts
 workflow: "ticket-to-merge-request",
@@ -110,7 +110,7 @@ labels: { "conveyor:careful": "careful-development", "conveyor:quick": "quick-me
 
 Shared workflows are in `factory/workflows/`. A project's own workflows go in `factory/workflows/<project id>/`: only that project can list or run them, no other project sees them, and their ids may not repeat a shared one. Only workflows may be defined in such a folder, and a folder that names no project is an error.
 
-A workflow may be TypeScript (`.ts`) or YAML (`.yaml`/`.yml`) in either folder. YAML is data only, runs no code, and loads to the same plain data with the same checks; agents are named from `factory/agents/` or written inline, `gates: project` is `projectGates`, and `out` is inline JSON Schema:
+A workflow is YAML (`.yaml`/`.yml`) by default, and TypeScript (`.ts`) also loads, in either folder. YAML is data only, runs no code, and loads to the same plain data with the same checks; agents are named from `factory/agents/` or written inline, `gates: project` is `projectGates`, and `out` is inline JSON Schema:
 
 ```yaml
 id: fix-and-check
@@ -122,7 +122,7 @@ steps:
 flow: [implement, { loop: { step: verify, onFail: fix, max: 2 } }]
 ```
 
-The whole YAML form is in [docs/workflows-yaml.md](docs/workflows-yaml.md); [docs/workflows-yaml/](docs/workflows-yaml/) has a YAML twin of every shipped workflow.
+The whole YAML form is in [docs/workflows-yaml.md](docs/workflows-yaml.md).
 
 ## The bench
 
@@ -395,7 +395,7 @@ claude mcp add --transport http conveyor http://127.0.0.1:4680/mcp --header "Aut
 ## Definitions
 
 ```
-factory/workflows      one graph per file, .ts or .yaml/.yml; factory/workflows/<project>/ holds one project's own
+factory/workflows      one graph per file, .yaml/.yml or .ts; factory/workflows/<project>/ holds one project's own
 factory/agents         agent definitions and their prompt files
 factory/projects       one file per target repository
 factory/environments   images and limits
