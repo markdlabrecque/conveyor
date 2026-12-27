@@ -32,6 +32,7 @@ const FILES: { [path: string]: [string, string] } = {
   "/contents.js": ["contents.js", "text/javascript; charset=utf-8"],
   "/events.js": ["events.js", "text/javascript; charset=utf-8"],
   "/workflows.js": ["workflows.js", "text/javascript; charset=utf-8"],
+  "/flowchart.js": ["flowchart.js", "text/javascript; charset=utf-8"],
   "/ask.js": ["ask.js", "text/javascript; charset=utf-8"],
   "/answer.js": ["answer.js", "text/javascript; charset=utf-8"],
   "/style.css": ["style.css", "text/css; charset=utf-8"],
