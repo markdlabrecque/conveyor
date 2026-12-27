@@ -38,7 +38,16 @@ export type EventType =
   /** The change request's commits by people, seen while it was open. */
   | "change.observed"
   /** The change request was merged or closed: whether people added commits, and the revisions used. */
-  | "change.outcome";
+  | "change.outcome"
+  /** A ticket waits for another, of any project; payload: blocked {project, ticket}, blocker {project, ticket}, via (cli or mcp). */
+  | "link.added"
+  /** The link was taken off; payload: blocked, blocker. */
+  | "link.removed"
+  /** The blocker was merged or closed, so the link no longer holds; payload: blocked, blocker, how (merged or closed). */
+  | "link.done";
+
+/** The reserved run id the `link.*` events are appended under. No run row has it. */
+export const LINKS_RUN = "links";
 
 export interface NewEvent {
   type: EventType;

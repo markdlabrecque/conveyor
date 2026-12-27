@@ -2,7 +2,7 @@
 // definition changes only through a git commit, which definitions_validate reads.
 import { fromJsonSchema, McpServer, ResourceNotFoundError, ResourceTemplate, type ServerContext } from "@modelcontextprotocol/server";
 import {
-  answerWaiting, bothNames, byEitherName,
+  addLinks, answerWaiting, bothNames, byEitherName, LINKS_RUN, openLinks, removeLinks,
   compare, GROUPS, loadDefinitions, parseSince, parseTraceparent, standing, stats, validate, ValidationError, VERSION, workflowOf, workflowsOf, workflowTitle,
   type Definitions, type Group, type RunRow, type Ticket,
 } from "@conveyor/kernel";
@@ -232,6 +232,25 @@ export function createServer({ engine, root, scheduler, check }: Conveyor): McpS
       scheduler.submit(run_id);
       return { run_id, step, choice, ...(result.allowed.length && { allowed: result.allowed }) };
     },
+  );
+
+  const LINK = object({
+    ticket: string("The ticket that waits, such as CNV-77."),
+    after: { type: "array", items: { type: "string" }, minItems: 1, description: "The tickets it waits for, of any project." },
+  }, ["ticket", "after"]);
+  tool<{ ticket: string; after: string[] }>(
+    "ticket_link",
+    "Make a ticket wait for others: its new runs do not start until it no longer does. Self-links, cycles and a delivered ticket are refused.",
+    LINK, false,
+    async ({ ticket, after }) => addLinks(engine.store, (await definitions()).definitions, ticket, after, "mcp"),
+  );
+  tool<{ ticket: string; after: string[] }>(
+    "ticket_unlink", "Make a ticket no longer wait for these tickets.", LINK, false,
+    async ({ ticket, after }) => ({ removed: await removeLinks(engine.store, (await definitions()).definitions, ticket, after) }),
+  );
+  tool<Record<string, never>>(
+    "ticket_links", "Each open link: the ticket that waits (blocked) and the one it waits for (blocker).", object({}), true,
+    async () => ({ links: openLinks(await engine.store.events(LINKS_RUN)) }),
   );
 
   tool<{ commit?: string }>(

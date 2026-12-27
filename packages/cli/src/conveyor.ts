@@ -10,7 +10,7 @@ import {
   ceiling, checkCases, formatChecks, formatRolePlan, formatRoleReport, formatRoleScores, loadSuite, pinStarts, planRole, roleScores, runRole, startsFor, planRoleBench, runRoleBench, compareBench, describePlan, formatCeiling, formatComparison, formatScores, formatTrials, keepReadme, lastingPlaces, loadCases, loadReviewSet, parseModelFlags, pendingReviews, pinCases, reviewSetDir, writeRealStarts, reviewStep, runBench, runReviewBench, savedResults, savedReviews, scoreModel, withModels,
 } from "@conveyor/bench";
 import {
-  acquire, answerWaiting, Artifacts, checkProject, MERGED_LOOKED_AT, clean as cleanUp, compare, diskUsed, durationMs, Engine, formatCheck, formatMeasure, gateLimitMs, GROUPS, healthLine, loadDefinitions, lockPath, LocalExecutor, migrateTickets,
+  acquire, addLinks, answerWaiting, LINKS_RUN, openLinks, removeLinks, type Link, Artifacts, checkProject, MERGED_LOOKED_AT, clean as cleanUp, compare, diskUsed, durationMs, Engine, formatCheck, formatMeasure, gateLimitMs, GROUPS, healthLine, loadDefinitions, lockPath, LocalExecutor, migrateTickets,
   DEFAULT_CONCURRENCY, parseAllowHost, parseSince, parseTicket, queue, readHealth, type TokenHealth, replay, repoPath, Scheduler, SqliteJournal, standing, stats, byEitherName, dropEnv, factoryHolder, namedEnv, namedFolder, validate, ValidationError, VERSION, workflowOf, writeHealth,
   type Executor, type Group, type PollHealth, type Project, type Workflow,
 } from "@conveyor/kernel";
@@ -116,6 +116,9 @@ const USAGE = `convey <command> [options]
                                        --rollback --apply gives them their old ids back
   gate list
   gate answer <run> <step> --choice <value> [--comment <text>]
+  link <ticket> --after <ticket>...    the ticket's new runs do not start until it no longer waits for these tickets
+  unlink <ticket> --after <ticket>...  it no longer waits for them
+  links                                each ticket that waits, and the ticket it waits for
   cancel <run>
   retry <run> [--from <step>]          goes on with a failed or needs_person run from a checkpoint (default: the step that
                                        failed): finished steps are reused, nothing in the journal is rewritten. A step
@@ -123,7 +126,7 @@ const USAGE = `convey <command> [options]
 
   --factory <dir>        git repository holding factory/ (default: the current directory)
   --data <dir>           journal, artifacts and workspaces (default: CONVEYOR_HOME, or <factory>/.conveyor; the service: $XDG_DATA_HOME/conveyor/<name>,
-                         which stats, replay, gate list and status read too when a service of that --name is installed)
+                         which stats, replay, gate list, link, unlink, links and status read too when a service of that --name is installed)
                          The bench keeps its results in $XDG_DATA_HOME/conveyor/bench (~/.local/share), its fetched repositories
                          and working copies in $XDG_CACHE_HOME/conveyor/bench (~/.cache); CONVEYOR_HOME moves neither, --data
                          puts both in <data>/bench
@@ -147,7 +150,7 @@ const { values: flags, positionals } = parseArgs({
     concurrency: { type: "string" }, "daily-cap": { type: "string" }, from: { type: "string" }, trials: { type: "string" }, case: { type: "string" }, journal: { type: "string" }, start: { type: "string" }, model: { type: "string", multiple: true }, item: { type: "string" }, "stop-at-usd": { type: "string" }, round: { type: "string" }, yes: { type: "boolean" }, run: { type: "string" }, port: { type: "string" }, "allow-host": { type: "string" }, executor: { type: "string" }, stdio: { type: "boolean" }, demo: { type: "boolean" }, "otlp-endpoint": { type: "string" }, "pi-provider": { type: "string" }, "pi-thinking": { type: "string" }, name: { type: "string" }, "app-name": { type: "string" }, organization: { type: "string" }, credentials: { type: "string" },
     "stop-seconds": { type: "string" }, workspaces: { type: "string" }, artifacts: { type: "string" }, images: { type: "string" },
     repo: { type: "string" }, environment: { type: "string" }, branch: { type: "string" },
-    "dry-run": { type: "boolean" }, apply: { type: "boolean" }, rollback: { type: "boolean" }, source: { type: "string" }, to: { type: "string" }, force: { type: "boolean" }, "move-existing": { type: "boolean" }, "no-start": { type: "boolean" }, "purge-credentials": { type: "boolean" }, renew: { type: "boolean" }, follow: { type: "boolean" }, lines: { type: "string" }, help: { type: "boolean" },
+    "dry-run": { type: "boolean" }, apply: { type: "boolean" }, rollback: { type: "boolean" }, source: { type: "string" }, to: { type: "string" }, force: { type: "boolean" }, "move-existing": { type: "boolean" }, "no-start": { type: "boolean" }, "purge-credentials": { type: "boolean" }, renew: { type: "boolean" }, follow: { type: "boolean" }, lines: { type: "string" }, help: { type: "boolean" }, after: { type: "string", multiple: true },
   },
 });
 
@@ -156,8 +159,9 @@ const root = resolve(flags.factory ?? ".");
 const askedName = flags.name ?? service.defaultName();
 const serviceName = /^[a-z][a-z0-9-]{0,62}$/.test(askedName) ? askedName : "conveyor";
 const serviceData = service.dataDirectory(serviceName);
-// So do the commands that only read runs. Those that start, change or remove a run keep to the checkout's folder.
-const readsRuns = ["stats", "replay"].includes(positionals[0] ?? "") || (positionals[0] === "gate" && positionals[1] === "list");
+// So do the commands that only read runs, and those of ticket links, which the service's scheduler reads. Those that
+// start, change or remove a run keep to the checkout's folder.
+const readsRuns = ["stats", "replay", "link", "unlink", "links"].includes(positionals[0] ?? "") || (positionals[0] === "gate" && positionals[1] === "list");
 const readsService = !flags.help && flags.data === undefined && namedEnv("HOME") === undefined && readsRuns && service.isInstalled(serviceName);
 const dataDir = resolve(flags.data ?? namedEnv("HOME")
   ?? (positionals[0] === "service" || readsService || (positionals[0] === "status" && service.readState(serviceData)) ? serviceData : namedFolder(root, ".")));
@@ -1057,6 +1061,30 @@ async function main(): Promise<number> {
         return 0;
       }
       return drain(conveyor, [second]);
+    }
+    case "link":
+    case "unlink":
+    case "links": {
+      const store = new SqliteJournal(join(dataDir, "journal.sqlite"));
+      try {
+        const line = (l: Link, end = "") => console.log(`${l.blocked.ticket} ${end === "removed" ? "no longer waits" : "waits"} for ${l.blocker.ticket}${end === "already" ? " (already)" : ""}`);
+        if (command === "links") {
+          for (const l of openLinks(await store.events(LINKS_RUN))) line(l);
+          return 0;
+        }
+        if (!first || !flags.after?.length) throw new Error(`${command} <ticket> --after <ticket>...`);
+        const { definitions } = await loadDefinitions(root);
+        if (command === "unlink") {
+          for (const l of await removeLinks(store, definitions, first, flags.after)) line(l, "removed");
+          return 0;
+        }
+        const { added, already } = await addLinks(store, definitions, first, flags.after, "cli");
+        for (const l of added) line(l);
+        for (const l of already) line(l, "already");
+        return 0;
+      } finally {
+        await store.close();
+      }
     }
     case "retry": {
       if (!first) throw new Error("retry takes a run id");

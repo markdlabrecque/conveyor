@@ -25,6 +25,7 @@ const MODERN = "2026-07-28";
 
 const TOOLS = [
   "run_start", "run_get", "run_list", "run_events", "run_cancel", "run_resume", "run_retry", "gate_list", "gate_answer",
+  "ticket_link", "ticket_unlink", "ticket_links",
   "workflow_list", "workflow_describe", "definitions_validate", "project_list", "stats_get",
   "now", "find_runs", "run_story", "step_detail", "search_log", "measures", "guide", "settings",
 ];
@@ -83,6 +84,9 @@ test("over stdio a client starts a run, follows it, answers its gate and reads t
   }
   const settings = await client.callTool({ name: "settings", arguments: {} });
   assert.match((settings.content as { text: string }[])[0]!.text, /^Settings committed at [0-9a-f]{12}/);
+  assert.deepEqual(await call(client, "ticket_links"), { links: [] });
+  assert.match(await refused(client, "ticket_link", { ticket: "GRT-2", after: ["GRT-1"] }), /no project with a GitHub or GitLab tracker has ticket "GRT-2"/);
+  assert.match(await refused(client, "ticket_unlink", { ticket: "GRT-2", after: ["GRT-1"] }), /no project with a GitHub or GitLab tracker/);
   assert.deepEqual((await call(client, "project_list")).projects.map((p: any) => [p.id, p.workflow]),
     [["greeter", "fix-and-test"], ["handbook", "docs-change"]]);
   assert.deepEqual((await call(client, "workflow_list")).workflows.map((w: any) => [w.id, w.projects]),
