@@ -33,5 +33,5 @@ test("every script the page loads or imports is served", async (t) => {
       }
     }
   }
-  for (const known of ["/app.js", "/measures.js", "/contents.js", "/answer.js", "/clutter.js"]) assert.ok(seen.has(known), `the walk reached ${known}`);
+  for (const known of ["/app.js", "/metrics.js", "/contents.js", "/answer.js", "/clutter.js"]) assert.ok(seen.has(known), `the walk reached ${known}`);
 });
