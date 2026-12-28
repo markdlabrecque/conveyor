@@ -1,5 +1,7 @@
 # Conveyor
 
+![A looping demo: tickets move along a belt from In line to Pull request](docs/belt.svg)
+
 An automated software factory. Each ticket becomes a run: a fixed step graph, with every step's input and result written to an append-only journal.
 
 This repository holds the kernel (`packages/kernel`), the sandbox (`packages/sandbox`), MCP servers as steps (`packages/mcp-steps`), agent steps (`packages/agent`), Conveyor's own MCP server (`packages/mcp-server`), its read-only tools for questions (`packages/ask`) and the agent that answers with them (`packages/ask-agent`), the command line (`packages/cli`), a web page of runs (`packages/web`), the bench (`packages/bench`) and delivery to a local forge (`packages/trackers`). `factory/` holds the standard workflow. GitHub is the first hosted tracker (`packages/trackers`); the interfaces an adapter implements are in `packages/kernel/src/backends.ts`.
