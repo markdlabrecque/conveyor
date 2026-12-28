@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
-  addLinks, LINKS_RUN, loadDefinitions, openLinks, removeLinks, resolveTicket, Scheduler, SqliteJournal, underWay, waitsFor,
-  type Definitions, type Event, type Project,
+  addLinks, inFlight, LINKS_RUN, loadDefinitions, openLinks, removeLinks, resolveTicket, Scheduler, SqliteJournal, underWay, WaitFor, waitsFor,
+  type Definitions, type Event, type Json, type Project,
 } from "@conveyor/kernel";
 import { scratch } from "./scratch.ts";
 import { agentStandIn, forgeStandIn, library } from "./stand-ins.ts";
@@ -166,4 +166,75 @@ test("cancel(runId, undefined, relink) names the tickets in run.cancel_requested
   await engine.cancel(plain);
   assert.deepEqual((await store.events(plain)).find((e) => e.type === "run.cancel_requested")?.payload, {});
   await store.close();
+});
+
+// Intent: CNV-109 - Conveyor lists the other tickets still on their way, and a link says who made it and why.
+let runNo = 0;
+async function run(
+  store: SqliteJournal, ticket: string,
+  o: { project?: string; workflow?: string; title?: string; body?: string; plans?: [string, Json][]; state?: string; outcome?: boolean } = {},
+) {
+  const runId = `r-a-${String(++runNo).padStart(6, "0")}`;
+  const project = o.project ?? ref(ticket).project;
+  const manifest = { project, workflow: o.workflow ?? "fix-and-test", definitions: { commit: null }, ticket: { id: ticket, title: o.title ?? `${ticket} title`, body: o.body ?? `${ticket} body`, priority: 3 } };
+  await store.append(runId, { type: "run.manifest", payload: { manifest } });
+  for (const [step, output] of o.plans ?? []) await store.append(runId, { type: "step.finished", step, attempt: 1, payload: { final: true, status: "succeeded", visit: 1, output } });
+  if (o.state) await store.append(runId, { type: "run.finished", payload: { state: o.state, reason: o.state } });
+  if (o.outcome) await store.append(runId, { type: "change.outcome", payload: { outcome: "merged" } });
+  return runId;
+}
+const self = { project: "conveyor", ticket: { id: "CNV-1" } } as never;
+
+test("inFlight lists the newest new run of other unfinished or unmerged tickets, and leaves out the rest", async (t) => {
+  const store = await journal(t);
+  await run(store, "CNV-1");
+  await run(store, "CNV-2");
+  await run(store, "CNV-3");
+  await addLinks(store, definitions, "CNV-2", ["CNV-1"], "cli");
+  await addLinks(store, definitions, "CNV-3", ["CNV-2"], "cli");
+  await run(store, "CNV-4");
+  await run(store, "CNV-5");
+  await addLinks(store, definitions, "CNV-1", ["CNV-4", "CNV-5"], "cli");
+  await removeLinks(store, definitions, "CNV-1", ["CNV-4"]);
+  await store.append(LINKS_RUN, { type: "link.done", payload: { blocked: ref("CNV-1"), blocker: ref("CNV-5") } });
+  await run(store, "CNV-6", { state: "delivered", outcome: true });
+  await run(store, "CNV-7", { state: "failed" });
+  await run(store, "CNV-8", { title: "Queued", plans: [["plan", { summary: "old", files: ["a.ts"] }], ["replan", { summary: "new", files: ["b.ts", 3] }]] });
+  await run(store, "GRT-1", { state: "delivered", plans: [["plan", { summary: "greet", files: ["g.ts"] }]] });
+  await run(store, "CNV-8", { workflow: "revise-merge-request", state: "failed" });
+  await run(store, "LS-1", { project: "loose" });
+  assert.deepEqual(await inFlight(store, definitions, self), [
+    { ticket: "GRT-1", project: "greeter", title: "GRT-1 title", state: "delivered", summary: "greet", files: ["g.ts"] },
+    { ticket: "CNV-8", project: "conveyor", title: "Queued", state: "queued", summary: "new", files: ["b.ts"] },
+  ]);
+});
+
+test("inFlight keeps to 20 tickets and 30 files, and gives a ticket with no plan its body cut at 1,000 characters", async (t) => {
+  const store = await journal(t);
+  for (let n = 10; n < 35; n++) await run(store, `CNV-${n}`);
+  const listed = await inFlight(store, definitions, self);
+  assert.equal(listed.length, 20);
+  assert.deepEqual(listed.map((i) => i.ticket), Array.from({ length: 20 }, (_, i) => `CNV-${34 - i}`));
+  await run(store, "CNV-40", { plans: [["plan", { summary: "s", files: Array.from({ length: 35 }, (_, i) => `f${i}.ts`) }]] });
+  await run(store, "CNV-41", { body: "x".repeat(1500) });
+  const [body, planned] = await inFlight(store, definitions, self);
+  assert.equal(planned!.files!.length, 30);
+  assert.deepEqual(body, { ticket: "CNV-41", project: "conveyor", title: "CNV-41 title", state: "queued", body: "x".repeat(1000) });
+});
+
+test("a planner's link says why in one redacted line of at most 300 characters; WaitFor asks for ticket and why", async (t) => {
+  const store = await journal(t);
+  const token = `ghp_${"A".repeat(36)}`;
+  await addLinks(store, definitions, "CNV-2", ["CNV-1"], "planner", `needs the schema\n  from ${token}\n${"y".repeat(400)}`);
+  await addLinks(store, definitions, "CNV-3", ["CNV-1"], "cli");
+  const [planner, cli] = await store.events(LINKS_RUN);
+  assert.equal(planner!.payload.via, "planner");
+  const why: string = planner!.payload.why;
+  assert.ok(why.startsWith("needs the schema from [redacted GitHub token] y"));
+  assert.equal(why.length, 300);
+  assert.ok(!why.includes("\n") && !why.includes(token));
+  assert.ok(!("why" in cli!.payload));
+  const items = WaitFor.items as { required: string[]; additionalProperties: boolean };
+  assert.deepEqual(items.required, ["ticket", "why"]);
+  assert.equal(items.additionalProperties, false);
 });
