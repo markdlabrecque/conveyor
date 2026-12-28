@@ -23,14 +23,16 @@ test("CNV-27: a jump link points at the Metrics route, so the hash router stays 
 });
 
 // A small hand-made DOM: the repo has no jsdom. Only what metrics.js calls while drawing.
-type Node = { tagName: string; attributes: Map<string, string>; children: (Node | string)[]; style: object; hidden?: boolean; open?: boolean };
+type Node = { tagName: string; attributes: Map<string, string>; children: (Node | string)[]; style: object; hidden?: boolean; open?: boolean;
+  listeners: Map<string, () => void> };
 const element = (tag: string) => {
   const node = {
     tagName: tag.toUpperCase(), attributes: new Map<string, string>(), children: [] as (Node | string)[], style: {},
     setAttribute: (name: string, value: string) => void node.attributes.set(name, String(value)),
     append: (...c: (Node | string)[]) => void node.children.push(...c),
     replaceChildren: (...c: (Node | string)[]) => void node.children.splice(0, node.children.length, ...c),
-    addEventListener() {}, querySelectorAll: () => [],
+    listeners: new Map<string, () => void>(),
+    addEventListener: (type: string, fn: () => void) => void node.listeners.set(type, fn), querySelectorAll: () => [],
   };
   return node;
 };
@@ -48,7 +50,7 @@ const fixture = (runs: object[]) => {
   const metrics = Object.fromEntries(METRIC_NAMES.map((n) => [n, { value: 1, text: "1" }]));
   const side = { id: "v1", runs: runs.length, tickets: ["GH-1"], metrics };
   return {
-    total: 2, runs, projects: ["alpha"], metrics,
+    total: 2, runs, projects: ["alpha"], project: "", metrics,
     versions: [{ id: "v1", number: 1, at: "2026-01-01T00:00:00Z", subject: "first" }],
     compare: { older: side, newer: side, commits: null, files: null },
     steps: [{ workflow: "build", step: "plan", metrics: Object.fromEntries(["durationMs", "costUsd", "inputTokens", "outputTokens", "gateWaitMs"].map((n) => [n, { text: "1" }])) }],
@@ -92,6 +94,42 @@ test("CNV-27: the Metrics page opens with a link to every section and every metr
 
     const none = check([]);
     assert.deepEqual([none.to, none.tiles.length], [["compare", "every-run", "per-step"], 0]);
+  } finally {
+    Object.assign(globalThis, saved);
+    for (const [key, value] of Object.entries(saved)) if (value === undefined) delete (globalThis as Record<string, unknown>)[key];
+  }
+});
+
+// Intent: CNV-91: the Metrics page shows no figures until a project, or All projects, is chosen, and remembers it.
+// After the test above: metrics.js keeps the choice in module state.
+test("CNV-91: with no project chosen the page draws only the picker, and a choice is stored and asked for", async () => {
+  const saved = { document: globalThis.document, addEventListener: globalThis.addEventListener, localStorage: globalThis.localStorage };
+  const stored = new Map<string, string>();
+  Object.assign(globalThis, {
+    document: { createElement: element, body: element("body"), addEventListener() {} },
+    addEventListener() {},
+    localStorage: { getItem: (k: string) => stored.get(k) ?? null, setItem: (k: string, v: string) => void stored.set(k, String(v)) },
+  });
+  try {
+    const { metricsPage, metricsQuery } = await import("../page/metrics.js" as string);
+    assert.ok(!new URLSearchParams(metricsQuery().split("?")[1]).has("project"));
+    let reloads = 0;
+    const page = metricsPage({ total: 2, projects: ["alpha"], project: null }, () => reloads++) as Node[];
+    const nodes = page.flatMap((n) => walk(n));
+    assert.equal(page[0]!.tagName, "H2");
+    assert.deepEqual(page[0]!.children, ["Choose a project"]);
+    const byId = (id: string) => nodes.find((n) => n.attributes.get("id") === id) ?? assert.fail(`no ${id}`);
+    assert.deepEqual([byId("project-alpha").tagName, byId("project-all").tagName], ["BUTTON", "BUTTON"]);
+    assert.deepEqual(byId("project-all").children, ["All projects"]);
+    assert.ok(!nodes.some((n) => n.tagName === "NAV" || n.attributes.get("class") === "filters" || n.attributes.has("data-metric")));
+
+    byId("project-alpha").listeners.get("click")!();
+    assert.deepEqual([stored.get("conveyor-metrics-project"), reloads], ["alpha", 1]);
+    assert.equal(new URLSearchParams(metricsQuery().split("?")[1]).get("project"), "alpha");
+
+    byId("project-all").listeners.get("click")!();
+    assert.deepEqual([stored.get("conveyor-metrics-project"), reloads], ["", 2]);
+    assert.equal(new URLSearchParams(metricsQuery().split("?")[1]).get("project"), "");
   } finally {
     Object.assign(globalThis, saved);
     for (const [key, value] of Object.entries(saved)) if (value === undefined) delete (globalThis as Record<string, unknown>)[key];

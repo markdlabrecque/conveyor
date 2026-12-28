@@ -56,14 +56,21 @@ const OUTCOMES = {
 const DELIVERED = ["Delivered", "c-ok", "✓"];
 
 /** What the reader chose. It outlives a redraw. */
-const chosen = { project: "", kind: "new", older: null, newer: null };
+const PROJECT_KEY = "conveyor-metrics-project";
+const chosen = { project: null, kind: "new", older: null, newer: null };
 const open = new Set();
 const all = new Set();
 /** Outcomes whose tickets the reader opened or closed, against how they start. */
 const turned = new Set();
 
 export function metricsQuery() {
-  return `/api/metrics?${new URLSearchParams(Object.entries(chosen).filter(([, v]) => v))}`;
+  if (chosen.project === null) {
+    try {
+      chosen.project = localStorage.getItem(PROJECT_KEY);
+    } catch {}
+  }
+  // An empty project means All projects, so it goes out; other empty values do not.
+  return `/api/metrics?${new URLSearchParams(Object.entries(chosen).filter(([k, v]) => v || (k === "project" && v !== null && v !== undefined)))}`;
 }
 
 function h(tag, attributes = {}, ...children) {
@@ -148,6 +155,11 @@ export function metricsPage(data, reload) {
     + `${run.durationMs === null ? "Not finished yet" : `${mins(run.durationMs)} in all`}, ${mins(run.gateWaitMs)} waiting for you, ${usd(run.costUsd)}.`;
 
   const choose = (change) => {
+    if ("project" in change) {
+      try {
+        localStorage.setItem(PROJECT_KEY, change.project);
+      } catch {}
+    }
     Object.assign(chosen, change);
     reload();
   };
@@ -158,6 +170,18 @@ export function metricsPage(data, reload) {
       button.addEventListener("click", () => choose({ [key]: value }));
       return button;
     }));
+  if (data.project === null) {
+    const pick = (value, text) => {
+      const button = h("button", { type: "button", id: `project-${value || "all"}` }, text);
+      button.addEventListener("click", () => choose({ project: value }));
+      return button;
+    };
+    return [
+      h("h2", {}, "Choose a project"),
+      h("div", { class: "picker" }, data.projects.map((p) => pick(p, p))),
+      h("div", { class: "picker-all" }, pick("", "All projects")),
+    ];
+  }
   /** What the page drew, in order, for its table of contents. Each part records itself, so a new one gets its link with no second edit. */
   const marks = [];
   const fold = (id, title, ...children) => {
@@ -357,7 +381,7 @@ export function metricsPage(data, reload) {
       roving(h("div", {}, rows)));
   }
 
-  const projects = [["", "All"], ...data.projects.map((p) => [p, p])];
+  const projects = [["", "All projects"], ...data.projects.map((p) => [p, p])];
   const rest = [
     ...(runs.length ? [results(), time(), repairs(), cost()] : [h("p", { class: "muted" }, "No runs match these filters.")]),
     comparison(),
