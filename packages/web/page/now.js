@@ -44,7 +44,7 @@ export const ticketKey = (ticket) => `${ticket.project}-${ticket.ticket}`;
 /** The number on a ticket's box. */
 export const boxLabel = (ticket) => /\d+$/.exec(ticket.ticket)?.[0] ?? ticket.ticket.slice(0, 4);
 /** The colour of a ticket's card and box: stopped, yours, waiting on Conveyor, or ("") being worked on. */
-export const boxTone = ({ state }) => (state === "stop" ? "stop" : YOUR_MOVE.includes(state) ? "yours" : ["line", "approved", "held", "paused"].includes(state) ? "idle" : "");
+export const boxTone = ({ state }) => (state === "stop" ? "stop" : YOUR_MOVE.includes(state) ? "yours" : ["line", "approved", "blocked", "held", "paused"].includes(state) ? "idle" : "");
 const count = (n, noun) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 const named = (project) => project[0].toUpperCase() + project.slice(1);
 const noun = (ticket) => (ticket.forge === "gitlab" ? "merge request" : "pull request");
@@ -54,7 +54,7 @@ function status(ticket) {
   const revising = ticket.revision === null ? "Working" : `Revision ${ticket.revision}`;
   if (WORKING.includes(ticket.state)) return revising;
   return {
-    line: "In line", approved: "Approved, in line", held: "Held by the daily cap", plan: "Plan to approve", question: "A question",
+    line: "In line", approved: "Approved, in line", blocked: "Waiting", held: "Held by the daily cap", plan: "Plan to approve", question: "A question",
     protected: "Protected file", stop: "Stopped", conflict: "Conflict", checks: "Failed checks", pr: "Open",
     paused: ticket.resumeAt ? `Paused until ${new Date(ticket.resumeAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "Paused",
   }[ticket.state];

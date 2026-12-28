@@ -69,7 +69,7 @@ export function demoNow(projects: string[], random: () => number = Math.random, 
     const ticket: NowTicket = {
       project, ticket: key, title, state, station, step,
       revision: null, runId: `demo-${i}`, startedAt: since - Math.round(random() * 240 * MINUTE), since, resumeAt: null,
-      text: null, forge: null, issueUrl: null, change: null, demo: true,
+      text: null, forge: null, issueUrl: null, change: null, demo: true, after: [], holds: 0,
     };
     if (state === "plan") {
       const summary = `${title}, with a test that shows it.`;
