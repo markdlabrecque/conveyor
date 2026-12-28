@@ -1,0 +1,67 @@
+# Runs the full test suite on every release pull request into main.
+# Pull requests into develop run nothing here: Conveyor's own gates check them.
+# No secrets and no live suites (test:agent:live, test:workflow:live, CONVEYOR_REVIEW_LIVE).
+name: Release CI
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.suite }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        suite:
+          - check
+          - 'test:sandbox'
+          - 'test:agent'
+          - 'test:workflow'
+          - 'test:recovery'
+          - 'test:service'
+          - 'test:collector'
+          - 'test:bench:browser'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+
+      - name: Start a systemd user manager
+        if: matrix.suite == 'test:service'
+        shell: bash
+        run: |
+          sudo loginctl enable-linger "$USER"
+          dir="/run/user/$(id -u)"
+          for _ in $(seq 1 30); do
+            [ -d "$dir" ] && break
+            sleep 1
+          done
+          [ -d "$dir" ] || { echo "$dir did not appear"; exit 1; }
+          echo "XDG_RUNTIME_DIR=$dir" >> "$GITHUB_ENV"
+
+      - name: npm run ${{ matrix.suite }}
+        if: matrix.suite != 'test:service'
+        run: npm run ${{ matrix.suite }}
+
+      - name: npm run test:service
+        if: matrix.suite == 'test:service'
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run test:service 2>&1 | tee service.log
+          grep -Eq '(^|[^0-9])skipped 0$' service.log || { echo 'service tests were skipped'; exit 1; }

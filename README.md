@@ -22,7 +22,11 @@ npm run test:workflow    # needs Docker; run when factory/ or the delivery chang
 npm run test:workflow:live  # real model calls on CLAUDE_CODE_OAUTH_TOKEN; run when a prompt changes
 CONVEYOR_REVIEW_LIVE=1 node --test packages/trackers/test/review.journey.ts  # real model calls on recorded reviews; run when reviewer.md changes
 npm run test:agent:live  # real model calls on CLAUDE_CODE_OAUTH_TOKEN; run when Claude Code's version changes, report kept in .conveyor/live.log
+```
 
+Pull requests into `main` run the full suite in GitHub Actions (`.github/workflows/release.yml`): the type check, the unit tests and every Docker suite above except the live ones, plus `test:recovery`, `test:service` and `test:bench:browser`. Pull requests into `develop` run nothing on GitHub.
+
+```sh
 npm run convey -- validate
 npm run convey -- mcp lock
 npm run convey -- run --project <id> --ticket ticket.json
