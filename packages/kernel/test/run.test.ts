@@ -9,7 +9,9 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { SqliteJournal } from "@conveyor/kernel";
+import {
+  addLinks, Engine, LINKS_RUN, loadDefinitions, replay, SqliteJournal, type AgentBackend, type Json, type Ticket,
+} from "@conveyor/kernel";
 import { commitAll, git, runsIn, sandbox, SLUG_BROKEN, SLUG_FIXED, write, type Sandbox } from "./support.ts";
 
 async function journal<T>(box: Sandbox, read: (store: SqliteJournal) => Promise<T>): Promise<T> {
@@ -183,4 +185,95 @@ test("the journal refuses edits, and its tables rebuild from the events alone", 
   assert.throws(() => db.exec("UPDATE events SET payload = '{}'"), /append-only/);
   assert.throws(() => db.exec("DELETE FROM events"), /append-only/);
   db.close();
+});
+
+// Intent: CNV-110 - a tracked run offers its planning step the other tickets on their way and links those it names.
+const WAIT_PLAN = `import { agent, WaitFor, workflow } from "@conveyor/kernel";
+import { implementer, planner } from "../agents/agents.ts";
+
+const Plan = {
+  type: "object", required: ["summary", "files", "wait_for"],
+  properties: { summary: { type: "string" }, files: { type: "array", items: { type: "string" } }, wait_for: WaitFor },
+};
+const Change = { type: "object", required: ["summary"], properties: { summary: { type: "string" } } };
+
+export default workflow("wait-plan", {
+  title: "Wait plan",
+  steps: { plan: agent(planner, { out: Plan }), implement: agent(implementer, { in: ["plan"], out: Change }) },
+  flow: ["plan", "implement"],
+});
+`;
+
+/** GRT-1 and GRT-3 queued, then GRT-2 driven on wait-plan; the played planner makes GRT-3 wait for GRT-2 and names `wait`. */
+async function planned(tracked: boolean, wait: { ticket: string; why: string }[]) {
+  const box = sandbox();
+  const greeter = join(box.factory, "factory/projects/greeter.ts");
+  write(box.factory, {
+    "factory/projects/greeter.ts": readFileSync(greeter, "utf8").replace("labels:", `tracker: { kind: "github", repository: "o/greeter" },\n  labels:`),
+    "factory/workflows/wait-plan.ts": WAIT_PLAN,
+  });
+  commitAll(box.factory, "feat: a plan that can say what it waits for");
+  const store = new SqliteJournal(join(box.data, "journal.sqlite"));
+  const loaded = await loadDefinitions(box.factory);
+  const inputs: { [agent: string]: { [k: string]: Json } } = {};
+  let calls = 0;
+  const usage = { inputTokens: 1, outputTokens: 1, costUsd: 0, turns: 1 };
+  const agent: AgentBackend = {
+    run: async ({ agent: def, input }) => {
+      calls++;
+      inputs[def.name] = input;
+      if (def.name !== "planner") return { output: { summary: "Trimmed" } as Json, usage, transcript: "" };
+      await addLinks(store, loaded.definitions, "GRT-3", ["GRT-2"], "cli");
+      return { output: { summary: "Trim the slug", files: ["slug.js"], wait_for: wait } as Json, usage, transcript: "" };
+    },
+  };
+  const warnings: string[] = [];
+  const engine = new Engine({ store, dataDir: box.data, backends: { agent }, warn: (m) => warnings.push(m) });
+  const ticket = (id: string) => ({ id, title: `Ticket ${id}`, body: "", comments: [], labels: [], priority: 3 }) as Ticket;
+  for (const id of ["GRT-1", "GRT-3"]) await engine.createRun({ loaded, root: box.factory, project: "greeter", ticket: ticket(id) });
+  const runId = await engine.createRun({
+    loaded, root: box.factory, project: "greeter", workflow: "wait-plan", ticket: ticket("GRT-2"), ...(tracked && { tracked: true as const }),
+  });
+  const state = await engine.drive(runId);
+  const events = await store.events(runId);
+  const planners = (await store.events(LINKS_RUN)).filter((e) => e.type === "link.added" && e.payload.via === "planner");
+  return { store, engine, runId, state, events, planners, inputs, warnings, calls: () => calls };
+}
+
+test("a tracked run links the offered tickets its plan waits for and stops before the next step", async () => {
+  const run = await planned(true, [
+    { ticket: "GRT-1", why: "needs the trimmed slug" }, { ticket: "GRT-9", why: "not offered" }, { ticket: "GRT-3", why: "a cycle" },
+  ]);
+  try {
+    assert.deepEqual((run.inputs.planner!.inFlight as { ticket: string }[]).map((i) => i.ticket).sort(), ["GRT-1", "GRT-3"]);
+    assert.deepEqual(run.planners.map((e) => e.payload), [{
+      blocked: { project: "greeter", ticket: "GRT-2" }, blocker: { project: "greeter", ticket: "GRT-1" }, via: "planner", why: "needs the trimmed slug",
+    }]);
+    assert.equal(run.warnings.filter((w) => /GRT-3.*would make a cycle/.test(w)).length, 1);
+    assert.ok(!run.warnings.some((w) => w.includes("GRT-9")));
+    assert.equal(run.state, "cancelled");
+    assert.deepEqual(run.events.find((e) => e.type === "run.cancel_requested")?.payload, { relink: ["GRT-1"] });
+    assert.ok(!run.events.some((e) => e.type === "step.started" && e.step === "implement"));
+    assert.equal(run.inputs.implementer, undefined);
+    assert.equal(run.events[0]!.payload.manifest.tracked, true);
+    const calls = run.calls();
+    assert.equal((await replay(run.engine, run.runId)).difference, null);
+    assert.equal(run.calls(), calls);
+  } finally {
+    await run.store.close();
+  }
+});
+
+test("an untracked run offers no tickets and links none", async () => {
+  const run = await planned(false, [{ ticket: "GRT-1", why: "needs the trimmed slug" }]);
+  try {
+    assert.ok(!("inFlight" in run.inputs.planner!));
+    assert.deepEqual(run.planners, []);
+    assert.ok(!("tracked" in run.events[0]!.payload.manifest));
+    assert.equal(run.state, "delivered");
+    assert.ok(run.events.some((e) => e.type === "step.started" && e.step === "implement"));
+    assert.equal((await replay(run.engine, run.runId)).difference, null);
+  } finally {
+    await run.store.close();
+  }
 });

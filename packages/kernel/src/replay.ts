@@ -4,6 +4,7 @@ import { byEitherName } from "./names.ts";
 import { canonical, hashOf } from "./canonical.ts";
 import { history, workflowOf, type Engine } from "./engine.ts";
 import { stepInput } from "./input.ts";
+import type { InFlight } from "./links.ts";
 import { route } from "./router.ts";
 import type { Definitions, Json, StepRecord } from "./types.ts";
 
@@ -29,6 +30,7 @@ export interface Replay {
 /**
  * Parts of a step's input that Conveyor began to give after runs had been recorded without them. A recording without
  * one is compared without it. `allowedProtected` repeats what a gate's and a delivery's `rules` hold, compared there.
+ * `inFlight` is not one: it is read from the journal and taken as recorded, so a run without it is given none again.
  */
 const ADDED_INPUTS = ["allowedProtected"];
 
@@ -56,8 +58,9 @@ export async function replay(engine: Engine, runId: string, definitions?: Defini
     let input: { [k: string]: Json };
     try {
       // What was read from the workspace is taken as recorded: the diff, and the size of a revised change request.
-      const { inputs, changeSize } = started.payload.input as { inputs?: { diff?: string }; changeSize?: Json };
-      input = stepInput(flow, project, manifest.ticket, past, step, inputs?.diff, changeSize);
+      // And the other tickets on their way, read from the journal then.
+      const { inputs, changeSize, inFlight } = started.payload.input as { inputs?: { diff?: string }; changeSize?: Json; inFlight?: InFlight[] };
+      input = stepInput(flow, project, manifest.ticket, past, step, inputs?.diff, changeSize, inFlight);
     } catch (error) {
       return { execution, step, reason: (error as Error).message, changed: [] };
     }

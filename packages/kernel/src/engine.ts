@@ -1,6 +1,6 @@
 // The runner: it asks the router what is next, gives that step its input, runs
 // it and records it. Every step is recorded here, so a workflow cannot skip it.
-import { byEitherName, hasEitherName } from "./names.ts";
+import { bothNames, byEitherName, hasEitherName } from "./names.ts";
 import { randomBytes } from "node:crypto";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -18,13 +18,15 @@ import { runChecks, SECOND_LOOK, type ChecksOutput } from "./ticket-checks.ts";
 import { git, mergeTree, revParse } from "./git.ts";
 import { repoPath } from "./repo-path.ts";
 import { parseJunit, type TestReport, type TestStatus } from "./junit.ts";
-import { limitsTold, plannedProtected, stepInput, fitOf } from "./input.ts";
+import { limitsTold, plannedProtected, stepInput, fitOf, waitsForList } from "./input.ts";
+import { addLinks, inFlight, type InFlight } from "./links.ts";
+import { ticketMatches } from "./migrate-tickets.ts";
 import type { Event, JournalStore } from "./journal.ts";
 import type { Loaded } from "./load.ts";
 import { classify, type ErrorClass } from "./errors.ts";
 import { exportTrace, traceparent } from "./otel.ts";
 import { route, type Decision } from "./router.ts";
-import { finals, OUTAGE_REASON, standing } from "./standing.ts";
+import { finals, OUTAGE_REASON, runKind, standing } from "./standing.ts";
 import { asJson, changeSize, evaluate, redact, sizeBefore, targetOf, tooBig, type ChangeLimits, type RuleInput } from "./rules.ts";
 import { mismatch, outputSchema } from "./schema.ts";
 import type {
@@ -53,6 +55,8 @@ export interface Manifest {
   bundle: string;
   /** The trace context of the call that started the run, when it gave one. */
   traceparent?: string;
+  /** Set for a run whose planning step is offered the other tickets on their way and may say it waits for them. */
+  tracked?: true;
 }
 
 export interface Bundle {
@@ -62,6 +66,8 @@ export interface Bundle {
   lock: McpLock | null;
   /** The MCP servers the workflow's steps and agents name. */
   mcp: { [name: string]: McpServer };
+  /** Every project, for a tracked run: the tickets on their way and the links it adds may be of any of them. */
+  projects?: { [id: string]: Project };
 }
 
 /** The target branch's commit a run merged in, from which its own change is read; nothing when it merged none. */
@@ -272,6 +278,8 @@ export class Engine {
     workflow?: string;
     /** The commit the run starts from instead of the project's branch head. */
     base?: string;
+    /** Offers its planning step the other tickets on their way, and links those the step says it waits for. */
+    tracked?: true;
   }): Promise<string> {
     const { definitions, commit } = request.loaded;
     const errors = validate(definitions);
@@ -310,6 +318,7 @@ export class Engine {
       environment: byEitherName(definitions.environments, project.environment)!,
       lock: definitions.lock,
       mcp,
+      ...(request.tracked && { projects: definitions.projects }),
     };
     const runId = `r-${Date.now().toString(36)}-${randomBytes(3).toString("hex")}`;
     const manifest: Manifest = {
@@ -326,6 +335,7 @@ export class Engine {
       ticketHash: hashOf(ticket),
       bundle: await this.artifacts.write(runId, JSON.stringify(bundle)),
       ...(request.traceparent && { traceparent: request.traceparent }),
+      ...(request.tracked && { tracked: true as const }),
     };
     await this.store.append(runId, { type: "run.manifest", payload: { manifest } });
     // The manifest is the snapshot: the ticket, the definitions and the base commit, pinned.
@@ -506,15 +516,50 @@ export class Engine {
     }
   }
 
-  /** Asks the run to stop. A run no process is driving ends at once. */
   /** Stops a run. `relink` names the tickets it now waits for, when a link added after it started is why. */
   async cancel(runId: string, traceparent?: string, relink?: string[]): Promise<RunState> {
     await this.manifest(runId);
-    if (!(await this.store.run(runId))?.finishedAt) {
-      const payload = { ...(traceparent && { traceparent }), ...(relink?.length && { relink }) };
-      await this.store.append(runId, { type: "run.cancel_requested", ...(Object.keys(payload).length && { payload }) });
-    }
+    await this.#requestCancel(runId, traceparent, relink);
     return this.drive(runId);
+  }
+
+  /** Asks the run to stop: the drive loop ends it before its next step, and a run no process is driving ends at its next drive. */
+  async #requestCancel(runId: string, traceparent?: string, relink?: string[]): Promise<void> {
+    if ((await this.store.run(runId))?.finishedAt) return;
+    const payload = { ...(traceparent && { traceparent }), ...(relink?.length && { relink }) };
+    await this.store.append(runId, { type: "run.cancel_requested", ...(Object.keys(payload).length && { payload }) });
+  }
+
+  /**
+   * Links the tickets a successful planning step says this one waits for: only those it was offered that are still not
+   * merged or closed, each on its own, so that a refused one (such as a cycle) is warned of and skipped. Any link added
+   * stops the run before its next step, as a link added from outside does.
+   */
+  async #planned(runId: string, manifest: Manifest, bundle: Bundle, offered: InFlight[], output: Json): Promise<void> {
+    const out = output as { too_big?: Json; missing_packages?: Json; wait_for?: Json } | null;
+    if (!out || out.too_big !== undefined || (Array.isArray(out.missing_packages) && out.missing_packages.length)) return;
+    const named = (Array.isArray(out.wait_for) ? out.wait_for : []).flatMap((w) => {
+      const { ticket, why } = (w ?? {}) as { ticket?: Json; why?: Json };
+      return typeof ticket === "string" ? [{ ticket, why: typeof why === "string" ? why : undefined }] : [];
+    });
+    const runs = await this.store.runs();
+    const definitions = { projects: bundle.projects ?? {} };
+    const relinked: string[] = [];
+    for (const w of named) {
+      const item = offered.find((o) => o.ticket === w.ticket);
+      if (!item) continue;
+      const newest = runs
+        .filter((r) => runKind(r.workflow) === "new" && bothNames(item.project).includes(r.project) && ticketMatches(r, item.ticket))
+        .reduce<(typeof runs)[number] | null>((a, r) => (!a || r.createdAt >= a.createdAt ? r : a), null);
+      if (newest && (await this.store.events(newest.runId)).some((e) => e.type === "change.outcome")) continue;
+      try {
+        const { added } = await addLinks(this.store, definitions, manifest.ticket.id, [w.ticket], "planner", w.why);
+        if (added.length) relinked.push(w.ticket);
+      } catch (error) {
+        this.#warn(`${runId}: ${manifest.ticket.id} was not linked after ${w.ticket}: ${(error as Error).message}`);
+      }
+    }
+    if (relinked.length) await this.#requestCancel(runId, undefined, relinked);
   }
 
   /**
@@ -696,7 +741,9 @@ export class Engine {
         // A likely secret is never put in front of an agent or into the journal.
         const diff = wantsDiff ? redact(await workspace.diff(merged(bundle, past) ?? await this.#ownFrom(manifest, workspace), startRef)) : undefined;
         const size = limitsTold(step, bundle.project) ? await this.#size(bundle, manifest, workspace, past, startRef) : undefined;
-        input = stepInput(bundle.workflow, bundle.project, manifest.ticket, past, id, diff, size);
+        // A tracked run's planning step is offered the other tickets on their way.
+        const offered = manifest.tracked && waitsForList(step) ? await inFlight(this.store, { projects: bundle.projects ?? {} }, manifest) : undefined;
+        input = stepInput(bundle.workflow, bundle.project, manifest.ticket, past, id, diff, size, offered);
       } catch (error) {
         await started({ definition: step as unknown as Json });
         await finished({ status: "error", output: null, error: (error as Error).message, errorClass: "engine" }, true);
@@ -722,6 +769,9 @@ export class Engine {
       const mayContinue = step.kind === "agent" && (park || lost || (result.limit === "turns" && !stopped
         && continued < (step.continues ?? 0)));
       const next = await finished(result, !retry && !park && !lost, park || lost, mayContinue);
+      if (step.kind === "agent" && result.status === "succeeded" && Array.isArray(input.inFlight)) {
+        await this.#planned(runId, manifest, bundle, input.inFlight as unknown as InFlight[], result.output);
+      }
       if (park || lost) {
         const why = lost ? `${OUTAGE_REASON} at "${id}": ${redact(result.error!).split("\n")[0]!.slice(0, 300)}` : `usage limit at "${id}"`;
         await this.store.append(runId, {
