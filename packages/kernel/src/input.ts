@@ -1,5 +1,6 @@
 // What a step is given. Replay rebuilds it from recorded outputs and compares.
 import { browsingText } from "./browse.ts";
+import type { InFlight } from "./links.ts";
 import { allowedPaths, changeLimits, protectedFiles, type ChangeLimits } from "./rules.ts";
 import { holds } from "./router.ts";
 import { lookup, render, stepReferences, templatePaths } from "./refs.ts";
@@ -9,6 +10,10 @@ import type { Ask, FlowNode, Json, Project, RuleSettings, Settle, StepDef, StepR
 export function limitsTold(step: StepDef, project: Project): ChangeLimits | null {
   return step.kind === "agent" && (step.out?.properties as { too_big?: Json } | undefined)?.too_big ? changeLimits(project.rules ?? {}) : null;
 }
+
+/** Whether an agent step's output can name the other tickets it waits for. */
+export const waitsForList = (step: StepDef): boolean =>
+  step.kind === "agent" && (step.out?.properties as { wait_for?: Json } | undefined)?.wait_for !== undefined;
 
 /** What the run's merge of the newest target branch came to; null for a run that merged nothing. */
 export interface Fit {
@@ -31,8 +36,13 @@ export function fitOf(flow: Workflow, history: readonly StepRecord[]): Fit | nul
   return { target: merged.target, from: merged.from, conflicts: merged.conflicts, settled, at };
 }
 
-/** `diff` and `size` are read from the workspace by the caller: the run's patch, and what a revised change request holds. */
-export function stepInput(flow: Workflow, project: Project, ticket: Ticket, history: readonly StepRecord[], id: string, diff?: string, size?: Json): { [k: string]: Json } {
+/**
+ * `diff` and `size` are read from the workspace by the caller: the run's patch, and what a revised change request holds.
+ * `inFlight` is the other tickets on their way, read from the journal, offered to a step that can say it waits for them.
+ */
+export function stepInput(
+  flow: Workflow, project: Project, ticket: Ticket, history: readonly StepRecord[], id: string, diff?: string, size?: Json, inFlight?: InFlight[],
+): { [k: string]: Json } {
   const step = flow.steps[id]!;
   // A merge that could not be made to fit is left out of the delivery, with everything done on it.
   const fit = step.kind === "deliver" ? fitOf(flow, history) : null;
@@ -78,6 +88,7 @@ export function stepInput(flow: Workflow, project: Project, ticket: Ticket, hist
     if (limits) input.changeLimits = limits as unknown as Json;
     if (limits && size !== undefined) input.changeSize = size;
     input.inputs = Object.fromEntries(stepReferences(step).map((path) => [path, lookup(source, path) ?? null]));
+    if (waitsForList(step) && inFlight?.length) input.inFlight = inFlight as unknown as Json;
   }
   if (step.kind === "deliver") {
     if (fit && !fit.settled) input.unfit = { branch: project.branch ?? null, conflicts: fit.conflicts };
