@@ -15,11 +15,11 @@ import { action } from "../page/now.js";
 
 /** A seeded random, so each run of the tests sees the same tickets. */
 const seeded = (seed: number) => () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
-const FITS: { [station: number]: string[] } = { 0: ["line", "held"], 1: ["planning"], 2: ["plan", "question"], 3: ["building"], 4: ["checking"], 5: ["reviewing"], 6: ["pr", "checks"] };
+const FITS: { [station: number]: string[] } = { 0: ["line", "held", "blocked"], 1: ["planning"], 2: ["plan", "question"], 3: ["building", "stop"], 4: ["checking"], 5: ["reviewing"], 6: ["pr", "checks"] };
 const made = demoNow(["pilot", "sample", "fleet", "seymour"], seeded(7), 1_000_000_000);
 
 test("the made-up tickets sit only under real projects, never sample or pilot", () => {
-  assert.equal(made.tickets.length, 8);
+  assert.equal(made.tickets.length, 13);
   assert.equal(made.demo, true);
   for (const t of made.tickets) assert.ok(["fleet", "seymour"].includes(t.project), t.project);
 });
@@ -32,6 +32,32 @@ test("they are spread over stations, each in a state and step that fits its stat
     if (t.step !== null) assert.equal(STEP_STATIONS[t.step], t.station);
   }
   assert.deepEqual(made.tickets.map((t) => t.since), made.tickets.map((t) => t.since).toSorted((a, b) => a - b));
+});
+
+test("the made-up chains: after names tickets on the page in their states, and holds counts who waits", () => {
+  const key = (t: { project: string; ticket: string }) => `${t.project}/${t.ticket}`;
+  const byKey = new Map(made.tickets.map((t) => [key(t), t]));
+  const seen: { [state: string]: string } = { stop: "stopped", building: "building", blocked: "waiting", line: "waiting", held: "waiting" };
+  for (const t of made.tickets) {
+    for (const b of t.after) {
+      const blocker = byKey.get(key(b));
+      assert.ok(blocker, `${key(b)} is on the page`);
+      assert.equal(b.state, seen[blocker.state]);
+    }
+    // Everyone who reaches this ticket by following after, counted once.
+    const waiting = new Set<string>();
+    const queue = [key(t)];
+    for (let next = queue.shift(); next; next = queue.shift()) {
+      for (const w of made.tickets) if (w.after.some((b) => key(b) === next) && !waiting.has(key(w))) waiting.add(key(w)), queue.push(key(w));
+    }
+    assert.equal(t.holds, waiting.size, key(t));
+  }
+  const head = made.tickets.find((t) => t.holds === 2)!;
+  assert.ok(head);
+  const middle = made.tickets.find((t) => t.after.some((b) => key(b) === key(head)))!;
+  const tail = made.tickets.find((t) => t.after.some((b) => key(b) === key(middle)))!;
+  assert.deepEqual(new Set([head, middle, tail].map((t) => t.project)), new Set(["fleet", "seymour"]));
+  assert.ok(made.tickets.some((t) => t.state === "blocked" && t.after.length === 1 && t.after[0]!.state === "stopped"));
 });
 
 test("titles are distinct and read like real tickets, and nothing links anywhere real", () => {

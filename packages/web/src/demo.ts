@@ -1,8 +1,11 @@
 // Demo mode: made-up tickets in progress, so the Now and Plans pages look busy without
 // real work. Every title, number, plan, question and usual time here is made up on
 // purpose, and shown only when `convey serve --demo` is on. Nothing is written to the
-// journal or a tracker, and no run is started.
-import { STATIONS, STEP_STATIONS, type Now, type NowState, type NowTicket } from "./now.ts";
+// journal or a tracker, and no run is started. Two made-up chains show tickets waiting
+// on others: three in a row (across two projects when there are two), and one blocked
+// behind a stopped ticket.
+import type { Link } from "@conveyor/kernel";
+import { chains, STATIONS, STEP_STATIONS, type Now, type NowState, type NowTicket } from "./now.ts";
 
 /** Made-up titles that read like real tickets. Demo content only. */
 export const DEMO_TITLES = [
@@ -55,16 +58,13 @@ export function demoNow(projects: string[], random: () => number = Math.random, 
   const pick = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!;
   const titles: string[] = [...DEMO_TITLES];
   const used = new Set<string>();
-  const tickets = Array.from({ length: COUNT }, (_, i): NowTicket => {
+  const make = (i: number, project: string, station: number, state: NowState, step?: string | null): NowTicket => {
     const title = titles.splice(Math.floor(random() * titles.length), 1)[0]!;
-    const project = pick(real);
     let key: string;
     do key = `${project.slice(0, 3).toUpperCase()}-${100 + Math.floor(random() * 900)}`; while (used.has(`${project}/${key}`));
     used.add(`${project}/${key}`);
-    const station = Math.floor(random() * STATIONS.length);
-    const state = pick(STATES[station]!);
     const steps = Object.keys(STEP_STATIONS).filter((s) => STEP_STATIONS[s] === station);
-    const step = station === 0 ? null : state === "plan" ? "approve" : state === "question" ? "clarify" : pick(steps);
+    step ??= station === 0 ? null : state === "plan" ? "approve" : state === "question" ? "clarify" : pick(steps);
     const since = at - Math.round((2 + random() * 180) * MINUTE);
     const ticket: NowTicket = {
       project, ticket: key, title, state, station, step,
@@ -82,6 +82,21 @@ export function demoNow(projects: string[], random: () => number = Math.random, 
     }
     if (state === "question") ticket.text = `Should "${title}" apply to existing records as well, or only to new ones?`;
     return ticket;
+  };
+  const tickets = Array.from({ length: COUNT }, (_, i): NowTicket => {
+    const project = pick(real);
+    const station = Math.floor(random() * STATIONS.length);
+    return make(i, project, station, pick(STATES[station]!));
   });
-  return { tickets: tickets.sort((a, b) => a.since - b.since), usual: USUAL, lastMerged: null, demo: true };
+  // The made-up chains: head, middle and tail in a row; and one blocked behind a stopped ticket.
+  const head = make(COUNT, real[0]!, 3, "building", "implement");
+  const middle = make(COUNT + 1, real[1 % real.length]!, 0, "blocked");
+  const tail = make(COUNT + 2, real[0]!, 0, "blocked");
+  const stopped = make(COUNT + 3, pick(real), 3, "stop", "implement");
+  stopped.text = "Tests failed after two fix rounds.";
+  const behind = make(COUNT + 4, pick(real), 0, "blocked");
+  tickets.push(head, middle, tail, stopped, behind);
+  const ref = (t: NowTicket) => ({ project: t.project, ticket: t.ticket });
+  const links: Link[] = [[middle, head], [tail, middle], [behind, stopped]].map(([blocked, blocker]) => ({ blocked: ref(blocked!), blocker: ref(blocker!) }));
+  return { tickets: chains(tickets, links).sort((a, b) => a.since - b.since), usual: USUAL, lastMerged: null, demo: true };
 }

@@ -346,3 +346,52 @@ test("a revision that stops leaves the ticket stopped, still linked to its chang
   const n = (await ticket())!;
   assert.deepEqual([n.state, n.runId, n.change?.number], ["stop", revision.runId, String(t.change())]);
 });
+
+// Intent: CNV-114 - "Each card shows what it waits for and how many tickets wait on it";
+// the Plans page shows neither.
+type Fake = { tag: string; attributes: { [name: string]: string }; children: (Fake | string)[]; text: string | null; textContent: string };
+const fake = (tag: string): Fake => {
+  const node = {
+    tag, attributes: {} as { [name: string]: string }, children: [] as (Fake | string)[], text: null as string | null,
+    setAttribute(name: string, value: string) { node.attributes[name] = value; },
+    append(...more: (Fake | string)[]) { node.children.push(...more); },
+    addEventListener() {},
+    style: { setProperty() {} },
+    get textContent(): string { return node.text ?? node.children.map((c) => (typeof c === "string" ? c : c.textContent)).join(""); },
+    set textContent(words: string) { node.text = words; node.children = []; },
+  };
+  return node;
+};
+const all = (nodes: Fake[]): Fake[] => nodes.flatMap((n) => [n, ...all(n.children.filter((c): c is Fake => typeof c !== "string"))]);
+const withClass = (nodes: Fake[], cls: string) => all(nodes).filter((n) => n.attributes.class?.split(" ").includes(cls));
+async function drawn(draw: (page: Record<string, (...a: unknown[]) => Fake[]>) => Fake[]) {
+  (globalThis as { document?: unknown }).document = { createElement: fake };
+  try {
+    // @ts-expect-error The page's own script, served as it is.
+    return draw(await import("../page/now.js"));
+  } finally {
+    delete (globalThis as { document?: unknown }).document;
+  }
+}
+const AFTER = [{ project: "pilot", ticket: "CNV-76", state: "building" }, { project: "pilot", ticket: "CNV-80", state: "stopped" }];
+const card = (ticket: string, more: object) => ({
+  project: "pilot", ticket, title: ticket, state: "blocked", station: 0, step: null, revision: null, since: Date.now(), runId: `r-${ticket}`,
+  forge: "github", issueUrl: null, change: null, after: [], holds: 0, ...more,
+});
+
+test("a Now card shows the tickets it waits for as chips, and how many wait on it", async () => {
+  const nodes = await drawn((page) => page.nowPage!({ tickets: [card("CNV-90", { after: AFTER, holds: 3 }), card("CNV-91", { state: "building", station: 3, holds: 1 })], usual: [], lastMerged: null }));
+  const heads = withClass(nodes, "after").map((a) => (a.children[0] as Fake).textContent);
+  assert.deepEqual(heads, ["After"]);
+  assert.deepEqual(withClass(nodes, "chip").map((c) => c.textContent), ["CNV-76 · building", "CNV-80 · stopped"]);
+  assert.deepEqual(withClass(nodes, "dot").map((d) => d.attributes.class), ["dot working", "dot stop"]);
+  assert.deepEqual(withClass(nodes, "holds").map((n) => n.textContent), ["3 tickets wait on this", "1 ticket waits on this"]);
+});
+
+test("the Plans page shows no chips and no count", async () => {
+  const plan = { id: "abc0123456", summary: "Do it.", steps: ["One"], files: ["a.js"], risks: [] };
+  const nodes = await drawn((page) => page.plansPage!({ tickets: [card("CNV-92", { state: "plan", station: 2, plan, after: AFTER, holds: 3 })] }));
+  assert.ok(withClass(nodes, "token").length === 1);
+  for (const cls of ["after", "chip", "holds"]) assert.deepEqual(withClass(nodes, cls), []);
+  assert.doesNotMatch(nodes.map((n) => n.textContent).join(" "), /wait on this|waits on this/);
+});

@@ -3,6 +3,8 @@
 // textContent alone. Each ticket's number links to the ticket in its tracker. A
 // waiting plan's "Review plan" opens it on the Plans page, the one place a plan is
 // approved; the Plans tab shows while any plan waits, and approving goes back to Now.
+// A Now card lists the tickets it waits for under After, one chip each with a dot in
+// the blocker's tone, and says how many tickets wait on it; the Plans page shows neither.
 
 /** The plans waiting for approval, the longest wait first. */
 export const pendingPlans = (tickets) => tickets.filter((t) => t.state === "plan" && t.plan).sort((a, b) => a.since - b.since);
@@ -45,6 +47,20 @@ export const ticketKey = (ticket) => `${ticket.project}-${ticket.ticket}`;
 export const boxLabel = (ticket) => /\d+$/.exec(ticket.ticket)?.[0] ?? ticket.ticket.slice(0, 4);
 /** The colour of a ticket's card and box: stopped, yours, waiting on Conveyor, or ("") being worked on. */
 export const boxTone = ({ state }) => (state === "stop" ? "stop" : YOUR_MOVE.includes(state) ? "yours" : ["line", "approved", "blocked", "held", "paused"].includes(state) ? "idle" : "");
+/** A blocker's dot: stopped, a person's move, being built, or anything else idle. */
+const AFTER_TONE = { stopped: "stop", "needs you": "yours", building: "working" };
+const said = (tag, cls, words) => {
+  const node = h(tag, { class: cls });
+  node.textContent = words;
+  return node;
+};
+/** What a ticket waits for and how many wait on it, or nulls. */
+function waits(ticket) {
+  const after = ticket.after?.length ? h("span", { class: "after" }, said("b", "heading", "After"),
+    ...ticket.after.map((b) => h("span", { class: "chip" }, h("i", { class: `dot ${AFTER_TONE[b.state] ?? "idle"}`, "aria-hidden": "true" }), said("span", "", `${b.ticket} · ${b.state}`)))) : null;
+  const holds = ticket.holds > 0 ? said("span", "holds", `${count(ticket.holds, "ticket")} ${ticket.holds === 1 ? "waits" : "wait"} on this`) : null;
+  return [after, holds];
+}
 const count = (n, noun) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 const named = (project) => project[0].toUpperCase() + project.slice(1);
 const noun = (ticket) => (ticket.forge === "gitlab" ? "merge request" : "pull request");
@@ -137,6 +153,7 @@ function token(ticket, { onPlans = false, active = false } = {}) {
     url ? h("a", { class: "id", href: url, target: "_blank", rel: "noreferrer", "aria-label": `${id} in the tracker` }, id) : h("span", { class: "id" }, id),
     onPlans || ticket.demo ? h("span", { class: "title" }, ticket.title || ticket.ticket) : h("a", { class: "title", id: `t-${key}`, href: `#/runs/${ticket.runId}` }, ticket.title || ticket.ticket),
     h("span", { class: "status" }, `${status(ticket)} · ${duration(Date.now() - ticket.since)}`),
+    ...(onPlans ? [] : waits(ticket)),
     // A ticket's own buttons and links go here.
     move ? h("span", { class: "acts" }, h("a", { id: `a-${key}`, href: move[1], ...(move[2] ? { target: "_blank", rel: "noreferrer" } : {}), "aria-label": `${move[0]}: ${ticket.title}` }, move[0])) : null,
     ...(onPlans && ticket.plan ? [
