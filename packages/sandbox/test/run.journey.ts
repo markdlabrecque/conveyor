@@ -150,6 +150,10 @@ test("an environment built from a Dockerfile runs with its service", async () =>
 });
 
 test("a Postgres service gives both runs of a gate the same rows", async () => {
+  const dockerfile = "FROM node:24-slim\nRUN apt-get update && apt-get install -y --no-install-recommends postgresql-client && rm -rf /var/lib/apt/lists/*\n";
+  // Pulled and built here first, where a first build has the time it needs; the run below then finds every layer.
+  execFileSync("docker", ["pull", "postgres:18-alpine"], { stdio: ["ignore", "ignore", "inherit"] });
+  execFileSync("docker", ["buildx", "build", "--builder", "default", "--provenance=false", "-"], { input: dockerfile, stdio: ["pipe", "ignore", "inherit"] });
   const box = sandbox();
   useEnvironment(box, {
     dockerfile: "pg.Dockerfile",
@@ -158,7 +162,7 @@ test("a Postgres service gives both runs of a gate the same rows", async () => {
       data: "/var/lib/postgresql",
     }],
     setup: [`PGPASSWORD=test psql -h db -U postgres -c "create table t(n int); insert into t values (1)"`],
-  }, { "factory/environments/pg.Dockerfile": "FROM node:24-slim\nRUN apt-get update && apt-get install -y --no-install-recommends postgresql-client && rm -rf /var/lib/apt/lists/*\n" });
+  }, { "factory/environments/pg.Dockerfile": dockerfile });
   // Each run of the gate adds a row and writes how many there are. The first run fails, so the gate runs again.
   const count = `PGPASSWORD=test psql -h db -U postgres -tA -c "insert into t values (2); select count(*) from t" | tail -1 >> counts.txt; ` +
     "[ -e flag ] || { touch flag; exit 1; }";
