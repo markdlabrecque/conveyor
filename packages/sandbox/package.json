@@ -1,8 +1,8 @@
 {
   "name": "@conveyor/sandbox",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "type": "module",
   "exports": "./src/index.ts",
-  "dependencies": { "@conveyor/kernel": "0.7.0" }
+  "dependencies": { "@conveyor/kernel": "0.8.0" }
 }

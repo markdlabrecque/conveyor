@@ -22,7 +22,11 @@ npm run test:workflow    # needs Docker; run when factory/ or the delivery chang
 npm run test:workflow:live  # real model calls on CLAUDE_CODE_OAUTH_TOKEN; run when a prompt changes
 CONVEYOR_REVIEW_LIVE=1 node --test packages/trackers/test/review.journey.ts  # real model calls on recorded reviews; run when reviewer.md changes
 npm run test:agent:live  # real model calls on CLAUDE_CODE_OAUTH_TOKEN; run when Claude Code's version changes, report kept in .conveyor/live.log
+```
 
+Pull requests into `main` run the full suite in GitHub Actions (`.github/workflows/release.yml`): the type check, the unit tests and every Docker suite above except the live ones, plus `test:recovery`, `test:service` and `test:bench:browser`. Pull requests into `develop` run nothing on GitHub.
+
+```sh
 npm run convey -- validate
 npm run convey -- mcp lock
 npm run convey -- run --project <id> --ticket ticket.json
@@ -237,6 +241,10 @@ One token serves every GitHub project, and one every GitLab project. A project w
 - A new run of a waiting ticket that has not started stays queued, with the reason `waiting for CNV-76, CNV-78`, until no link of its ticket is open. Revisions, catch-ups and runs that had started are not held.
 - Refused, with nothing recorded: a ticket that waits for itself, a link that would make a cycle (the error lists it, such as `CNV-76 → CNV-77 → CNV-76`), and a waiting ticket whose newest new run is already delivered. A link already open is not recorded again.
 - A run that was held by its links and then released starts from the newest commit of its target branch. When that branch cannot be read, the run is parked for a minute instead of starting from the old commit, which may lack the change it waited for.
+- `serve` releases a link at each poll of the waiting ticket's project, recording `link.done`: when the blocker's change request was merged through Conveyor, or when the blocker's ticket is closed. A closed blocker counts as done even with no merge (done by hand, or dropped); then the waiting ticket is told `No longer waiting for CNV-76: it was closed without a Conveyor merge.` A blocker in another project is asked of that project's tracker, even when the project is paused.
+- A blocker that no tracker of Conveyor's watches, or that its tracker no longer has, stays blocking. It shows in the waiting project's health (`convey status`) until the link is taken off with `convey unlink`.
+- A taken ticket whose run is held is told once for each set of blockers: `Waiting for CNV-76 and CNV-78 before starting.` Its labels are those of any taken ticket.
+- A late link, added after the waiting ticket's run started, cancels that run at the next poll, unless the blocker is already merged or closed: then the link is released and the run is left alone. The ticket is told `Cancelled because this ticket now waits for CNV-76. It goes back to waiting; nothing needs doing.`, gets the ready label back, and a new run is made and held. A link older than the run's start, as with a retried run, cancels nothing. `convey link` and `ticket_link` only record the link; when the ticket has a run under way they add `Its run is cancelled at the next poll unless the blocker is already merged or closed.`
 
 ## The browser step
 
@@ -298,7 +306,7 @@ npm run convey -- status    # holder of the lock, last poll per project, last er
 
 - **Now** (`#/now`, the first page): the tickets in progress across all projects, each at its step along one line (In line, Plan, Your answer, Build, Check, Review, Pull request), with how long it has been there and the usual time at each step. Orange stops wait for a person; the link under a ticket goes to the issue or change request on GitHub or GitLab, where you approve, answer, review and merge. A waiting plan can also be [approved here](#approving-a-plan-on-the-page). A ticket is in progress from when Conveyor takes it until its change request is merged or closed. A stopped ticket stays until it is started again or its issue is closed, and a cancelled one leaves. On a narrow window the line runs top to bottom. The page reads `GET /api/now`.
 - **Workflows** (`#/workflows`): one card per workflow the projects use, its steps in order as stops on a line, who does each (an agent, a person or Conveyor), how often a failure sends it back, and a summary worked out from its steps; only a custom workflow names its project. Choose a step to see what it does and what happens when it fails. Each card opens the workflow's own page (`#/workflows/<slug>`, or `#/workflows/<project>/<slug>` for a custom one) with a flow chart in two views: "Main line", the steps with their loop-backs, and "Full state machine", every step and move from start to delivered or "needs a person". Choose a box to read about that step and where its arrows go. The page reads `GET /api/workflows`, whose `chart` gives each workflow's grid and moves.
-- **Measures** (`#/measures`): the measures, with two definitions commits side by side. The results chart counts the runs of each outcome; click one for its tickets, which start open for failed, cancelled and stuck runs. The time and cost charts start with the newest 15 runs.
+- **Metrics** (`#/metrics`): the metrics, with two definitions commits side by side. The results chart counts the runs of each outcome; click one for its tickets, which start open for failed, cancelled and stuck runs. The time and cost charts start with the newest 15 runs.
 - **Event Log** (`#/events`): a row of days with their runs and outcomes, and the chosen day's runs as bars on a timeline, one lane per ticket under its project, split into working, waiting for a person, and queued. Open a ticket for each run's reason, cost, times and link; filter by project. Times are the browser's own. `#/runs` goes here, and `#/runs/<id>` draws one run's step graph with its live position.
 
 It listens on 127.0.0.1 only, opens the journal read-only and loads nothing from outside. Anyone who can reach that port on this computer can read it, and ask questions that use the subscription ([Ask](#ask)). Apart from [approving a waiting plan](#approving-a-plan-on-the-page), nothing on the page changes a run.

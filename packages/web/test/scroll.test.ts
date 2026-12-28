@@ -1,6 +1,6 @@
 // Intent: CNV-19 - "The Conveyor desktop app keeps scrolling me up. I think it's on a page
 // refresh or something." Done means the scroll position holds across every periodic redraw,
-// on Now, Plans, run and Measures pages, and a reload by the desktop app returns to it.
+// on Now, Plans, run and Metrics pages, and a reload by the desktop app returns to it.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 // @ts-expect-error The page's own script, served as it is.
@@ -12,7 +12,7 @@ const storage = () => {
 };
 
 test("CNV-19: a periodic redraw of the same page keeps the reader's place", () => {
-  // Now, Plans, run and Measures all redraw through this one path.
+  // Now, Plans, run and Metrics all redraw through this one path.
   assert.equal(place({ arrived: false, picked: false, first: false, before: 400, saved: null }), 400);
   assert.equal(place({ arrived: false, picked: false, first: false, before: 0, saved: null }), 0);
 });
@@ -21,7 +21,7 @@ test("CNV-19: a new page starts at the top", () => {
   assert.equal(place({ arrived: true, picked: false, first: false, before: 400, saved: null }), 0);
 });
 
-test("CNV-19: a filter change on Measures starts at the top", () => {
+test("CNV-19: a filter change on Metrics starts at the top", () => {
   assert.equal(place({ arrived: false, picked: true, first: false, before: 400, saved: null }), 0);
 });
 

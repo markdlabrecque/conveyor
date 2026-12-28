@@ -133,7 +133,7 @@ function paint(box, ticket) {
   box.node.setAttribute("aria-label", `Show the card of ${ticket.project} ${ticket.ticket}: ${ticket.title}`);
 }
 
-/** The line's measures. It runs down the page when the column is narrow. */
+/** The line's metrics. It runs down the page when the column is narrow. */
 function layout() {
   const stations = [...line.querySelectorAll(".station")];
   const down = stations[1].offsetTop > stations[0].offsetTop;

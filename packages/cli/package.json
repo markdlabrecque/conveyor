@@ -1,8 +1,8 @@
 {
   "name": "@conveyor/cli",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "type": "module",
   "bin": { "convey": "./src/conveyor.ts" },
-  "dependencies": { "@conveyor/agent": "0.7.0", "@conveyor/ask-agent": "*", "@conveyor/bench": "0.7.0", "@conveyor/kernel": "0.7.0", "@conveyor/mcp-server": "0.7.0", "@conveyor/mcp-steps": "0.7.0", "@conveyor/sandbox": "0.7.0", "@conveyor/trackers": "0.7.0", "@conveyor/web": "0.7.0" }
+  "dependencies": { "@conveyor/agent": "0.8.0", "@conveyor/ask-agent": "*", "@conveyor/bench": "0.8.0", "@conveyor/kernel": "0.8.0", "@conveyor/mcp-server": "0.8.0", "@conveyor/mcp-steps": "0.8.0", "@conveyor/sandbox": "0.8.0", "@conveyor/trackers": "0.8.0", "@conveyor/web": "0.8.0" }
 }

@@ -1,5 +1,5 @@
 // Draws what the server read. Text reaches the page through textContent alone.
-// The Now and Plans pages are in now.js, the Measures page in metrics.js, the Workflows page in workflows.js, the Event Log in events.js.
+// The Now and Plans pages are in now.js, the Metrics page in metrics.js, the Workflows page in workflows.js, the Event Log in events.js.
 import { advance, busy, cardPlaces, glide, mount, stop } from "./belt.js";
 import { metricsPage, metricsQuery } from "./metrics.js";
 import { nowPage, planInHash, plansPage, plansTab } from "./now.js";
@@ -66,7 +66,7 @@ function graph(view) {
     const times = step.executions > 1 ? `, ${step.executions} times` : "";
     const elapsed = step.startedAt === null ? null : `${seconds(Date.now() - step.startedAt)} so far`;
     const each = step.executions > 1 ? "avg " : "";
-    const numbers = step.executions ? `${each}${step.measures.durationMs.text} · ${step.measures.costUsd.text}` : "";
+    const numbers = step.executions ? `${each}${step.metrics.durationMs.text} · ${step.metrics.costUsd.text}` : "";
     svg.append(el("g", { class: status, "data-step": node.id },
       el("title", {}, `${node.id} (${node.kind})`),
       el("rect", { x, y, width: W, height: H, rx: 8 }),
@@ -93,7 +93,7 @@ function runPage(view) {
     el("p", { class: "muted" }, "A step that ran more than once shows the average per execution, as convey stats does."),
     table(["Step", "Last outcome", "Executions", "Duration", "Cost", "Input tokens", "Output tokens", "Gate wait"],
       Object.entries(view.steps).map(([id, s]) => [id, state(s.status), String(s.executions),
-        ...["durationMs", "costUsd", "inputTokens", "outputTokens", "gateWaitMs"].map((m) => s.measures[m].text)])),
+        ...["durationMs", "costUsd", "inputTokens", "outputTokens", "gateWaitMs"].map((m) => s.metrics[m].text)])),
     ...gatesSection(view.gates),
   ];
 }
@@ -128,18 +128,20 @@ async function refresh(picked) {
   const mine = ++asked;
   // The list of runs was the first page once; a bookmark of it opens the Event Log.
   if (location.hash === "#/runs") history.replaceState(null, "", "#/events");
+  // The Metrics page was called Measures once; an old link to it opens Metrics.
+  if (location.hash === "#/measures") history.replaceState(null, "", "#/metrics");
   const hash = location.hash || "#/now";
   const run = /^#\/runs\/(.+)$/.exec(hash)?.[1];
   const plans = hash === "#/plans" || hash.startsWith("#/plans/");
   const active = planInHash(hash);
   const workflow = /^#\/workflows\/(.+)$/.exec(hash)?.[1];
-  const page = hash === "#/measures" ? "measures" : plans ? "plans" : hash === "#/workflows" || workflow ? "workflows" : hash === "#/events" ? "events" : run ? "run" : "now";
-  for (const name of ["now", "plans", "workflows", "measures", "events"]) {
+  const page = hash === "#/metrics" ? "metrics" : plans ? "plans" : hash === "#/workflows" || workflow ? "workflows" : hash === "#/events" ? "events" : run ? "run" : "now";
+  for (const name of ["now", "plans", "workflows", "metrics", "events"]) {
     document.getElementById(`nav-${name}`).toggleAttribute("aria-current", page === name);
   }
   showHealth();
   try {
-    const path = { measures: () => metricsQuery(), run: () => `/api/runs/${encodeURIComponent(run)}`, events: () => "/api/runs", now: () => "/api/now", plans: () => "/api/now", workflows: () => "/api/workflows" };
+    const path = { metrics: () => metricsQuery(), run: () => `/api/runs/${encodeURIComponent(run)}`, events: () => "/api/runs", now: () => "/api/now", plans: () => "/api/now", workflows: () => "/api/workflows" };
     const data = await get(path[page]());
     if (mine !== asked) return;
     if (page === "now" || page === "plans") showPlans(data.tickets);
@@ -171,7 +173,7 @@ async function refresh(picked) {
     const before = scrollY;
     const first = shown === "";
     shown = hash;
-    main.replaceChildren(...page === "measures" ? metricsPage(data, () => refresh(true)) : { now: nowPage, plans: (d) => plansPage(d, active), workflows: (d) => workflowsPage(d, workflow && decodeURIComponent(workflow)), events: eventsPage, run: runPage }[page](data));
+    main.replaceChildren(...page === "metrics" ? metricsPage(data, () => refresh(true)) : { now: nowPage, plans: (d) => plansPage(d, active), workflows: (d) => workflowsPage(d, workflow && decodeURIComponent(workflow)), events: eventsPage, run: runPage }[page](data));
     if (page === "events") placeDays(main);
     enter(arriving);
     scrollTo(scrollX, place({ arrived, picked: Boolean(picked), first, before, saved: first ? recalled(sessionStorage, hash) : null }));
@@ -204,7 +206,7 @@ const phone = matchMedia("(max-width: 720px)");
 let service = { line: "", failing: [] };
 function showHealth() {
   // The Now page counts tickets itself, so its line leaves out the count of runs.
-  const onNow = !["#/measures", "#/events", "#/plans", "#/workflows"].includes(location.hash) && !/^#\/(runs|plans\/|workflows\/)/.test(location.hash);
+  const onNow = !["#/metrics", "#/events", "#/plans", "#/workflows"].includes(location.hash) && !/^#\/(runs|plans\/|workflows\/)/.test(location.hash);
   healthLine.textContent = onNow ? service.line.replace(/^\d+ queued, \d+ running, \d+ waiting(; )?/, "") : service.line;
   const failing = service.failing.length > 0;
   healthLine.classList.toggle("bad", failing);
@@ -233,9 +235,9 @@ history.scrollRestoration = "manual";
 // Not before the first draw: the empty page that is loading would save the top.
 addEventListener("scroll", () => { if (shown !== "") remember(sessionStorage, location.hash || "#/now", scrollY); }, { passive: true });
 addEventListener("hashchange", () => refresh());
-// The measures read the whole journal, the workflows the factory's files, and the Event Log every run; they are asked for less often.
+// The metrics read the whole journal, the workflows the factory's files, and the Event Log every run; they are asked for less often.
 let ticks = 0;
 setInterval(() => {
-  if (!["#/measures", "#/workflows", "#/events"].includes(location.hash) && !location.hash.startsWith("#/workflows/") || ++ticks % 5 === 0) refresh();
+  if (!["#/metrics", "#/workflows", "#/events"].includes(location.hash) && !location.hash.startsWith("#/workflows/") || ++ticks % 5 === 0) refresh();
 }, 1000);
 refresh();

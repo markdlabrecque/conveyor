@@ -1,5 +1,5 @@
-// The web page: the tickets in progress, the measures and the log of runs, answered
-// from the journal and the kernel's measures. The journal is opened read-only. The
+// The web page: the tickets in progress, the metrics and the log of runs, answered
+// from the journal and the kernel's stats. The journal is opened read-only. The
 // one request that changes anything is the approval of a waiting plan, which the
 // caller applies after this has established who asks. The page's Ask panel posts
 // to the Ask agent's addresses, which `convey serve` answers beside these.
@@ -46,20 +46,20 @@ const FONTS: { [path: string]: string } = {
   "/fonts/instrument-sans-latin-wght-normal.woff2": "instrument-sans-latin-wght-normal.woff2",
 };
 
-const RUN_MEASURES = [
+const RUN_METRICS = [
   "deliveryRate", "mergedRate", "peopleCommitRate", "revisions", "verifyFirstTryRate", "fixRounds", "ruleBlocks", "unstableGates", "reviewBlockRate",
   "costUsd", "inputTokens", "outputTokens", "durationMs", "gateWaitMs",
 ] as const;
-const STEP_MEASURES = ["durationMs", "costUsd", "inputTokens", "outputTokens", "gateWaitMs"] as const;
+const STEP_METRICS = ["durationMs", "costUsd", "inputTokens", "outputTokens", "gateWaitMs"] as const;
 
 class NotFound extends Error {}
 class BadRequest extends Error {}
 
-type Measures = { [name: string]: number | null };
-/** A measure's number, for a bar's length, and its text as `convey stats` prints it. */
-const cells = (names: readonly string[], measures: object | null) =>
+type Metrics = { [name: string]: number | null };
+/** A metric's number, for a bar's length, and its text as `convey stats` prints it. */
+const cells = (names: readonly string[], metrics: object | null) =>
   Object.fromEntries(names.map((name) => {
-    const value = measures ? (measures as Measures)[name]! : null;
+    const value = metrics ? (metrics as Metrics)[name]! : null;
     return [name, { value, text: formatMeasure(name, value) }];
   }));
 
@@ -83,13 +83,13 @@ async function runView(store: SqliteJournal, artifacts: Artifacts, key: string) 
   const steps = Object.fromEntries(Object.keys(bundle.workflow.steps).map((id) => {
     const visits = rows.filter((r) => r.step === id);
     const last = visits.at(-1);
-    const measures = measured.steps.find((r) => r.group.step === id)?.measures;
+    const metrics = measured.steps.find((r) => r.group.step === id)?.measures;
     return [id, {
       // A run that ended mid-step leaves its step row unfinished.
       status: !last ? "not reached" : run.finishedAt !== null && inProgress(last) ? "stopped" : last.status,
-      executions: measures?.executions ?? 0,
+      executions: metrics?.executions ?? 0,
       startedAt: current?.step === id ? current.startedAt : null,
-      measures: cells(STEP_MEASURES, measures ?? null),
+      metrics: cells(STEP_METRICS, metrics ?? null),
     }];
   }));
   // What each gate said about tests, from its last execution: names only, cut short.
@@ -102,7 +102,7 @@ async function runView(store: SqliteJournal, artifacts: Artifacts, key: string) 
       removed: named(output.removed), newlySkipped: named(output.newlySkipped),
     }]];
   }));
-  return { run, graph, steps, gates, current: current?.step ?? null, totals: cells(RUN_MEASURES, whole.runs[0]!.measures) };
+  return { run, graph, steps, gates, current: current?.step ?? null, totals: cells(RUN_METRICS, whole.runs[0]!.measures) };
 }
 
 const git = promisify(execFile);
@@ -147,7 +147,7 @@ async function changes(factory: string | undefined, older: string, newer: string
 interface Asked { project: string; kind: string; older: string | null; newer: string | null }
 
 /** Every number here is counted by the kernel, as `convey stats` counts it, over the runs the filters leave. */
-async function measures(store: SqliteJournal, factory: string | undefined, asked: Asked) {
+async function metrics(store: SqliteJournal, factory: string | undefined, asked: Asked) {
   const all = await store.runs();
   const known = await versions(all, factory);
   const pick = (given: string | null, fallback: number) => {
@@ -157,10 +157,10 @@ async function measures(store: SqliteJournal, factory: string | undefined, asked
   };
   const [older, newer] = [pick(asked.older, -2), pick(asked.newer, -1)];
   const where = (run: RunRow) => (!asked.project || bothNames(asked.project).includes(run.project)) && kindOf(run.workflow) === asked.kind;
-  const over = async (filter: (run: RunRow) => boolean) => cells(RUN_MEASURES, (await stats(store, [], { where: filter })).runs[0]?.measures ?? null);
+  const over = async (filter: (run: RunRow) => boolean) => cells(RUN_METRICS, (await stats(store, [], { where: filter })).runs[0]?.measures ?? null);
   const side = async (commit: string | null) => {
     const ran = all.filter((r) => where(r) && commitOf(r) === commit);
-    return { id: commit, runs: ran.length, tickets: [...new Set(ran.map((r) => `${r.ticket} (${r.project})`))], measures: await over((r) => where(r) && commitOf(r) === commit) };
+    return { id: commit, runs: ran.length, tickets: [...new Set(ran.map((r) => `${r.ticket} (${r.project})`))], metrics: await over((r) => where(r) && commitOf(r) === commit) };
   };
   return {
     projects: [...new Set(all.map((r) => r.project))].sort(),
@@ -169,9 +169,9 @@ async function measures(store: SqliteJournal, factory: string | undefined, asked
     total: all.length,
     versions: known,
     runs: await runFigures(store, { where }),
-    measures: await over(where),
+    metrics: await over(where),
     steps: (await stats(store, ["workflow", "step"], { where })).steps
-      .map((row) => ({ workflow: row.group.workflow!, step: row.group.step!, measures: cells(STEP_MEASURES, row.measures) })),
+      .map((row) => ({ workflow: row.group.workflow!, step: row.group.step!, metrics: cells(STEP_METRICS, row.measures) })),
     compare: { older: await side(older), newer: await side(newer), ...(await changes(factory, older!, newer!)) },
   };
 }
@@ -272,9 +272,9 @@ export function viewHandler(options: ViewOptions) {
       if (options.demo) return demoTickets();
       return open ? inProgressFor(open, request) : { tickets: [], usual: [], lastMerged: null };
     }
-    if (url.pathname === "/api/measures") {
+    if (url.pathname === "/api/metrics") {
       const asked = url.searchParams;
-      return open ? measures(open, options.factory, {
+      return open ? metrics(open, options.factory, {
         project: asked.get("project") ?? "", kind: asked.get("kind") === "revision" ? "revision" : "new",
         older: asked.get("older"), newer: asked.get("newer"),
       }) : { total: 0 };

@@ -7,7 +7,7 @@ import { test } from "node:test";
 // @ts-expect-error The page's own script, served as it is.
 import { newestRuns, resultRows } from "../page/clutter.js";
 
-/** Runs as GET /api/measures lists them, oldest first, with only what the charts sort by. */
+/** Runs as GET /api/metrics lists them, oldest first, with only what the charts sort by. */
 const runs = (...groups: [count: number, state: string, mergeRequest?: string][]) => groups
   .flatMap(([count, state, became]) => Array.from({ length: count }, () => ({ state, outcome: became ? { state: became } : null })))
   .map((run, i) => ({ ...run, ticket: `GH-${i + 1}` }));

@@ -49,6 +49,18 @@ export function resolveTicket(definitions: Pick<Definitions, "projects">, id: st
   return found[0]!;
 }
 
+/** What `convey link` and `ticket_link` add when the waiting ticket's run is under way. */
+export const UNDER_WAY_NOTE = "Its run is cancelled at the next poll unless the blocker is already merged or closed.";
+
+/** Whether a new run of this ticket has started and not finished: a link added now cancels it at the intake's next poll. */
+export async function underWay(store: JournalStore, blocked: TicketRef): Promise<boolean> {
+  for (const r of await store.runs()) {
+    if (r.finishedAt !== null || runKind(r.workflow) !== "new" || !bothNames(blocked.project).includes(r.project) || !ticketMatches(r, blocked.ticket)) continue;
+    if ((await store.events(r.runId)).some((e) => e.type === "run.started")) return true;
+  }
+  return false;
+}
+
 /** A path of waits from `from` to `to`, both ends included, or null. */
 function path(links: Link[], from: TicketRef, to: TicketRef, seen = new Set<string>()): TicketRef[] | null {
   if (same(from, to)) return [from];

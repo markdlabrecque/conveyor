@@ -8,7 +8,7 @@ const toggle = document.getElementById("ask-toggle");
 
 const READS = {
   now: "what is happening now", find_runs: "the list of runs", run_story: "the story of a run", step_detail: "one step of a run",
-  search_log: "a run's log", measures: "the measures", guide: "Conveyor's guide", settings: "project settings",
+  search_log: "a run's log", measures: "the metrics", guide: "Conveyor's guide", settings: "project settings",
 };
 
 function h(tag, attributes = {}, ...children) {

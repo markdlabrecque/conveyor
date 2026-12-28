@@ -507,10 +507,12 @@ export class Engine {
   }
 
   /** Asks the run to stop. A run no process is driving ends at once. */
-  async cancel(runId: string, traceparent?: string): Promise<RunState> {
+  /** Stops a run. `relink` names the tickets it now waits for, when a link added after it started is why. */
+  async cancel(runId: string, traceparent?: string, relink?: string[]): Promise<RunState> {
     await this.manifest(runId);
     if (!(await this.store.run(runId))?.finishedAt) {
-      await this.store.append(runId, { type: "run.cancel_requested", ...(traceparent && { payload: { traceparent } }) });
+      const payload = { ...(traceparent && { traceparent }), ...(relink?.length && { relink }) };
+      await this.store.append(runId, { type: "run.cancel_requested", ...(Object.keys(payload).length && { payload }) });
     }
     return this.drive(runId);
   }

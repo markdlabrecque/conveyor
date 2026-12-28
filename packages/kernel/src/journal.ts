@@ -31,6 +31,8 @@ export type EventType =
   /** A comment that answered nothing was replied to with how to answer. */
   | "ticket.helped"
   | "ticket.settled"
+  /** A run that has not started was told on its ticket to wait for these tickets; payload: waitsFor (ticket ids, sorted). */
+  | "ticket.waits"
   /** The ticket of a stopped run was found closed, and any stage label of the run's taken off it, once per end. */
   | "ticket.closed"
   /** A failed check or a conflict of the delivered change request was told to the ticket, once. */
