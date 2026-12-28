@@ -949,7 +949,7 @@ export class Engine {
         // A branch moved back holds nothing the run lacks.
         if (await git(workspace.repository, "merge-base", "--is-ancestor", target, base).then(() => true, () => false)) return unmoved;
         const { conflicted } = await mergeTree(workspace.repository, head, target);
-        const { exitCode, output } = await workspace.run(`git merge --no-commit --no-ff ${target} || git ls-files --unmerged | grep -q .`, signal);
+        const { exitCode, output } = await workspace.run(`git -c user.name=Conveyor -c user.email=conveyor@localhost merge --no-commit --no-ff ${target} || git ls-files --unmerged | grep -q .`, signal);
         if (exitCode !== 0) throw new Error(`the target branch could not be merged in: ${tail(output.trim(), 2000)}`);
         return { status: "succeeded", output: { moved: true, target, conflicts: conflicted, from: head } };
       }

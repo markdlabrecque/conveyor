@@ -18,7 +18,7 @@ test("a test that a change breaks is charged to it, though tests that need Docke
   const environments = fileURLToPath(new URL("../../../factory/environments/", import.meta.url));
   // Built here first, where a first build has the time it needs; the run below then finds every layer.
   execFileSync("docker", ["buildx", "build", "--builder", "default", "--provenance=false", "-"], {
-    input: readFileSync(join(environments, "seymour.Dockerfile")), stdio: ["pipe", "ignore", "ignore"],
+    input: readFileSync(join(environments, "seymour.Dockerfile")), stdio: ["pipe", "ignore", "inherit"],
   });
   const { gates } = (await import("../../../factory/projects/seymour.ts")).default as unknown as { gates: GateCommand[] };
 
