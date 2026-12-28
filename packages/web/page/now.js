@@ -50,11 +50,15 @@ const named = (project) => project[0].toUpperCase() + project.slice(1);
 const noun = (ticket) => (ticket.forge === "gitlab" ? "merge request" : "pull request");
 const forge = (ticket) => (ticket.forge === "gitlab" ? "GitLab" : "GitHub");
 
-function status(ticket) {
+const HELD = { cap: "Held by the daily cap", outage: "Model unreachable", links: "Waiting" };
+/** Why a held ticket is held, from its cause; a plain "Held" when the cause is unknown. */
+export const heldLabel = (ticket) => (Object.hasOwn(HELD, ticket.heldBy ?? "") ? HELD[ticket.heldBy] : "Held");
+
+export function status(ticket) {
   const revising = ticket.revision === null ? "Working" : `Revision ${ticket.revision}`;
   if (WORKING.includes(ticket.state)) return revising;
   return {
-    line: "In line", approved: "Approved, in line", blocked: "Waiting", held: "Held by the daily cap", plan: "Plan to approve", question: "A question",
+    line: "In line", approved: "Approved, in line", blocked: "Waiting", held: heldLabel(ticket), plan: "Plan to approve", question: "A question",
     protected: "Protected file", stop: "Stopped", conflict: "Conflict", checks: "Failed checks", pr: "Open",
     paused: ticket.resumeAt ? `Paused until ${new Date(ticket.resumeAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "Paused",
   }[ticket.state];

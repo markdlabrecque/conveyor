@@ -80,6 +80,10 @@ export function demoNow(projects: string[], random: () => number = Math.random, 
         files: ["src/handler.ts", "test/handler.test.ts"],
       };
     }
+    if (state === "held") {
+      ticket.heldBy = "cap";
+      ticket.text = "daily cap reached (made up)";
+    }
     if (state === "question") ticket.text = `Should "${title}" apply to existing records as well, or only to new ones?`;
     return ticket;
   });

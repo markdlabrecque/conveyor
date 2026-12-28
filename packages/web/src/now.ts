@@ -2,7 +2,7 @@
 // in progress from when Conveyor takes it until its pull or merge request is merged
 // or closed; a stopped one stays until it is started again or closed, and a
 // cancelled one leaves. The page places each at its station and draws it.
-import type { Artifacts, Bundle, Event, GateRow, Link, Manifest, RunRow, RunStanding, SqliteJournal, StepRow } from "@conveyor/kernel";
+import type { Artifacts, Bundle, Event, GateRow, HoldCause, Link, Manifest, RunRow, RunStanding, SqliteJournal, StepRow } from "@conveyor/kernel";
 import { bothNames, LINKS_RUN, openLinks, planId, projectTicketNumber, runKind, standing, waitsFor } from "@conveyor/kernel";
 
 /** The stations of the line, in order. */
@@ -49,6 +49,8 @@ export interface NowTicket {
   since: number;
   /** When a paused ticket goes on. */
   resumeAt: number | null;
+  /** Why a `held` ticket is held: the daily cap, the model being unreachable, or the tickets it waits for. */
+  heldBy?: HoldCause;
   /** The plan to approve, the question asked, or why it stopped. */
   text: string | null;
   forge: "github" | "gitlab" | null;
@@ -163,7 +165,7 @@ function changeOf(events: Event[]): NowTicket["change"] {
   return url ? { url, number: /(\d+)$/.exec(url)?.[1] ?? null } : null;
 }
 
-type Position = Pick<NowTicket, "state" | "station" | "step" | "since" | "resumeAt" | "text" | "plan">;
+type Position = Pick<NowTicket, "state" | "station" | "step" | "since" | "resumeAt" | "text" | "plan" | "heldBy">;
 const strings = (value: unknown): string[] => (Array.isArray(value) && value.every((v) => typeof v === "string") ? value : []);
 
 /** Where a run that has not ended stands, in the page's words. `polled` says a poll follows its ticket. */
@@ -191,7 +193,7 @@ function live(run: RunRow, events: Event[], where: RunStanding, polled: boolean,
   }
   // Held for tickets that are all done now: it starts when the scheduler next looks.
   if (hold?.cause === "links") return at("line", LINE, null, hold.since);
-  if (hold) return at("held", LINE, null, hold.since, hold.reason);
+  if (hold) return { ...at("held", LINE, null, hold.since, hold.reason), heldBy: hold.cause };
   // Answered, and not yet taken up again: the engine still calls the run waiting.
   if (run.state === "waiting" && answered) {
     const approved = answered.step === "approve" && answered.choice === "approve";

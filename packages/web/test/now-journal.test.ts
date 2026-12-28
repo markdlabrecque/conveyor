@@ -8,6 +8,8 @@ import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { Artifacts, LINKS_RUN, OUTAGE_REASON, planId, SqliteJournal, type NewEvent } from "@conveyor/kernel";
 import { chains, now, nowCache, type NowTicket } from "../src/now.ts";
+// @ts-expect-error The page's own script, served as it is.
+import { heldLabel, status } from "../page/now.js";
 
 const RUN = "r-now-journal-1";
 const LATER = Date.now() + 3_600_000;
@@ -72,6 +74,24 @@ test("a run held for an unreachable model is held in line, and says why", async 
   assert.equal(ticket.state, "held");
   assert.equal(ticket.station, 0);
   assert.match(ticket.text ?? "", /^model unreachable/);
+  assert.equal(ticket.heldBy, "outage");
+});
+
+test("a run held by the daily cap says so", async () => {
+  const { ticket } = await page([manifest, { type: "run.held", payload: { reason: "daily cap $0 reached: no new run starts today", cause: "cap" } }]);
+  assert.equal(ticket.state, "held");
+  assert.equal(ticket.heldBy, "cap");
+});
+
+// CNV-103: a held card names why it is held, and never blames the daily cap for an outage.
+test("a held card's label names its cause", () => {
+  const card = (heldBy?: string) => ({ state: "held", revision: null, resumeAt: null, ...(heldBy ? { heldBy } : {}) });
+  assert.equal(status(card("cap")), "Held by the daily cap");
+  assert.equal(status(card("outage")), "Model unreachable");
+  assert.doesNotMatch(status(card("outage")), /daily cap/);
+  assert.equal(status(card("links")), "Waiting");
+  assert.equal(status(card()), "Held");
+  assert.equal(heldLabel(card("limit")), "Held");
 });
 
 // CNV-113: which tickets wait for which, from the links in the journal.

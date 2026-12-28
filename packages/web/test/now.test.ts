@@ -12,6 +12,8 @@ import { after, before, describe, test } from "node:test";
 import { loadDefinitions, Scheduler, StepError } from "@conveyor/kernel";
 import { serveView, STATIONS, STEP_STATIONS, type Now, type NowTicket } from "@conveyor/web";
 import { readFileSync } from "node:fs";
+// @ts-expect-error The page's own script, served as it is.
+import { status } from "../page/now.js";
 import { join } from "node:path";
 import { played } from "../../trackers/test/harness.ts";
 import { PROJECT } from "../../trackers/test/gitlab-stand-in.ts";
@@ -246,6 +248,8 @@ test("a new ticket is in line, and the daily cap holds it there", async () => {
   const held = (await ticket())!;
   assert.deepEqual([...place(held)!, held.runId, held.resumeAt], ["held", "In line", runId, null]);
   assert.match(held.text!, /^daily cap \$0 reached/);
+  assert.equal(held.heldBy, "cap");
+  assert.equal(status(held), "Held by the daily cap");
 });
 
 test("a usage limit pauses the ticket on Conveyor's side, with the time it goes on", async () => {

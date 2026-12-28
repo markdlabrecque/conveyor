@@ -30,6 +30,7 @@ test("they are spread over stations, each in a state and step that fits its stat
     assert.ok(t.station >= 0 && t.station < STATIONS.length);
     assert.ok(FITS[t.station]!.includes(t.state), `${t.state} at ${STATIONS[t.station]}`);
     if (t.step !== null) assert.equal(STEP_STATIONS[t.step], t.station);
+    if (t.state === "held") assert.equal(t.heldBy, "cap");
   }
   assert.deepEqual(made.tickets.map((t) => t.since), made.tickets.map((t) => t.since).toSorted((a, b) => a - b));
 });
