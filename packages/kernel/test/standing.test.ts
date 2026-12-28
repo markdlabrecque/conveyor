@@ -127,7 +127,7 @@ test("stats count a queued run held by an unreachable model as held, as an older
     await store.append(RUN, manifest());
     await store.append(RUN, { type: "run.held", payload: { reason: `${OUTAGE_REASON}: no new run starts until it answers again` } });
     const whole = await stats(store, ["workflow"]);
-    assert.equal(whole.runs[0]!.measures.held, 1);
+    assert.equal(whole.runs[0]!.metrics.held, 1);
   } finally {
     await store.close();
     rmSync(dir, { recursive: true, force: true });

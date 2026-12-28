@@ -10,7 +10,7 @@ import {
   ceiling, checkCases, formatChecks, formatRolePlan, formatRoleReport, formatRoleScores, loadSuite, pinStarts, planRole, roleScores, runRole, startsFor, planRoleBench, runRoleBench, compareBench, describePlan, formatCeiling, formatComparison, formatScores, formatTrials, keepReadme, lastingPlaces, loadCases, loadReviewSet, parseModelFlags, pendingReviews, pinCases, reviewSetDir, writeRealStarts, reviewStep, runBench, runReviewBench, savedResults, savedReviews, scoreModel, withModels,
 } from "@conveyor/bench";
 import {
-  acquire, addLinks, answerWaiting, LINKS_RUN, openLinks, removeLinks, UNDER_WAY_NOTE, underWay, type Link, Artifacts, checkProject, MERGED_LOOKED_AT, clean as cleanUp, compare, diskUsed, durationMs, Engine, formatCheck, formatMeasure, gateLimitMs, GROUPS, healthLine, loadDefinitions, lockPath, LocalExecutor, migrateTickets,
+  acquire, addLinks, answerWaiting, LINKS_RUN, openLinks, removeLinks, UNDER_WAY_NOTE, underWay, type Link, Artifacts, checkProject, MERGED_LOOKED_AT, clean as cleanUp, compare, diskUsed, durationMs, Engine, formatCheck, formatMetric, gateLimitMs, GROUPS, healthLine, loadDefinitions, lockPath, LocalExecutor, migrateTickets,
   DEFAULT_CONCURRENCY, parseAllowHost, parseSince, parseTicket, queue, readHealth, type TokenHealth, replay, repoPath, Scheduler, SqliteJournal, standing, stats, byEitherName, dropEnv, factoryHolder, namedEnv, namedFolder, validate, ValidationError, VERSION, workflowOf, writeHealth,
   type Executor, type Group, type PollHealth, type Project, type Workflow,
 } from "@conveyor/kernel";
@@ -370,7 +370,7 @@ async function statsCommand(conveyor: Engine) {
         const a = row.a as Record<string, number | null> | null;
         const b = row.b as Record<string, number | null> | null;
         for (const name of Object.keys((a ?? b)!)) {
-          console.log(`    ${name.padEnd(20)} ${formatMeasure(name, a?.[name] ?? null).padStart(10)} ${formatMeasure(name, b?.[name] ?? null).padStart(10)}`);
+          console.log(`    ${name.padEnd(20)} ${formatMetric(name, a?.[name] ?? null).padStart(10)} ${formatMetric(name, b?.[name] ?? null).padStart(10)}`);
         }
       }
     }
@@ -382,7 +382,7 @@ async function statsCommand(conveyor: Engine) {
     console.log(title);
     for (const row of rows) {
       console.log(`  ${heading(row.group)}`);
-      for (const [name, value] of Object.entries(row.measures)) console.log(`    ${name.padEnd(20)} ${formatMeasure(name, value)}`);
+      for (const [name, value] of Object.entries(row.metrics)) console.log(`    ${name.padEnd(20)} ${formatMetric(name, value)}`);
     }
   }
 }

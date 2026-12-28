@@ -1,5 +1,5 @@
 // Intent: the captain's "I want this system to be observable and measurable" and
-// the plan's measures, grouped by workflow, step, project, model and definitions
+// the plan's metrics, grouped by workflow, step, project, model and definitions
 // commit, with two commits set side by side. Every number below is worked out
 // from the runs' own paths and the stand-in model's stated usage.
 import assert from "node:assert/strict";
@@ -44,9 +44,9 @@ const of = <T extends { group: { [k: string]: string } }>(rows: T[], want: { [k:
   return row;
 };
 
-test("run measures: delivery, first-try verify, review blocks, fix rounds, cost, tokens", async () => {
+test("run metrics: delivery, first-try verify, review blocks, fix rounds, cost, tokens", async () => {
   const { runs } = await stats(store, ["workflow", "commit"]);
-  const m = of(runs, { workflow: "agent-change", commit: first }).measures;
+  const m = of(runs, { workflow: "agent-change", commit: first }).metrics;
   assert.deepEqual([m.runs, m.delivered, m.needsPerson, m.failed, m.cancelled], [3, 2, 1, 0, 0]);
   close(m.deliveryRate, 2 / 3);
   close(m.verifyFirstTryRate, 1 / 3);
@@ -58,26 +58,26 @@ test("run measures: delivery, first-try verify, review blocks, fix rounds, cost,
   close(m.inputTokens, (3800 + 8600 + 7000) / 3);
 });
 
-test("step measures, by step and by model", async () => {
+test("step metrics, by step and by model", async () => {
   const byStep = (await stats(store, ["commit", "step"], { workflow: "agent-change" })).steps;
-  const plan = of(byStep, { commit: first, step: "plan" }).measures;
+  const plan = of(byStep, { commit: first, step: "plan" }).metrics;
   assert.deepEqual([plan.executions, plan.succeeded, plan.attempts], [3, 3, 3]);
   // The clock moves one second per event: a step's start and finish are neighbours.
   assert.equal(plan.durationMs, 1000);
   assert.deepEqual([plan.costUsd, plan.inputTokens, plan.outputTokens, plan.turns], [0.01, 1000, 100, 3]);
-  const verify = of(byStep, { commit: first, step: "verify" }).measures;
+  const verify = of(byStep, { commit: first, step: "verify" }).metrics;
   assert.deepEqual([verify.executions, verify.failed], [6, 4]);
 
   const byModel = (await stats(store, ["model"], { project: "greeter" })).steps;
-  assert.equal(of(byModel, { model: "claude-fable-5-2", step: "plan" }).measures.executions, 4);
-  assert.equal(of(byModel, { model: "claude-sonnet-5-5", step: "review" }).measures.executions, 4);
+  assert.equal(of(byModel, { model: "claude-fable-5-2", step: "plan" }).metrics.executions, 4);
+  assert.equal(of(byModel, { model: "claude-sonnet-5-5", step: "review" }).metrics.executions, 4);
 });
 
 test("the wait at a human gate is measured, and the filters narrow the runs", async () => {
   const { runs, steps } = await stats(store, ["project", "step"], { project: "handbook" });
   // Opened, the run noted that it waits, its workspace was torn down (two events), then answered.
-  assert.equal(of(runs, { project: "handbook" }).measures.gateWaitMs, 4000);
-  assert.equal(of(steps, { project: "handbook", step: "protect" }).measures.gateWaitMs, 4000);
+  assert.equal(of(runs, { project: "handbook" }).metrics.gateWaitMs, 4000);
+  assert.equal(of(steps, { project: "handbook", step: "protect" }).metrics.gateWaitMs, 4000);
   assert.deepEqual((await stats(store, ["workflow"], { since: Date.parse("2027-01-01") })).runs, []);
 });
 

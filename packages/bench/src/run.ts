@@ -295,7 +295,7 @@ async function trial({ engine, store, watch, options, c, commit, overrides, defi
   // Every agent step counts, a failed or abandoned one too: the sum is over the steps' own rows.
   const rows = await store.steps(runId);
   const sum = (f: (r: (typeof rows)[number]) => number) => rows.reduce((t, r) => t + f(r), 0);
-  const measures = (await stats(store, ["workflow"], { run: runId })).runs[0]?.measures;
+  const metrics = (await stats(store, ["workflow"], { run: runId })).runs[0]?.metrics;
   const stepCostUsd: { [step: string]: number } = {};
   for (const r of rows) stepCostUsd[r.step] = (stepCostUsd[r.step] ?? 0) + r.costUsd;
   const rounds: Rounds = { fix: 0, rework: 0, replan: 0 };
@@ -305,7 +305,7 @@ async function trial({ engine, store, watch, options, c, commit, overrides, defi
     case: c.id, trial: number, definitions: commit, overrides, caseHash: c.hash, runId, state, reason, expected: c.expect.state,
     delivered: state === "delivered", branch, hidden, passed, why, answers, agents,
     costUsd: sum((r) => r.costUsd), inputTokens: sum((r) => r.inputTokens), outputTokens: sum((r) => r.outputTokens),
-    durationMs: measures?.durationMs ?? 0, fixRounds: measures?.fixRounds ?? 0, stepCostUsd, rounds, at: new Date().toISOString(),
+    durationMs: metrics?.durationMs ?? 0, fixRounds: metrics?.fixRounds ?? 0, stepCostUsd, rounds, at: new Date().toISOString(),
   };
 }
 

@@ -1,8 +1,8 @@
-// The measures, the README and the committed definitions.
+// The metrics, the README and the committed definitions.
 import { readFile } from "node:fs/promises";
 import {
   bothNames, byEitherName,
-  compare, DEFAULT_LIMITS, formatMeasure, git, loadDefinitions, parseSince, stats, workflowOf, workflowsOf, workflowTitle,
+  compare, DEFAULT_LIMITS, formatMetric, git, loadDefinitions, parseSince, stats, workflowOf, workflowsOf, workflowTitle,
   type Definitions, type Group, type Workflow,
 } from "@conveyor/kernel";
 import { brief } from "./page.ts";
@@ -11,9 +11,9 @@ import type { Source } from "./source.ts";
 
 const heading = (group: { [key: string]: string }) => Object.entries(group).map(([k, v]) => `${k}=${k === "commit" ? v.slice(0, 12) : v}`).join(" ") || "all runs";
 
-export interface MeasureArgs { by?: Group[]; since?: string; project?: string; workflow?: string; run?: string; compare?: [string, string] }
+export interface MetricArgs { by?: Group[]; since?: string; project?: string; workflow?: string; run?: string; compare?: [string, string] }
 
-export async function measures(source: Source, args: MeasureArgs): Promise<string> {
+export async function metrics(source: Source, args: MetricArgs): Promise<string> {
   const filter = {
     ...(args.since && { since: parseSince(args.since) }),
     ...(args.project && { project: args.project }),
@@ -23,7 +23,7 @@ export async function measures(source: Source, args: MeasureArgs): Promise<strin
   const lines: string[] = [];
   if (args.compare) {
     const result = await compare(source.store, args.compare[0], args.compare[1], args.by, filter);
-    lines.push(`Measures as convey stats --compare gives them. A = ${result.a.slice(0, 12)}, B = ${result.b.slice(0, 12)}. costUsd, tokens and times are means per run or step execution, never totals.`);
+    lines.push(`Metrics as convey stats --compare gives them. A = ${result.a.slice(0, 12)}, B = ${result.b.slice(0, 12)}. costUsd, tokens and times are means per run or step execution, never totals.`);
     const since = filter.since ?? -Infinity;
     const tickets = (commit: string) => source.store.runs().then((runs) => new Set(runs
       .filter((r) => (r.definitions ?? "unpinned") === commit && r.createdAt >= since && (!filter.run || r.runId === filter.run)
@@ -36,18 +36,18 @@ export async function measures(source: Source, args: MeasureArgs): Promise<strin
       for (const row of rows) {
         lines.push(`  ${heading(row.group)}`);
         const [first, second] = [row.a, row.b] as unknown as (Record<string, number | null> | null)[];
-        for (const name of Object.keys((first ?? second)!)) lines.push(`    ${name}: ${formatMeasure(name, first?.[name] ?? null)} | ${formatMeasure(name, second?.[name] ?? null)}`);
+        for (const name of Object.keys((first ?? second)!)) lines.push(`    ${name}: ${formatMetric(name, first?.[name] ?? null)} | ${formatMetric(name, second?.[name] ?? null)}`);
       }
     }
   } else {
     const result = await stats(source.store, args.by, filter);
-    lines.push("Measures as convey stats gives them; money is list price.", "costUsd, tokens and times are the mean per run, or per execution of a step, never a total.", `spent by every run in the last 24 hours: $${result.spentLast24hUsd.toFixed(4)}`);
+    lines.push("Metrics as convey stats gives them; money is list price.", "costUsd, tokens and times are the mean per run, or per execution of a step, never a total.", `spent by every run in the last 24 hours: $${result.spentLast24hUsd.toFixed(4)}`);
     for (const [title, rows] of [["runs", result.runs], ["steps", result.steps]] as const) {
       lines.push("", title);
       if (!rows.length) lines.push("  none match");
       for (const row of rows) {
         lines.push(`  ${heading(row.group)}`);
-        for (const [name, value] of Object.entries(row.measures)) lines.push(`    ${name}: ${formatMeasure(name, value)}`);
+        for (const [name, value] of Object.entries(row.metrics)) lines.push(`    ${name}: ${formatMetric(name, value)}`);
       }
     }
   }

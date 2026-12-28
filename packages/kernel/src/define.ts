@@ -83,7 +83,7 @@ export interface Changes {
   remove?: string[];
 }
 
-/** Builds a variant of a workflow. Steps that keep their id compare across both in the measures. */
+/** Builds a variant of a workflow. Steps that keep their id compare across both in the metrics. */
 export function extend(id: string, base: Workflow, changes: Changes): Workflow {
   const steps = { ...base.steps };
   let flow = structuredClone(base.flow);

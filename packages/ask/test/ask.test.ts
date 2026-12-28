@@ -96,19 +96,19 @@ test("step_detail gives a step's error, its failing tests and the plan", async (
   await assert.rejects(ask("step_detail", { run: RETRIED, step: "nope" }), /has no step "nope"; it has .*implement/);
 });
 
-test("measures gives the figures of convey stats, for one run and for everything", async () => {
+test("metrics gives the figures of convey stats, for one run and for everything", async () => {
   const { ask, dataDir } = await asking();
-  assert.deepEqual(measured(await ask("measures", { run: RETRIED })), cliStats(dataDir, "--run", RETRIED));
-  const everything = (await pages(ask, "measures", { by: ["project"] })).join("\n");
+  assert.deepEqual(measured(await ask("metrics", { run: RETRIED })), cliStats(dataDir, "--run", RETRIED));
+  const everything = (await pages(ask, "metrics", { by: ["project"] })).join("\n");
   assert.deepEqual(measured(everything), cliStats(dataDir, "--by", "project"));
 });
 
 test("a long answer is cut at 8,000 characters and says how to read the rest, which loses nothing", async () => {
   const { ask, dataDir } = await asking();
   const by = ["commit", "step", "model"];
-  const answers = await pages(ask, "measures", { by });
+  const answers = await pages(ask, "metrics", { by });
   assert.ok(answers.length > 1, "the answer was not long enough to be cut");
-  assert.match(answers[0]!, /\[left out after this: \d+ characters, about \d+ lines\. To read them, call measures again/);
+  assert.match(answers[0]!, /\[left out after this: \d+ characters, about \d+ lines\. To read them, call metrics again/);
   const rest = answers.map((a) => a.split("\n").filter((l) => !l.startsWith("[left out")).join("\n")).join("\n");
   assert.deepEqual(measured(rest), cliStats(dataDir, "--by", by.join(",")));
 });
@@ -147,15 +147,15 @@ test("now shows the health, a run waiting at its gate and the spending", async (
   assert.match(answer, /last 24 hours: \$[\d.]+ of a daily cap of \$40/);
 });
 
-test("measures warns when the two versions share no ticket, and not when they share one", async () => {
+test("metrics warns when the two versions share no ticket, and not when they share one", async () => {
   const { ask } = await asking();
-  assert.match(await ask("measures", { compare: ["25dd7fb", "c6e78a8"] }), /Warning: the two versions share no ticket/);
+  assert.match(await ask("metrics", { compare: ["25dd7fb", "c6e78a8"] }), /Warning: the two versions share no ticket/);
   // The same recording once more, as a run of the same ticket at another version.
   const again = recording(SECOND_46);
   again.runId = "r-mxow8e7l-000000";
   again.events[0]!.payload.manifest.definitions.commit = "0".repeat(40);
   const shared = await asking([recording(SECOND_46), again]);
-  assert.doesNotMatch(await shared.ask("measures", { compare: ["25dd7fb", "0000000"] }), /Warning/);
+  assert.doesNotMatch(await shared.ask("metrics", { compare: ["25dd7fb", "0000000"] }), /Warning/);
 });
 
 test("now and settings give the chat's limit and spending apart from the runs', and only where there is a chat", async () => {
