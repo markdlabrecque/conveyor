@@ -144,11 +144,17 @@ async function changes(factory: string | undefined, older: string, newer: string
   };
 }
 
-interface Asked { project: string; kind: string; older: string | null; newer: string | null }
+interface Asked { project: string | null; kind: string; older: string | null; newer: string | null }
 
 /** Every number here is counted by the kernel, as `convey stats` counts it, over the runs the filters leave. */
 async function metrics(store: SqliteJournal, factory: string | undefined, asked: Asked) {
   const all = await store.runs();
+  const projects = [...new Set(all.map((r) => r.project))].sort();
+  // No project chosen, or one with no runs: the page shows its picker, so nothing is counted.
+  if (asked.project === null || (asked.project && !all.some((r) => bothNames(asked.project!).includes(r.project)))) {
+    return { total: all.length, projects, project: null };
+  }
+  const project: string = asked.project;
   const known = await versions(all, factory);
   const pick = (given: string | null, fallback: number) => {
     if (given === null) return known.at(fallback)?.id ?? known.at(-1)?.id ?? null;
@@ -156,15 +162,15 @@ async function metrics(store: SqliteJournal, factory: string | undefined, asked:
     return given;
   };
   const [older, newer] = [pick(asked.older, -2), pick(asked.newer, -1)];
-  const where = (run: RunRow) => (!asked.project || bothNames(asked.project).includes(run.project)) && kindOf(run.workflow) === asked.kind;
+  const where = (run: RunRow) => (!project || bothNames(project).includes(run.project)) && kindOf(run.workflow) === asked.kind;
   const over = async (filter: (run: RunRow) => boolean) => cells(RUN_METRICS, (await stats(store, [], { where: filter })).runs[0]?.measures ?? null);
   const side = async (commit: string | null) => {
     const ran = all.filter((r) => where(r) && commitOf(r) === commit);
     return { id: commit, runs: ran.length, tickets: [...new Set(ran.map((r) => `${r.ticket} (${r.project})`))], metrics: await over((r) => where(r) && commitOf(r) === commit) };
   };
   return {
-    projects: [...new Set(all.map((r) => r.project))].sort(),
-    project: asked.project,
+    projects,
+    project,
     kind: asked.kind,
     total: all.length,
     versions: known,
@@ -275,7 +281,7 @@ export function viewHandler(options: ViewOptions) {
     if (url.pathname === "/api/metrics") {
       const asked = url.searchParams;
       return open ? metrics(open, options.factory, {
-        project: asked.get("project") ?? "", kind: asked.get("kind") === "revision" ? "revision" : "new",
+        project: asked.get("project"), kind: asked.get("kind") === "revision" ? "revision" : "new",
         older: asked.get("older"), newer: asked.get("newer"),
       }) : { total: 0 };
     }

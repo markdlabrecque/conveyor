@@ -666,3 +666,6 @@ svg.graph .succeeded rect, svg.graph .running rect, svg.graph .waiting rect, svg
   .ev-lane { grid-template-columns: minmax(0, 1fr) auto; gap: 3px 10px; min-height: 58px; } .ev-rail { grid-column: 1 / -1; grid-row: 2; } .ev-who { grid-template-columns: auto minmax(0, 1fr); }
   .ev-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+/* The Metrics page's project picker, shown until a project or All projects is chosen. */
+.picker { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0; }
+.picker-all { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--line); }

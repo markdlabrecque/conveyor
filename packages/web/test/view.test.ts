@@ -85,7 +85,7 @@ test("a finished run's per-step numbers match convey stats for that run", async 
 test("the metrics page compares the two newest versions, matching convey stats --compare", async () => {
   const printed = box.cli(["stats", "--compare", first, second]);
   assert.equal(printed.code, 0, printed.err);
-  const data = await get("/api/metrics");
+  const data = await get("/api/metrics?project=");
   const { older, newer } = data.compare;
   assert.deepEqual(data.versions.map((v: any) => [v.number, v.id, v.subject]),
     [[1, first, "feat: use agents for greeter"], [2, second, "feat: ask for smaller plans"]]);
@@ -127,7 +127,7 @@ const printedBlocks = (args: string[], heading: "runs" | "steps") => {
 // averages. Figures must match convey stats" and "today's per-step averages
 // kept in a folded table".
 test("each run's own figures and the per-step averages match convey stats", async () => {
-  const data = await get("/api/metrics");
+  const data = await get("/api/metrics?project=");
   assert.deepEqual(data.runs.map((r: any) => [r.ticket, r.state]), [["GR-2", "delivered"], ["GR-3", "needs_person"], ["GR-4", "delivered"]]);
   const money = (v: number) => `$${v.toFixed(4)}`;
   const time = (ms: number) => (ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`);
@@ -160,8 +160,21 @@ test("the project and kind of work filters leave only their runs", async () => {
     return [data.runs.length, data.compare.older.runs + data.compare.newer.runs, data.metrics.deliveryRate.text];
   };
   assert.deepEqual(await counts("project=greeter&kind=new"), [3, 3, "67%"]);
-  assert.deepEqual(await counts("kind=revision"), [0, 0, "-"]);
-  assert.deepEqual(await counts("project=another"), [0, 0, "-"]);
+  assert.deepEqual(await counts("project=&kind=revision"), [0, 0, "-"]);
+});
+
+// Intent: CNV-91: no figures until a project, or All projects, is chosen.
+test("without a project, or with one that has no runs, the metrics answer only offers the projects", async () => {
+  for (const path of ["/api/metrics", "/api/metrics?project=another"]) {
+    const data = await get(path);
+    assert.equal(data.project, null, path);
+    assert.ok(data.total >= 3, path);
+    assert.ok(data.projects.includes("greeter"), path);
+    for (const key of ["runs", "metrics", "steps", "compare"]) assert.ok(!(key in data), `${path} has no ${key}`);
+  }
+  const chosen = await get("/api/metrics?project=greeter");
+  assert.equal(chosen.project, "greeter");
+  assert.ok(Array.isArray(chosen.runs));
 });
 
 // Intent: GH-5's "old web links must not 404": a ticket id, new or legacy, gives its newest run.
@@ -181,7 +194,7 @@ test("the Metrics tab links to #/metrics, #/measures is sent there, and /api/mea
 });
 
 test("a commit with no runs is refused with the reason", async () => {
-  const response = await fetch(new URL(`/api/metrics?older=${first}&newer=ffffffff`, view.url));
+  const response = await fetch(new URL(`/api/metrics?project=&older=${first}&newer=ffffffff`, view.url));
   assert.equal(response.status, 400);
   assert.match((await response.json() as { error: string }).error, /no runs at definitions commit "ffffffff"/);
 });
