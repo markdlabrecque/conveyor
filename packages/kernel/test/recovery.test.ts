@@ -336,7 +336,7 @@ test("the daily cap starts no new run, lets running ones finish, and says why", 
   assert.match(held.reason!, /^daily cap \$0\.1 reached: \$0\.16 spent in the last 24 hours at list price/);
   assert.equal((await store.events(c)).filter((e) => e.type === "run.held").length, 1);
   const measured = await stats(store, ["workflow"]);
-  assert.equal(measured.runs[0]!.measures.held, 1);
+  assert.equal(measured.runs[0]!.metrics.held, 1);
   assert.equal(Math.round(measured.spentLast24hUsd * 100), 16);
 
   // The same hold, looked at again, is not said twice; with the cap lifted the run goes.

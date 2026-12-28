@@ -51,7 +51,7 @@ test("a renamed project and environment are found by the ids they had, and so is
   assert.equal(after.code, 0, after.err);
   const counted = box.cli(["stats", "--project", "foundry", "--by", "workflow", "--json"]);
   assert.equal(counted.code, 0, counted.err);
-  assert.equal((JSON.parse(counted.out) as { runs: { measures: { runs: number } }[] }).runs.reduce((sum, row) => sum + row.measures.runs, 0), 2);
+  assert.equal((JSON.parse(counted.out) as { runs: { metrics: { runs: number } }[] }).runs.reduce((sum, row) => sum + row.metrics.runs, 0), 2);
   const replayed = box.cli(["replay", stored!.id, "--definitions", git(box.factory, "rev-parse", "HEAD")]);
   assert.equal(replayed.code, 0, replayed.out + replayed.err);
 });

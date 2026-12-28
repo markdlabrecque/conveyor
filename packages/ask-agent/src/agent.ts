@@ -9,7 +9,7 @@ import { classify } from "@conveyor/kernel";
 import type { Box } from "@conveyor/sandbox";
 
 /** The agent's whole tool list, all of them read-only. Another tool is a change a person approves first. */
-export const TOOLS = ["now", "find_runs", "run_story", "step_detail", "search_log", "measures", "guide", "settings"] as const;
+export const TOOLS = ["now", "find_runs", "run_story", "step_detail", "search_log", "metrics", "guide", "settings"] as const;
 const SERVER = "conveyor";
 const NAMES: string[] = TOOLS.map((name) => `mcp__${SERVER}__${name}`);
 const CLAUDE = "/usr/local/bin/claude";

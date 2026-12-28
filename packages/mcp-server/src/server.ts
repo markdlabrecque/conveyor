@@ -350,7 +350,7 @@ export function createServer({ engine, root, scheduler, check }: Conveyor): McpS
 
   tool<{ by?: Group[]; since?: string; project?: string; workflow?: string; compare?: [string, string] }>(
     "stats_get",
-    "The measures of recorded runs: delivery rate, verify pass rate, fix rounds, review block rate, cost, tokens, duration and gate waits.",
+    "The metrics of recorded runs: delivery rate, verify pass rate, fix rounds, review block rate, cost, tokens, duration and gate waits.",
     object({
       by: { type: "array", items: { type: "string", enum: [...GROUPS] }, minItems: 1, description: "Default: workflow." },
       since: string("A date, or a span such as 24h or 7d."),

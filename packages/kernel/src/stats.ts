@@ -1,4 +1,4 @@
-// The measures, computed from the journal's projections.
+// The metrics, computed from the journal's projections.
 import { bothNames } from "./names.ts";
 import { standing } from "./standing.ts";
 import type { Event, GateRow, JournalStore, RunRow, StepRow } from "./journal.ts";
@@ -8,7 +8,7 @@ export type Group = (typeof GROUPS)[number];
 
 export interface Filter { since?: number; project?: string; workflow?: string; run?: string; where?: (run: RunRow) => boolean }
 
-export interface RunMeasures {
+export interface RunMetrics {
   runs: number;
   delivered: number;
   needsPerson: number;
@@ -45,7 +45,7 @@ export interface RunMeasures {
   gateWaitMs: number | null;
 }
 
-export interface StepMeasures {
+export interface StepMetrics {
   executions: number;
   succeeded: number;
   failed: number;
@@ -60,16 +60,16 @@ export interface StepMeasures {
   gateWaitMs: number | null;
 }
 
-export interface Row<T> { group: { [key: string]: string }; measures: T }
+export interface Row<T> { group: { [key: string]: string }; metrics: T }
 export interface Stats {
-  runs: Row<RunMeasures>[];
-  steps: Row<StepMeasures>[];
+  runs: Row<RunMetrics>[];
+  steps: Row<StepMetrics>[];
   /** List-price dollars spent by every run in the last 24 hours, which the daily cap is held against. */
   spentLast24hUsd: number;
 }
 
-/** A measure as `convey stats` and the web page print it. */
-export function formatMeasure(name: string, value: number | null): string {
+/** A metric as `convey stats` and the web page print it. */
+export function formatMetric(name: string, value: number | null): string {
   if (value === null) return "-";
   if (name.endsWith("Rate")) return `${(value * 100).toFixed(0)}%`;
   if (name.endsWith("Ms")) return value < 1000 ? `${value.toFixed(0)}ms` : `${(value / 1000).toFixed(1)}s`;
@@ -99,7 +99,7 @@ export const outcomeOf = (events: Event[]): Outcome | null => {
 
 const fixRoundsOf = (steps: StepRow[]) => new Set(steps.filter((s) => s.round > 0).map((s) => `${s.loop} ${s.round}`)).size;
 
-function runMeasures(runs: RunRow[], steps: StepRow[], gates: GateRow[], outcomes: Map<string, Outcome>, held: Set<string>): RunMeasures {
+function runMetrics(runs: RunRow[], steps: StepRow[], gates: GateRow[], outcomes: Map<string, Outcome>, held: Set<string>): RunMetrics {
   const decided = runs.flatMap((r) => outcomes.get(r.runId) ?? []);
   const ended = runs.filter((r) => r.finishedAt !== null);
   const count = (state: string) => runs.filter((r) => r.state === state).length;
@@ -132,7 +132,7 @@ function runMeasures(runs: RunRow[], steps: StepRow[], gates: GateRow[], outcome
   };
 }
 
-function stepMeasures(steps: StepRow[], gates: GateRow[]): StepMeasures {
+function stepMetrics(steps: StepRow[], gates: GateRow[]): StepMetrics {
   const ended = steps.filter((s) => s.finishedAt !== null);
   const own = new Set(steps.map((s) => `${s.runId} ${s.step} ${s.visit}`));
   return {
@@ -151,7 +151,7 @@ function stepMeasures(steps: StepRow[], gates: GateRow[]): StepMeasures {
   };
 }
 
-/** One run's own numbers, counted as the measures above count them. An unfinished run has what it has so far. */
+/** One run's own numbers, counted as the metrics above count them. An unfinished run has what it has so far. */
 export interface RunFigures extends RunRow {
   costUsd: number;
   inputTokens: number;
@@ -275,9 +275,9 @@ export async function stats(store: JournalStore, by: Group[] = ["workflow"], fil
     spentLast24hUsd: await store.spent(Date.now() - 86_400_000),
     runs: runRows.map(({ group: g, items }) => {
       const ids = new Set(items.map((r) => r.runId));
-      return { group: g, measures: runMeasures(items, steps.filter((s) => ids.has(s.runId)), gates.filter((x) => ids.has(x.runId)), outcomes, held) };
+      return { group: g, metrics: runMetrics(items, steps.filter((s) => ids.has(s.runId)), gates.filter((x) => ids.has(x.runId)), outcomes, held) };
     }),
-    steps: stepRows.map(({ group: g, items }) => ({ group: g, measures: stepMeasures(items, gates) })),
+    steps: stepRows.map(({ group: g, items }) => ({ group: g, metrics: stepMetrics(items, gates) })),
   };
 }
 
@@ -300,8 +300,8 @@ export async function compare(store: JournalStore, a: string, b: string, by: Gro
       if (commit !== first && commit !== second) continue;
       const name = JSON.stringify(group);
       const entry = out.get(name) ?? { group, a: null, b: null };
-      if (commit === first) entry.a = row.measures;
-      if (commit === second) entry.b = row.measures;
+      if (commit === first) entry.a = row.metrics;
+      if (commit === second) entry.b = row.metrics;
       out.set(name, entry);
     }
     return [...out.values()];
