@@ -221,6 +221,14 @@ details ul { margin: 4px 0; padding-left: 20px; }
 .token .allows { margin-top: 6px; padding: 5px 8px; border-radius: var(--r-s); background: var(--tint); color: var(--muted); font-size: 12px; }
 .token .refused { margin-top: 4px; color: var(--bad); }
 .token .refused:empty { display: none; }
+.token .after { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 7px; }
+.token .after .heading { margin: 0; }
+.token .chip { display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border-radius: 99px; background: var(--raised); border: 1px solid var(--line); color: var(--text); font: var(--id-font); font-size: 11.5px; white-space: nowrap; }
+.token .dot { flex: none; width: 7px; height: 7px; border-radius: 50%; }
+.token .dot.stop { background: var(--bad); } .token .dot.yours { background: var(--b); } .token .dot.working { background: var(--a); }
+.token .dot.idle { background: none; box-shadow: inset 0 0 0 1.5px var(--faint); }
+.token .holds { margin-top: 5px; color: var(--muted); font-size: 12px; }
+:root[data-theme="dark"] .token .chip { background: color-mix(in srgb, var(--text) 8%, transparent); }
 .plans { display: grid; gap: 12px; max-width: 660px; margin: 20px 0 24px; }
 .plans .token { margin-top: 0; padding: 14px 16px 15px; font-size: 13.5px; }
 .plans .token .title { font-size: 1.12em; }
@@ -318,6 +326,7 @@ main.fresh svg.graph path.edge { animation: fade var(--slow) var(--ease) 360ms b
   .name { grid-column: 2; text-align: left; min-height: 32px; margin: 0; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
   .name span { text-align: right; }
   .token { grid-column: 2; font-size: 13.5px; }
+  .token .chip { white-space: normal; font-size: 12px; }
 }
 @container main (max-width: 660px) {
   .qb { grid-template-columns: minmax(0, 1fr); }
