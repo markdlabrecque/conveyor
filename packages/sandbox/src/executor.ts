@@ -313,10 +313,14 @@ export function withUmask(args: string[]): string[] {
   return ["sh", "-c", 'umask 022; exec "$@"', "sh", ...args];
 }
 
-/** `docker exec` with its pipes left open. Variables are named, never put on the command line. */
+/**
+ * `docker exec` with its pipes left open. Variables are named, never put on the command line, except `PATH` and `HOME`:
+ * these go to the container as values, so that the host's `docker` is looked up in, and reads its settings from, the host's own.
+ */
 function execSpawn(container: string, args: string[], env: { [name: string]: string }): ChildProcessWithoutNullStreams {
-  const names = Object.keys(env).flatMap((name) => ["--env", name]);
-  return spawn("docker", ["exec", "--interactive", ...names, container, ...withUmask(args)], { env: { ...process.env, ...env } });
+  const names = Object.entries(env).flatMap(([name, value]) => ["--env", name === "PATH" || name === "HOME" ? `${name}=${value}` : name]);
+  const { PATH, HOME, ...rest } = env;
+  return spawn("docker", ["exec", "--interactive", ...names, container, ...withUmask(args)], { env: { ...process.env, ...rest } });
 }
 
 async function startService(runId: string, network: string, name: string, service: Service): Promise<void> {
