@@ -13,8 +13,11 @@ export { git, mergeTree, revParse } from "./git.ts";
 export { alive, processStart } from "./process.ts";
 export type * from "./journal.ts";
 export { LINKS_RUN } from "./journal.ts";
-export { addLinks, openLinks, removeLinks, resolveTicket, UNDER_WAY_NOTE, underWay, waitsFor } from "./links.ts";
-export type { Link, TicketRef } from "./links.ts";
+export {
+  addLinks, IN_FLIGHT_BODY, IN_FLIGHT_FILES, IN_FLIGHT_MAX, inFlight, openLinks, path as linkPath, removeLinks, resolveTicket, UNDER_WAY_NOTE,
+  underWay, WaitFor, waitsFor, WHY_MAX,
+} from "./links.ts";
+export type { InFlight, Link, TicketRef } from "./links.ts";
 export { loadDefinitions } from "./load.ts";
 export type { Loaded } from "./load.ts";
 export { yamlDocuments, yamlWorkflow } from "./yaml-workflow.ts";
@@ -40,8 +43,8 @@ export type { Answer, Answered } from "./answer.ts";
 export { CAP_REASON, CATCH_UP, LINKS_REASON, finals, holdCause, OUTAGE_REASON, PLAN_STEPS, planId, REVISE_WORKFLOWS, runKind, standing } from "./standing.ts";
 export type { Hold, HoldCause, OpenGate, RunKind, RunStanding } from "./standing.ts";
 export { SqliteJournal } from "./sqlite.ts";
-export { compare, formatMeasure, outcomeOf, parseSince, runFigures, stats, GROUPS } from "./stats.ts";
-export type { Compared, Filter, Group, Outcome as ChangeOutcome, Row, RunFigures, RunMeasures, StepMeasures, Stats } from "./stats.ts";
+export { compare, formatMetric, outcomeOf, parseSince, runFigures, stats, GROUPS } from "./stats.ts";
+export type { Compared, Filter, Group, Outcome as ChangeOutcome, Row, RunFigures, RunMetrics, StepMetrics, Stats } from "./stats.ts";
 export { mismatch } from "./schema.ts";
 export { MODEL_ID, validate, validateWorkflow } from "./validate.ts";
 export { VERSION } from "./version.ts";

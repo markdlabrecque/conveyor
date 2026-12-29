@@ -167,8 +167,8 @@ test("a gate that fails and then passes on the same tree is unstable: no fix rou
   assert.deepEqual(steps.at(-1)!.output.unstable, [{ gate: "flaky", tests: [UNNAMED] }]);
   assert.equal(steps.at(-1)!.output.results[0].reran, true);
   const measured = await journal(box, (store) => stats(store, ["workflow"], { run: run.id }));
-  assert.equal(measured.runs[0]!.measures.unstableGates, 1);
-  assert.equal(measured.runs[0]!.measures.fixRounds, 0);
+  assert.equal(measured.runs[0]!.metrics.unstableGates, 1);
+  assert.equal(measured.runs[0]!.metrics.fixRounds, 0);
   assert.match(box.cli(["replay", run.id]).out, /the same, 4 step executions, none executed/);
 });
 

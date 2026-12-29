@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { before, test } from "node:test";
-import { holdCause, LINKS_RUN, underWay, type Event, type RunRow } from "@conveyor/kernel";
+import { holdCause, LINKS_RUN, loadDefinitions, removeLinks, underWay, type Event, type RunRow } from "@conveyor/kernel";
 import { GitHubTickets } from "@conveyor/trackers";
 import { played } from "./harness.ts";
 import { commitAll, PILOT_WORKFLOW, write, type Play } from "./support.ts";
@@ -198,4 +198,84 @@ test("a chain of three linked tickets labelled ready together runs in order, eac
   }
   assert.match(t.hosted.git("show", `${(await typed(run, ids[2]!, "run.based"))[0]!.payload.baseCommit}:notes/8.md`), /eight/);
   for (const issue of [t.issue, t.hosted.issues.get(8), nine]) onlyOurs(issue);
+});
+
+const WHY = "It reuses the trimmed slug PLT-7 adds.";
+/**
+ * The played planner as the pilot's tracked runs meet it: each plan records the tickets it was offered, and PLT-8's plan
+ * says it waits for PLT-7 whenever PLT-7 is offered.
+ */
+function planner(t: Awaited<ReturnType<typeof setup>>["t"]) {
+  const plans: { ticket: string; offered: string[] }[] = [];
+  const run = t.model.backend.run.bind(t.model.backend);
+  t.model.backend.run = async (call) => {
+    const done = await run(call);
+    if (call.agent.name !== "planner") return done;
+    const ticket = String((call.input.ticket as { id: string }).id);
+    const offered = ((call.input.inFlight ?? []) as { ticket: string }[]).map((i) => i.ticket);
+    plans.push({ ticket, offered });
+    if (ticket !== "PLT-8" || !offered.includes("PLT-7")) return done;
+    return { ...done, output: { ...(done.output as object), wait_for: [{ ticket: "PLT-7", why: WHY }] } };
+  };
+  return plans;
+}
+const linksOf = async (run: Journaled): Promise<{ type: string; seq: number; [k: string]: any }[]> =>
+  (await run.engine.store.events(LINKS_RUN)).map((e) => ({ ...e.payload, type: e.type, seq: e.seq }));
+const together: Play = { alsoWrites: [{ "notes/7.md": "seven\n" }, { "notes/8.md": "eight\n" }] };
+
+test("two tickets labelled ready together, the second's plan naming the first: it is held, told why, and planned again from the merge", async () => {
+  const { t, run } = await setup({ play: together, extra: { repo: standard } });
+  const plans = planner(t);
+  await run.tick();
+  assert.deepEqual(plans.find((p) => p.ticket === "PLT-8")!.offered, ["PLT-7"]);
+  const added = (await linksOf(run)).filter((e) => e.type === "link.added");
+  assert.equal(added.length, 1);
+  assert.deepEqual([added[0]!.blocked.ticket, added[0]!.blocker.ticket, added[0]!.via, added[0]!.why], ["PLT-8", "PLT-7", "planner", WHY]);
+  const first = (await run.runs()).filter((r) => r.ticket === "PLT-8").sort((a, b) => a.createdAt - b.createdAt)[0]!;
+  assert.equal(first.state, "cancelled");
+  assert.deepEqual((await typed(run, first.runId, "run.cancel_requested")).map((e) => e.payload), [{ relink: ["PLT-7"] }]);
+  await run.tick();
+  const told = t.commentsOf(8).filter((c) => c.startsWith("Cancelled because planning found this ticket should wait for PLT-7"));
+  assert.equal(told.length, 1);
+  for (const words of [`- PLT-7: ${WHY}`, "planned again", "convey unlink PLT-8 --after PLT-7"]) assert.ok(told[0]!.includes(words), told[0]);
+  assert.equal(t.commentsOf(8).some((c) => c.startsWith("Cancelled because this ticket now waits")), false);
+  const held = await latest(run, "PLT-8");
+  assert.notEqual(held.runId, first.runId);
+  assert.equal(held.state, "queued");
+  assert.equal(holdCause(held.reason), "links");
+  assert.equal((await latest(run, "PLT-7")).state, "delivered");
+
+  const pull = t.hosted.pulls[0];
+  t.pullInto("main", pull.head);
+  t.hosted.finish(pull.number, "merged");
+  await run.tick();
+  assert.deepEqual(await done(run), [["PLT-8", "PLT-7", "merged"]]);
+  const again = await latest(run, "PLT-8");
+  assert.equal(again.runId, held.runId);
+  const merged = (await typed(run, (await latest(run, "PLT-7")).runId, "change.outcome"))[0]!;
+  assert.ok((await typed(run, again.runId, "run.started"))[0]!.at > merged.at);
+  assert.match(t.hosted.git("show", `${(await typed(run, again.runId, "run.based"))[0]!.payload.baseCommit}:notes/7.md`), /seven/);
+  for (const issue of [t.issue, t.hosted.issues.get(8)]) onlyOurs(issue);
+});
+
+test("a planner's link taken off with convey unlink is not offered to the next plan and is never added again", async () => {
+  const { t, run } = await setup({ play: together, extra: { repo: standard } });
+  const plans = planner(t);
+  await run.tick();
+  await run.tick();
+  const held = await latest(run, "PLT-8");
+  assert.equal(holdCause(held.reason), "links");
+  assert.equal((await latest(run, "PLT-7")).state, "delivered", "delivered and not merged: only the unlink keeps it from the plan");
+  const count = plans.length;
+  await removeLinks(run.engine.store, (await loadDefinitions(t.made.factory)).definitions, "PLT-8", ["PLT-7"]);
+  await run.tick();
+  const later = plans.slice(count).filter((p) => p.ticket === "PLT-8");
+  assert.equal(later.length, 1, "PLT-8 is planned again once unlinked");
+  assert.equal(later[0]!.offered.includes("PLT-7"), false);
+  const events = await linksOf(run);
+  const removed = events.find((e) => e.type === "link.removed")!;
+  assert.deepEqual(events.filter((e) => e.type === "link.added" && e.seq > removed.seq), []);
+  assert.deepEqual(await typed(run, held.runId, "run.cancel_requested"), []);
+  assert.equal((await latest(run, "PLT-8")).runId, held.runId);
+  assert.equal((await latest(run, "PLT-8")).state, "delivered");
 });

@@ -1,5 +1,5 @@
 // The plain-data form of every definition. The TypeScript helpers in define.ts
-// write these shapes; the validator, runner, journal and measures read only them.
+// write these shapes; the validator, runner, journal and metrics read only them.
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 export type Schema = { [key: string]: Json };

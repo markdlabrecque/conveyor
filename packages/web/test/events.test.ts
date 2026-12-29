@@ -108,7 +108,7 @@ test("/api/runs gives each run's title, spans and cost beside its old fields, an
   assert.ok(run.spans.some((s: Span) => s.kind === "work"));
   const { SqliteJournal } = await import("@conveyor/kernel");
   const store = new SqliteJournal(`${box.data}/journal.sqlite`, Date.now, { readOnly: true });
-  const counted = (await stats(store, ["workflow"], { run: runId })).runs[0]!.measures.costUsd;
+  const counted = (await stats(store, ["workflow"], { run: runId })).runs[0]!.metrics.costUsd;
   assert.ok(run.costUsd > 0);
   assert.equal(run.costUsd, counted);
   const printed = box.cli(["stats", "--run", runId]);

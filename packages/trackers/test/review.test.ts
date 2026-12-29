@@ -383,7 +383,7 @@ for (const kind of ["github", "gitlab"] as const) {
       const outcomes = (await run.engine.store.events(root!.runId)).filter((e) => e.type === "change.outcome");
       assert.equal(outcomes.length, 1, "recorded once");
       assert.deepEqual([outcomes[0]!.payload.state, outcomes[0]!.payload.peopleCommits, outcomes[0]!.payload.revisions], ["merged", 1, 1]);
-      const row = (await stats(run.engine.store, ["workflow"])).runs.find((r) => r.group.workflow === "careful-development")!.measures;
+      const row = (await stats(run.engine.store, ["workflow"])).runs.find((r) => r.group.workflow === "careful-development")!.metrics;
       assert.deepEqual([row.merged, row.closedUnmerged, row.mergedRate, row.peopleCommitRate, row.revisions], [1, 0, 1, 1, 1]);
     });
 
@@ -401,7 +401,7 @@ for (const kind of ["github", "gitlab"] as const) {
       assert.equal(t.hosted.git("rev-parse", `${t.branch}-2`).length, 40);
       assert.equal(t.head(), old, "the old branch is as it was");
       assert.equal((await run.runs()).filter((r) => r.state === "delivered").length, 2);
-      const row = (await stats(run.engine.store, ["workflow"])).runs[0]!.measures;
+      const row = (await stats(run.engine.store, ["workflow"])).runs[0]!.metrics;
       assert.deepEqual([row.merged, row.closedUnmerged, row.mergedRate], [0, 1, 0]);
       assert.deepEqual(run.warnings, []);
     });

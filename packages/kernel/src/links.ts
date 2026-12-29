@@ -4,9 +4,11 @@
 import { LINKS_RUN, type Event, type JournalStore } from "./journal.ts";
 import { ticketMatches } from "./migrate-tickets.ts";
 import { bothNames } from "./names.ts";
-import { runKind } from "./standing.ts";
+import type { Manifest } from "./engine.ts";
+import { redact } from "./rules.ts";
+import { runKind, standing } from "./standing.ts";
 import { projectTicketNumber, ticketPrefixOf } from "./ticket-prefix.ts";
-import type { Definitions } from "./types.ts";
+import type { Definitions, Schema } from "./types.ts";
 
 export interface TicketRef {
   project: string;
@@ -62,7 +64,7 @@ export async function underWay(store: JournalStore, blocked: TicketRef): Promise
 }
 
 /** A path of waits from `from` to `to`, both ends included, or null. */
-function path(links: Link[], from: TicketRef, to: TicketRef, seen = new Set<string>()): TicketRef[] | null {
+export function path(links: Link[], from: TicketRef, to: TicketRef, seen = new Set<string>()): TicketRef[] | null {
   if (same(from, to)) return [from];
   seen.add(refKey(from));
   for (const link of links) {
@@ -78,7 +80,8 @@ function path(links: Link[], from: TicketRef, to: TicketRef, seen = new Set<stri
  * refused, and then nothing is recorded. Links already open are not recorded again.
  */
 export async function addLinks(
-  store: JournalStore, definitions: Pick<Definitions, "projects">, blockedId: string, blockerIds: string[], via: "cli" | "mcp",
+  store: JournalStore, definitions: Pick<Definitions, "projects">, blockedId: string, blockerIds: string[], via: "cli" | "mcp" | "planner",
+  why?: string,
 ): Promise<{ added: Link[]; already: Link[] }> {
   const blocked = resolveTicket(definitions, blockedId);
   const blockers = blockerIds.map((id) => resolveTicket(definitions, id));
@@ -102,7 +105,8 @@ export async function addLinks(
     graph.push(link);
     added.push(link);
   }
-  for (const link of added) await store.append(LINKS_RUN, { type: "link.added", payload: { ...link, via } });
+  const said = redact(why ?? "").replace(/\s+/g, " ").trim().slice(0, WHY_MAX);
+  for (const link of added) await store.append(LINKS_RUN, { type: "link.added", payload: { ...link, via, ...(said && { why: said }) } });
   return { added, already };
 }
 
@@ -117,4 +121,78 @@ export async function removeLinks(
   if (!removed.length) throw new Error(`${blocked.ticket} does not wait for ${blockers.map((b) => b.ticket).join(", ")}`);
   for (const link of removed) await store.append(LINKS_RUN, { type: "link.removed", payload: { blocked: link.blocked, blocker: link.blocker } });
   return removed;
+}
+
+/** The tickets a planner says this one waits for, each with why. */
+export const WaitFor: Schema = {
+  type: "array", description: "Other tickets still on their way that this one must wait for; empty when none.",
+  items: {
+    type: "object", required: ["ticket", "why"], additionalProperties: false,
+    properties: {
+      ticket: { type: "string", description: "The id of the ticket to wait for, as listed." },
+      why: { type: "string", description: "One line: what this ticket needs from it." },
+    },
+  },
+};
+
+export const IN_FLIGHT_MAX = 20;
+export const IN_FLIGHT_FILES = 30;
+export const IN_FLIGHT_BODY = 1000;
+export const WHY_MAX = 300;
+
+/** Another ticket still on its way: its newest plan's summary and files, or its body when it has no plan yet. */
+export interface InFlight {
+  ticket: string;
+  project: string;
+  title: string;
+  state: string;
+  summary?: string;
+  files?: string[];
+  body?: string;
+}
+
+/**
+ * The other tickets still on their way, newest first: the newest new run of each ticket in a project with a GitHub or
+ * GitLab tracker, unfinished or delivered and not yet merged or closed. Tickets that wait on this one, directly or
+ * through others, and tickets this one was unlinked from or done with are left out.
+ */
+export async function inFlight(
+  store: JournalStore, definitions: Pick<Definitions, "projects">, manifest: Pick<Manifest, "project" | "ticket">,
+): Promise<InFlight[]> {
+  const self: TicketRef = { project: manifest.project, ticket: manifest.ticket.id };
+  const events = await store.events(LINKS_RUN);
+  const open = openLinks(events);
+  const closed = events
+    .filter((e) => (e.type === "link.removed" || e.type === "link.done") && same(e.payload.blocked, self))
+    .map((e) => e.payload.blocker as TicketRef);
+  const newest = new Map<string, Awaited<ReturnType<JournalStore["runs"]>>[number]>();
+  for (const r of await store.runs()) {
+    const kind = definitions.projects[r.project]?.tracker?.kind;
+    if (runKind(r.workflow) !== "new" || (kind !== "github" && kind !== "gitlab")) continue;
+    const key = refKey({ project: r.project, ticket: r.ticket });
+    const known = newest.get(key);
+    if (!known || r.createdAt > known.createdAt || (r.createdAt === known.createdAt && r.runId > known.runId)) newest.set(key, r);
+  }
+  const runs = [...newest.values()]
+    .filter((r) => {
+      const ref = { project: r.project, ticket: r.ticket };
+      return !same(ref, self) && !path(open, ref, self) && !closed.some((c) => same(c, ref));
+    })
+    .sort((a, b) => b.createdAt - a.createdAt || (b.runId < a.runId ? -1 : b.runId > a.runId ? 1 : 0));
+  const out: InFlight[] = [];
+  for (const r of runs) {
+    if (out.length >= IN_FLIGHT_MAX) break;
+    const own = await store.events(r.runId);
+    if (r.finishedAt !== null && !(r.state === "delivered" && !own.some((e) => e.type === "change.outcome"))) continue;
+    const ticket = own.find((e) => e.type === "run.manifest")?.payload.manifest?.ticket ?? {};
+    const item: InFlight = { ticket: r.ticket, project: r.project, title: String(ticket.title ?? ""), state: r.state };
+    const planned = standing(own).plan;
+    if (planned) {
+      const plan = planned.output as { summary?: unknown; files?: unknown } | null;
+      item.summary = typeof plan?.summary === "string" ? plan.summary : "";
+      item.files = (Array.isArray(plan?.files) ? plan.files : []).filter((f): f is string => typeof f === "string").slice(0, IN_FLIGHT_FILES);
+    } else item.body = String(ticket.body ?? "").slice(0, IN_FLIGHT_BODY);
+    out.push(item);
+  }
+  return out;
 }

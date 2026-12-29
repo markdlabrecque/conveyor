@@ -1,6 +1,6 @@
 // Intent: the MCP server piece's done-when list - a real MCP client lists the
 // tools in the same order twice, starts a run on a real repository, follows it
-// with run_events to its end state, answers a human gate, reads the measures
+// with run_events to its end state, answers a human gate, reads the metrics
 // with stats_get and receives the validator's error for a broken definition at a
 // named commit - on stdio and on loopback HTTP with a bearer token. And the
 // plan's rules for it: protocol 2026-07-28, run_start returns at once, the
@@ -27,7 +27,7 @@ const TOOLS = [
   "run_start", "run_get", "run_list", "run_events", "run_cancel", "run_resume", "run_retry", "gate_list", "gate_answer",
   "ticket_link", "ticket_unlink", "ticket_links",
   "workflow_list", "workflow_describe", "definitions_validate", "project_list", "stats_get",
-  "now", "find_runs", "run_story", "step_detail", "search_log", "measures", "guide", "settings",
+  "now", "find_runs", "run_story", "step_detail", "search_log", "metrics", "guide", "settings",
 ];
 
 const serveArgs = (box: Sandbox, more: string[]) => [CLI, "serve", "--factory", box.factory, "--data", box.data, ...more];
@@ -69,7 +69,7 @@ const ticket = (id: string) => ({ id, title: "Trim spaces from slugs", body: "A 
 const start = async (client: Client, project: string, id: string, meta?: { [k: string]: string }) =>
   (await call(client, "run_start", { project, ticket: ticket(id) }, meta)).run_id as string;
 
-test("over stdio a client starts a run, follows it, answers its gate and reads the measures", { timeout: 60_000 }, async (t) => {
+test("over stdio a client starts a run, follows it, answers its gate and reads the metrics", { timeout: 60_000 }, async (t) => {
   const box = sandbox();
   box.scripts("printf '\\n[Travel](travel.md)\\n' >> index.md");
   const { client } = await stdio(t, box);
@@ -117,7 +117,7 @@ test("over stdio a client starts a run, follows it, answers its gate and reads t
   assert.equal(events[0].payload.manifest.traceparent, "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01");
 
   const measured = await call(client, "stats_get", { by: ["workflow"] });
-  assert.deepEqual(measured.runs.map((r: any) => [r.group.workflow, r.measures.runs, r.measures.delivered]), [["docs-change", 1, 1]]);
+  assert.deepEqual(measured.runs.map((r: any) => [r.group.workflow, r.metrics.runs, r.metrics.delivered]), [["docs-change", 1, 1]]);
   assert.deepEqual(measured.steps.map((r: any) => r.group.step), ["implement", "protect", "publish", "setup", "verify"]);
 
   const read = async (uri: string) => (await client.readResource({ uri })).contents[0] as { text: string };

@@ -77,6 +77,24 @@ test("a clean merge reruns the gates, with no agent, and opens on the newest tar
   assert.equal((await d.replay()).difference, null);
 });
 
+test("a clean merge works on a computer with no git identity", async () => {
+  const saved = { ...process.env };
+  // No system or user config, and git may not guess an identity from the user and host names.
+  Object.assign(process.env, {
+    GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "user.useConfigOnly", GIT_CONFIG_VALUE_0: "true",
+  });
+  for (const name of ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL"]) delete process.env[name];
+  try {
+    const d = await delivered(NOTES);
+    assert.deepEqual(d.after, ["update", "remerged", "deliver"]);
+    assert.equal(d.parent, d.tip);
+  } finally {
+    for (const name of Object.keys(process.env)) if (!(name in saved)) delete process.env[name];
+    Object.assign(process.env, saved);
+  }
+});
+
 test("the size rule counts only the run's own change, not what the target branch brought", async () => {
   // The run's change is a few lines; the target branch brought 60.
   const d = await delivered(NOTES, {}, "rules: { maxLines: 30 },");

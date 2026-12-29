@@ -33,7 +33,7 @@ test("stats, replay, gate list and links read the installed service's runs unles
   };
   const runs = (result: { out: string; err: string }) => {
     assert.ok(result.out, result.err);
-    return (JSON.parse(result.out).runs as { measures: { runs: number } }[]).map((row) => row.measures.runs);
+    return (JSON.parse(result.out).runs as { metrics: { runs: number } }[]).map((row) => row.metrics.runs);
   };
   const stats = ["stats", "--json"];
 

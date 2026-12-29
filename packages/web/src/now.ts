@@ -2,8 +2,8 @@
 // in progress from when Conveyor takes it until its pull or merge request is merged
 // or closed; a stopped one stays until it is started again or closed, and a
 // cancelled one leaves. The page places each at its station and draws it.
-import type { Artifacts, Bundle, Event, GateRow, Manifest, RunRow, RunStanding, SqliteJournal, StepRow } from "@conveyor/kernel";
-import { planId, projectTicketNumber, runKind, standing } from "@conveyor/kernel";
+import type { Artifacts, Bundle, Event, GateRow, HoldCause, Link, Manifest, RunRow, RunStanding, SqliteJournal, StepRow } from "@conveyor/kernel";
+import { bothNames, LINKS_RUN, openLinks, planId, projectTicketNumber, runKind, standing, waitsFor } from "@conveyor/kernel";
 
 /** The stations of the line, in order. */
 export const STATIONS = ["In line", "Plan", "Your answer", "Build", "Check", "Review", "Pull request"] as const;
@@ -27,9 +27,9 @@ const stationOf = (step: string): number => STEP_STATIONS[step] ?? BUILD;
 /** What a run at each station is doing. */
 const WORKING = ["line", "planning", "planning", "building", "checking", "reviewing", "delivering"] as const;
 
-/** `line`, `held`, `paused` and the working states wait on Conveyor; the rest wait on a person. */
+/** `line`, `blocked`, `held`, `paused` and the working states wait on Conveyor; the rest wait on a person. */
 export type NowState =
-  | "line" | "approved" | "held" | "paused" | "planning" | "building" | "checking" | "reviewing" | "delivering"
+  | "line" | "approved" | "blocked" | "held" | "paused" | "planning" | "building" | "checking" | "reviewing" | "delivering"
   | "plan" | "question" | "protected" | "stop" | "conflict" | "checks" | "pr";
 
 export interface NowTicket {
@@ -49,6 +49,8 @@ export interface NowTicket {
   since: number;
   /** When a paused ticket goes on. */
   resumeAt: number | null;
+  /** Why a `held` ticket is held: the daily cap, the model being unreachable, or the tickets it waits for. */
+  heldBy?: HoldCause;
   /** The plan to approve, the question asked, or why it stopped. */
   text: string | null;
   forge: "github" | "gitlab" | null;
@@ -60,6 +62,43 @@ export interface NowTicket {
   approve?: { plan: string; allows: string[] };
   /** Set on a made-up ticket of demo mode. */
   demo?: true;
+  /** The tickets this one waits for whose links are open, each with its state on the page. */
+  after: { project: string; ticket: string; state: AfterState }[];
+  /** How many tickets on the page wait on this one, directly or through others, each counted once. */
+  holds: number;
+}
+
+/** A blocker's state as a waiting ticket sees it. */
+export type AfterState = "stopped" | "needs you" | "building" | "waiting" | "not started";
+const NEEDS_YOU: NowState[] = ["plan", "question", "protected", "conflict", "checks", "pr"];
+const BUILDING: NowState[] = ["planning", "building", "checking", "reviewing", "delivering"];
+const afterState = (state: NowState | undefined): AfterState => state === undefined ? "not started" : state === "stop" ? "stopped"
+  : NEEDS_YOU.includes(state) ? "needs you" : BUILDING.includes(state) ? "building" : "waiting";
+
+type Chained = Pick<NowTicket, "project" | "ticket" | "state">;
+/** Each ticket with its open blockers (`after`) and how many tickets on the page wait on it (`holds`). */
+export function chains<T extends Chained>(tickets: T[], links: Link[]): (T & Pick<NowTicket, "after" | "holds">)[] {
+  const key = (project: string, ticket: string) => `${project}\n${ticket}`;
+  const entry = (project: string, ticket: string) => tickets.find((t) => t.ticket === ticket && bothNames(project).includes(t.project));
+  return tickets.map((t) => {
+    const after = waitsFor(links, t.project, t.ticket).map((b) => ({ ...b, state: afterState(entry(b.project, b.ticket)?.state) }));
+    // Walk the links backwards, through tickets off the page too, counting each ticket on the page once.
+    const seen = new Set([key(t.project, t.ticket)]);
+    const counted = new Set<T>([t]);
+    const queue = [{ project: t.project, ticket: t.ticket }];
+    for (let next = queue.shift(); next; next = queue.shift()) {
+      const { project, ticket } = next;
+      for (const l of links) {
+        if (l.blocker.ticket !== ticket || !bothNames(project).includes(l.blocker.project)) continue;
+        if (seen.has(key(l.blocked.project, l.blocked.ticket))) continue;
+        seen.add(key(l.blocked.project, l.blocked.ticket));
+        const found = entry(l.blocked.project, l.blocked.ticket);
+        if (found) counted.add(found);
+        queue.push(l.blocked);
+      }
+    }
+    return { ...t, after, holds: counted.size - 1 };
+  });
 }
 
 export interface NowPlan { id: string; summary: string; steps: string[]; files: string[]; risks: string[] }
@@ -126,14 +165,15 @@ function changeOf(events: Event[]): NowTicket["change"] {
   return url ? { url, number: /(\d+)$/.exec(url)?.[1] ?? null } : null;
 }
 
-type Position = Pick<NowTicket, "state" | "station" | "step" | "since" | "resumeAt" | "text" | "plan">;
+type Position = Pick<NowTicket, "state" | "station" | "step" | "since" | "resumeAt" | "text" | "plan" | "heldBy">;
 const strings = (value: unknown): string[] => (Array.isArray(value) && value.every((v) => typeof v === "string") ? value : []);
 
 /** Where a run that has not ended stands, in the page's words. `polled` says a poll follows its ticket. */
-function live(run: RunRow, events: Event[], where: RunStanding, polled: boolean): Position {
+function live(run: RunRow, events: Event[], where: RunStanding, polled: boolean, blocked: boolean): Position {
   const at = (state: NowState, station: number, step: string | null, since: number, text: string | null = null, resumeAt: number | null = null): Position =>
     ({ state, station, step, since, text, resumeAt });
   const { gate, hold, answered } = where;
+  if (blocked) return at("blocked", LINE, null, hold?.since ?? run.createdAt);
   if (gate) {
     const plan = where.plan?.output as { summary?: string; question?: string; steps?: unknown; files?: unknown; risks?: unknown } | null | undefined;
     if (gate.step === "approve") {
@@ -151,7 +191,9 @@ function live(run: RunRow, events: Event[], where: RunStanding, polled: boolean)
     const step = hold.step ?? where.current?.step ?? where.last?.step ?? "";
     return at("paused", stationOf(step), step, hold.since, firstLine(hold.reason), hold.resumeAt);
   }
-  if (hold) return at("held", LINE, null, hold.since, hold.reason);
+  // Held for tickets that are all done now: it starts when the scheduler next looks.
+  if (hold?.cause === "links") return at("line", LINE, null, hold.since);
+  if (hold) return { ...at("held", LINE, null, hold.since, hold.reason), heldBy: hold.cause };
   // Answered, and not yet taken up again: the engine still calls the run waiting.
   if (run.state === "waiting" && answered) {
     const approved = answered.step === "approve" && answered.choice === "approve";
@@ -221,7 +263,8 @@ export async function now(store: SqliteJournal, artifacts: Artifacts, cache: Now
   const steps = Map.groupBy(allSteps, (s) => s.runId);
   const gates = Map.groupBy(allGates, (g) => g.runId);
   const stepsOf = (runId: string) => steps.get(runId) ?? [];
-  const tickets: NowTicket[] = [];
+  const links = openLinks(await store.events(LINKS_RUN));
+  const tickets: Omit<NowTicket, "after" | "holds">[] = [];
   const finished: Ended[] = [];
   let lastMerged: Now["lastMerged"] = null;
 
@@ -254,7 +297,9 @@ export async function now(store: SqliteJournal, artifacts: Artifacts, cache: Now
     let position: Position & { runId: string };
     let revision: number | null = null;
     if (base.finishedAt === null) {
-      position = { ...live(base, events, standing(events), source !== null), runId: base.runId };
+      // Decided from the links, not the run's reason: a link may have been added or done since it was held.
+      const blocked = !isRevision(base) && !events.some((e) => e.type === "run.started") && waitsFor(links, base.project, base.ticket).length > 0;
+      position = { ...live(base, events, standing(events), source !== null, blocked), runId: base.runId };
     } else if (!source) {
       // Nothing follows this ticket, so nothing would ever take it off the page once its run has ended.
       continue;
@@ -265,7 +310,7 @@ export async function now(store: SqliteJournal, artifacts: Artifacts, cache: Now
     } else if (underWay) {
       const its = await store.events(underWay.runId);
       const where = standing(its);
-      position = { ...live(underWay, its, where, source !== null), runId: underWay.runId };
+      position = { ...live(underWay, its, where, source !== null, false), runId: underWay.runId };
       if (where.revision && !where.revision.catchUp) revision = where.revision.round;
     } else position = delivered(base, events, revisions, stepsOf);
 
@@ -277,7 +322,7 @@ export async function now(store: SqliteJournal, artifacts: Artifacts, cache: Now
   }
 
   return {
-    tickets: tickets.sort((a, b) => a.since - b.since),
+    tickets: chains(tickets, links).sort((a, b) => a.since - b.since),
     usual: STATIONS.map((_, station) => median(finished.flatMap((f) => f.times[station] ?? []))),
     lastMerged,
   };

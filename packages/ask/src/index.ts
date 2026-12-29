@@ -2,7 +2,7 @@
 // answer is text of at most MAX_ANSWER characters with likely secrets replaced.
 import { GROUPS } from "@conveyor/kernel";
 import { brief, page } from "./page.ts";
-import { guide, measures, settings } from "./reference.ts";
+import { guide, metrics, settings } from "./reference.ts";
 import { findRuns, now, runStory, searchLog, stepDetail } from "./runs.ts";
 import type { Source } from "./source.ts";
 
@@ -57,11 +57,11 @@ export function askTools(source: Source): AskTool[] {
       run: RUN, text: string("Plain text, not a pattern; case is ignored.", { minLength: 1 }), step: string("Only this step's files."),
       context: integer("Lines shown around each match. Default 2.", 0, 10), matches: integer("Most matches shown. Default 20.", 1, 100), project: PROJECT,
     }, ["run", "text"], (args) => searchLog(source, args)),
-    tool<Parameters<typeof measures>[1]>("measures", "The measures of convey stats, and two definitions commits side by side.", {
+    tool<Parameters<typeof metrics>[1]>("metrics", "The metrics of convey stats, and two definitions commits side by side.", {
       by: { type: "array", items: { type: "string", enum: [...GROUPS] }, minItems: 1, description: "Default: workflow." },
       since: string("A date, or a span such as 24h or 7d."), project: PROJECT, workflow: string("Only this workflow."), run: string("Only this run id."),
       compare: { type: "array", items: { type: "string" }, minItems: 2, maxItems: 2, description: "Two definitions commits, by any unique prefix." },
-    }, [], (args) => measures(source, args)),
+    }, [], (args) => metrics(source, args)),
     tool<Parameters<typeof guide>[0]>("guide", "Conveyor's README by section: how it works and which commands to run.",
       { section: string("A section's heading, or part of it. Without it, the sections are listed.") }, [], (args) => guide(args)),
     tool<Parameters<typeof settings>[1]>("settings", "The committed projects, gates, limits, agents and workflows.",

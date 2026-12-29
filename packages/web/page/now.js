@@ -3,6 +3,10 @@
 // textContent alone. Each ticket's number links to the ticket in its tracker. A
 // waiting plan's "Review plan" opens it on the Plans page, the one place a plan is
 // approved; the Plans tab shows while any plan waits, and approving goes back to Now.
+// A Now card lists the tickets it waits for under After, one chip each with a dot in
+// the blocker's tone, and says how many tickets wait on it; the Plans page shows neither.
+// Pointing at, focusing or clicking a card in a chain lights every ticket before and
+// after it on the line and dims the rest; the lit ticket outlives the timed redraw.
 
 /** The plans waiting for approval, the longest wait first. */
 export const pendingPlans = (tickets) => tickets.filter((t) => t.state === "plan" && t.plan).sort((a, b) => a.since - b.since);
@@ -44,17 +48,35 @@ export const ticketKey = (ticket) => `${ticket.project}-${ticket.ticket}`;
 /** The number on a ticket's box. */
 export const boxLabel = (ticket) => /\d+$/.exec(ticket.ticket)?.[0] ?? ticket.ticket.slice(0, 4);
 /** The colour of a ticket's card and box: stopped, yours, waiting on Conveyor, or ("") being worked on. */
-export const boxTone = ({ state }) => (state === "stop" ? "stop" : YOUR_MOVE.includes(state) ? "yours" : ["line", "approved", "held", "paused"].includes(state) ? "idle" : "");
+export const boxTone = ({ state }) => (state === "stop" ? "stop" : YOUR_MOVE.includes(state) ? "yours" : ["line", "approved", "blocked", "held", "paused"].includes(state) ? "idle" : "");
+/** A blocker's dot: stopped, a person's move, being built, or anything else idle. */
+const AFTER_TONE = { stopped: "stop", "needs you": "yours", building: "working" };
+const said = (tag, cls, words) => {
+  const node = h(tag, { class: cls });
+  node.textContent = words;
+  return node;
+};
+/** What a ticket waits for and how many wait on it, or nulls. */
+function waits(ticket) {
+  const after = ticket.after?.length ? h("span", { class: "after" }, said("b", "heading", "After"),
+    ...ticket.after.map((b) => h("span", { class: "chip" }, h("i", { class: `dot ${AFTER_TONE[b.state] ?? "idle"}`, "aria-hidden": "true" }), said("span", "", `${b.ticket} · ${b.state}`)))) : null;
+  const holds = ticket.holds > 0 ? said("span", "holds", `${count(ticket.holds, "ticket")} ${ticket.holds === 1 ? "waits" : "wait"} on this`) : null;
+  return [after, holds];
+}
 const count = (n, noun) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 const named = (project) => project[0].toUpperCase() + project.slice(1);
 const noun = (ticket) => (ticket.forge === "gitlab" ? "merge request" : "pull request");
 const forge = (ticket) => (ticket.forge === "gitlab" ? "GitLab" : "GitHub");
 
-function status(ticket) {
+const HELD = { cap: "Held by the daily cap", outage: "Model unreachable", links: "Waiting" };
+/** Why a held ticket is held, from its cause; a plain "Held" when the cause is unknown. */
+export const heldLabel = (ticket) => (Object.hasOwn(HELD, ticket.heldBy ?? "") ? HELD[ticket.heldBy] : "Held");
+
+export function status(ticket) {
   const revising = ticket.revision === null ? "Working" : `Revision ${ticket.revision}`;
   if (WORKING.includes(ticket.state)) return revising;
   return {
-    line: "In line", approved: "Approved, in line", held: "Held by the daily cap", plan: "Plan to approve", question: "A question",
+    line: "In line", approved: "Approved, in line", blocked: "Waiting", held: heldLabel(ticket), plan: "Plan to approve", question: "A question",
     protected: "Protected file", stop: "Stopped", conflict: "Conflict", checks: "Failed checks", pr: "Open",
     paused: ticket.resumeAt ? `Paused until ${new Date(ticket.resumeAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "Paused",
   }[ticket.state];
@@ -137,6 +159,7 @@ function token(ticket, { onPlans = false, active = false } = {}) {
     url ? h("a", { class: "id", href: url, target: "_blank", rel: "noreferrer", "aria-label": `${id} in the tracker` }, id) : h("span", { class: "id" }, id),
     onPlans || ticket.demo ? h("span", { class: "title" }, ticket.title || ticket.ticket) : h("a", { class: "title", id: `t-${key}`, href: `#/runs/${ticket.runId}` }, ticket.title || ticket.ticket),
     h("span", { class: "status" }, `${status(ticket)} · ${duration(Date.now() - ticket.since)}`),
+    ...(onPlans ? [] : waits(ticket)),
     // A ticket's own buttons and links go here.
     move ? h("span", { class: "acts" }, h("a", { id: `a-${key}`, href: move[1], ...(move[2] ? { target: "_blank", rel: "noreferrer" } : {}), "aria-label": `${move[0]}: ${ticket.title}` }, move[0])) : null,
     ...(onPlans && ticket.plan ? [
@@ -151,23 +174,72 @@ function token(ticket, { onPlans = false, active = false } = {}) {
 const heading = (text, demo) => h("h2", {}, text, demo ? h("span", { class: "demo-badge" }, "Demo") : null);
 const DEMO_LEAD = "Demo mode: these tickets are made up; no real work is under way. ";
 
+/** `key` and every ticket on the line it waits for or that waits on it, both followed through. */
+export function chainOf(tickets, key) {
+  const on = new Map(tickets.map((t) => [ticketKey(t), t]));
+  const chain = new Set([key]);
+  const walk = (next) => {
+    for (let todo = [key]; todo.length;) {
+      for (const k of next(todo.pop())) if (on.has(k) && !chain.has(k)) (chain.add(k), todo.push(k));
+    }
+  };
+  walk((k) => (on.get(k)?.after ?? []).map(ticketKey));
+  walk((k) => tickets.filter((t) => t.after?.some((b) => ticketKey(b) === k)).map(ticketKey));
+  return chain;
+}
+
+/** The ticket whose chain is lit, kept across redraws. */
+let lit = null;
+function light(cards, tickets, key) {
+  lit = key;
+  const chain = key === null ? null : chainOf(tickets, key);
+  for (const [k, node] of cards) {
+    node.classList.toggle("lit", !!chain?.has(k));
+    node.classList.toggle("dim", !!chain && !chain.has(k));
+  }
+}
+
 export function nowPage({ tickets, usual, lastMerged, demo }) {
   const merged = lastMerged
     ? `The last ticket, ${named(lastMerged.project)} ${lastMerged.ticket}, was merged ${duration(Date.now() - lastMerged.at)} ago. ` : "";
   const lead = tickets.length
     ? `${count(tickets.length, "ticket")} in ${count(new Set(tickets.map((t) => t.project)).size, "project")}. The orange stops are yours; a merged ticket leaves the line.`
     : `${merged}A ticket appears here as soon as Conveyor takes it.`;
+  const cards = new Map();
   const stations = STATIONS.map((name, station) => {
     // The longest wait first.
     const here = tickets.filter((t) => t.station === station).sort((a, b) => a.since - b.since);
     const typical = usual[station] === null || usual[station] === undefined ? null : h("span", {}, `usually ${duration(usual[station])}`);
     const node = h("div", { class: `station${YOURS.includes(station) ? " yours" : ""}${here.length ? "" : " empty"}` },
       h("div", { class: "name" }, h("b", {}, name, here.length ? h("em", {}, String(here.length)) : null), typical),
-      ...here.map((t) => token(t)));
+      ...here.map((t) => {
+        const node = token(t);
+        cards.set(ticketKey(t), node);
+        return node;
+      }));
     // Down the page, the station is at least as tall as its boxes.
     node.style.setProperty("--boxes", String(Math.min(here.length, 3)));
     return node;
   });
+  for (const t of tickets) {
+    if (!t.after?.length && !(t.holds > 0)) continue;
+    const key = ticketKey(t);
+    const node = cards.get(key);
+    // The id lets the page put keyboard focus back after a redraw.
+    node.setAttribute("tabindex", "0");
+    node.setAttribute("id", `k-${key}`);
+    const on = () => light(cards, tickets, key);
+    const off = () => light(cards, tickets, null);
+    for (const type of ["mouseenter", "focusin", "click"]) node.addEventListener(type, on);
+    node.addEventListener("mouseleave", off);
+    node.addEventListener("focusout", (event) => {
+      if (node.isConnected === false || (event.relatedTarget && node.contains?.(event.relatedTarget))) return;
+      off();
+    });
+  }
+  // Only a redraw of a Now page that still shows the lit card keeps it; coming back from another page starts clear.
+  if (lit !== null && !document.querySelector?.(`[data-key="${lit}"]`)) lit = null;
+  if (lit !== null) light(cards, tickets, cards.has(lit) ? lit : null);
   return [
     heading("Tickets in progress across all projects", demo),
     tickets.length ? null : h("p", { class: "nothing" }, "Nothing is in progress"),

@@ -12,7 +12,7 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import {
   bothNames,
-  Artifacts, formatMeasure, healthLine, loadDefinitions, pageOrigin, queue, readHealth, revParse, runFigures, runKind, SqliteJournal, standing, stats, ticketMatches,
+  Artifacts, formatMetric, healthLine, loadDefinitions, pageOrigin, queue, readHealth, revParse, runFigures, runKind, SqliteJournal, standing, stats, ticketMatches,
   type Bundle, type Manifest, type RunRow,
 } from "@conveyor/kernel";
 import { tailscaleLogin } from "./identity.ts";
@@ -60,7 +60,7 @@ type Metrics = { [name: string]: number | null };
 const cells = (names: readonly string[], metrics: object | null) =>
   Object.fromEntries(names.map((name) => {
     const value = metrics ? (metrics as Metrics)[name]! : null;
-    return [name, { value, text: formatMeasure(name, value) }];
+    return [name, { value, text: formatMetric(name, value) }];
   }));
 
 const inProgress = (step: { status: string }) => step.status === "running" || step.status === "waiting";
@@ -76,14 +76,14 @@ async function runView(store: SqliteJournal, artifacts: Artifacts, key: string) 
   const manifest: Manifest = (await store.events(runId))[0]!.payload.manifest;
   const bundle: Bundle = JSON.parse(await artifacts.read(runId, manifest.bundle));
   const rows = await store.steps(runId);
-  const measured = await stats(store, ["step"], { run: runId });
+  const figures = await stats(store, ["step"], { run: runId });
   const whole = await stats(store, ["workflow"], { run: runId });
   const current = await currentStep(store, run);
   const graph = layout(bundle.workflow);
   const steps = Object.fromEntries(Object.keys(bundle.workflow.steps).map((id) => {
     const visits = rows.filter((r) => r.step === id);
     const last = visits.at(-1);
-    const metrics = measured.steps.find((r) => r.group.step === id)?.measures;
+    const metrics = figures.steps.find((r) => r.group.step === id)?.metrics;
     return [id, {
       // A run that ended mid-step leaves its step row unfinished.
       status: !last ? "not reached" : run.finishedAt !== null && inProgress(last) ? "stopped" : last.status,
@@ -102,7 +102,7 @@ async function runView(store: SqliteJournal, artifacts: Artifacts, key: string) 
       removed: named(output.removed), newlySkipped: named(output.newlySkipped),
     }]];
   }));
-  return { run, graph, steps, gates, current: current?.step ?? null, totals: cells(RUN_METRICS, whole.runs[0]!.measures) };
+  return { run, graph, steps, gates, current: current?.step ?? null, totals: cells(RUN_METRICS, whole.runs[0]!.metrics) };
 }
 
 const git = promisify(execFile);
@@ -144,11 +144,17 @@ async function changes(factory: string | undefined, older: string, newer: string
   };
 }
 
-interface Asked { project: string; kind: string; older: string | null; newer: string | null }
+interface Asked { project: string | null; kind: string; older: string | null; newer: string | null }
 
 /** Every number here is counted by the kernel, as `convey stats` counts it, over the runs the filters leave. */
 async function metrics(store: SqliteJournal, factory: string | undefined, asked: Asked) {
   const all = await store.runs();
+  const projects = [...new Set(all.map((r) => r.project))].sort();
+  // No project chosen, or one with no runs: the page shows its picker, so nothing is counted.
+  if (asked.project === null || (asked.project && !all.some((r) => bothNames(asked.project!).includes(r.project)))) {
+    return { total: all.length, projects, project: null };
+  }
+  const project: string = asked.project;
   const known = await versions(all, factory);
   const pick = (given: string | null, fallback: number) => {
     if (given === null) return known.at(fallback)?.id ?? known.at(-1)?.id ?? null;
@@ -156,22 +162,22 @@ async function metrics(store: SqliteJournal, factory: string | undefined, asked:
     return given;
   };
   const [older, newer] = [pick(asked.older, -2), pick(asked.newer, -1)];
-  const where = (run: RunRow) => (!asked.project || bothNames(asked.project).includes(run.project)) && kindOf(run.workflow) === asked.kind;
-  const over = async (filter: (run: RunRow) => boolean) => cells(RUN_METRICS, (await stats(store, [], { where: filter })).runs[0]?.measures ?? null);
+  const where = (run: RunRow) => (!project || bothNames(project).includes(run.project)) && kindOf(run.workflow) === asked.kind;
+  const over = async (filter: (run: RunRow) => boolean) => cells(RUN_METRICS, (await stats(store, [], { where: filter })).runs[0]?.metrics ?? null);
   const side = async (commit: string | null) => {
     const ran = all.filter((r) => where(r) && commitOf(r) === commit);
     return { id: commit, runs: ran.length, tickets: [...new Set(ran.map((r) => `${r.ticket} (${r.project})`))], metrics: await over((r) => where(r) && commitOf(r) === commit) };
   };
   return {
-    projects: [...new Set(all.map((r) => r.project))].sort(),
-    project: asked.project,
+    projects,
+    project,
     kind: asked.kind,
     total: all.length,
     versions: known,
     runs: await runFigures(store, { where }),
     metrics: await over(where),
     steps: (await stats(store, ["workflow", "step"], { where })).steps
-      .map((row) => ({ workflow: row.group.workflow!, step: row.group.step!, metrics: cells(STEP_METRICS, row.measures) })),
+      .map((row) => ({ workflow: row.group.workflow!, step: row.group.step!, metrics: cells(STEP_METRICS, row.metrics) })),
     compare: { older: await side(older), newer: await side(newer), ...(await changes(factory, older!, newer!)) },
   };
 }
@@ -275,7 +281,7 @@ export function viewHandler(options: ViewOptions) {
     if (url.pathname === "/api/metrics") {
       const asked = url.searchParams;
       return open ? metrics(open, options.factory, {
-        project: asked.get("project") ?? "", kind: asked.get("kind") === "revision" ? "revision" : "new",
+        project: asked.get("project"), kind: asked.get("kind") === "revision" ? "revision" : "new",
         older: asked.get("older"), newer: asked.get("newer"),
       }) : { total: 0 };
     }

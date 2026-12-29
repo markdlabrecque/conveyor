@@ -10,7 +10,7 @@ import { costFile, fixedTools, refusal, settings, spentLast24h, TOOLS } from "@c
 import { replayed } from "../../ask/test/recordings.ts";
 import { ROOT, serving } from "./support.ts";
 
-const EIGHT = ["now", "find_runs", "run_story", "step_detail", "search_log", "measures", "guide", "settings"];
+const EIGHT = ["now", "find_runs", "run_story", "step_detail", "search_log", "metrics", "guide", "settings"];
 
 /** A box nothing may open: every request here is answered before one is needed. */
 const unused = () => {
