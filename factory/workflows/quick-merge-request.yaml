@@ -41,6 +41,16 @@ steps:
           type: array
           items: { type: string }
           description: "Leave out unless the change needs packages that no lockfile in the repository holds: their names only, such as left-pad."
+        wait_for:
+          type: array
+          description: "Leave out unless this ticket would be better built after other tickets listed by Conveyor land: each ticket's id as listed, and why in one sentence."
+          items:
+            type: object
+            required: [ticket, why]
+            additionalProperties: false
+            properties:
+              ticket: { type: string, description: "The id of the ticket to wait for, as listed." }
+              why: { type: string, description: "One sentence: what this ticket needs from it." }
   clarify: { kind: human, question: "{{ticket.id}}, {{ticket.title}}: Conveyor needs an answer.\n{{plan.question}}", choices: [answer], timeout: 7d }
   refine: { kind: agent, agent: refiner, in: [plan, clarify], out: *Plan, revises: plan, retries: 2, backoff: 30s }
   protect: { kind: human, question: "{{ticket.id}}, {{ticket.title}}: the change touches protected files the plan did not list: {{verify.askProtected}}\nAllow them?", timeout: 7d }

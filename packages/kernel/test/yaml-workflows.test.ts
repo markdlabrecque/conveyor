@@ -22,6 +22,30 @@ test("the shipped workflows are all YAML, load without errors and validate", asy
   ]);
 });
 
+test("the new-ticket planners can answer with wait_for; revisions cannot", async () => {
+  const { definitions } = await loadDefinitions(ROOT, { dirty: true });
+  type Out = { properties?: { [k: string]: { items?: { required?: string[]; additionalProperties?: boolean } } }; required?: string[] };
+  const out = (flow: string, step: string) => (definitions.workflows[flow]!.steps[step] as unknown as { out?: Out }).out;
+  for (const flow of ["ticket-to-merge-request", "careful-development", "quick-merge-request", "ticket-to-merge-request-browser"]) {
+    const steps = ["plan", "refine", ...(flow === "quick-merge-request" ? [] : ["replan"])];
+    for (const step of steps) {
+      const schema = out(flow, step)!;
+      const field = schema.properties?.wait_for;
+      assert.ok(field, `${flow}.${step}`);
+      assert.deepEqual(field.items?.required, ["ticket", "why"]);
+      assert.equal(field.items?.additionalProperties, false);
+      assert.ok(!schema.required?.includes("wait_for"));
+    }
+  }
+  const revisions = Object.keys(definitions.workflows).filter((id) => id.startsWith("revise-"));
+  assert.ok(revisions.length);
+  for (const flow of revisions) {
+    for (const [name, step] of Object.entries(definitions.workflows[flow]!.steps)) {
+      if (step.kind === "agent") assert.equal(out(flow, name)?.properties?.wait_for, undefined, `${flow}.${name}`);
+    }
+  }
+});
+
 const EVERY = `id: every-kind
 title: Every kind
 steps:
