@@ -705,7 +705,14 @@ export class Intake {
     // A run cancelled because its ticket was linked after it started goes back to waiting, with nothing for a person to do.
     const relink = relinked(events);
     if (found && run.state === "cancelled" && relink) {
-      await tracker.source.comment(run.ticket, `Cancelled because this ticket now waits for ${listed(relink)}. It goes back to waiting; nothing needs doing.`, key);
+      // Links the planner added are told with their reasons and how to override them; any other keeps the plain words.
+      const added = (await engine.store.events(LINKS_RUN)).filter((e) =>
+        e.type === "link.added" && bothNames(project.id).includes(e.payload.blocked.project) && ticketMatches(run, e.payload.blocked.ticket));
+      const links = relink.map((b) => added.findLast((e) => e.payload.blocker.ticket === b)?.payload);
+      const planned = links.every((l) => l?.via === "planner");
+      await tracker.source.comment(run.ticket, planned
+        ? plannedRelinkText(run.ticket, links.map((l) => l!).map((l) => ({ ticket: String(l.blocker.ticket), why: typeof l.why === "string" ? l.why : undefined })))
+        : `Cancelled because this ticket now waits for ${listed(relink)}. It goes back to waiting; nothing needs doing.`, key);
       await tracker.source.setLabels(run.ticket, {
         add: found.open && !hasEitherName(found.ticket.labels, tracker.label) ? [tracker.label] : [],
         remove: carried(found.ticket.labels, [LABELS.running, LABELS.approval, LABELS.review, LABELS.needsPerson, ...startStages(project)]),
@@ -1127,13 +1134,21 @@ export class Intake {
       branch = `${firsts[0]}-${n}`;
     }
     const ticket = branch === firsts[0] ? found.ticket : { ...found.ticket, branch };
-    const runId = await engine.createRun({ loaded, root, project: project.id, ticket });
+    const runId = await engine.createRun({ loaded, root, project: project.id, ticket, tracked: true });
     scheduler.submit(runId);
     await this.#waits(runId, id, project, tracker);
     await this.#markRunning(id, found.ticket.labels, tracker);
     await this.#moment(id, "start", found.ticket.labels, project, tracker);
   }
 }
+
+/** The comment on a ticket whose run was cancelled because its planner linked it to tickets that should land first. */
+const plannedRelinkText = (ticket: string, blockers: { ticket: string; why?: string }[]): string => [
+  `Cancelled because planning found this ticket should wait for ${listed(blockers.map((b) => b.ticket))}:`, "",
+  ...blockers.map((b) => (b.why ? `- ${b.ticket}: ${b.why}` : `- ${b.ticket}`)), "",
+  "It will be planned again, from the merged code, once they land; nothing needs doing.", "",
+  "To build it without waiting, run:", "", "```", ...blockers.map((b) => `convey unlink ${ticket} --after ${b.ticket}`), "```", "",
+].join("\n");
 
 /** The comment on a ticket that is not started because its change could not be pushed. */
 const refusedText = (why: string, words: string): string => [
