@@ -2,11 +2,11 @@
 // the one last ask at the turn limit, the single repair, and the error classes. A backend only sends a message in its
 // own protocol and reports what came back, as a Reply.
 import {
-  classify, mismatch, StepError, UNREACHABLE, type AgentBackend, type ChangeLimits, type ChangeSize, type ErrorClass, type Json, type Limits, type McpCaller,
+  classify, mismatch, StepError, UNREACHABLE, type AgentBackend, type ChangeLimits, type ChangeSize, type ErrorClass, type InFlight, type Json, type Limits, type McpCaller,
   type McpSession, type Schema, type Usage,
 } from "@conveyor/kernel";
 import type { SandboxWorkspace } from "@conveyor/sandbox";
-import { allowance, checks, goingOn, instructions, readOnlyChecks, renderPrompt, sizeLimit, turnLimit } from "./prompt.ts";
+import { allowance, checks, goingOn, instructions, readOnlyChecks, renderPrompt, sizeLimit, turnLimit, waitingFor } from "./prompt.ts";
 
 export type Request = Parameters<AgentBackend["run"]>[0];
 
@@ -23,8 +23,9 @@ export async function prepare(request: Request): Promise<{ workspace: SandboxWor
   const told = await instructions(workspace.hostRepo);
   const canRun = agent.tools.includes("Bash");
   const size = sizeLimit(input.changeLimits as unknown as ChangeLimits | undefined, { canRun, size: input.changeSize as unknown as (ChangeSize & { against: string }) | undefined });
+  const waiting = waitingFor(input.inFlight as unknown as InFlight[] | undefined);
   const limit = agent.atTurnLimit ? turnLimit(agent.limits.turns) : "";
-  const system = [told.text, allowance((input.allowedProtected ?? []) as string[]), size, limit, canRun ? checks(gates, services) : readOnlyChecks(gates, services, request.packages ?? [])]
+  const system = [told.text, allowance((input.allowedProtected ?? []) as string[]), size, waiting, limit, canRun ? checks(gates, services) : readOnlyChecks(gates, services, request.packages ?? [])]
     .filter(Boolean).join("\n\n");
   return { workspace: workspace as SandboxWorkspace, limits: agent.limits, prompt, system, files: told.files };
 }
