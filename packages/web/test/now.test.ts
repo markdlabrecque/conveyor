@@ -13,7 +13,7 @@ import { loadDefinitions, Scheduler, StepError } from "@conveyor/kernel";
 import { serveView, STATIONS, STEP_STATIONS, type Now, type NowTicket } from "@conveyor/web";
 import { readFileSync } from "node:fs";
 // @ts-expect-error The page's own script, served as it is.
-import { status } from "../page/now.js";
+import { chainOf, nowPage, status } from "../page/now.js";
 import { join } from "node:path";
 import { played } from "../../trackers/test/harness.ts";
 import { PROJECT } from "../../trackers/test/gitlab-stand-in.ts";
@@ -353,13 +353,21 @@ test("a revision that stops leaves the ticket stopped, still linked to its chang
 
 // Intent: CNV-114 - "Each card shows what it waits for and how many tickets wait on it";
 // the Plans page shows neither.
-type Fake = { tag: string; attributes: { [name: string]: string }; children: (Fake | string)[]; text: string | null; textContent: string };
+type Fake = { tag: string; attributes: { [name: string]: string }; children: (Fake | string)[]; text: string | null; textContent: string; on: { [type: string]: ((e: object) => void)[] } };
 const fake = (tag: string): Fake => {
   const node = {
     tag, attributes: {} as { [name: string]: string }, children: [] as (Fake | string)[], text: null as string | null,
     setAttribute(name: string, value: string) { node.attributes[name] = value; },
     append(...more: (Fake | string)[]) { node.children.push(...more); },
-    addEventListener() {},
+    on: {} as { [type: string]: ((e: object) => void)[] },
+    addEventListener(type: string, fn: (e: object) => void) { (node.on[type] ??= []).push(fn); },
+    classList: {
+      toggle(cls: string, on: boolean) {
+        const set = new Set((node.attributes.class ?? "").split(" ").filter(Boolean));
+        if (on) set.add(cls); else set.delete(cls);
+        node.attributes.class = [...set].join(" ");
+      },
+    },
     style: { setProperty() {} },
     get textContent(): string { return node.text ?? node.children.map((c) => (typeof c === "string" ? c : c.textContent)).join(""); },
     set textContent(words: string) { node.text = words; node.children = []; },
@@ -398,4 +406,55 @@ test("the Plans page shows no chips and no count", async () => {
   assert.ok(withClass(nodes, "token").length === 1);
   for (const cls of ["after", "chip", "holds"]) assert.deepEqual(withClass(nodes, cls), []);
   assert.doesNotMatch(nodes.map((n) => n.textContent).join(" "), /wait on this|waits on this/);
+});
+
+// Intent: CNV-115 - "Pointing at, focusing or tapping a ticket lights up its whole chain."
+const fire = (node: Fake, type: string, event: object = {}) => node.on[type]?.forEach((fn) => fn(event));
+test("a chain lights up on hover, focus or click, survives a redraw and clears on leave", () => {
+  const key = (t: string) => `pilot-${t}`;
+  const link = (t: string) => [{ project: "pilot", ticket: t, state: "waiting" }];
+  const tickets = [card("A", { holds: 1 }), card("B", { after: link("A"), holds: 1 }), card("C", { after: link("B") }), card("D", {}), card("E", { holds: 1 })];
+  let onPage = false;
+  const draw = () => {
+    (globalThis as { document?: unknown }).document = { createElement: fake, querySelector: () => (onPage ? {} : null) };
+    try {
+      const nodes = nowPage({ tickets, usual: [], lastMerged: null }) as Fake[];
+      return Object.fromEntries(withClass(nodes, "token").map((n) => [n.attributes["data-key"]!.replace("pilot-", ""), n]));
+    } finally {
+      delete (globalThis as { document?: unknown }).document;
+    }
+  };
+  const marks = (cards: Record<string, Fake>) => Object.fromEntries(Object.entries(cards).map(([k, n]) => [k, ["lit", "dim"].filter((c) => n.attributes.class!.split(" ").includes(c)).join("")]));
+  const shown = { A: "lit", B: "lit", C: "lit", D: "dim", E: "dim" };
+  const none = { A: "", B: "", C: "", D: "", E: "" };
+
+  let cards = draw();
+  assert.deepEqual(Object.fromEntries(Object.entries(cards).map(([k, n]) => [k, n.attributes.tabindex ?? null])), { A: "0", B: "0", C: "0", D: null, E: "0" });
+  assert.equal(cards.B!.attributes.id, "k-pilot-B");
+  fire(cards.B!, "mouseenter");
+  assert.deepEqual(marks(cards), shown);
+  onPage = true;
+  cards = draw();
+  assert.deepEqual(marks(cards), shown, "a redraw keeps the chain lit");
+  fire(cards.B!, "mouseleave");
+  assert.deepEqual(marks(cards), none);
+  assert.deepEqual(marks(draw()), none, "a redraw after leaving lights nothing");
+
+  fire(cards.B!, "mouseenter");
+  onPage = false;
+  assert.deepEqual(marks(draw()), none, "coming back from another page lights nothing");
+  onPage = true;
+
+  cards = draw();
+  fire(cards.C!, "focusin");
+  assert.deepEqual(marks(cards), shown);
+  fire(cards.C!, "focusout", { relatedTarget: null });
+  assert.deepEqual(marks(cards), none);
+  fire(cards.A!, "click");
+  assert.deepEqual(marks(cards), shown);
+  fire(cards.A!, "mouseleave");
+  assert.deepEqual(marks(cards), none);
+
+  assert.deepEqual([...(chainOf(tickets, key("C")) as Set<string>)].sort(), [key("A"), key("B"), key("C")]);
+  assert.deepEqual([...(chainOf(tickets, key("D")) as Set<string>)], [key("D")]);
 });
