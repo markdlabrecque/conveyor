@@ -70,6 +70,8 @@ export type StepDef = StepBase & (
   /** Merges the target branch as it is now into the run's change, leaving any conflict markers in the files. */
   | { kind: "update" }
   | { kind: "browser"; in: string[]; checks?: boolean; /** Takes a second look at checks that failed, in a session of its own. */ judge?: AgentDef }
+  /** Checks that a site project's snapshot and page list are in place; a failure lists every missing thing and ends the run needs_person. */
+  | { kind: "preflight" }
 );
 export type StepKind = StepDef["kind"];
 
@@ -171,6 +173,21 @@ export interface TrackingSettings {
   closeOnMerge?: boolean;
 }
 
+/**
+ * A website whose security updates Conveyor runs. Conveyor only reads the snapshot folder: it holds `db.sql.gz`, a
+ * gzipped SQL dump that is not empty, and `files/`, the contents of wp-content/uploads. A separate process puts it there.
+ */
+export interface SiteSettings {
+  /** Only WordPress for now, without multisite. */
+  cms: "wordpress";
+  /** The site's root inside the repository, such as "." or "web". */
+  docroot: string;
+  /** The database table prefix. Default `wp_`. */
+  tablePrefix?: string;
+  /** An absolute folder. Default `$XDG_DATA_HOME/conveyor-snapshots/<project id>/`. */
+  snapshot?: string;
+}
+
 export interface Project {
   type: "project";
   id: string;
@@ -236,6 +253,8 @@ export interface Project {
    * cannot be merged stays open, and the run says why.
    */
   merge?: { enabled: boolean; method?: "squash" | "merge" };
+  /** The website the project is, for a workflow with a `preflight` step. */
+  site?: SiteSettings;
 }
 
 /** A container beside the run's own, such as a database, reached by its name. */

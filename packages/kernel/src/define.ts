@@ -49,6 +49,11 @@ export function update(options: StepOptions = {}): StepDef {
   return compact({ kind: "update" as const, ...options });
 }
 
+/** Checks a site project's snapshot and page list before anything costs money. */
+export function preflight(options: StepOptions = {}): StepDef {
+  return compact({ kind: "preflight" as const, timeout: "2m", ...options });
+}
+
 export function settle(options: Settle): FlowNode {
   return { settle: options };
 }

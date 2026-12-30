@@ -11,7 +11,7 @@ const LINE = 0, PLAN = 1, YOU = 2, BUILD = 3, CHECK = 4, REVIEW = 5, PULL = 6;
 
 /** Where every step of every workflow sits on the line. */
 export const STEP_STATIONS: { [step: string]: number } = {
-  baseline: PLAN, plan: PLAN, refine: PLAN, replan: PLAN,
+  baseline: PLAN, preflight: PLAN, plan: PLAN, refine: PLAN, replan: PLAN,
   clarify: YOU, approve: YOU, protect: YOU, protectCheck: YOU,
   implement: BUILD, merge: BUILD, revise: BUILD,
   verify: CHECK, fix: CHECK, browse: CHECK, fixBrowse: CHECK, recheckBrowse: CHECK,

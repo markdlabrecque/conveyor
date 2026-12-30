@@ -6,7 +6,7 @@ import { readdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import { loadDefinitions, validate } from "@conveyor/kernel";
+import { loadDefinitions, preflight, validate } from "@conveyor/kernel";
 import { commitAll, sandbox, write } from "./support.ts";
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
@@ -142,4 +142,18 @@ test("a linked YAML file in factory/ is refused", async () => {
   symlinkSync("../../elsewhere.yaml", join(box.factory, "factory", "workflows", "far.yaml"));
   commitAll(box.factory, "test: a link");
   await assert.rejects(loadDefinitions(box.factory), /factory\/workflows\/far\.yaml: links and submodules are not allowed/);
+});
+
+// Intent: CNV-130 - "A pre-flight step kind, valid in TypeScript and YAML workflows."
+test("a YAML preflight step builds the same data as preflight(), and an unknown key on it is refused", async () => {
+  const box = sandbox();
+  write(box.factory, {
+    "factory/workflows/site.yaml": "id: site\ntitle: Site\nsteps: { check: { kind: preflight }, slow: { kind: preflight, timeout: 5m } }\nflow: [check, slow]\n",
+    "factory/workflows/odd.yaml": "id: odd\ntitle: Odd\nsteps: { check: { kind: preflight, snapshot: /tmp } }\nflow: [check]\n",
+  });
+  commitAll(box.factory, "test: preflight yaml");
+  const { definitions } = await loadDefinitions(box.factory);
+  assert.deepEqual(definitions.workflows.site!.steps, { check: preflight(), slow: preflight({ timeout: "5m" }) });
+  assert.deepEqual(preflight(), { kind: "preflight", timeout: "2m" });
+  assert.deepEqual(definitions.loadErrors, ['factory/workflows/odd.yaml: step "check": unknown key "snapshot"']);
 });

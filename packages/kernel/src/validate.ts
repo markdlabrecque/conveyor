@@ -14,7 +14,7 @@ const HOST = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/
 const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,98}[A-Za-z0-9])?$/;
 const SERVICE = /^[a-z][a-z0-9-]{0,30}$/;
 const SECOND_LOOK_GIVEN = ["inputs", "points", "diff", "checks", "pages"];
-const KINDS = ["command", "gate", "agent", "mcp", "human", "deliver", "browser", "update"];
+const KINDS = ["command", "gate", "agent", "mcp", "human", "deliver", "browser", "update", "preflight"];
 /** Tools that start further agents, whose turns the step's limit would not count. */
 const SUBAGENT_TOOLS = ["Agent", "Task", "Workflow"];
 /** Names a prompt or an "in" list gives a meaning of its own, so no step may take them. */
@@ -104,6 +104,7 @@ export function validate(definitions: Definitions): string[] {
     if (project.protectedOk !== undefined && !["thumbs-up", "typed"].includes(project.protectedOk)) errors.push(`${at}: protectedOk is "thumbs-up" or "typed"`);
     errors.push(...validateRules(at, project.rules));
     errors.push(...validateBrowser(at, project.browser));
+    errors.push(...validateSite(at, project.site));
     for (const problem of gateProblems(project.gates ?? [])) errors.push(`${at}: ${problem}`);
     if (!byEitherName(definitions.environments, project.environment)) errors.push(`${at}: environment "${project.environment}" does not exist`);
     const listed: unknown = project.workflows;
@@ -122,6 +123,9 @@ export function validate(definitions: Definitions): string[] {
       if (!flow) errors.push(`${at}: workflow "${name}" does not exist`);
       else if (!project.gates?.length && Object.values(flow.steps).some((s) => s.kind === "gate" && !Array.isArray(s.gates))) {
         errors.push(`${at}: workflow "${name}" runs the project's gates and the project has none`);
+      }
+      if (flow && !project.site && Object.values(flow.steps).some((s) => s.kind === "preflight")) {
+        errors.push(`${at}: workflow "${name}" has a preflight step and the project has no site settings`);
       }
     }
   }
@@ -433,6 +437,24 @@ function validateRules(at: string, rules: unknown): string[] {
 
 const TYPE_WORD = /^[a-z]+$/;
 const isLabels = (v: unknown): boolean => Array.isArray(v) && v.every((l) => typeof l === "string" && l.trim() !== "" && !l.includes(","));
+
+function validateSite(at: string, site: unknown): string[] {
+  if (site === undefined) return [];
+  if (typeof site !== "object" || site === null || Array.isArray(site)) return [`${at}: site must be an object`];
+  const s = site as Record<string, unknown>;
+  const errors: string[] = [];
+  for (const key of Object.keys(s)) if (!["cms", "docroot", "tablePrefix", "snapshot"].includes(key)) errors.push(`${at}: site has no setting "${key}"`);
+  if (s.cms !== "wordpress") errors.push(`${at}: site.cms is "wordpress", the only CMS for now`);
+  const docroot = s.docroot;
+  if (typeof docroot !== "string" || !docroot || docroot.startsWith("/") || docroot.split("/").includes("..")) {
+    errors.push(`${at}: site.docroot must be a folder inside the repository, such as "." or "web"`);
+  }
+  if (s.tablePrefix !== undefined && (typeof s.tablePrefix !== "string" || !/^[A-Za-z0-9_]{1,20}$/.test(s.tablePrefix))) {
+    errors.push(`${at}: site.tablePrefix must be 1 to 20 letters, digits or underscores, such as "wp_"`);
+  }
+  if (s.snapshot !== undefined && (typeof s.snapshot !== "string" || !s.snapshot.startsWith("/"))) errors.push(`${at}: site.snapshot must be an absolute folder`);
+  return errors;
+}
 
 function validateMerge(at: string, merge: unknown, branch: unknown): string[] {
   if (merge === undefined) return [];
