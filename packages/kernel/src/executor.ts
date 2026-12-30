@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { git, revParse } from "./git.ts";
 import { alive, processStart } from "./process.ts";
 import type { BrowseRequest, Browsed } from "./browse.ts";
+import type { CaptureRequest, Captured } from "./capture.ts";
 import type { SiteLoad } from "./site.ts";
 import type { Environment } from "./types.ts";
 
@@ -56,6 +57,11 @@ export interface Workspace {
    * restart. Its errors name only the phase and the exit code, never what the snapshot holds.
    */
   loadSite?(load: SiteLoad, signal: AbortSignal): Promise<void>;
+  /**
+   * Photographs every listed page of the site that is already running, full page at 1440 px, in Conveyor's own browser
+   * with no outside network. It leaves both the tree and the app as they are. Absent where there is no browser.
+   */
+  capture?(request: CaptureRequest, signal: AbortSignal): Promise<Captured>;
   dispose(): Promise<void>;
 }
 

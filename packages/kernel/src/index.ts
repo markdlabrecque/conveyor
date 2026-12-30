@@ -66,6 +66,8 @@ export { clean } from "./retention.ts";
 export type { Cleaned, ImageInfo, ImageStore, Retention } from "./retention.ts";
 export { abortable, asOutput, browserTimeoutMs, browsingText, lockedPlaywright, MAX_PAGE_TEXT, MAX_PAGES, pagesOf, parseEnvFile, runBrowser, VIEWS } from "./browse.ts";
 export type { Measure, TestRun, TestsOutcome, BrowsePage, BrowserOutput, BrowserRun, BrowseRequest, Browsed, Outcome, PageText, Picture, Ref, Shot, View } from "./browse.ts";
+export { CAPTURE_VIEW, capturePagesAt, CONVEYOR_BROWSER, MAX_SLICE, phpErrors, readCapture } from "./capture.ts";
+export type { CapturedPage, Captured, CapturePicture, CaptureRequest } from "./capture.ts";
 export { checkPng, crop, cropRows, CROP, decode, differ, encode, MAX_PICTURE_BYTES } from "./png.ts";
 export type { Difference as PictureDifference, PngCheck, Raster } from "./png.ts";
 export { matchesPaths } from "./rules.ts";

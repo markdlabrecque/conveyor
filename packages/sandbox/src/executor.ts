@@ -9,10 +9,11 @@ import { basename, join } from "node:path";
 import type { Readable } from "node:stream";
 import {
   bothNames,
-  alive, git, patch, processStart, revParse, rewriteScript, siteExcludes, wpConfig, type BrowseRequest, type Browsed, type CommandResult, type Environment,
+  alive, git, patch, processStart, revParse, rewriteScript, siteExcludes, wpConfig, type BrowseRequest, type Browsed, type CaptureRequest, type Captured, type CommandResult, type Environment,
   type Executor, type RunSpec, type Service, type SiteLoad, type Workspace,
 } from "@conveyor/kernel";
 import { browse } from "./browser.ts";
+import { capture } from "./capture.ts";
 import { docker, lines, tryDocker, type DockerResult } from "./docker.ts";
 import { CLAUDE_CODE_VERSION, PI_VERSION, ensureImage, IMAGE_LABEL, NODE_IMAGE, runImage } from "./images.ts";
 
@@ -773,6 +774,12 @@ class ContainerWorkspace implements SandboxWorkspace {
       await this.reset("HEAD");
       await this.#shell(RESTORE_IGNORED);
     }
+  }
+
+  /** Photographs the listed pages of the site already running here. No restart and no reset: the site keeps running. */
+  async capture(request: CaptureRequest, signal: AbortSignal): Promise<Captured> {
+    await docker(["start", this.container]);
+    return capture({ runId: this.#run.runId, container: this.container, labels: labels(this.#run.runId), confined }, request, signal);
   }
 
   spawn(args: string[], env: { [name: string]: string } = {}): ChildProcessWithoutNullStreams {
