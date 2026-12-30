@@ -54,6 +54,11 @@ export function preflight(options: StepOptions = {}): StepDef {
   return compact({ kind: "preflight" as const, timeout: "2m", ...options });
 }
 
+/** Loads a site project's snapshot into the run and serves the site at http://localhost:8080. */
+export function site(options: StepOptions = {}): StepDef {
+  return compact({ kind: "site" as const, timeout: "30m", ...options });
+}
+
 export function settle(options: Settle): FlowNode {
   return { settle: options };
 }

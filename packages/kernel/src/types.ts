@@ -72,6 +72,8 @@ export type StepDef = StepBase & (
   | { kind: "browser"; in: string[]; checks?: boolean; /** Takes a second look at checks that failed, in a session of its own. */ judge?: AgentDef }
   /** Checks that a site project's snapshot and page list are in place; a failure lists every missing thing and ends the run needs_person. */
   | { kind: "preflight" }
+  /** Loads the project's snapshot into the run and serves the site at http://localhost:8080. */
+  | { kind: "site" }
 );
 export type StepKind = StepDef["kind"];
 
@@ -272,6 +274,8 @@ export interface Service {
   data?: string;
   /** The service's memory limit in MiB; 2048 when absent. */
   memoryMb?: number;
+  /** Its data is kept as the run leaves it: never copied, never put back before gates, never started again. */
+  keep?: boolean;
 }
 
 export interface Environment {
@@ -289,6 +293,13 @@ export interface Environment {
   setup?: string[];
   egress?: string[];
   limits?: { cpus?: number; memoryMb?: number; pids?: number };
+  /** How a `site` step serves a site project's copy. */
+  site?: {
+    /** Starts the web server in the background, from the repository root, with SITE_ROOT set to the docroot; it answers on port 8080. */
+    serve: string;
+    /** The database the copy is loaded into, in one of the services. */
+    database: { host: string; name: string; user: string; password: string };
+  };
 }
 
 export interface McpServer {
