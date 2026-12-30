@@ -65,6 +65,12 @@ h3 { margin: 0 0 6px; font: var(--h3); letter-spacing: var(--h3-track); text-tra
 .lead { margin: 6px 0 0; color: var(--muted); font-size: var(--lead-size); max-width: 70ch; }
 .nothing { margin: 34px 0 0; font: var(--nothing); letter-spacing: var(--title-track); color: var(--head); }
 .nothing + .lead { margin-top: 10px; }
+/* The Now page's heading with its project dropdown; on a phone the dropdown goes under it, full width. */
+.now-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 20px; }
+.now-head h2 { margin: 0; font: var(--title); letter-spacing: var(--title-track); text-transform: var(--title-case); }
+.now-head + .lead { margin: 10px 0 0; }
+.now-note { margin: 6px 0 0; color: var(--muted); font-size: 13.5px; }
+@container main (max-width: 700px) { .now-head select { width: 100%; } }
 
 /* Tables: the Event Log, a run's steps and the folds on Metrics. */
 .scroll { overflow-x: auto; }
