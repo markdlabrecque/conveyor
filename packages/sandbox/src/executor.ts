@@ -3,13 +3,14 @@
 // so git on this computer never runs inside a tree the run could write to.
 import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
+import { createReadStream, existsSync } from "node:fs";
 import { appendFile, chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
+import type { Readable } from "node:stream";
 import {
   bothNames,
-  alive, git, patch, processStart, revParse, type BrowseRequest, type Browsed, type CommandResult, type Environment, type Executor, type RunSpec, type Service,
-  type Workspace,
+  alive, git, patch, processStart, revParse, rewriteScript, siteExcludes, wpConfig, type BrowseRequest, type Browsed, type CommandResult, type Environment,
+  type Executor, type RunSpec, type Service, type SiteLoad, type Workspace,
 } from "@conveyor/kernel";
 import { browse } from "./browser.ts";
 import { docker, lines, tryDocker, type DockerResult } from "./docker.ts";
@@ -67,9 +68,16 @@ export interface SandboxWorkspace extends Workspace {
 const PROXY = "conveyor-proxy:3128";
 const CACHE_HOME = "/home/conveyor";
 /** What the package cache holds, inside the container's home. */
-const CACHE_PATHS = [".cache/npm", ".cache/composer", ".cargo/registry"];
+export const CACHE_PATHS = [".cache/npm", ".cache/composer", ".cargo/registry"];
 const LOCKFILES = new Set(["package-lock.json", "npm-shrinkwrap.json", "composer.lock", "Cargo.lock"]);
 const RUN_LABEL = "conveyor.run";
+/** Where a site's copy answers inside the run's container. */
+const SITE_PORT = 8080;
+
+/** The services whose data is copied and put back before gates: not those that keep it, such as a site's database. */
+export function resettable(services: Service[]): Service[] {
+  return services.filter((service) => !service.keep);
+}
 const OWNER_LABEL = "conveyor.owner";
 
 const owner = `${process.pid}:${processStart(process.pid) ?? ""}`;
@@ -384,6 +392,8 @@ class ContainerWorkspace implements SandboxWorkspace {
   cache: "filled" | "hit" | "none" = "none";
   /** The closing of an opened network, which every later command in the container waits for. */
   #closing: Promise<void> | null = null;
+  /** The site this run serves, once loaded: served again after every restart, its files written again after every reset. */
+  #site: SiteLoad | null = null;
 
   constructor(run: RunSpec, image: string, hostRepo: string, options: DockerExecutorOptions, released: () => void) {
     this.#image = image;
@@ -584,7 +594,7 @@ class ContainerWorkspace implements SandboxWorkspace {
 
   /** The services of this run: their containers, and the volume that holds each one's data as setup left it. */
   get #services() {
-    return (this.#run.environment.services ?? []).map((service) => ({
+    return resettable(this.#run.environment.services ?? []).map((service) => ({
       service, name: `${this.names.container}-${service.name}`, snapshot: `${this.names.container}-${service.name}-snapshot`,
     }));
   }
@@ -619,6 +629,75 @@ class ContainerWorkspace implements SandboxWorkspace {
   /** Ends every process in the container, so nothing a step started outlives it. Files stay. */
   async restart(): Promise<void> {
     await docker(["restart", "--time", "0", this.container]);
+    if (this.#site) await this.#serve(this.#site);
+  }
+
+  /**
+   * Loads the snapshot into the site's database and uploads folder, rewrites the stored address and serves the site.
+   * Each phase streams; its errors name the phase and exit code only, never the snapshot's rows or files.
+   */
+  async loadSite(load: SiteLoad, signal: AbortSignal): Promise<void> {
+    await docker(["start", this.container]);
+    this.#site = load;
+    await this.#siteFiles();
+    const db = load.database;
+    const quoted = `\`${db.name.replace(/`/g, "``")}\``;
+    const env = { MYSQL_PWD: db.password, SITE_DB_HOST: db.host, SITE_DB_USER: db.user, SITE_DB_NAME: db.name, SITE_DB_SQL: `DROP DATABASE IF EXISTS ${quoted}; CREATE DATABASE ${quoted}` };
+    const client = 'mariadb -h "$SITE_DB_HOST" -u "$SITE_DB_USER"';
+    await this.#phase("loading the database", ["sh", "-c", `${client} -e "$SITE_DB_SQL" && gunzip -c | ${client} "$SITE_DB_NAME"`], env, createReadStream(join(load.snapshot, "db.sql.gz")), signal);
+    const tar = spawn("tar", ["-C", join(load.snapshot, "files"), "-cf", "-", "."], { stdio: ["ignore", "pipe", "ignore"] });
+    const packed = new Promise<number>((resolve) => { tar.on("error", () => resolve(127)); tar.on("close", (code) => resolve(code ?? 128)); });
+    await this.#phase("copying the uploads", ["sh", "-c", 'cd "$1" && mkdir -p wp-content && cd wp-content && rm -rf uploads && mkdir uploads && tar -xf - --no-same-owner -C uploads', "sh", this.#root(load)], {}, tar.stdout, signal);
+    const code = await packed;
+    if (code !== 0) throw new Error(`loading the site: reading the uploads exited ${code}`);
+    await this.#phase("rewriting the address", ["sh", "-c", `cd "$1" && { [ -f wp-settings.php ] || cd wp; } && sh -c "$2"`, "sh", this.#root(load), rewriteScript()], {}, null, signal);
+    await this.#serve(load);
+  }
+
+  #root(load: SiteLoad): string {
+    return load.docroot === "." ? this.dir : `${this.dir}/${load.docroot}`;
+  }
+
+  /** A command in the container that is given a stream, or nothing, and whose output is not kept. */
+  async #phase(phase: string, args: string[], env: { [name: string]: string }, input: Readable | null, signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted();
+    const child = execSpawn(this.container, args, env);
+    child.stdout.resume();
+    child.stderr.resume();
+    const kill = () => child.kill("SIGKILL");
+    signal.addEventListener("abort", kill, { once: true });
+    try {
+      const code = await new Promise<number>((resolve) => {
+        child.on("error", () => resolve(127));
+        child.on("close", (c) => resolve(c ?? 128));
+        child.stdin.on("error", () => {});
+        if (!input) return void child.stdin.end();
+        input.on("error", kill);
+        input.pipe(child.stdin);
+      });
+      signal.throwIfAborted();
+      if (code !== 0) throw new Error(`loading the site: ${phase} exited ${code}`);
+    } finally {
+      signal.removeEventListener("abort", kill);
+    }
+  }
+
+  /** The run's own wp-config.php, and the site's paths that no commit holds. A tracked wp-config.php is left out of commits too. */
+  async #siteFiles(): Promise<void> {
+    const load = this.#site!;
+    const config = load.docroot === "." ? "wp-config.php" : `${load.docroot}/wp-config.php`;
+    await this.#shell([
+      'set -e; cfg="$1"; shift; mkdir -p "$(dirname "$cfg")" .git/info; cat > "$cfg"; touch .git/info/exclude',
+      'for line in "$@"; do grep -qxF -- "$line" .git/info/exclude || printf \'%s\\n\' "$line" >> .git/info/exclude; done',
+      'if git ls-files --error-unmatch -- "$cfg" >/dev/null 2>&1; then git update-index --skip-worktree -- "$cfg"; fi',
+    ].join("\n"), [config, ...siteExcludes(load.docroot)], { input: wpConfig(load) });
+  }
+
+  /** Starts the site's web server and waits until it answers. */
+  async #serve(load: SiteLoad): Promise<void> {
+    const wait = `n=0; until curl -s -o /dev/null http://127.0.0.1:${SITE_PORT}/; do n=$((n+1)); [ $n -lt 120 ] || exit 1; sleep 0.5; done`;
+    const result = await this.#exec(["sh", "-c", `SITE_ROOT="$1" sh -c "$2" >/dev/null 2>&1 && ${wait}`, "sh", this.#root(load), load.serve]);
+    if (result.code !== 0) throw new Error(`loading the site: starting the web server exited ${result.code}`);
   }
 
   async checkpoint(n: number): Promise<string> {
@@ -657,6 +736,8 @@ class ContainerWorkspace implements SandboxWorkspace {
       'rm -f .git/index.lock && git -c core.hooksPath=/dev/null checkout --quiet --force --detach "$1" && git clean --quiet --force -d',
       [ref],
     );
+    // git clean without -x leaves the excluded uploads, caches and config; the config is written again all the same.
+    if (this.#site) await this.#siteFiles();
   }
 
   openModelRoute(): Promise<ModelRoute> {

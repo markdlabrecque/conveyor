@@ -2,7 +2,7 @@
 // becomes the same plain data, with the same defaults, as the TypeScript that says the same. See docs/workflows-yaml.md.
 import { parseAllDocuments } from "yaml";
 import {
-  agent, branch, browser, command, defineAgent, deliver, extend, gate, human, loop, mcpTool, preflight, projectGates, update, withBrowser, workflow,
+  agent, branch, browser, command, defineAgent, deliver, extend, gate, human, loop, mcpTool, preflight, projectGates, site, update, withBrowser, workflow,
 } from "./define.ts";
 import type { AgentDef, FlowNode, StepDef, Workflow } from "./types.ts";
 
@@ -17,7 +17,7 @@ type Fields = { [key: string]: any };
 const COMMON = ["timeout", "retries", "backoff", "revises", "optional"];
 const KINDS: { [kind: string]: string[] } = {
   command: ["run", "network"], gate: ["gates", "record"], agent: ["agent", "in", "out", "continues", "pictures"], mcp: ["server", "tool", "args", "out"],
-  human: ["question", "choices", "auto"], deliver: ["in"], update: [], preflight: [], browser: ["in", "checks", "judge"],
+  human: ["question", "choices", "auto"], deliver: ["in"], update: [], preflight: [], site: [], browser: ["in", "checks", "judge"],
 };
 const AGENT = ["name", "model", "prompt", "tools", "mcp", "limits", "atTurnLimit", "backend"];
 const TOP = ["type", "id", "title", "steps", "flow", "extends", "browser", "replace", "insert", "remove"];
@@ -71,6 +71,7 @@ function step(id: string, value: unknown, ctx: YamlContext): StepDef {
     case "deliver": return deliver(rest);
     case "update": return update(rest);
     case "preflight": return preflight(rest);
+    case "site": return site(rest);
     default: return browser({ ...rest, judge: judge === undefined ? undefined : agentOf(judge, what, ctx) });
   }
 }

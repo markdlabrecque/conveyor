@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { git, revParse } from "./git.ts";
 import { alive, processStart } from "./process.ts";
 import type { BrowseRequest, Browsed } from "./browse.ts";
+import type { SiteLoad } from "./site.ts";
 import type { Environment } from "./types.ts";
 
 export interface CommandResult { exitCode: number; output: string }
@@ -50,6 +51,11 @@ export interface Workspace {
    * refused. It closes when work ends, failure included, ending every process work left. Returns the hosts reached.
    */
   openNetwork?<T>(work: () => Promise<T>): Promise<{ value: T; hosts: string[] }>;
+  /**
+   * Loads a site project's snapshot into the run and serves the site at SITE_URL, from then on also after every
+   * restart. Its errors name only the phase and the exit code, never what the snapshot holds.
+   */
+  loadSite?(load: SiteLoad, signal: AbortSignal): Promise<void>;
   dispose(): Promise<void>;
 }
 

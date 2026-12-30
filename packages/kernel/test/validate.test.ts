@@ -343,6 +343,23 @@ test("a project's site settings are checked, and a preflight workflow needs them
   assert.equal(withPreflight(good), "");
 });
 
+// Intent: CNV-131 - a site step needs the project's site settings and an environment that can serve the site.
+test("a site step needs project and environment site settings, and a service's keep is true or false", () => {
+  const withSite = (projectSite: unknown, environmentSite: unknown) => errorsAfter((d) => {
+    if (projectSite) (d.projects["greeter"] as { site?: unknown }).site = projectSite;
+    if (environmentSite) (d.environments["node-24"] as { site?: unknown }).site = environmentSite;
+    (d.workflows["fix-and-test"]!.steps as { [id: string]: StepDef }).setup = { kind: "site", timeout: "30m" };
+  });
+  const serve = { serve: "conveyor-serve", database: { host: "db", name: "wordpress", user: "wordpress", password: "wordpress" } };
+  const good = { cms: "wordpress", docroot: "." };
+  assert.match(withSite(undefined, serve), /project "greeter": workflow "fix-and-test" has a site step and the project has no site settings/);
+  assert.match(withSite(good, undefined), /project "greeter": workflow "fix-and-test" has a site step and environment "node-24" has no site settings/);
+  assert.equal(withSite(good, serve), "");
+  const keep = (value: unknown) => errorsAfter((d) => { d.environments["node-24"]!.services = [{ name: "db", image: "mariadb:10.11", keep: value as boolean }]; });
+  assert.equal(keep(true), "");
+  assert.match(keep("yes"), /environment "node-24": service "db" keep must be true or false/);
+});
+
 // Intent: CNV-129 - a GitLab project may take its tickets from a shared ticket repository and assign them; two projects
 // with the same ticket repository and the same code repository could not tell a ticket apart.
 test("a GitLab project's ticket repository is a project path, its assignee a login, and no two projects share both repositories", () => {

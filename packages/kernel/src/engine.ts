@@ -18,6 +18,7 @@ import { runChecks, SECOND_LOOK, type ChecksOutput } from "./ticket-checks.ts";
 import { git, mergeTree, revParse } from "./git.ts";
 import { repoPath } from "./repo-path.ts";
 import { PAGE_LIST, preflight } from "./preflight.ts";
+import { SITE_URL, siteLoaded, siteLoadOf } from "./site.ts";
 import { parseJunit, type TestReport, type TestStatus } from "./junit.ts";
 import { limitsTold, plannedProtected, stepInput, fitOf, waitsForList } from "./input.ts";
 import { addLinks, inFlight, type InFlight } from "./links.ts";
@@ -438,6 +439,9 @@ export class Engine {
           await workspace.reset(last ?? manifest.baseCommit);
           // Setup installed what the base commit names; a resumed run's changed packages come back.
           if (last) await this.#dependencies(runId, bundle, workspace, manifest, manifest.baseCommit, last, merged(bundle, history(events)));
+          // The site's database is never put back, so a resumed or retried run starts again from the snapshot.
+          const load = siteLoaded(bundle.workflow, history(events)) ? siteLoadOf(bundle.project, bundle.environment) : null;
+          if (load && workspace.loadSite) await this.#stage(runId, "setup", () => workspace.loadSite!(load, AbortSignal.timeout(30 * 60_000)));
           for (;;) {
             events = await this.store.events(runId);
             if (await this.store.cancelRequested(runId)) return await this.#finish(runId, "cancelled", "cancelled on request", false);
@@ -1015,6 +1019,14 @@ export class Engine {
         const result = preflight({ project: bundle.project, list });
         const output = result as unknown as Json;
         return result.passed ? checked(output) : { status: "failed", output, error: result.problems.join("; ") };
+      }
+      case "site": {
+        // Only the URL is handed on: no row, dump text or file name of the snapshot reaches a later prompt.
+        const load = siteLoadOf(bundle.project, bundle.environment);
+        if (!load) return { status: "failed", output: null, error: "the project or its environment has no site settings" };
+        if (!workspace.loadSite) return { status: "failed", output: null, error: "this executor cannot serve a site; run it with the Docker executor" };
+        await workspace.loadSite(load, signal);
+        return checked({ url: SITE_URL });
       }
       case "agent": {
         const pictures = step.pictures ? await picturesFor(this.artifacts, runId, (input.inputs as { [k: string]: Json } | undefined)?.[step.pictures]) : [];
