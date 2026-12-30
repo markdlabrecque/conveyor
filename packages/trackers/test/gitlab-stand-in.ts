@@ -11,6 +11,8 @@ export interface StandInIssue {
   description: string;
   state: "opened" | "closed";
   labels: string[];
+  /** The users the issue is assigned to, as the last assignee change set them. */
+  assignees?: number[];
   /** Who added each label, and when, as the issue's resource label events list them. */
   labelEvents?: { action: string; label: { name: string }; user: { id: number }; created_at: string }[];
   notes: { body: string; system: boolean; author: { id: number }; id?: number; created_at?: string; updated_at?: string; awards?: { name: string; user: { id: number }; created_at: string }[] }[];
@@ -24,31 +26,41 @@ export const PROJECT = "team/sub/pilot";
 /** Member 1 is a maintainer, member 2 a reporter and member 4 a developer; user 3 is not a member. */
 const LEVELS = new Map([[1, 40], [2, 20], [4, 30]]);
 
-export async function standIn(gitRoot: string) {
-  const issues = new Map<number, StandInIssue>();
+/**
+ * `projects` are more project paths played beside PROJECT, each with issues, notes, labels, merge requests and uploads
+ * of its own, and a repository served from `<gitRoot>/<last part of the path>.git`.
+ */
+export async function standIn(gitRoot: string, projects: string[] = []) {
   interface MergeRecord {
+    /** The project the merge request is in; PROJECT when not set. */
+    path?: string;
     iid: number; title: string; description: string; source_branch: string; target_branch: string; state: "opened" | "closed" | "merged";
     notes: StandInIssue["notes"];
     discussions: { resolved: boolean; path: string; line: number; author: number; body: string }[];
   }
-  const merges: MergeRecord[] = [];
+  const spaceOf = (path: string) => {
+    const bare = join(gitRoot, `${path.split("/").at(-1)}.git`);
+    return {
+      path, issues: new Map<number, StandInIssue>(), merges: [] as MergeRecord[], labels: new Set<string>(),
+      uploads: new Map<string, { name: string; bytes: Buffer }>(),
+      sh: (...args: string[]) => execFileSync("git", ["-C", bare, ...args], { encoding: "utf8" }).trim(),
+    };
+  };
+  const spaces = new Map([PROJECT, ...projects].map((path) => [path, spaceOf(path)]));
+  const { issues, merges, labels, uploads, sh } = spaces.get(PROJECT)!;
   /** Pipelines by commit: failed jobs with their logs. */
   const pipelines = new Map<string, { id: number; jobs: { id: number; name: string; log: string }[] }>();
-  const bare = join(gitRoot, "pilot.git");
-  const sh = (...args: string[]) => execFileSync("git", ["-C", bare, ...args], { encoding: "utf8" }).trim();
   const state = { lost: false, refuseChecks: false, refuseThreads: false };
   /** Answers to the next requests that would open a merge request, in order, in place of opening it. */
   const refusals: [number, unknown][] = [];
-  /** The project's own labels. */
-  const labels = new Set<string>();
   /** Every API request, by path. */
   const asked: string[] = [];
   let url = "";
   let nextNote = 1000;
 
-  const issue = (iid: number, title: string, description: string, labels: string[] = ["conveyor:ready"]) => {
+  const issue = (iid: number, title: string, description: string, labels: string[] = ["conveyor:ready"], path = PROJECT) => {
     const made: StandInIssue = { iid, title, description, state: "opened", labels: [...labels], notes: [] };
-    issues.set(iid, made);
+    spaces.get(path)!.issues.set(iid, made);
     return made;
   };
   /** A person's note. `at` is when they wrote it, `edited` that they changed it afterwards. */
@@ -59,10 +71,10 @@ export async function standIn(gitRoot: string) {
       updated_at: options.edited ? new Date(Date.parse(at) + 60_000).toISOString() : at,
     });
   };
-  const shaOf = (m: MergeRecord) => { try { return sh("rev-parse", `refs/heads/${m.source_branch}`); } catch { return undefined; } };
+  const shaOf = (m: MergeRecord) => { try { return spaces.get(m.path ?? PROJECT)!.sh("rev-parse", `refs/heads/${m.source_branch}`); } catch { return undefined; } };
   const mergeJson = (m: MergeRecord) => ({
     iid: m.iid, title: m.title, description: m.description, source_branch: m.source_branch, target_branch: m.target_branch, state: m.state,
-    sha: shaOf(m), web_url: `${url}/${PROJECT}/-/merge_requests/${m.iid}`,
+    sha: shaOf(m), web_url: `${url}/${m.path ?? PROJECT}/-/merge_requests/${m.iid}`,
   });
 
   function api(method: string, path: string, query: URLSearchParams, body: any): [number, unknown] {
@@ -72,8 +84,11 @@ export async function standIn(gitRoot: string) {
       const login = query.get("username") ?? "";
       return [200, Object.hasOwn(USERS, login) ? [{ id: USERS[login as keyof typeof USERS], username: login }] : []];
     }
-    const base = `/api/v4/projects/${encodeURIComponent(PROJECT)}`;
-    if (state.lost || !path.startsWith(base)) return missing;
+    const below = (s: { path: string }) => `/api/v4/projects/${encodeURIComponent(s.path)}`;
+    const space = [...spaces.values()].find((s) => path === below(s) || path.startsWith(`${below(s)}/`));
+    if (state.lost || !space) return missing;
+    const { issues, merges, labels, sh } = space;
+    const base = below(space);
     const rest = path.slice(base.length);
     const page = <T>(all: T[]) => all.slice((Number(query.get("page") ?? 1) - 1) * 100).slice(0, 100);
     if (rest === "") return [200, { default_branch: "main" }];
@@ -112,6 +127,7 @@ export async function standIn(gitRoot: string) {
         // A scoped label (`stage::review`) is added beside the others of its scope, as seen on git.affinitybridge.com.
         found.labels = [...new Set([...found.labels.filter((l) => !split(body.remove_labels ?? "").includes(l)), ...split(body.add_labels ?? "")])];
         if (body.state_event === "close") found.state = "closed";
+        if (body.assignee_ids) found.assignees = body.assignee_ids;
       }
       return [200, found];
     }
@@ -155,7 +171,7 @@ export async function standIn(gitRoot: string) {
       if (refusal) return refusal;
       if (merges.some((m) => m.source_branch === body.source_branch)) return [409, { message: ["Another open merge request already exists"] }];
       const made: MergeRecord = {
-        iid: 100 + merges.length, title: body.title, description: body.description, source_branch: body.source_branch, target_branch: body.target_branch,
+        ...(space.path !== PROJECT && { path: space.path }), iid: 100 + merges.length, title: body.title, description: body.description, source_branch: body.source_branch, target_branch: body.target_branch,
         state: "opened", notes: [], discussions: [],
       };
       merges.push(made);
@@ -187,8 +203,6 @@ export async function standIn(gitRoot: string) {
     });
   }
 
-  /** Files put into the project's uploads, by the address GitLab gives them. */
-  const uploads = new Map<string, { name: string; bytes: Buffer }>();
   /** The file of a multipart form with one part. */
   const filePart = (body: Buffer, contentType: string) => {
     const boundary = Buffer.from(`--${/boundary=(.+)$/.exec(contentType)?.[1] ?? ""}`);
@@ -202,15 +216,18 @@ export async function standIn(gitRoot: string) {
   const server = createServer((request, response) => {
     const { pathname, searchParams, search } = new URL(request.url!, "http://stand-in");
     // The project's clone address is its path; the bare repository on disk is named for its last part.
-    if (pathname.startsWith(`/${PROJECT}.git/`)) return gitHttp(request, response, pathname.slice(`/${PROJECT}`.length - "/pilot".length), search.slice(1));
+    const cloned = [...spaces.keys()].find((path) => pathname.startsWith(`/${path}.git/`));
+    if (cloned) return gitHttp(request, response, `/${cloned.split("/").at(-1)}${pathname.slice(`/${cloned}`.length)}`, search.slice(1));
     const chunks: Buffer[] = [];
     request.on("data", (chunk) => chunks.push(chunk));
     request.on("end", () => {
-      if (request.method === "POST" && pathname === `/api/v4/projects/${encodeURIComponent(PROJECT)}/uploads` && request.headers["private-token"] === TOKEN) {
+      const into = [...spaces.values()].find((s) => pathname === `/api/v4/projects/${encodeURIComponent(s.path)}/uploads`);
+      if (request.method === "POST" && into && request.headers["private-token"] === TOKEN) {
+        const { uploads } = into;
         const file = filePart(Buffer.concat(chunks), String(request.headers["content-type"]));
         const path = `/uploads/${(uploads.size + 1).toString(16).padStart(32, "0")}/${file.name}`;
         uploads.set(path, file);
-        return void response.writeHead(201, { "content-type": "application/json" }).end(JSON.stringify({ alt: file.name, url: path, full_path: `/${PROJECT}${path}`, markdown: `![${file.name}](${path})` }));
+        return void response.writeHead(201, { "content-type": "application/json" }).end(JSON.stringify({ alt: file.name, url: path, full_path: `/${into.path}${path}`, markdown: `![${file.name}](${path})` }));
       }
       const [status, answer] = request.headers["private-token"] === TOKEN
         ? api(request.method!, pathname, searchParams, chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined)
@@ -228,6 +245,8 @@ export async function standIn(gitRoot: string) {
   return {
     options: { repository: PROJECT, token: TOKEN, server: url },
     issues, issue, say, merges, refusals, labels, asked, state, uploads,
+    /** The issues, labels, merge requests and uploads of one of the played projects. */
+    project: (path: string) => spaces.get(path)!,
     /** A person puts a label on the issue, which the issue's resource label events then say. */
     addLabel: (i: StandInIssue, login: keyof typeof USERS, name: string, at = Date.now()) => {
       i.labels = [...new Set([...i.labels, name])];

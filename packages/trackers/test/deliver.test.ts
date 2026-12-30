@@ -72,3 +72,10 @@ test("the change request of a GitLab project names its ticket #n", () => {
   assert.match(changeText("r-1", { id: "RGS-211" }, input, undefined, undefined, gitlab), /- Ticket: #211\n/);
   assert.match(changeText("r-1", { id: "FLT-7" }, input, undefined, undefined, { tracker: { kind: "github", repository: "o/f" } }), /- Ticket: FLT-7\n/);
 });
+
+// Intent: CNV-129. A ticket kept in a shared ticket repository is named in full, so the code repository never links its own #n.
+test("the change request of a GitLab project with a ticket repository names its ticket group/name#n", () => {
+  const input = { inputs: { plan: {}, implement: { summary: "Fixed.", made_up: [] }, review: { made_up: [] } }, checks: {} } as never;
+  const shared = { tracker: { kind: "gitlab", repository: "sites/alpha", ticketRepository: "team/retainers" } };
+  assert.match(changeText("r-1", { id: "WPA-12" }, input, undefined, undefined, shared), /- Ticket: team\/retainers#12\n/);
+});

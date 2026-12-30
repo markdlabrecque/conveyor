@@ -199,6 +199,21 @@ Re-run the set when `factory/agents/reviewer.md`, the reviewer's model or the wo
 
 A project with `tracker: { kind: "gitlab", repository: "group/subgroup/name" }` works as the GitHub pilot does, with merge requests for pull requests and ticket ids `GL-<issue number>`. The server is `https://git.affinitybridge.com`, or `CONVEYOR_GITLAB_URL` (never read from `factory/`). The token, in `CONVEYOR_GITLAB_TOKEN`, is a project access token, or a group one for several projects, with the `api` scope and the Developer role or above; it is used on the projects of the definitions alone. Only comments by project members with Developer access or above reach an agent's prompt. The labels and what they mean are the table below.
 
+### A shared ticket repository
+
+Several site projects can take their tickets from one GitLab repository, such as a retainer project, so a person files each ticket once:
+
+```ts
+tracker: { kind: "gitlab", repository: "sites/alpha", ticketRepository: "affinitybridge/retainers-and-maintenance/retainers-wordpress", assignee: "mlabrecque" },
+```
+
+- The ticket's comments, labels, assignment, reactions and pictures go to `ticketRepository`. The copy of the code, the branch and the merge request stay in `repository`. Only comments by members of the ticket repository with Developer access or above reach an agent's prompt.
+- A ticket labelled `conveyor:ready` goes to the project whose `repository` its description names on a `Repo:` or `Repository:` line. The key is not case sensitive and may be bold (`**Repo:**`, `**Repo**:`) or start a list item. The value may be an https address, with or without `.git`, a trailing slash or a `/-/tree/main` suffix; an SSH address (`git@host:group/name.git` or `ssh://git@host:2222/group/name.git`); or either inside a Markdown link. Only addresses on the configured GitLab server match.
+- A ticket with no such line, a line naming no project that shares the ticket repository, or lines naming two projects gets one comment saying why, and `conveyor:needs-person`. Nothing runs and no model is called. Fix the line and add `conveyor:ready` again. A ticket for a paused project is left alone. The project is chosen when the run starts, so editing the line during a run changes nothing.
+- Ticket ids use the site project's `ticketPrefix` and the issue number. The merge request, its commit and revisions name the ticket in full, as `group/name#iid`, so they never link an issue of the code repository.
+- When the run starts, `assignee`, if set, becomes the issue's one assignee, replacing any others. Add `In Progress` with `tracking: { labels: { start: { add: ["In Progress"] } } }`.
+- Two projects may share a ticket repository, but not a ticket repository and a code repository both: that is a definition error.
+
 ## GitHub
 
 `convey serve` polls every GitHub project of the committed definitions every 30 seconds. `factory/projects/pilot.ts` is the pilot. It needs a fine-grained token for the repositories it works on, with read and write access to contents, issues and pull requests, in `CONVEYOR_GITHUB_TOKEN`.
