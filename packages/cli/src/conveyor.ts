@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { Agents, PI_PROVIDERS, type PiOptions } from "@conveyor/agent";
@@ -24,6 +24,7 @@ import { connect } from "./github-connect.ts";
 import { setupProject } from "./project-setup.ts";
 import { leftForAnother, mergedBasesReader, signIn, type Credentials } from "./sign-in.ts";
 import * as service from "./service.ts";
+import { installSkill } from "./skill.ts";
 import { renewToken, TokenWatch } from "./token-renewal.ts";
 
 const USAGE = `convey <command> [options]
@@ -609,6 +610,26 @@ async function backupBeforeUpgrade(): Promise<void> {
   writeFileSync(file, `${VERSION}\n`);
 }
 
+const realPath = (path: string) => {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+};
+
+/**
+ * Writes the `writing-tickets` skill of the version this is, when this is the installed service of the default name
+ * running one of its copies. Null otherwise. The new version writes it, since `upgrade` runs the old code.
+ */
+function serviceSkill(): string | null {
+  const copy = realPath(fileURLToPath(new URL("../../..", import.meta.url)));
+  const data = realPath(dataDir);
+  if (data !== realPath(service.dataDirectory(service.defaultName())) || service.readState(dataDir) === null) return null;
+  if (!copy.startsWith(join(data, "versions") + sep)) return null;
+  return installSkill(join(copy, "skills", "writing-tickets"));
+}
+
 /** `convey tickets migrate`: a dry run unless --apply, which backs up the journal first. Holds the factory's lock throughout. */
 async function ticketsMigrate(): Promise<number> {
   const release = acquire(lockPath(root), root, dataDir);
@@ -653,6 +674,15 @@ async function serveCommand(): Promise<void> {
   // Only one process polls a factory: a second would start a second run of every ticket.
   const release = flags.stdio ? () => {} : acquire(lockPath(root), root, dataDir);
   await backupBeforeUpgrade();
+  if (!flags.stdio) {
+    // A skill that cannot be written never stops the service.
+    try {
+      const line = serviceSkill();
+      if (line) console.log(line);
+    } catch (error) {
+      warn(`skill: ${(error as Error).message.split("\n")[0]}`);
+    }
+  }
   const conveyor = engine();
   const served = server.conveyor({
     engine: conveyor, root, concurrency: concurrency(), ...(dailyCap() !== undefined && { dailyCapUsd: dailyCap()! }),
