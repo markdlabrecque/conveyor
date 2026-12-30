@@ -67,6 +67,8 @@ step whose output this one replaces under that name) and `optional` (a failure l
 | `update` | none | |
 | `browser` | `in`, `checks`, `judge` | `in: []` |
 | `preflight` | none | `timeout: 2m` |
+| `site` | none | `timeout: 30m` |
+| `capture` | `compare` | `timeout: 30m` |
 
 - `in` lists the steps whose output a step reads; a name ending in `?` may be missing, and `step.field` reads one field.
 - `out` is the JSON Schema of an agent's or tool's result, written inline. `continues` is how many new sessions an agent
@@ -76,6 +78,15 @@ step whose output this one replaces under that name) and `optional` (a failure l
 - `preflight` checks a site project's snapshot folder and `.claude/ab-screenshot.json` at the base commit before anything
   costs money (see "Site projects" in the README). It lists every problem at once and its failure ends the run
   `needs_person`. A project that offers a workflow with one needs `site` settings.
+- `site` loads a site project's snapshot into the run and serves the site at `http://localhost:8080`. The project and
+  its environment both need `site` settings.
+- `capture` photographs every page of `.claude/ab-screenshot.json`, full page at 1440 px, and keeps the pictures as run
+  artifacts. It needs `site` settings and a `site` step that has run before it. A capture without `compare` is the
+  baseline: if a page does not load, the run ends `needs_person` before anything is changed. A capture with
+  `compare: <baseline capture step>` photographs the pages again and pairs each page with the baseline's. A pair differs
+  when the decoded pixels or a picture's size differ, or the HTTP status, the load error or the PHP errors changed. Its
+  output's `changed` names the pages that differ and `pairs` gives each page's reasons. A page that does not load there
+  is recorded as differing, and the run goes on. `compare` must name a baseline capture step that has run on every path.
 - `auto: unprotected` (the only value; anything else fails validation, as does a step whose `choices` lack `approve`):
   at the step's first visit, when the newest plan lists no protected files, the engine approves it itself and the run
   goes on without waiting. The journal records `gate.opened`, then `gate.answered` with `choice: approve` and

@@ -54,6 +54,11 @@ export function preflight(options: StepOptions = {}): StepDef {
   return compact({ kind: "preflight" as const, timeout: "2m", ...options });
 }
 
+/** Photographs every listed page of the site; with `compare`, names the pages that differ from that earlier capture. */
+export function capture(options: StepOptions & { compare?: string } = {}): StepDef {
+  return compact({ kind: "capture" as const, timeout: "30m", ...options });
+}
+
 /** Loads a site project's snapshot into the run and serves the site at http://localhost:8080. */
 export function site(options: StepOptions = {}): StepDef {
   return compact({ kind: "site" as const, timeout: "30m", ...options });

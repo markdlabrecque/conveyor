@@ -77,7 +77,7 @@ export function stepInput(
       if (output.tests) input.baselineTests = output.tests;
     }
   }
-  if (step.kind === "browser") input.inputs = Object.fromEntries(stepReferences(step).map((path) => [path, lookup(source, path) ?? null]));
+  if (step.kind === "browser" || step.kind === "capture") input.inputs = Object.fromEntries(stepReferences(step).map((path) => [path, lookup(source, path) ?? null]));
   if (step.kind === "agent" || step.kind === "deliver") {
     input.ticket = source.ticket;
     // Which protected files a person has allowed, so that an agent is told in plain words what that does and does not mean.

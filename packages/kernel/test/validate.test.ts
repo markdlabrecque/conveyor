@@ -378,3 +378,26 @@ test("a GitLab project's ticket repository is a project path, its assignee a log
     gitlab(d, "handbook", { ticketRepository: "team/retainers" });
   }), "");
 });
+
+// Intent: CNV-133 - a capture step compares only with a baseline capture that has run, and needs the project's site settings.
+test("a capture step's compare names a baseline capture that has run before it, and the project needs site settings", () => {
+  const serve = { serve: "conveyor-serve", database: { host: "db", name: "wordpress", user: "wordpress", password: "wordpress" } };
+  const captures = (steps: { [id: string]: StepDef }, flow: string[], projectSite: unknown = { cms: "wordpress", docroot: "." }) => errorsAfter((d) => {
+    if (projectSite) (d.projects["greeter"] as { site?: unknown }).site = projectSite;
+    (d.environments["node-24"] as { site?: unknown }).site = serve;
+    const workflow = d.workflows["fix-and-test"]!;
+    Object.assign(workflow.steps, { load: { kind: "site", timeout: "30m" }, ...steps });
+    workflow.flow = ["setup", "load", ...flow.slice(0, 1), "baseline", "implement", ...workflow.flow.slice(3), ...flow.slice(1)];
+  });
+  const before: StepDef = { kind: "capture", timeout: "30m" };
+  const after: StepDef = { kind: "capture", compare: "before", timeout: "30m" };
+  assert.equal(captures({ before, after }, ["before", "after"]), "");
+  assert.match(captures({ before, after: { ...after, compare: "nowhere" } }, ["before", "after"]),
+    /step "after" compares with "nowhere", which is not a baseline capture step of the workflow/);
+  assert.match(captures({ before, after: { ...after, compare: "baseline" } }, ["before", "after"]),
+    /step "after" compares with "baseline", which is not a baseline capture step of the workflow/);
+  assert.match(captures({ before, after, again: { ...after, compare: "after" } }, ["before", "after", "again"]),
+    /step "again" compares with "after", which is not a baseline capture step of the workflow/);
+  assert.match(captures({ before, after }, ["after", "before"]), /step "after" refers to step "before", which has not run on every path to it/);
+  assert.match(captures({ before, after }, ["before", "after"], null), /project "greeter": workflow "fix-and-test" has a capture step and the project has no site settings/);
+});

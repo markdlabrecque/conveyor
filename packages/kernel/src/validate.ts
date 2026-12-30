@@ -14,7 +14,7 @@ const HOST = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/
 const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,98}[A-Za-z0-9])?$/;
 const SERVICE = /^[a-z][a-z0-9-]{0,30}$/;
 const SECOND_LOOK_GIVEN = ["inputs", "points", "diff", "checks", "pages"];
-const KINDS = ["command", "gate", "agent", "mcp", "human", "deliver", "browser", "update", "preflight", "site"];
+const KINDS = ["command", "gate", "agent", "mcp", "human", "deliver", "browser", "update", "preflight", "site", "capture"];
 /** Tools that start further agents, whose turns the step's limit would not count. */
 const SUBAGENT_TOOLS = ["Agent", "Task", "Workflow"];
 /** Names a prompt or an "in" list gives a meaning of its own, so no step may take them. */
@@ -142,6 +142,9 @@ export function validate(definitions: Definitions): string[] {
       if (flow && !project.site && Object.values(flow.steps).some((s) => s.kind === "preflight")) {
         errors.push(`${at}: workflow "${name}" has a preflight step and the project has no site settings`);
       }
+      if (flow && !project.site && Object.values(flow.steps).some((s) => s.kind === "capture")) {
+        errors.push(`${at}: workflow "${name}" has a capture step and the project has no site settings`);
+      }
       if (flow && Object.values(flow.steps).some((s) => s.kind === "site")) {
         if (!project.site) errors.push(`${at}: workflow "${name}" has a site step and the project has no site settings`);
         if (!byEitherName(definitions.environments, project.environment)?.site) errors.push(`${at}: workflow "${name}" has a site step and environment "${project.environment}" has no site settings`);
@@ -221,6 +224,13 @@ export function validateWorkflow(flow: Workflow, definitions: Definitions): stri
     else if (step.kind === "browser" && target.kind === "browser") continue;
     else if (step.kind !== "agent" || target.kind !== "agent" || canonical(step.out ?? null) !== canonical(target.out ?? null)) {
       error(`step "${id}" revises "${step.revises}", and both must be agent steps with the same output schema, or both browser steps`);
+    }
+  }
+  for (const [id, step] of Object.entries(flow.steps)) {
+    if (step?.kind !== "capture" || step.compare === undefined) continue;
+    const target = flow.steps[step.compare];
+    if (step.compare === id || target?.kind !== "capture" || target.compare !== undefined) {
+      error(`step "${id}" compares with "${step.compare}", which is not a baseline capture step of the workflow`);
     }
   }
   for (const [id, step] of Object.entries(flow.steps)) {

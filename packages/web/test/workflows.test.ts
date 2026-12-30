@@ -417,3 +417,15 @@ test("a preflight step is drawn as a machine stop", () => {
   const site = flow("site", { steps: { preflight: { kind: "preflight" }, implement: { kind: "agent" } }, flow: ["preflight", "implement"] });
   assert.deepEqual(lineStops(site).map((s) => [s.id, s.who]), [["preflight", "machine"], ["implement", "agent"]]);
 });
+
+// Intent: CNV-133 - a site workflow's before and after captures are drawn as capture stops, each with its own sentence.
+test("capture steps are drawn as capture stops that say what they photograph and compare", () => {
+  const site = flow("site", {
+    steps: { load: { kind: "site" }, before: { kind: "capture" }, implement: { kind: "agent" }, after: { kind: "capture", compare: "before" } },
+    flow: ["load", "before", "implement", "after"],
+  });
+  const stops = lineStops(site);
+  assert.deepEqual(stops.map((s) => [s.id, s.who, s.capture]), [["load", "machine", undefined], ["before", "machine", {}], ["implement", "agent", undefined], ["after", "machine", { compare: "before" }]]);
+  assert.deepEqual(explain(stops[1]!), { does: "Photographs every listed page of the site.", ifs: ["If a page does not load, a person is needed."] });
+  assert.deepEqual(explain(stops[3]!), { does: "Photographs every listed page again and names the pages that differ from before.", ifs: [] });
+});
