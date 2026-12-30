@@ -25,6 +25,8 @@ export interface LineStop {
   asks?: true;
   /** A person's step that goes on by itself unless the plan lists protected files. */
   auto?: true;
+  /** A capture step, and the baseline capture it compares with. */
+  capture?: { compare?: string };
 }
 
 /** One workflow as a line of steps, with the projects that use it. */
@@ -82,6 +84,7 @@ export function lineStops(flow: Workflow): LineStop[] {
       ...(back && { back: { step: /^fix[A-Z]/.test(back.to) ? "fix" : back.to, max: back.max ?? 1 } }),
       ...(all.some((m) => m.why === "asks" && here(m.from)) && { asks: true as const }),
       ...(step.kind === "human" && step.auto === "unprotected" && { auto: true as const }),
+      ...(step.kind === "capture" && { capture: step.compare === undefined ? {} : { compare: step.compare } }),
     };
   });
 }

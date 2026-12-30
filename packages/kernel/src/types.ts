@@ -74,6 +74,11 @@ export type StepDef = StepBase & (
   | { kind: "preflight" }
   /** Loads the project's snapshot into the run and serves the site at http://localhost:8080. */
   | { kind: "site" }
+  /**
+   * Photographs every listed page of the served site and keeps the pictures as run artifacts. Without `compare` it is
+   * the baseline, and a page that does not load ends the run needs_person.
+   */
+  | { kind: "capture"; /** An earlier capture step to compare with: this one then pairs its pages with that one's. */ compare?: string }
 );
 export type StepKind = StepDef["kind"];
 

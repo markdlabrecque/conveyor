@@ -18,6 +18,7 @@ import { runChecks, SECOND_LOOK, type ChecksOutput } from "./ticket-checks.ts";
 import { git, mergeTree, revParse } from "./git.ts";
 import { repoPath } from "./repo-path.ts";
 import { PAGE_LIST, preflight } from "./preflight.ts";
+import { capturePagesAt, runCapture, type CaptureOutput } from "./capture.ts";
 import { SITE_URL, siteLoaded, siteLoadOf } from "./site.ts";
 import { parseJunit, type TestReport, type TestStatus } from "./junit.ts";
 import { limitsTold, plannedProtected, stepInput, fitOf, waitsForList } from "./input.ts";
@@ -1027,6 +1028,16 @@ export class Engine {
         if (!workspace.loadSite) return { status: "failed", output: null, error: "this executor cannot serve a site; run it with the Docker executor" };
         await workspace.loadSite(load, signal);
         return checked({ url: SITE_URL });
+      }
+      case "capture": {
+        if (!workspace.capture) return { status: "failed", output: null, error: "this executor cannot photograph a site; run it with the Docker executor" };
+        if (!siteLoaded(bundle.workflow, past)) return { status: "failed", output: null, error: "no site step has served the site yet" };
+        const pages = await capturePagesAt(workspace.repository, manifest.baseCommit);
+        const earlier = step.compare ? (input.inputs as { [k: string]: Json } | undefined)?.[step.compare] : undefined;
+        if (step.compare && !earlier) return { status: "failed", output: null, error: `capture "${step.compare}" has no result to compare with` };
+        const before = step.compare ? { step: step.compare, output: earlier as unknown as CaptureOutput } : undefined;
+        const result = await runCapture({ workspace, pages, artifacts: this.artifacts, runId, signal, before });
+        return result.status === "succeeded" ? checked(result.output) : result;
       }
       case "agent": {
         const pictures = step.pictures ? await picturesFor(this.artifacts, runId, (input.inputs as { [k: string]: Json } | undefined)?.[step.pictures]) : [];

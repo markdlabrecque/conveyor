@@ -49,6 +49,7 @@ export function stepReferences(step: StepDef): string[] {
     case "deliver": return (step.in ?? []).map((path) => path.replace(/\?$/, ""));
     case "mcp": return templatePaths(step.args ?? {});
     case "human": return templatePaths(step.question ?? "");
+    case "capture": return step.compare ? [step.compare] : [];
     default: return [];
   }
 }

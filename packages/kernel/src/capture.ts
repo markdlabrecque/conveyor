@@ -1,9 +1,12 @@
 // Full-page pictures of every page a site project lists, taken from the run's copy of the site. Pure: the sandbox runs
 // the browser, and this reads the page list and what the browser said.
+import type { Artifacts } from "./artifacts.ts";
+import { canonical } from "./canonical.ts";
 import { git } from "./git.ts";
-import { checkPng } from "./png.ts";
+import { checkPng, decode, differ } from "./png.ts";
 import { pageProblems, PAGE_LIST, type Page } from "./preflight.ts";
 import { redact } from "./rules.ts";
+import type { Json } from "./types.ts";
 
 /** Conveyor's own pinned browser: a site project names none. */
 export const CONVEYOR_BROWSER = {
@@ -105,4 +108,100 @@ export function readCapture(jsonl: string, pages: Page[]): Captured {
     pages: pages.map((p) => seen.get(p.name) ?? { ...p, status: null, failed: "the browser gave no answer", pictures: [], phpErrors: [], hosts: [] }),
     notes,
   };
+}
+
+/** A page as a capture step hands it on: its pictures are run artifacts, named by their sha256. */
+export interface CaptureOutputPage {
+  name: string;
+  path: string;
+  status: number | null;
+  failed?: string;
+  phpErrors: string[];
+  hosts: string[];
+  pictures: { artifact: string; top: number; width: number; height: number }[];
+}
+
+/** One page of a capture beside the same page of the capture it compares with. */
+export interface CapturePair { name: string; path: string; differs: boolean; reasons: string[] }
+
+export interface CaptureOutput {
+  pages: CaptureOutputPage[];
+  notes: string[];
+  /** The capture step compared with, and what each page came to: only on a capture with `compare`. */
+  compared?: string;
+  pairs?: CapturePair[];
+  /** The names of the pages that differ. */
+  changed?: string[];
+}
+
+export type CaptureResult = { status: "succeeded"; output: Json } | { status: "failed"; output: Json; error: string };
+
+/**
+ * Photographs the pages and keeps the pictures. Without `before` this is the baseline, and any page that did not load
+ * fails it. With `before`, each page is paired with the same page of that capture; a page that did not load is then
+ * recorded as differing, and the step still succeeds.
+ */
+export async function runCapture(options: {
+  workspace: { capture?(request: CaptureRequest, signal: AbortSignal): Promise<Captured> };
+  pages: Page[]; artifacts: Artifacts; runId: string; signal: AbortSignal;
+  before?: { step: string; output: CaptureOutput };
+}): Promise<CaptureResult> {
+  const { workspace, pages, artifacts, runId, signal, before } = options;
+  if (!workspace.capture) throw new Error("this executor cannot photograph a site; run it with the Docker executor");
+  const captured = await workspace.capture({ pages }, signal);
+  const out: CaptureOutputPage[] = [];
+  for (const page of captured.pages) {
+    const pictures = [];
+    for (const { png, top, width, height } of page.pictures) pictures.push({ artifact: await artifacts.writeBytes(runId, png), top, width, height });
+    out.push({
+      name: page.name, path: page.path, status: page.status, ...(page.failed !== undefined && { failed: page.failed }),
+      phpErrors: page.phpErrors, hosts: page.hosts, pictures,
+    });
+  }
+  if (!before) {
+    const output = { pages: out, notes: captured.notes } as unknown as Json;
+    const failed = out.filter((p) => p.failed !== undefined);
+    if (failed.length) return { status: "failed", output, error: `pages did not load in the baseline: ${failed.map((p) => `${p.name}: ${p.failed}`).join("; ")}` };
+    return { status: "succeeded", output };
+  }
+  const pairs: CapturePair[] = [];
+  for (const [i, now] of captured.pages.entries()) {
+    const was = before.output.pages.find((p) => p.name === now.name);
+    const reasons = was ? await pageDifferences(was, now, (name) => artifacts.readBytes(runId, name)) : [`it was not in ${before.step}`];
+    pairs.push({ name: now.name, path: out[i]!.path, differs: reasons.length > 0, reasons });
+  }
+  const output: CaptureOutput = {
+    pages: out, notes: captured.notes, compared: before.step, pairs, changed: pairs.filter((p) => p.differs).map((p) => p.name),
+  };
+  return { status: "succeeded", output: output as unknown as Json };
+}
+
+const pictures = (n: number) => `${n} picture${n === 1 ? "" : "s"}`;
+
+/** Why a page differs from what it was, in short sentences; none when it is the same. */
+async function pageDifferences(was: CaptureOutputPage, now: CapturedPage, read: (artifact: string) => Promise<Buffer>): Promise<string[]> {
+  const reasons: string[] = [];
+  if (now.failed !== undefined && now.failed !== was.failed) reasons.push(`did not load: ${now.failed}`);
+  else if (now.failed === undefined && was.failed !== undefined) reasons.push("loads now, and did not before");
+  if (now.status !== was.status) reasons.push(`its status was ${was.status ?? "none"} and is ${now.status ?? "none"}`);
+  if (canonical(now.phpErrors) !== canonical(was.phpErrors)) {
+    reasons.push(now.phpErrors.length ? `it shows PHP errors: ${now.phpErrors.join(" | ")}` : "its PHP errors are gone");
+  }
+  if (now.pictures.length !== was.pictures.length) reasons.push(`it took ${pictures(was.pictures.length)} and takes ${now.pictures.length}`);
+  else {
+    now.pictures.forEach((p, i) => {
+      const w = was.pictures[i]!;
+      if (p.width !== w.width || p.height !== w.height) reasons.push(`picture ${i + 1} was ${w.width} by ${w.height} and is ${p.width} by ${p.height}`);
+    });
+  }
+  if (reasons.length) return reasons;
+  for (const [i, p] of now.pictures.entries()) {
+    const old = await read(was.pictures[i]!.artifact);
+    const [a, b] = [decode(old), decode(p.png)];
+    if (a && b) {
+      const found = differ(a, b);
+      if (found) reasons.push(`picture ${i + 1} differs in its pixels from ${p.top + found.top} px down`);
+    } else if (!old.equals(p.png)) reasons.push(`picture ${i + 1} differs`);
+  }
+  return reasons;
 }

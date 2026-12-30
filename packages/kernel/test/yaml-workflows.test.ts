@@ -6,7 +6,7 @@ import { readdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import { loadDefinitions, preflight, validate } from "@conveyor/kernel";
+import { capture, loadDefinitions, preflight, validate } from "@conveyor/kernel";
 import { commitAll, sandbox, write } from "./support.ts";
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
@@ -156,4 +156,18 @@ test("a YAML preflight step builds the same data as preflight(), and an unknown 
   assert.deepEqual(definitions.workflows.site!.steps, { check: preflight(), slow: preflight({ timeout: "5m" }) });
   assert.deepEqual(preflight(), { kind: "preflight", timeout: "2m" });
   assert.deepEqual(definitions.loadErrors, ['factory/workflows/odd.yaml: step "check": unknown key "snapshot"']);
+});
+
+// Intent: CNV-133 - "The step is valid in TypeScript and YAML workflows."
+test("YAML capture steps build the same data as capture(), and an unknown key on one is refused", async () => {
+  const box = sandbox();
+  write(box.factory, {
+    "factory/workflows/pictures.yaml": "id: pictures\ntitle: Pictures\nsteps: { before: { kind: capture }, after: { kind: capture, compare: before } }\nflow: [before, after]\n",
+    "factory/workflows/odd.yaml": "id: odd\ntitle: Odd\nsteps: { before: { kind: capture, pages: [home] } }\nflow: [before]\n",
+  });
+  commitAll(box.factory, "test: capture yaml");
+  const { definitions } = await loadDefinitions(box.factory);
+  assert.deepEqual(definitions.workflows.pictures!.steps, { before: capture(), after: capture({ compare: "before" }) });
+  assert.deepEqual(capture({ compare: "before" }), { kind: "capture", timeout: "30m", compare: "before" });
+  assert.deepEqual(definitions.loadErrors, ['factory/workflows/odd.yaml: step "before": unknown key "pages"']);
 });

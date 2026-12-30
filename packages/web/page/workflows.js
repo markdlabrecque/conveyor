@@ -41,7 +41,11 @@ const DONE_BY = { agent: "done by an agent", person: "done by a person", machine
 export function explain(stop) {
   const known = Object.hasOwn(STEPS, stop.id) ? STEPS[stop.id] : null;
   const back = stop.back && `If it fails, it goes back to ${stop.back.step}, ${times(stop.back.max)}.`;
-  const [does, ...ifs] = known ? known(stop.back, stop) : [DOES[stop.who] ?? DOES.machine, back, stop.asks && PROTECTED];
+  const capture = !known && stop.capture
+    ? (stop.capture.compare ? [`Photographs every listed page again and names the pages that differ from ${stop.capture.compare}.`, back]
+      : ["Photographs every listed page of the site.", "If a page does not load, a person is needed."])
+    : null;
+  const [does, ...ifs] = known ? known(stop.back, stop) : capture ?? [DOES[stop.who] ?? DOES.machine, back, stop.asks && PROTECTED];
   return { does, ifs: ifs.filter(Boolean) };
 }
 
@@ -145,7 +149,7 @@ function card(line, lines, cols) {
   for (const stop of line.stops) {
     const button = h("button", { type: "button", id: idOf(key, stop.id), "aria-expanded": "false" },
       h("span", { class: "wl-disc" }, svg("svg", { viewBox: "0 0 16 16", "aria-hidden": "true" },
-        svg("path", { d: ICONS[stop.id] ?? ICONS[stop.who] ?? ICONS.machine }))),
+        svg("path", { d: ICONS[stop.id] ?? (stop.capture ? ICONS.browse : undefined) ?? ICONS[stop.who] ?? ICONS.machine }))),
       h("b", {}, stop.id), stop.back ? h("span", { class: "wl-back" }, `${stop.back.step} ×${stop.back.max}`) : null);
     const li = h("li", { class: `wl-stop wl-${stop.who}` }, button);
     li.style.setProperty("--wl-col", String(cols.indexOf(stop.id) + 1));
