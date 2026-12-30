@@ -493,6 +493,7 @@ export default environment("node-24", {
 - The container runs as user 1000 with no capabilities, no new privileges, limits, one volume and no mounts from your machine. The repository goes in and comes out as git bundles, into `runs/<id>/repo.git`.
 - Processes a step leaves behind end with the step. Disk use is not limited.
 - The model route is closed until an agent step opens it. The proxy adds `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`; neither enters the run's container.
+- A `command` step of a shared workflow in `factory/workflows/` may say `network: "open"` (`command("…", { network: "open" })`), for work such as updating a site whose plugin vendors cannot be listed ahead of time. For that step alone the proxy lets through any public host on ports 80 and 443; inward and private addresses, the run's services and the proxy itself stay refused. When the step ends, whether it succeeds, fails, times out or is cancelled, the proxy closes and the container restarts, so nothing the step started keeps running. The hosts it reached are in the step's `hosts` and in `egress.log`, marked `"open":true`. A project's own workflow that asks for it is refused by `convey validate` and when a run starts. The site's code runs with the network open, with whatever data the run has, production data included; anything it sends cannot be called back.
 - Each proxy decision is logged to `runs/<id>/egress.log`. An engine removes what a killed engine left in Docker before it drives a run.
 
 ## Adding a project

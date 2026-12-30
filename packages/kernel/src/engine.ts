@@ -33,7 +33,7 @@ import { mismatch, outputSchema } from "./schema.ts";
 import type {
   Definitions, Environment, GateCommand, Json, McpLock, McpServer, Project, RunState, StepDef, StepRecord, Ticket, Usage, Workflow,
 } from "./types.ts";
-import { validate, validateWorkflow } from "./validate.ts";
+import { openRefused, opensNetwork, validate, validateWorkflow } from "./validate.ts";
 import { VERSION } from "./version.ts";
 
 export interface Manifest {
@@ -297,6 +297,9 @@ export class Engine {
         problems.push(`project "${project.id}" has no gates for workflow "${workflow.id}"`);
       }
       if (problems.length) throw new ValidationError(problems);
+    }
+    if (opensNetwork(workflow) && definitions.workflows[workflow.id] !== workflow) {
+      throw new ValidationError([openRefused(`project "${project.id}"`, workflow)]);
     }
     const missing = this.#missing(workflow);
     if (missing.length) throw new Error(missing.join("\n"));
@@ -904,10 +907,13 @@ export class Engine {
     };
     switch (step.kind) {
       case "command": {
-        const { exitCode, output } = await workspace.run((input.command as string | undefined) ?? step.run, signal);
+        const run = () => workspace.run((input.command as string | undefined) ?? step.run, signal);
+        // The local executor confines nothing, so it has no network to open.
+        const { value: { exitCode, output }, hosts } = step.network !== "open" ? { value: await run(), hosts: undefined }
+          : workspace.openNetwork ? await workspace.openNetwork(run) : { value: await run(), hosts: [] as string[] };
         return {
           status: exitCode === 0 ? "succeeded" : "failed",
-          output: { exitCode, output: tail(output.trim(), 8000) },
+          output: { exitCode, output: tail(output.trim(), 8000), ...(hosts && { hosts }) },
           artifacts: { log: await this.artifacts.write(runId, output) },
         };
       }

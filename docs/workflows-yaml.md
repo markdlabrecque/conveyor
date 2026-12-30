@@ -58,7 +58,7 @@ step whose output this one replaces under that name) and `optional` (a failure l
 
 | kind | fields | defaults |
 | --- | --- | --- |
-| `command` | `run`: a shell command | |
+| `command` | `run`: a shell command; `network: open`: any public host on ports 80 and 443 for this step alone, only in a shared workflow in `factory/workflows/` | |
 | `gate` | `gates`: `project`, or a list of `{ name, run, report: { format: junit, path } }`; `record: baseline` | |
 | `agent` | `agent`, `in`, `out`, `continues`, `pictures` | `in: []`; `timeout` is the agent's `limits.minutes` + 1, rounded up |
 | `mcp` | `server`, `tool`, `args`, `out` | `args: {}` |

@@ -283,7 +283,7 @@ async function startProxy(id: string, proxy: string, internal: string, external:
 }
 
 /** Tells a proxy what is open now. It waits for a proxy that is still starting. */
-async function control(proxy: string, change: { hosts?: string[]; model?: string | null; drain?: true }, stdoutFile?: string): Promise<void> {
+async function control(proxy: string, change: { hosts?: string[]; open?: boolean; model?: string | null; drain?: true }, stdoutFile?: string): Promise<void> {
   const send = `for (let n = 0; ; n++) {
       try { process.stdout.write(await (await fetch("http://127.0.0.1:9000/", { method: "POST", body: process.argv[1] })).text()); break; }
       catch (error) { if (n > 200) throw error; await new Promise((r) => setTimeout(r, 50)); }
@@ -382,6 +382,8 @@ class ContainerWorkspace implements SandboxWorkspace {
   #released: () => void;
   #image: string;
   cache: "filled" | "hit" | "none" = "none";
+  /** The closing of an opened network, which every later command in the container waits for. */
+  #closing: Promise<void> | null = null;
 
   constructor(run: RunSpec, image: string, hostRepo: string, options: DockerExecutorOptions, released: () => void) {
     this.#image = image;
@@ -551,7 +553,29 @@ class ContainerWorkspace implements SandboxWorkspace {
     return { value, peakMb: read.code === 0 && Number.isFinite(bytes) && bytes > 0 ? Math.ceil(bytes / 1048576) : null, network };
   }
 
+  /**
+   * Lets any public host through the proxy while `work` runs. It closes again however `work` ends, and the container
+   * restarts, so nothing `work` started keeps running. A step the engine stopped waiting for, by timeout or cancel,
+   * still closes before any later command: run() and dispose() wait for the closing.
+   */
+  async openNetwork<T>(work: () => Promise<T>): Promise<{ value: T; hosts: string[] }> {
+    await this.#closing;
+    const before = (await this.egress()).length;
+    await this.control({ open: true });
+    try {
+      const value = await work();
+      return { value, hosts: [...new Set((await this.egress()).slice(before).filter((d) => d.allowed).map((d) => d.host))] };
+    } finally {
+      const closing = this.#closing = (async () => {
+        await this.control({ open: false });
+        await this.restart();
+      })();
+      await closing;
+    }
+  }
+
   async run(command: string, signal: AbortSignal): Promise<CommandResult> {
+    await this.#closing;
     signal.throwIfAborted();
     await docker(["start", this.container]);
     const result = await this.#exec(["sh", "-c", 'exec sh -c "$1" 2>&1', "sh", command], { signal });
@@ -676,6 +700,7 @@ class ContainerWorkspace implements SandboxWorkspace {
 
   /** Keeps the proxy's log with the run, then removes everything the run has in Docker. */
   async dispose(): Promise<void> {
+    await this.#closing?.catch(() => {});
     const log = await tryDocker(["logs", this.names.proxy]);
     if (log.code === 0 && log.stdout) await appendFile(join(this.#run.dir, "egress.log"), log.stdout);
     await removeRun(this.#run.runId);

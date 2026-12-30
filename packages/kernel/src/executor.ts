@@ -45,6 +45,11 @@ export interface Workspace {
   observe?<T>(work: () => Promise<T>): Promise<{ value: T; peakMb: number | null; network: string[] | null }>;
   /** The decisions the egress proxy has logged so far, by host: how many were allowed. */
   egress?(): Promise<{ host: string; allowed: boolean }[]>;
+  /**
+   * Runs work while the egress proxy accepts any public host on ports 80 and 443; inward and private addresses stay
+   * refused. It closes when work ends, failure included, ending every process work left. Returns the hosts reached.
+   */
+  openNetwork?<T>(work: () => Promise<T>): Promise<{ value: T; hosts: string[] }>;
   dispose(): Promise<void>;
 }
 

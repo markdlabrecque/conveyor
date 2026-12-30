@@ -48,7 +48,7 @@ export type { Compared, Filter, Group, Outcome as ChangeOutcome, Row, RunFigures
 export { mismatch } from "./schema.ts";
 export { PAGE_LIST, pageProblems, preflight as preflightCheck, siteOf, snapshotProblems } from "./preflight.ts";
 export type { Page, Preflight } from "./preflight.ts";
-export { MODEL_ID, validate, validateWorkflow } from "./validate.ts";
+export { MODEL_ID, opensNetwork, validate, validateWorkflow } from "./validate.ts";
 export { VERSION } from "./version.ts";
 export { parseJunit, compareTests, MAX_TESTS } from "./junit.ts";
 export type { TestReport, TestStatus } from "./junit.ts";
