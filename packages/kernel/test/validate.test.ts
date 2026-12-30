@@ -320,3 +320,25 @@ test("the steps Conveyor finds by id keep their ids", () => {
     assert.doesNotMatch(renamed, /refers to step|which is not defined/, gate);
   }
 });
+
+// Intent: CNV-130 - site settings on a project: CMS (wordpress only), docroot, table prefix, snapshot folder.
+test("a project's site settings are checked, and a preflight workflow needs them", () => {
+  const site = (value: unknown) => errorsAfter((d) => { (d.projects["greeter"] as { site?: unknown }).site = value; });
+  const good = { cms: "wordpress", docroot: "." };
+  assert.equal(site(good), "");
+  assert.equal(site({ ...good, docroot: "web/public", tablePrefix: "shop_", snapshot: "/srv/snapshots/greeter" }), "");
+  assert.match(site({ ...good, cms: "drupal" }), /site\.cms is "wordpress"/);
+  assert.match(site({ ...good, docroot: "/var/www" }), /site\.docroot must be a folder inside the repository/);
+  assert.match(site({ ...good, docroot: "web/../.." }), /site\.docroot must be a folder inside the repository/);
+  assert.match(site({ ...good, tablePrefix: "wp-; drop" }), /site\.tablePrefix must be 1 to 20/);
+  assert.match(site({ ...good, snapshot: "snapshots/greeter" }), /site\.snapshot must be an absolute folder/);
+  assert.match(site({ ...good, multisite: true }), /site has no setting "multisite"/);
+  const withPreflight = (value: unknown) => errorsAfter((d) => {
+    const project = d.projects["greeter"] as { site?: unknown };
+    if (value) project.site = value;
+    const steps = d.workflows["fix-and-test"]!.steps as { [id: string]: StepDef };
+    steps.setup = { kind: "preflight", timeout: "2m" };
+  });
+  assert.match(withPreflight(undefined), /project "greeter": workflow "fix-and-test" has a preflight step and the project has no site settings/);
+  assert.equal(withPreflight(good), "");
+});

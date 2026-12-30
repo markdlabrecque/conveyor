@@ -17,6 +17,7 @@ import { acceptChecks, keepChecks } from "./checks.ts";
 import { runChecks, SECOND_LOOK, type ChecksOutput } from "./ticket-checks.ts";
 import { git, mergeTree, revParse } from "./git.ts";
 import { repoPath } from "./repo-path.ts";
+import { PAGE_LIST, preflight } from "./preflight.ts";
 import { parseJunit, type TestReport, type TestStatus } from "./junit.ts";
 import { limitsTold, plannedProtected, stepInput, fitOf, waitsForList } from "./input.ts";
 import { addLinks, inFlight, type InFlight } from "./links.ts";
@@ -1002,6 +1003,12 @@ export class Engine {
         const { exitCode, output } = await workspace.run(`git -c user.name=Conveyor -c user.email=conveyor@localhost merge --no-commit --no-ff ${target} || git ls-files --unmerged | grep -q .`, signal);
         if (exitCode !== 0) throw new Error(`the target branch could not be merged in: ${tail(output.trim(), 2000)}`);
         return { status: "succeeded", output: { moved: true, target, conflicts: conflicted, from: head } };
+      }
+      case "preflight": {
+        const list = await git(workspace.repository, "show", `${manifest.baseCommit}:${PAGE_LIST}`).catch(() => null);
+        const result = preflight({ project: bundle.project, list });
+        const output = result as unknown as Json;
+        return result.passed ? checked(output) : { status: "failed", output, error: result.problems.join("; ") };
       }
       case "agent": {
         const pictures = step.pictures ? await picturesFor(this.artifacts, runId, (input.inputs as { [k: string]: Json } | undefined)?.[step.pictures]) : [];

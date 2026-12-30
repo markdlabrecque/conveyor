@@ -66,12 +66,16 @@ step whose output this one replaces under that name) and `optional` (a failure l
 | `deliver` | `in` | `in: []` |
 | `update` | none | |
 | `browser` | `in`, `checks`, `judge` | `in: []` |
+| `preflight` | none | `timeout: 2m` |
 
 - `in` lists the steps whose output a step reads; a name ending in `?` may be missing, and `step.field` reads one field.
 - `out` is the JSON Schema of an agent's or tool's result, written inline. `continues` is how many new sessions an agent
   that runs out of turns may go on in; `pictures` names the browser step whose pictures it is shown.
 - `question` is a template: `{{ticket.id}}`, `{{plan.summary}}` and the like.
 - `gates: project` is the project's own gates (`projectGates` in TypeScript).
+- `preflight` checks a site project's snapshot folder and `.claude/ab-screenshot.json` at the base commit before anything
+  costs money (see "Site projects" in the README). It lists every problem at once and its failure ends the run
+  `needs_person`. A project that offers a workflow with one needs `site` settings.
 - `auto: unprotected` (the only value; anything else fails validation, as does a step whose `choices` lack `approve`):
   at the step's first visit, when the newest plan lists no protected files, the engine approves it itself and the run
   goes on without waiting. The journal records `gate.opened`, then `gate.answered` with `choice: approve` and

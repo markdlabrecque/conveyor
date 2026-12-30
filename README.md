@@ -267,6 +267,19 @@ A project with a `browser` setting shows what a change looks like. Its workflow 
 - Only confirmed failures go to the `fixer`, with the visual faults the checker named (once), up to 2 rounds. A fix that changes no file gets no second round. The checks run again after a review's rework only when the rework changed the code. `ticketChecks: "evidence"` (default) uses them once, kept in the run's artifacts; `"keep"` is a setting only for now. `unmet` applies to "Not met" alone: `"open"` (default) delivers with it, `"stop"` ends the run needing a person, with the reason in the ticket comment; "Could not check" is delivered either way. The merge request has one line of counts, such as "Ticket points: 4 of 4 met (3 by this change, 1 already true before).", then "Not met" and "Could not check", each point with its reason, above the pictures; the rest, corrected checks included, is under For agents.
 - `/convey revise` posts fresh pictures in its comment, compared with the target branch as the revision merged it. Replay calls no model.
 
+## Site projects
+
+A project can be a website whose security updates Conveyor runs. Its `site` setting, in the project file:
+
+- `cms`: `"wordpress"`, the only one for now (no multisite).
+- `docroot`: the site's folder inside the repository, such as `"."` or `"web"`.
+- `tablePrefix`: the database table prefix, `wp_` when not set.
+- `snapshot`: an absolute folder, `$XDG_DATA_HOME/conveyor-snapshots/<project id>/` when not set (`~/.local/share` when `XDG_DATA_HOME` is unset), read from the environment of the Conveyor process.
+
+A snapshot folder, on the Conveyor computer, holds `db.sql.gz`, a gzipped SQL dump of the site's database that is not empty, and `files/`, the contents of `wp-content/uploads`. A separate process puts it in place; Conveyor only ever reads it. The pages to look at are listed in `.claude/ab-screenshot.json`, read at the run's base commit: `{"pages": [{"name": "00-home", "path": "/"}]}`. Other keys are ignored.
+
+A workflow's `preflight` step (`preflight()` in TypeScript, `kind: preflight` in YAML) checks, before anything costs money: the project has `site` settings; the snapshot folder exists; `db.sql.gz` is there, a file and not empty; `files/` is there and a folder; the page list is there, is JSON and its `pages` is a list that is not empty; each page has a `name` and a `path` starting with `/`; names are safe as file names (a letter or digit first, then letters, digits, `.`, `_` or `-`, no `..`, at most 100) and none is used twice. Every failure is listed at once, in the step's result and the run's reason, and the run ends `needs_person`. A missing snapshot or list never falls back to empty data or to pages found some other way.
+
 ## Running as a service
 
 `convey service` runs `convey serve` as a systemd user unit on Linux. It needs no administrator rights, and restarts on failure. It starts at boot where lingering is on for the user (`loginctl enable-linger`, once).

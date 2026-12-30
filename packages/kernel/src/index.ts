@@ -46,6 +46,8 @@ export { SqliteJournal } from "./sqlite.ts";
 export { compare, formatMetric, outcomeOf, parseSince, runFigures, stats, GROUPS } from "./stats.ts";
 export type { Compared, Filter, Group, Outcome as ChangeOutcome, Row, RunFigures, RunMetrics, StepMetrics, Stats } from "./stats.ts";
 export { mismatch } from "./schema.ts";
+export { PAGE_LIST, pageProblems, preflight as preflightCheck, siteOf, snapshotProblems } from "./preflight.ts";
+export type { Page, Preflight } from "./preflight.ts";
 export { MODEL_ID, validate, validateWorkflow } from "./validate.ts";
 export { VERSION } from "./version.ts";
 export { parseJunit, compareTests, MAX_TESTS } from "./junit.ts";

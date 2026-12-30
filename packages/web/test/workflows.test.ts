@@ -411,3 +411,9 @@ test("in both views of every shipped workflow no box overlaps another and no arr
     }
   }
 });
+
+// Intent: CNV-130 - the web step graph draws a site project's pre-flight check as a step Conveyor runs.
+test("a preflight step is drawn as a machine stop", () => {
+  const site = flow("site", { steps: { preflight: { kind: "preflight" }, implement: { kind: "agent" } }, flow: ["preflight", "implement"] });
+  assert.deepEqual(lineStops(site).map((s) => [s.id, s.who]), [["preflight", "machine"], ["implement", "agent"]]);
+});
