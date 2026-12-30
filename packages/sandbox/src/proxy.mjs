@@ -4,6 +4,8 @@
 // It refuses everything until the engine says otherwise, over a control port
 // that only the proxy container itself can reach:
 //   hosts - the names that may be reached now (open during setup, then empty)
+//   open  - true lets any public host through on ports 80 and 443, for one step of a shared
+//           workflow; false closes it again. Inward and private addresses stay refused.
 //   model - the one-time token that opens the model route, or null
 //   drain - hand over the telemetry held since the last drain
 //
@@ -15,6 +17,7 @@ import { request as httpsRequest } from "node:https";
 import { BlockList, connect, isIP } from "node:net";
 
 let hosts = new Set();
+let anyHost = false;
 let token = null;
 const open = new Set();
 let telemetry = [];
@@ -28,15 +31,22 @@ const log = (entry) => console.log(JSON.stringify({ at: new Date().toISOString()
 
 const inside = new BlockList();
 for (const [address, prefix] of [["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16],
-  ["172.16.0.0", 12], ["192.168.0.0", 16], ["198.18.0.0", 15], ["224.0.0.0", 3]]) inside.addSubnet(address, prefix);
+  ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["224.0.0.0", 3]]) inside.addSubnet(address, prefix);
+// An IPv4-mapped IPv6 address (::ffff:10.0.0.1) is checked against the IPv4 ranges above by BlockList itself; a
+// ::ffff:0:0/96 range here would refuse every IPv4 address.
 for (const [address, prefix] of [["::", 127], ["fc00::", 7], ["fe80::", 10], ["ff00::", 8]]) inside.addSubnet(address, prefix, "ipv6");
+
+/** Marks a decision made while any host may be reached, so that egress.log shows what the opening reached. */
+const opened = (allowed) => (allowed && anyHost ? { open: true } : {});
 
 /** The address to connect to, or null. An allowed name that points inwards is refused. */
 async function outside(host) {
-  if (!hosts.has(host)) return null;
+  host = host.replace(/^\[(.*)\]$/, "$1");
+  const allowed = () => hosts.has(host) || anyHost;
+  if (!allowed()) return null;
   const found = isIP(host) ? [{ address: host, family: isIP(host) }] : await lookup(host, { all: true }).catch(() => []);
   // The opening may have closed while the name was looked up.
-  if (!hosts.has(host) || !found.length || found.some((a) => inside.check(a.address, a.family === 6 ? "ipv6" : "ipv4"))) return null;
+  if (!allowed() || !found.length || found.some((a) => inside.check(a.address, a.family === 6 ? "ipv6" : "ipv4"))) return null;
   return (found.find((a) => a.family === 4) ?? found[0]).address;
 }
 
@@ -81,7 +91,7 @@ async function forward(incoming, response) {
     return refuse(response, 400, "bad request");
   }
   const address = url.protocol === "http:" && (url.port === "" || url.port === "80") ? await outside(url.hostname) : null;
-  log({ kind: "http", host: url.hostname, port: Number(url.port || 80), allowed: address !== null });
+  log({ kind: "http", host: url.hostname, port: Number(url.port || 80), allowed: address !== null, ...opened(address !== null) });
   if (!address) return refuse(response, 403, `${url.hostname} is not allowed`);
   track("egress", incoming.socket);
   relay("http", httpRequest, {
@@ -139,7 +149,7 @@ proxy.on("connect", async (incoming, client, head) => {
   const port = Number(incoming.url.slice(at + 1));
   // Some clients tunnel plain HTTP too.
   const address = port === 443 || port === 80 ? await outside(host) : null;
-  log({ kind: "connect", host, port, allowed: address !== null });
+  log({ kind: "connect", host, port, allowed: address !== null, ...opened(address !== null) });
   if (!address) return client.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
   const server = connect(port, address, () => {
     client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
@@ -166,6 +176,10 @@ const control = createServer(async (incoming, response) => {
     hosts = new Set(change.hosts);
     drop("egress");
   }
+  if (typeof change.open === "boolean") {
+    anyHost = change.open;
+    drop("egress");
+  }
   if (change.model !== undefined) {
     token = change.model;
     drop("model");
@@ -179,4 +193,4 @@ const control = createServer(async (incoming, response) => {
   response.end("ok");
 });
 
-proxy.listen(3128, "0.0.0.0", () => control.listen(9000, "127.0.0.1"));
+proxy.listen(Number(process.env.CONVEYOR_PROXY_PORT || 3128), "0.0.0.0", () => control.listen(Number(process.env.CONVEYOR_CONTROL_PORT || 9000), "127.0.0.1"));

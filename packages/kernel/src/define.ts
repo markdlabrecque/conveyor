@@ -13,7 +13,7 @@ function compact<T>(value: T): T {
 
 export const projectGates = { from: "project" } as const;
 
-export function command(run: string, options: StepOptions = {}): StepDef {
+export function command(run: string, options: StepOptions & { network?: "open" } = {}): StepDef {
   return compact({ kind: "command" as const, run, ...options });
 }
 

@@ -30,6 +30,16 @@ const HUMAN_STEPS = ["approve", "clarify", "protect", "protectCheck"];
 const PLAN_GATES = ["approve", "clarify"];
 const PLAN_REVISERS = PLAN_STEPS.filter((id) => id !== "plan");
 
+/** The first step that opens the network to any public host, or null when none does. */
+export function opensNetwork(flow: Workflow): string | null {
+  return Object.entries(flow.steps ?? {}).find(([, s]) => s?.kind === "command" && s.network === "open")?.[0] ?? null;
+}
+
+/** Why a workflow that is not a shared one may not open the network. */
+export function openRefused(where: string, flow: Workflow): string {
+  return `${where}: workflow "${flow.id}" opens the network in step "${opensNetwork(flow)}"; only a shared workflow in factory/workflows/ may`;
+}
+
 export function validate(definitions: Definitions): string[] {
   const errors = [...definitions.loadErrors];
   for (const flow of Object.values(definitions.workflows)) errors.push(...validateWorkflow(flow, definitions));
@@ -42,7 +52,10 @@ export function validate(definitions: Definitions): string[] {
   }
   for (const [folder, flows] of Object.entries(definitions.projectWorkflows ?? {})) {
     if (!byEitherName(definitions.projects, folder)) errors.push(`factory/workflows/${folder}/: names no project`);
-    for (const flow of Object.values(flows)) errors.push(...validateWorkflow(flow, definitions));
+    for (const flow of Object.values(flows)) {
+      errors.push(...validateWorkflow(flow, definitions));
+      if (opensNetwork(flow)) errors.push(openRefused(`factory/workflows/${folder}/`, flow));
+    }
   }
 
   for (const server of Object.values(definitions.mcp)) {
@@ -365,6 +378,9 @@ function checkStep(id: string, step: StepDef, definitions: Definitions, report: 
     if (!definitions.mcp[name]) error(`names MCP server "${name}", which does not exist`);
   };
   if (step.kind === "command" && !step.run) error("has no command");
+  const { network } = step as { network?: unknown };
+  if (network !== undefined && step.kind !== "command") error("has a network value, which only a command step may have");
+  else if (network !== undefined && network !== "open") error('has a network value that is not "open"');
   if (step.kind === "command" && templatePaths(step.run ?? "").some((p) => !p.startsWith("ticket."))) error("may name only the ticket in its command");
   if (step.kind === "gate" && Array.isArray(step.gates) && !step.gates.length) error("has no gate commands");
   if (step.kind === "gate" && Array.isArray(step.gates)) for (const problem of gateProblems(step.gates)) error(problem);
