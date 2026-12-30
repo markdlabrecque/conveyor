@@ -18,3 +18,5 @@ export { MAX_REVISIONS, isRevision, mergeConflicts, reviseBody, untrusted } from
 export { NO_PICTURES, postPictures } from "./pictures.ts";
 export type { Posted } from "./pictures.ts";
 export { projectTicketNumber, sameTicket, ticketNumber } from "./ticket-id.ts";
+export { repoLines, repoPathOf, repoRefusalText, routeTicket } from "./repo-line.ts";
+export type { RepoRefusal } from "./repo-line.ts";

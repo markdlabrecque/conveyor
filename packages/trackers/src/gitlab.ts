@@ -13,6 +13,8 @@ import { ticketNumber } from "./ticket-id.ts";
 export interface GitLabOptions {
   /** The project's path, `group/name` or `group/subgroup/name`; the one project the token is used on. */
   repository: string;
+  /** Where the project's tickets are, when not in `repository`: a ticket repository that several site projects may share. */
+  ticketRepository?: string;
   /** The token, or a function that gives the current one, so that a renewed token is used without a restart. */
   token?: string | (() => string);
   /** The GitLab server. Not read from factory/, so that no definition can send the token elsewhere. */
@@ -197,7 +199,17 @@ export class GitLabTickets implements TicketSource {
   #client: Client;
   #prefix: string;
   #other: string | undefined;
-  constructor(options: GitLabOptions) { this.#client = new Client(options); this.#prefix = options.prefix ?? "GL"; this.#other = options.otherPrefix; }
+  /** The GitLab server, which a ticket's `Repo:` line must name. */
+  readonly server: string;
+  /** Whether the tickets are in a ticket repository of their own, which other projects may share. */
+  readonly shared: boolean;
+  constructor(options: GitLabOptions) {
+    this.#client = new Client({ ...options, repository: options.ticketRepository ?? options.repository });
+    this.#prefix = options.prefix ?? "GL";
+    this.#other = options.otherPrefix;
+    this.server = (options.server ?? DEFAULT_SERVER).replace(/\/+$/, "");
+    this.shared = options.ticketRepository !== undefined;
+  }
   #number(id: string): number | null { return gitlabIssueNumber(id, this.#prefix, this.#other); }
 
   async reachable(): Promise<boolean> {
@@ -278,6 +290,17 @@ export class GitLabTickets implements TicketSource {
     const found = await this.#client.request<{ id: number; username: string }[]>("GET", `?username=${encodeURIComponent(login)}`, undefined, "/users");
     const user = found.find((u) => u.username.toLowerCase() === login.toLowerCase());
     return user ? String(user.id) : null;
+  }
+
+  /** Replaces the issue's assignees with this one login. */
+  async assign(id: string, login: string): Promise<void> {
+    const user = await this.userId(login);
+    if (user === null) throw new GitLabError(`GitLab has no user "${login}" to assign ${id} to`, 404);
+    await this.#client.request("PUT", `/issues/${this.#number(id)}`, { assignee_ids: [Number(user)] });
+  }
+
+  upload(file: { name: string; bytes: Buffer }): Promise<{ url: string }> {
+    return this.#client.upload(file.name, file.bytes);
   }
 
   async close(id: string): Promise<void> {

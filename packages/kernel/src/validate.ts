@@ -111,6 +111,7 @@ export function validate(definitions: Definitions): string[] {
     if (project.approval !== undefined && !["command", "thumbs-up", "plain-words"].includes(project.approval)) {
       errors.push(`${at}: approval is "command", "thumbs-up" or "plain-words"`);
     }
+    errors.push(...validateTicketRepository(at, project.tracker));
     errors.push(...validateTracking(at, project.tracking));
     errors.push(...validateMerge(at, project.merge, project.branch));
     if (project.noPlanReviewLabel !== undefined && (typeof project.noPlanReviewLabel !== "string" || !/^[^,\s][^,]{0,49}$/.test(project.noPlanReviewLabel))) errors.push(`${at}: noPlanReviewLabel must be one label name`);
@@ -143,6 +144,37 @@ export function validate(definitions: Definitions): string[] {
     }
   }
   errors.push(...ticketPrefixProblems(Object.values(definitions.projects)));
+  errors.push(...sharedTicketProblems(Object.values(definitions.projects)));
+  return errors;
+}
+
+/** A GitLab project's path, `group/name` or deeper; the same shape as the trackers' PROJECT_PATH. */
+const GITLAB_PATH = /^[A-Za-z0-9_][A-Za-z0-9_.-]*(\/[A-Za-z0-9_][A-Za-z0-9_.-]*)+$/;
+
+/** A GitLab project may take its tickets from another repository, and assign them to a login. */
+function validateTicketRepository(at: string, tracker: Project["tracker"]): string[] {
+  const errors: string[] = [];
+  const { kind, ticketRepository, assignee } = tracker ?? {};
+  if (ticketRepository !== undefined) {
+    if (kind !== "gitlab") errors.push(`${at}: tracker.ticketRepository is only for a GitLab tracker`);
+    else if (typeof ticketRepository !== "string" || !GITLAB_PATH.test(ticketRepository)) errors.push(`${at}: tracker.ticketRepository must be a GitLab project path such as group/name`);
+  }
+  if (assignee !== undefined && (typeof assignee !== "string" || !LOGIN.test(assignee))) errors.push(`${at}: tracker.assignee must be a tracker login`);
+  return errors;
+}
+
+/** Two projects taking tickets from the same repository may not change the same repository: a ticket could not tell them apart. */
+function sharedTicketProblems(projects: Project[]): string[] {
+  const errors: string[] = [];
+  const seen = new Map<string, string>();
+  for (const project of projects) {
+    const { kind, ticketRepository, repository } = project.tracker ?? {};
+    if (kind !== "gitlab" || typeof ticketRepository !== "string" || typeof repository !== "string") continue;
+    const pair = `${ticketRepository.toLowerCase()} ${repository.toLowerCase()}`;
+    const other = seen.get(pair);
+    if (other) errors.push(`project "${project.id}": takes tickets from ${ticketRepository} for ${repository}, as project "${other}" does; a ticket could not tell them apart`);
+    else seen.set(pair, project.id);
+  }
   return errors;
 }
 

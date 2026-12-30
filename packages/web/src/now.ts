@@ -150,7 +150,8 @@ export function tracked(ticket: string, project: Bundle["project"] | null): { fo
   if (kind !== "github" && kind !== "gitlab") return null;
   const number = projectTicketNumber(ticket, project);
   if (number === null) return null;
-  const repository = project.tracker?.repository;
+  // A ticket kept in a ticket repository of its own is that repository's issue, not the code repository's.
+  const repository = project.tracker?.ticketRepository ?? project.tracker?.repository;
   return { forge: kind, number: String(number), repository: typeof repository === "string" ? repository : null };
 }
 

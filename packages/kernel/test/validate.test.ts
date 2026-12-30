@@ -342,3 +342,22 @@ test("a project's site settings are checked, and a preflight workflow needs them
   assert.match(withPreflight(undefined), /project "greeter": workflow "fix-and-test" has a preflight step and the project has no site settings/);
   assert.equal(withPreflight(good), "");
 });
+
+// Intent: CNV-129 - a GitLab project may take its tickets from a shared ticket repository and assign them; two projects
+// with the same ticket repository and the same code repository could not tell a ticket apart.
+test("a GitLab project's ticket repository is a project path, its assignee a login, and no two projects share both repositories", () => {
+  const gitlab = (d: Definitions, id: string, tracker: object) => { d.projects[id]!.tracker = { kind: "gitlab", repository: `site/${id}`, ...tracker } as any; };
+  assert.equal(errorsAfter((d) => gitlab(d, "greeter", { ticketRepository: "team/retainers", assignee: "Mark_L" })), "");
+  assert.match(errorsAfter((d) => gitlab(d, "greeter", { ticketRepository: "retainers" })), /tracker.ticketRepository must be a GitLab project path/);
+  assert.match(errorsAfter((d) => gitlab(d, "greeter", { ticketRepository: "team/retainers", assignee: "bad name!" })), /tracker.assignee must be a tracker login/);
+  assert.match(errorsAfter((d) => { d.projects["greeter"]!.tracker = { kind: "github", repository: "o/r", ticketRepository: "team/retainers" }; }),
+    /tracker.ticketRepository is only for a GitLab tracker/);
+  assert.match(errorsAfter((d) => {
+    gitlab(d, "greeter", { ticketRepository: "team/retainers", repository: "site/one" });
+    gitlab(d, "handbook", { ticketRepository: "Team/Retainers", repository: "Site/One" });
+  }), /project "handbook": takes tickets from Team\/Retainers for Site\/One, as project "greeter" does/);
+  assert.equal(errorsAfter((d) => {
+    gitlab(d, "greeter", { ticketRepository: "team/retainers" });
+    gitlab(d, "handbook", { ticketRepository: "team/retainers" });
+  }), "");
+});

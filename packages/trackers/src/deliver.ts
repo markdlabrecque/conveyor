@@ -45,7 +45,9 @@ interface Check {
  */
 export const ticketRef = (id: string, project?: Pick<Project, "tracker">): string => {
   const number = (project?.tracker?.kind === "gitlab" ? /-([1-9]\d*)$/ : /^GL-([1-9]\d*)$/).exec(id)?.[1];
-  return number ? `#${number}` : id;
+  // Tickets kept in another repository than the code are named in full, so the code repository never links its own issue.
+  const shared = project?.tracker?.kind === "gitlab" ? project.tracker.ticketRepository : undefined;
+  return number ? `${typeof shared === "string" ? shared : ""}#${number}` : id;
 };
 
 const list = (items: unknown): string[] => (Array.isArray(items) ? items.map(String) : []);

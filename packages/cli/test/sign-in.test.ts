@@ -5,8 +5,9 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { before, test } from "node:test";
 import type { Project } from "@conveyor/kernel";
-import { GitHubApp, INTAKE_LABEL } from "@conveyor/trackers";
+import { GitHubApp, GitLabTickets, INTAKE_LABEL } from "@conveyor/trackers";
 import { APP, REPO, standIn } from "../../trackers/test/github-stand-in.ts";
+import { standIn as gitlabStandIn, TOKEN } from "../../trackers/test/gitlab-stand-in.ts";
 import { box } from "../../trackers/test/support.ts";
 import { leftForAnother, mergedBasesReader, signIn, type Credentials } from "../src/sign-in.ts";
 
@@ -127,4 +128,28 @@ test("signed in as the App alone, the tracker reads the merged bases from the pl
   const reader = mergedBasesReader(access);
   assert.ok("read" in reader);
   assert.deepEqual(await reader.read(1), ["develop"]);
+});
+
+// Intent: CNV-129. A GitLab project with a ticket repository reads and writes its tickets there, and changes its code
+// repository; without the setting both are the one repository.
+test("a GitLab project's tickets are in its ticket repository and its forge is its code repository", async () => {
+  const gitlab = await gitlabStandIn(box().base, ["team/retainers", "sites/alpha"]);
+  try {
+    const credentials = { gitlabToken: () => TOKEN, gitlabServer: gitlab.options.server };
+    gitlab.issue(3, "Fix the menu", "Repo: sites/alpha", ["go"], "team/retainers");
+    const shared = signIn(project({ kind: "gitlab", repository: "sites/alpha", ticketRepository: "team/retainers", label: "go" }), credentials);
+    assert.deepEqual([shared.repository, shared.ticketRepository, shared.tracker!.ticketRepository], ["sites/alpha", "team/retainers", "team/retainers"]);
+    assert.deepEqual(await shared.tracker!.tickets().listReady("go"), ["PLT-3"]);
+    await shared.tracker!.forge().recentMergedBases(1);
+    assert.deepEqual(gitlab.asked.splice(0).map((p) => decodeURIComponent(p.split("/")[4]!)), ["team/retainers", "sites/alpha"]);
+
+    const alone = signIn(project({ kind: "gitlab", repository: "sites/alpha", label: "go" }), credentials);
+    assert.equal(alone.ticketRepository, "sites/alpha");
+    assert.deepEqual(await alone.tracker!.tickets().listReady("go"), []);
+    assert.equal((alone.tracker!.tickets() as GitLabTickets).shared, false);
+    await alone.tracker!.forge().recentMergedBases(1);
+    assert.deepEqual(gitlab.asked.map((p) => decodeURIComponent(p.split("/")[4]!)), ["sites/alpha", "sites/alpha"]);
+  } finally {
+    await gitlab.close();
+  }
 });

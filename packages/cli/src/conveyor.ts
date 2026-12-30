@@ -828,7 +828,10 @@ async function poll(served: { engine: Engine; scheduler: Scheduler }, onHealth: 
     warn,
   });
   intake.start();
-  for (const where of watched) console.log(`intake: ${where.repository}, label ${where.label}`);
+  for (const where of watched) {
+    const tickets = where.ticketRepository !== where.repository ? ` (tickets in ${where.ticketRepository})` : "";
+    console.log(`intake: ${where.repository}${tickets}, label ${where.label}`);
+  }
   return intake;
 }
 

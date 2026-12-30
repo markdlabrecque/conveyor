@@ -17,6 +17,8 @@ export interface Tracker {
   kind: "github" | "gitlab";
   signIn: "github-app" | "github-token" | "gitlab-token";
   repository: string;
+  /** Where the tickets are: the repository itself unless the project names a ticket repository. */
+  ticketRepository: string;
   label: string;
   forge(): GitHubForge | GitLabForge;
   tickets(): GitHubTickets | GitLabTickets;
@@ -26,6 +28,7 @@ export interface Access {
   /** The hosted tracker the project names, signed in or not. */
   hosted: "github" | "gitlab" | null;
   repository: string;
+  ticketRepository: string;
   label: string;
   tracker: Tracker | null;
   /** The variable that would sign in a hosted project that has no tracker. */
@@ -36,9 +39,10 @@ export interface Access {
 
 /** The project's tracker, signed in as the GitHub App, with a GitHub token or with a GitLab token, or why there is none. */
 export function signIn(project: Project, credentials: Credentials): Access {
-  const { kind, repository, label } = project.tracker ?? {};
+  const { kind, repository, label, ticketRepository } = project.tracker ?? {};
   const where = {
     repository: typeof repository === "string" ? repository : "",
+    ticketRepository: typeof ticketRepository === "string" && kind === "gitlab" ? ticketRepository : typeof repository === "string" ? repository : "",
     label: typeof label === "string" && label ? label : INTAKE_LABEL,
   };
   const prefixes = { prefix: ticketPrefixOf(project), ...(otherTicketPrefix(project) && { otherPrefix: otherTicketPrefix(project)! }) };
@@ -57,10 +61,11 @@ export function signIn(project: Project, credentials: Credentials): Access {
   if (kind === "gitlab") {
     const { gitlabToken, gitlabServer } = credentials;
     if (!gitlabToken) return { hosted: "gitlab", ...where, tracker: null, missing: "CONVEYOR_GITLAB_TOKEN", reason: "CONVEYOR_GITLAB_TOKEN is not set" };
-    const options = { ...where, ...prefixes, server: gitlabServer, token: gitlabToken };
+    const options = { repository: where.repository, label: where.label, ...prefixes, server: gitlabServer, token: gitlabToken };
     const tracker: Tracker = {
       kind: "gitlab", signIn: "gitlab-token", ...where,
-      forge: () => new GitLabForge(options), tickets: () => new GitLabTickets(options),
+      // The forge changes the code repository; the tickets, their comments and labels are in the ticket repository.
+      forge: () => new GitLabForge(options), tickets: () => new GitLabTickets({ ...options, ...(where.ticketRepository !== where.repository && { ticketRepository: where.ticketRepository }) }),
     };
     return { hosted: "gitlab", ...where, tracker, reason: null };
   }

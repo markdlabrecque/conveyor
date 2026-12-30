@@ -195,6 +195,10 @@ export interface TicketSource {
   userId?(login: string): Promise<string | null>;
   /** Closes the ticket. Nothing happens when it is already closed. */
   close?(id: string): Promise<void>;
+  /** Makes this login the ticket's one assignee, in place of any others. */
+  assign?(id: string, login: string): Promise<void>;
+  /** A file added where the tickets are, which a comment on one can show. */
+  upload?(file: { name: string; bytes: Buffer }): Promise<{ url: string }>;
 }
 
 export interface Backends { agent?: AgentBackend; mcp?: McpCaller; deliver?: Deliverer }

@@ -14,6 +14,8 @@ import { branchName, captureText, isOwnEmail, madeUpData, madeUpText } from "./d
 import { postPictures, NO_PICTURES, type Posted } from "./pictures.ts";
 import { workflowFiles, workflowRefusal } from "./workflow-files.ts";
 import { sameTicket } from "./ticket-id.ts";
+import { GitLabTickets } from "./gitlab.ts";
+import { repoRefusalText, routeTicket } from "./repo-line.ts";
 import { CATCH_UP, changeDiff, isRevision, MAX_REVISIONS, mergeConflicts, reviseBody } from "./revise.ts";
 
 export interface Tracker {
@@ -726,7 +728,7 @@ export class Intake {
         const browse = history(events).findLast((r) => r.step === "browse" || r.step === "rebrowse")?.output as BrowserOutput | undefined;
         // A picture that cannot be posted is left out; the comment about the revision is still made.
         const pictures = run.state !== "delivered" || !browse ? NO_PICTURES : await postPictures(
-          browse, (artifact) => engine.artifacts.readBytes(run.runId, artifact), tracker.forge, `${run.ticket}-${run.runId}`,
+          browse, (artifact) => engine.artifacts.readBytes(run.runId, artifact), tracker.source.upload ? tracker.source : tracker.forge, `${run.ticket}-${run.runId}`,
           { heading: "Before and after, compared with the target branch" },
         ).catch((error: Error) => ({ ...NO_PICTURES, line: `Pictures were not posted: ${error.message.split("\n")[0]}` }));
         await tracker.source.comment(run.ticket, reviseText(run, events, pictures) + mention(project), key);
@@ -1099,6 +1101,20 @@ export class Intake {
     // A list can lag behind a label that was just removed; the ticket itself does not.
     const found = await tracker.source.get(id);
     if (!found?.open || !hasEitherName(found.ticket.labels, tracker.label)) return;
+    const source = tracker.source;
+    if (source instanceof GitLabTickets && source.shared) {
+      // A shared ticket repository: the ticket goes to the project its `Repo:` line names, decided here only, at its start.
+      const route = routeTicket(found.ticket.body, project, Object.values(loaded.definitions.projects), source.server);
+      if ("to" in route) {
+        if (route.to.id !== project.id) return;
+      } else {
+        // Keyed without the project, so each project polling this repository finds the one comment already there.
+        await source.comment(id, repoRefusalText(route.refuse, route.lines, String(project.tracker?.ticketRepository), source.server) + mention(project),
+          `repo-line:${route.refuse}:${hashOf(route.lines.join("\n")).slice(0, 16)}`);
+        await source.setLabels(id, { add: [LABELS.needsPerson], remove: carried(found.ticket.labels, [tracker.label]) });
+        return;
+      }
+    }
 
     const refused = await workflowRefusal(tracker.forge, found.ticket);
     if (refused) {
@@ -1139,6 +1155,8 @@ export class Intake {
     await this.#waits(runId, id, project, tracker);
     await this.#markRunning(id, found.ticket.labels, tracker);
     await this.#moment(id, "start", found.ticket.labels, project, tracker);
+    const assignee = project.tracker?.assignee;
+    if (typeof assignee === "string" && assignee) await tracker.source.assign?.(id, assignee);
   }
 }
 
