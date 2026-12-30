@@ -15,6 +15,7 @@ import {
   Artifacts, formatMetric, healthLine, loadDefinitions, pageOrigin, queue, readHealth, revParse, runFigures, runKind, SqliteJournal, standing, stats, ticketMatches,
   type Bundle, type Manifest, type RunRow,
 } from "@conveyor/kernel";
+import { APPLE_TOUCH_ICON } from "./icon.ts";
 import { tailscaleLogin } from "./identity.ts";
 import { layout } from "./layout.ts";
 import { demoNow } from "./demo.ts";
@@ -39,6 +40,7 @@ const FILES: { [path: string]: [string, string] } = {
   "/theme.js": ["theme.js", "text/javascript; charset=utf-8"],
   "/polish.js": ["polish.js", "text/javascript; charset=utf-8"],
   "/scroll.js": ["scroll.js", "text/javascript; charset=utf-8"],
+  "/favicon.svg": ["favicon.svg", "image/svg+xml"],
 };
 /** The fonts the page's own stylesheet names. They are binary, so they are read as bytes. */
 const FONTS: { [path: string]: string } = {
@@ -321,6 +323,7 @@ export function viewHandler(options: ViewOptions) {
         return refusal ? json(refusal.refused, { error: refusal.reason }) : json(200, { approved: true });
       }
       if (request.method !== "GET" && request.method !== "HEAD") return json(405, { error: "this page is read-only" });
+      if (url.pathname === "/apple-touch-icon.png") return send(200, "image/png", APPLE_TOUCH_ICON);
       const file = FILES[url.pathname];
       const font = FONTS[url.pathname];
       if (font) return send(200, "font/woff2", await readFile(new URL(`../page/fonts/${font}`, import.meta.url)));
