@@ -28,13 +28,14 @@ import { ticketMatches } from "./migrate-tickets.ts";
 import type { Event, JournalStore } from "./journal.ts";
 import type { Loaded } from "./load.ts";
 import { classify, type ErrorClass } from "./errors.ts";
+import { DIAGNOSER, DIAGNOSIS_SCHEMA, explainInput, factsOf, fitted, ruled } from "./diagnosis.ts";
 import { exportTrace, traceparent } from "./otel.ts";
 import { route, type Decision } from "./router.ts";
 import { finals, OUTAGE_REASON, runKind, standing } from "./standing.ts";
 import { asJson, changeSize, evaluate, redact, sizeBefore, targetOf, tooBig, type ChangeLimits, type RuleInput } from "./rules.ts";
 import { mismatch, outputSchema } from "./schema.ts";
 import type {
-  Definitions, Environment, GateCommand, Json, McpLock, McpServer, Project, RunState, StepDef, StepRecord, Ticket, Usage, Workflow,
+  AgentDef, Definitions, Environment, GateCommand, Json, McpLock, McpServer, Project, RunState, StepDef, StepRecord, Ticket, Usage, Workflow,
 } from "./types.ts";
 import { openRefused, opensNetwork, validate, validateWorkflow } from "./validate.ts";
 import { VERSION } from "./version.ts";
@@ -72,6 +73,8 @@ export interface Bundle {
   mcp: { [name: string]: McpServer };
   /** Every project, for a tracked run: the tickets on their way and the links it adds may be of any of them. */
   projects?: { [id: string]: Project };
+  /** The agent asked once, as the run ends, about a stop no written rule knows; without it the general fallback shows. */
+  diagnoser?: AgentDef;
 }
 
 /** The target branch's commit a run merged in, from which its own change is read; nothing when it merged none. */
@@ -108,6 +111,8 @@ export interface EngineOptions {
   /** Tries again after a passing error in provision or setup: how many, and the fixed wait between. Default 2 and 5 seconds. */
   stageRetries?: number;
   stageBackoffMs?: number;
+  /** How long the diagnoser may take before the fallback shows. Default 5 minutes. */
+  diagnosisMs?: number;
   /** The first wait of a run that could not reach the model; it doubles each time in a row, up to 30 minutes. Default 1 minute. */
   outageWaitMs?: number;
 }
@@ -226,6 +231,7 @@ export class Engine {
   #stageRetries: number;
   #stageBackoffMs: number;
   #outageWaitMs: number;
+  #diagnosisMs: number;
 
   constructor(options: EngineOptions) {
     this.store = options.store;
@@ -238,6 +244,7 @@ export class Engine {
     this.#stageRetries = options.stageRetries ?? 2;
     this.#stageBackoffMs = options.stageBackoffMs ?? 5000;
     this.#outageWaitMs = options.outageWaitMs ?? 60_000;
+    this.#diagnosisMs = options.diagnosisMs ?? 5 * 60_000;
   }
 
   #started: Promise<void> | undefined;
@@ -326,6 +333,7 @@ export class Engine {
       lock: definitions.lock,
       mcp,
       ...(request.tracked && { projects: definitions.projects }),
+      ...(definitions.agents[DIAGNOSER] && { diagnoser: definitions.agents[DIAGNOSER] }),
     };
     const runId = `r-${Date.now().toString(36)}-${randomBytes(3).toString("hex")}`;
     const manifest: Manifest = {
@@ -422,6 +430,8 @@ export class Engine {
         return (await this.store.run(runId))!.state;
       }
 
+      // Set when an engine error already ended the run, before its workspace was removed.
+      let endedOn: RunState | undefined;
       try {
         const bundle: Bundle = JSON.parse(await this.artifacts.read(runId, manifest.bundle));
         const based = await this.#rebase(runId, manifest, bundle, events);
@@ -429,14 +439,12 @@ export class Engine {
         manifest = based;
         await this.store.append(runId, { type: events.some((e) => e.type === "run.started") ? "run.resumed" : "run.started" });
         await this.#markInterrupted(runId, events);
-        const workspace = await this.#stage(runId, "provision", () => this.#executor.prepare({
-          runId, project: bundle.project.id, dir: join(this.#dataDir, "runs", runId), repo: bundle.project.repo,
-          baseCommit: manifest.baseCommit, environment: bundle.environment, image: manifest.image,
-          ...(bundle.project.egress && { egress: bundle.project.egress }),
-          ...(manifest.ticket.revise?.merge && { merge: manifest.ticket.revise.merge }),
-        }));
+        const workspace = await this.#stage(runId, "provision", () => this.#executor.prepare(this.#prepareRequest(runId, manifest, bundle)));
+        // Once set up, the workspace is the one a diagnosis of an engine error runs in, before it is removed.
+        let ready = false;
         try {
           await this.#stage(runId, "setup", async () => workspace.setup?.());
+          ready = true;
           const last = this.#lastRef(events);
           await workspace.reset(last ?? manifest.baseCommit);
           // Setup installed what the base commit names; a resumed run's changed packages come back.
@@ -451,7 +459,7 @@ export class Engine {
             // Left as it stands: the next process resumes from the last checkpoint.
             if (this.#stopping) return "running";
             const decision = route(bundle.workflow, history(events));
-            if (decision.type === "end") return await this.#finish(runId, decision.state, decision.reason, true);
+            if (decision.type === "end") return await this.#finish(runId, decision.state, decision.reason, true, undefined, workspace);
             const done = await this.#execute(runId, manifest, bundle, workspace, events, decision);
             if (done === "waiting") {
               await this.store.append(runId, { type: "run.waiting" });
@@ -464,16 +472,34 @@ export class Engine {
             // The run was parked by the step; the workspace and its container go in the finally below.
             if (done === "parked") return "parked";
           }
+        } catch (error) {
+          return (endedOn = await this.#failed(runId, error, ready ? workspace : undefined));
         } finally {
           await this.#stage(runId, "teardown", () => workspace.dispose());
         }
       } catch (error) {
-        if (error instanceof DependencyStop) return await this.#finish(runId, "needs_person", error.message, false);
-        return await this.#finish(runId, "failed", `engine error: ${(error as Error).message}`, false, classify(error).errorClass);
+        // A removal that failed after the run ended is in its teardown stage event; the end stays as it was written.
+        if (endedOn) return endedOn;
+        return await this.#failed(runId, error);
       }
     } finally {
       await release();
     }
+  }
+
+  #prepareRequest(runId: string, manifest: Manifest, bundle: Bundle): Parameters<Executor["prepare"]>[0] {
+    return {
+      runId, project: bundle.project.id, dir: join(this.#dataDir, "runs", runId), repo: bundle.project.repo,
+      baseCommit: manifest.baseCommit, environment: bundle.environment, image: manifest.image,
+      ...(bundle.project.egress && { egress: bundle.project.egress }),
+      ...(manifest.ticket.revise?.merge && { merge: manifest.ticket.revise.merge }),
+    };
+  }
+
+  /** Ends a run on an error the engine met: a dependency stop needs a person, any other fails it. */
+  #failed(runId: string, error: unknown, workspace?: Workspace): Promise<RunState> {
+    if (error instanceof DependencyStop) return this.#finish(runId, "needs_person", error.message, false, undefined, workspace);
+    return this.#finish(runId, "failed", `engine error: ${(error as Error).message}`, false, classify(error).errorClass, workspace);
   }
 
   /** Whether the newest finished step is the `visit`th finished call of the agent. A step that failed counts: it was called. */
@@ -618,7 +644,7 @@ export class Engine {
     }
   }
 
-  async #finish(runId: string, state: RunState, reason: string, routed: boolean, errorClass?: ErrorClass): Promise<RunState> {
+  async #finish(runId: string, state: RunState, reason: string, routed: boolean, errorClass?: ErrorClass, workspace?: Workspace): Promise<RunState> {
     // What a person is to look at: the result the run stopped on, such as the failed gates and their output.
     const records = state === "needs_person" ? history(await this.store.events(runId)) : [];
     const stopped = records.at(-1);
@@ -627,10 +653,10 @@ export class Engine {
     // An agent that found the work too big, or packages missing, says why itself; the rule that may have led to it adds nothing.
     if (stopped?.status === "failed" && stopped.error) reason = `stopped at "${stopped.step}": ${stopped.error}`;
     else if (named.length) reason = `${reason} (rule: ${named.join(", ")})`;
-    await this.store.append(runId, {
-      type: "run.finished",
-      payload: { state, reason, routed, ...(errorClass && { errorClass }), ...(stopped && { stopped: { step: stopped.step, output: stopped.output } }) },
-    });
+    const payload = { state, reason, routed, ...(errorClass && { errorClass }), ...(stopped && { stopped: { step: stopped.step, output: stopped.output } }) };
+    // Before the end is written, so that whatever reports the run already finds the diagnosis.
+    if (state === "failed" || state === "needs_person") await this.#explain(runId, payload, workspace);
+    await this.store.append(runId, { type: "run.finished", payload });
     if (this.#otlp) {
       try {
         await exportTrace(this.#otlp, await this.store.events(runId));
@@ -639,6 +665,45 @@ export class Engine {
       }
     }
     return state;
+  }
+
+  /**
+   * Asks the run's pinned diagnoser, once, about a stop no written rule knows, and records its answer as run.diagnosed.
+   * It never changes how the run ends: any failure leaves the general fallback, with a warning.
+   */
+  async #explain(runId: string, payload: { [k: string]: unknown }, workspace?: Workspace): Promise<void> {
+    const events = await this.store.events(runId);
+    const ending: Event = { runId, seq: (events.at(-1)?.seq ?? 0) + 1, at: Date.now(), type: "run.finished", step: null, attempt: null, payload };
+    const facts = factsOf([...events, ending]);
+    if (!facts || ruled(facts) || this.#stopping || !this.#backends.agent || await this.store.cancelRequested(runId)) return;
+    const manifest = manifestOf(events);
+    const bundle: Bundle = JSON.parse(await this.artifacts.read(runId, manifest.bundle));
+    const agent = bundle.diagnoser;
+    if (!agent) return;
+    const retried = events.findLast((e) => e.type === "run.retried")?.seq ?? -1;
+    const stage = events.findLast((e) => e.type === "stage.finished" && e.seq > retried);
+    // A workspace that could not be made or set up is not made again for this.
+    const broken = facts.stage !== null || (stage?.payload.status === "error" && ["provision", "setup"].includes(stage.payload.stage));
+    let made: Workspace | undefined;
+    try {
+      if (!workspace) {
+        if (broken) return;
+        workspace = made = await this.#executor.prepare(this.#prepareRequest(runId, manifest, bundle));
+      }
+      const signal = AbortSignal.any([this.#stopper.signal, AbortSignal.timeout(this.#diagnosisMs)]);
+      const done = await this.#backends.agent.run({
+        runId, signal, traceparent: traceparent(runId, DIAGNOSER, ending.seq), workspace, agent, input: explainInput(facts, manifest.ticket),
+        schema: DIAGNOSIS_SCHEMA, servers: [], lock: null, gates: [], services: [],
+      });
+      signal.throwIfAborted();
+      const diagnosis = fitted(done.output);
+      if (!diagnosis) throw new Error("the answer has no usable what and fix");
+      await this.store.append(runId, { type: "run.diagnosed", payload: { ...diagnosis, model: agent.model, usage: done.usage } });
+    } catch (error) {
+      this.#warn(`${runId}: no diagnosis was made: ${redact((error as Error)?.message ?? String(error))}`);
+    } finally {
+      if (made) await made.dispose().catch((error: Error) => this.#warn(`${runId}: the diagnosis workspace was not removed: ${error.message}`));
+    }
   }
 
   #lastRef(events: Event[]): string | undefined {

@@ -197,6 +197,24 @@ test("the comment on a failed run's ticket names the step and its error", async 
   assert.match(t.ours().at(-1)!, /^Conveyor's run failed\. Nothing was delivered\.\n\n\*\*What happened\*\*\n\n- The run stopped at "plan"\.\n- The error: Claude Code failed: API Error: 400 prompt is too long\n\n\*\*Possible fix\*\*\n\n- Read the run's events/);
 });
 
+// Intent: CNV-156 - a cause no rule knows is explained by the diagnoser, whose lines the comment shows; it is given redacted facts.
+test("the comment on a run that failed for an unknown cause shows the diagnoser's lines", async () => {
+  const diagnosis = { what: ["The model refused the plan's prompt as too long."], fix: ["Shorten the ticket, then retry the run."] };
+  const token = `ghp_${"a1B2".repeat(9)}`;
+  const t = await played("github", { diagnosis, before: (agent) => { if (agent === "planner") throw new Error(`Claude Code failed at /home/pat/x: ${token} prompt is too long`); } });
+  const run = t.start();
+  await run.tick();
+  await run.tick();
+  assert.equal((await run.runs())[0]!.state, "failed");
+  assert.match(t.ours().at(-1)!, /^Conveyor's run failed\. Nothing was delivered\.\n\n\*\*What happened\*\*\n\n- The model refused the plan's prompt as too long\.\n\n\*\*Possible fix\*\*\n\n- Shorten the ticket, then retry the run\.\n/);
+  assert.equal(t.model.diagnoses.length, 1);
+  const { inputs } = t.model.diagnoses[0]!;
+  assert.equal(inputs.step, "plan");
+  assert.match(inputs.error, /Claude Code failed at …: \[redacted [^\]]+\] prompt is too long/);
+  assert.match(inputs.reason, /"plan"/);
+  assert.doesNotMatch(JSON.stringify(t.model.diagnoses), /\/home\/pat|ghp_/);
+});
+
 // Intent: CNV-155 - every failed or needs-person comment, of new work and of a revision, says what happened and a fix
 // under its headline, and keeps the detail for agents. Hand-made events; no engine runs.
 test("no failed or needs-person comment is only its headline, for new work or a revision", () => {

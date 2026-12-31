@@ -77,5 +77,5 @@ export { acceptChecks, byPoint, CHECK_ROUNDS, countLine, keepChecks, MAX_CHECKS,
 export type { CheckerOutput, CheckFile, CheckLine, CheckResult, Measured, PointLine, Standing, Verdict } from "./checks.ts";
 export { lostBrowser, runChecks, SECOND_LOOK } from "./ticket-checks.ts";
 export type { ChecksDone, ChecksOutput, ChecksRun } from "./ticket-checks.ts";
-export { clean as cleanLine, diagnose, diagnosisLines, factsOf, fallback, LINE_MAX, unpath } from "./diagnosis.ts";
+export { clean as cleanLine, diagnose, DIAGNOSER, DIAGNOSIS_SCHEMA, diagnosisLines, explainInput, factsOf, fallback, fitted, LINE_MAX, OUTPUT_TAIL, ruled, unpath } from "./diagnosis.ts";
 export type { Diagnosis, Facts } from "./diagnosis.ts";
