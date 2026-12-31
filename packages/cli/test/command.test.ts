@@ -2,8 +2,9 @@
 // systemd is played by scripts on PATH; git, npm, the version folders and the command file are real.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { test, type TestContext } from "node:test";
 import { lockPath } from "@conveyor/kernel";
 import { commandFile, install, rollback, uninstall, upgrade, versionDirectory, type ServiceFlags } from "../src/service.ts";
@@ -136,4 +137,42 @@ test("a convey that no install wrote is left as it is", { timeout: 60_000 }, asy
   assert.ok(installed.includes(`command: ${commandFile()} is not from an install, so it is left as it is`), installed.join("\n"));
   await uninstall("conveyor", flags.credentials, false, flags.data);
   assert.equal(readFileSync(commandFile(), "utf8"), "#!/bin/sh\necho theirs\n");
+});
+
+// Intent: CNV-163 - "an upgrade to a version that cannot load the local folder is refused", and the running one is left as it is.
+test("an upgrade to a version that cannot load the service's local factory is refused", { timeout: 60_000 }, async (t) => {
+  const m = machine(t);
+  const flags = m.flags("conveyor");
+  await install(flags, m.from);
+  const local = join(flags.data, "factory");
+  write(local, { "projects/mine.ts": "// a project kept only here\n" });
+  const before = readFileSync(join(flags.data, "service.json"), "utf8");
+  // A version that keeps its factory in the data folder, and whose validate rejects that folder.
+  write(m.source, {
+    "packages/cli/src/local-factory.ts": "\n",
+    "packages/cli/src/conveyor.ts": `if (process.argv.includes(${JSON.stringify(local)})) { console.error("cannot load it"); process.exit(1); }\n`,
+  });
+  const next = commitAll(m.source, "chore: a version that rejects the folder");
+  await assert.rejects(upgrade(flags, undefined, undefined, () => {}), new RegExp(`${next.slice(0, 12)} do not validate in ${local}:\\ncannot load it`));
+  assert.equal(readFileSync(join(flags.data, "service.json"), "utf8"), before);
+  assert.equal(existsSync(versionDirectory(flags.data, next)), false);
+  assert.equal(readFileSync(join(local, "projects", "mine.ts"), "utf8"), "// a project kept only here\n");
+});
+
+// Intent: CNV-163 - "convey project commands without --factory change the service's folder".
+test("convey project without --factory changes the installed service's factory", { timeout: 60_000 }, (t) => {
+  const m = machine(t);
+  const data = join(m.base, "share", "conveyor", "conveyor");
+  write(join(m.base, "config", "systemd", "user"), { "conveyor.service": "[Service]\n" });
+  write(data, { "service.json": JSON.stringify({ source: m.source, factory: null, current: m.commit, previous: null }) });
+  const shipped = fileURLToPath(new URL("../../../factory", import.meta.url));
+  for (const part of ["projects", "environments", "agents", "workflows"]) cpSync(join(shipped, part), join(data, "factory", part), { recursive: true });
+  const { CONVEYOR_HOME: _, FOUNDRY_HOME: __, NODE_TEST_CONTEXT: ___, ...env } = process.env;
+  const cli = fileURLToPath(new URL("../src/conveyor.ts", import.meta.url));
+  const done = spawnSync(process.execPath, [cli, "project", "setup", "shop", "--repo", "../shop"], { cwd: m.base, env, encoding: "utf8" });
+  assert.equal(done.status, 0, done.stdout + done.stderr);
+  assert.match(done.stderr, new RegExp(`changing the installed service's factory: ${join(data, "factory")}`));
+  assert.ok(existsSync(join(data, "factory", "projects", "shop.ts")));
+  assert.ok(existsSync(join(data, "factory", "workflows", "shop", "careful-development.yaml")));
+  assert.equal(existsSync(join(m.base, "factory")), false, "nothing is written where the command ran");
 });

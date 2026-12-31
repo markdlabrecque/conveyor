@@ -3,6 +3,7 @@
 import { readFileSync, readdirSync, lstatSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { JournalStore } from "./journal.ts";
+import { shortVersion } from "./load.ts";
 
 export interface PollHealth {
   project: string;
@@ -59,6 +60,8 @@ export interface HealthFile {
   polls: PollHealth[];
   diskBytes: number | null;
   gitlabToken?: TokenHealth;
+  /** Set while the plain factory folder does not validate: what is wrong, and the saved version used instead. */
+  factory?: { errors: string[]; using: string | null; at: number };
 }
 
 export interface Queue {
@@ -139,5 +142,10 @@ export function healthLine(queued: Queue, health: HealthFile | null, now: number
     for (const t of p.tickets ?? []) parts.push(`${p.project} ${t.ticket}: ${t.error}`);
   }
   if (health?.gitlabToken) parts.push(tokenLine(health.gitlabToken, now));
+  const factory = health?.factory;
+  if (factory) {
+    const more = factory.errors.length > 1 ? ` (+${factory.errors.length - 1} more)` : "";
+    parts.push(`factory folder does not validate; using the last good version ${factory.using ? shortVersion(factory.using) : "(none)"}: ${factory.errors[0] ?? "unknown error"}${more}`);
+  }
   return parts.join("; ");
 }

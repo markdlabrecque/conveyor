@@ -10,8 +10,8 @@ import {
   benchDefinitions, ceiling, checkCases, formatChecks, formatRolePlan, formatRoleReport, formatRoleScores, loadSuite, pinStarts, planRole, roleScores, runRole, startsFor, planRoleBench, runRoleBench, compareBench, describePlan, formatCeiling, formatComparison, formatScores, formatTrials, keepReadme, lastingPlaces, loadCases, loadReviewSet, parseModelFlags, pendingReviews, pinCases, reviewSetDir, writeRealStarts, reviewStep, runBench, runReviewBench, savedResults, savedReviews, scoreModel, withModels,
 } from "@conveyor/bench";
 import {
-  acquire, addLinks, answerWaiting, diagnose, diagnosisLines, LINKS_RUN, openLinks, removeLinks, UNDER_WAY_NOTE, underWay, type Link, Artifacts, checkProject, MERGED_LOOKED_AT, clean as cleanUp, compare, diskUsed, durationMs, Engine, formatCheck, formatMetric, gateLimitMs, GROUPS, healthLine, loadDefinitions, lockPath, LocalExecutor, migrateTickets,
-  DEFAULT_CONCURRENCY, parseAllowHost, parseSince, parseTicket, queue, readHealth, type TokenHealth, replay, repoPath, Scheduler, SqliteJournal, standing, stats, byEitherName, dropEnv, factoryHolder, namedEnv, namedFolder, validate, ValidationError, VERSION, workflowOf, writeHealth,
+  acquire, holdFactory, addLinks, answerWaiting, diagnose, diagnosisLines, LINKS_RUN, openLinks, removeLinks, UNDER_WAY_NOTE, underWay, type Link, Artifacts, checkProject, MERGED_LOOKED_AT, clean as cleanUp, compare, diskUsed, durationMs, Engine, formatCheck, formatMetric, gateLimitMs, GROUPS, healthLine, LastGood, loadDefinitions, lockPath, LocalExecutor, migrateTickets,
+  DEFAULT_CONCURRENCY, parseAllowHost, parseSince, parseTicket, queue, readHealth, type TokenHealth, replay, repoPath, Scheduler, SqliteJournal, standing, stats, byEitherName, dropEnv, factoryHolder, namedEnv, namedFolder, validate, ValidationError, VERSION, watchesFolder, workflowOf, writeHealth, type FactoryProblem, type Loaded,
   factoryFolder, isPlainFactory, shortVersion, type Executor, type Group, type PollHealth, type Project, type Workflow,
 } from "@conveyor/kernel";
 import { McpSteps, writeLock } from "@conveyor/mcp-steps";
@@ -23,6 +23,7 @@ import { viewHandler } from "@conveyor/web";
 import { connect } from "./github-connect.ts";
 import { setupProject } from "./project-setup.ts";
 import { leftForAnother, mergedBasesReader, signIn, type Credentials } from "./sign-in.ts";
+import { confirmFill, discardUnconfirmed, localFactory, namedFactory, serveFactory } from "./local-factory.ts";
 import * as service from "./service.ts";
 import { installSkill } from "./skill.ts";
 import { renewToken, TokenWatch } from "./token-renewal.ts";
@@ -90,7 +91,9 @@ const USAGE = `convey <command> [options]
   project setup <id> --repo <path> [--environment <id>] [--branch <b>]
                                        writes factory/projects/<id>.ts and copies the default careful and quick
                                        workflows into factory/workflows/<id>/ as YAML, the project's own to edit;
-                                       a plain folder gets projects/ and workflows/<id>/ at its top; never overwrites a file
+                                       a plain folder gets projects/ and workflows/<id>/ at its top; never overwrites a file.
+                                       project commands without --factory, --data or CONVEYOR_HOME change the installed
+                                       service's factory, <data>/factory
   status                               the service's last poll per project, its errors, queue and disk used
   clean [--workspaces 14d] [--artifacts 90d] [--images 30d] [--dry-run]
                                        removes what Conveyor made and no longer needs; never the journal or a run not ended
@@ -101,10 +104,14 @@ const USAGE = `convey <command> [options]
                                        inside a git worktree unless --force; --move-existing moves the checkout's .conveyor there
                                        --port <n> is the port it serves on (default 4680; 0 takes a free one at each start)
                                        --allow-host <name|none> is serve's; install, upgrade and rollback keep the one set before
+                                       Its factory is <data>/factory, filled at the first start from the factory it ran before (a
+                                       fresh install: the copy's own), never overwritten; --factory names another, kept by later installs
   service upgrade [--to <commit>] [--source <checkout>]
                                        validates the new copy, backs up the journal, stops (steps finish or checkpoint), switches,
-                                       checks health, and goes back by itself when it does not start; keeps the last two versions
-  service rollback                     the same switch, to the previous version
+                                       checks health, and goes back by itself when it does not start; keeps the last two versions.
+                                       A version that cannot load <data>/factory is refused
+  service rollback                     the same switch, to the previous version; leaves <data>/factory as it is, and is refused
+                                       when that version reads plain folders but cannot load it
   github connect [--app-name <n>] [--organization <org>]
                                        registers Conveyor's GitHub App (manifest flow on a loopback address) and keeps its
                                        id and key as encrypted credentials; then install the app on the repositories
@@ -127,7 +134,7 @@ const USAGE = `convey <command> [options]
                                        that reached its own limit goes on from its files; --from <step> starts it over
 
   --factory <dir>        git repository holding factory/, or a plain factory folder with projects/, agents/... at its top
-                         (default: the current directory). A plain folder is read as it is; each run saves the version it
+                         (default: the current directory; for project commands, the installed service's <data>/factory). A plain folder is read as it is; each run saves the version it
                          used in <data>/factories/, and --commit and --definitions take that id (folder-…) or a unique start of it
   --data <dir>           journal, artifacts and workspaces (default: CONVEYOR_HOME, or <factory>/.conveyor; the service: $XDG_DATA_HOME/conveyor/<name>,
                          which stats, replay, gate list, link, unlink, links and status read too when a service of that --name is installed)
@@ -158,7 +165,7 @@ const { values: flags, positionals } = parseArgs({
   },
 });
 
-const root = resolve(flags.factory ?? ".");
+const named = resolve(flags.factory ?? ".");
 // The service keeps its data outside every checkout. `status` finds it when this name has a service installed.
 const askedName = flags.name ?? service.defaultName();
 const serviceName = /^[a-z][a-z0-9-]{0,62}$/.test(askedName) ? askedName : "conveyor";
@@ -167,9 +174,15 @@ const serviceData = service.dataDirectory(serviceName);
 // start, change or remove a run keep to the checkout's folder.
 const readsRuns = ["stats", "replay", "link", "unlink", "links"].includes(positionals[0] ?? "") || (positionals[0] === "gate" && positionals[1] === "list");
 const readsService = !flags.help && flags.data === undefined && namedEnv("HOME") === undefined && readsRuns && service.isInstalled(serviceName);
+// `convey project` without --factory changes the installed service's own factory, with its data.
+const editsService = !flags.help && positionals[0] === "project" && flags.factory === undefined && flags.data === undefined && namedEnv("HOME") === undefined && service.isInstalled(serviceName);
 const dataDir = resolve(flags.data ?? namedEnv("HOME")
-  ?? (positionals[0] === "service" || readsService || (positionals[0] === "status" && service.readState(serviceData)) ? serviceData : namedFolder(root, ".")));
+  ?? (positionals[0] === "service" || readsService || editsService || (positionals[0] === "status" && service.readState(serviceData)) ? serviceData : namedFolder(named, ".")));
 if (readsService) console.error(`reading the installed service's data: ${dataDir} (--data names another folder)`);
+// The service's unit names a copy of Conveyor in its versions folder, which means its factory in <data>/factory.
+const serving = positionals[0] === "serve" && !flags.stdio && !flags.help ? serveFactory(named, dataDir) : null;
+const root = serving?.root ?? (editsService ? namedFactory(serviceData, service.readState(serviceData)?.factory) ?? localFactory(serviceData) : named);
+if (editsService) console.error(`changing the installed service's factory: ${root} (--factory names another)`);
 const source = { ...(flags.commit && { commit: flags.commit }), ...(flags.dirty && { dirty: true }), data: dataDir };
 const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
 const mcp = new McpSteps({ cwd: root });
@@ -683,8 +696,42 @@ async function serveCommand(): Promise<void> {
     if (flags.demo) throw new Error("--demo does not go with --stdio");
   }
   const allowHost = flags.stdio ? null : parseAllowHost(flags["allow-host"] ?? namedEnv("ALLOW_HOST"));
-  // Only one process polls a factory: a second would start a second run of every ticket.
-  const release = flags.stdio ? () => {} : acquire(lockPath(root), root, dataDir);
+  // Only one process polls a factory: a second would start a second run of every ticket. The copy the unit names is
+  // held too, so the health check and status of an older `convey` find this process.
+  const releaseRoot = flags.stdio ? () => {} : acquire(lockPath(root), root, dataDir);
+  let releaseAlias = () => {};
+  // A plain folder is reloaded when it changes; while it does not validate, the last good version stays in use.
+  let flush = () => {};
+  const factory = flags.stdio || !watchesFolder(root) ? null : new LastGood({
+    root, dataDir, check: (definitions) => mcp.check(Object.values(definitions.mcp), definitions.lock),
+    onProblem: (problem) => {
+      warn(problem ? `factory: does not validate, using ${problem.using}: ${problem.errors.join("; ")}` : "factory: valid again");
+      flush();
+    },
+  });
+  const current = factory ? () => factory.current() : undefined;
+  try {
+    if (serving?.alias) releaseAlias = holdFactory(lockPath(serving.alias), serving.alias, dataDir);
+    if (serving?.filled) {
+      // A first fill this version cannot load fails the start, so the switch goes back, and the next try fills again.
+      const { definitions } = await loadDefinitions(root);
+      const errors = [...validate(definitions), ...(await mcp.check(Object.values(definitions.mcp), definitions.lock))];
+      if (errors.length) throw new ValidationError(errors);
+    }
+    // A broken folder with no last good version fails the start.
+    await factory?.current();
+  } catch (error) {
+    releaseAlias();
+    releaseRoot();
+    if (serving?.filled) discardUnconfirmed(root);
+    throw error;
+  }
+  const release = () => {
+    releaseAlias();
+    releaseRoot();
+  };
+  // A first fill that has run for a minute is kept from now on.
+  if (serving?.filled) setTimeout(() => confirmFill(root), 60_000).unref();
   await backupBeforeUpgrade();
   if (!flags.stdio) {
     // A skill that cannot be written never stops the service.
@@ -698,7 +745,7 @@ async function serveCommand(): Promise<void> {
   const conveyor = engine();
   const served = server.conveyor({
     engine: conveyor, root, concurrency: concurrency(), ...(dailyCap() !== undefined && { dailyCapUsd: dailyCap()! }),
-    check: (definitions) => mcp.check(Object.values(definitions.mcp), definitions.lock),
+    check: (definitions) => mcp.check(Object.values(definitions.mcp), definitions.lock), ...(current && { current }),
   });
   // A server that was killed may have left containers; they go now, not at the first run.
   await served.engine.start();
@@ -711,14 +758,14 @@ async function serveCommand(): Promise<void> {
   const ask = askService({
     source: {
       store: new SqliteJournal(join(dataDir, "journal.sqlite"), Date.now, { readOnly: true }),
-      artifacts: new Artifacts(dataDir), dataDir, root, ...(dailyCap() !== undefined && { dailyCapUsd: dailyCap()! }),
+      artifacts: new Artifacts(dataDir), dataDir, root, ...(current && { definitions: current }), ...(dailyCap() !== undefined && { dailyCapUsd: dailyCap()! }),
     },
     sandbox: docker(), warn, ...(allowHost && { allowHost }),
   });
   await ask.start();
   let intake: Intake | null = null;
   const view = viewHandler({
-    dataDir, factory: root, gitlabUrl: gitlabServer, ...(allowHost && { allowHost }), demo: flags.demo === true,
+    dataDir, factory: root, gitlabUrl: gitlabServer, ...(allowHost && { allowHost }), demo: flags.demo === true, ...(current && { definitions: current }),
     // The intake starts after the page does, and holds who may approve what.
     approvals: {
       offer: async (runId, identity) => intake?.pageOffer(runId, identity) ?? null,
@@ -734,13 +781,17 @@ async function serveCommand(): Promise<void> {
   const loaded = Object.keys(service.CREDENTIALS).filter((name) => fromFile(name));
   if (loaded.length) console.log(`credentials: ${loaded.join(", ")}`);
   console.log(`bearer token: ${given ? "from the environment or a credential" : path}`);
+  console.log(`factory: ${serving?.filled ? `${root}, filled now; it is never overwritten` : root}`);
   if (allowHost) console.log(`the web page also answers to: https://${allowHost}`);
   if (flags.demo) console.log("demo: the page shows made-up tickets; the intake and unfinished runs are not started");
 
   let diskBytes: number | null = null;
   let polls: PollHealth[] = [];
   let tokenHealth: TokenHealth | undefined;
-  const flush = () => writeHealth(dataDir, { pid: process.pid, writtenAt: Date.now(), polls, diskBytes, ...(tokenHealth && { gitlabToken: tokenHealth }) });
+  flush = () => {
+    const problem: FactoryProblem | null = factory?.problem() ?? null;
+    writeHealth(dataDir, { pid: process.pid, writtenAt: Date.now(), polls, diskBytes, ...(tokenHealth && { gitlabToken: tokenHealth }), ...(problem && { factory: problem }) });
+  };
   const measure = () => { diskBytes = diskUsed(dataDir); flush(); };
   measure();
   const timers = [setInterval(measure, 5 * 60_000)];
@@ -759,6 +810,8 @@ async function serveCommand(): Promise<void> {
         await intake?.stop();
         await conveyor.stop(stopLimitMs());
         listening.close();
+        // A first fill stopped before it was confirmed is filled again at the next start.
+        if (serving?.filled) discardUnconfirmed(root);
         release();
         console.log("stopped");
         process.exit(0);
@@ -782,7 +835,7 @@ async function serveCommand(): Promise<void> {
   }
 
   // In demo mode nothing real starts: no intake, and no unfinished run goes on.
-  if (!flags.demo) intake = await poll(served, (health) => { polls = health; flush(); }, () => stopping);
+  if (!flags.demo && !stopping) intake = poll(served, (health) => { polls = health; flush(); }, current);
   if (stopping) return;
 
   if (gitlabToken && !flags.demo) {
@@ -814,36 +867,33 @@ async function serveCommand(): Promise<void> {
   timers.push(setInterval(() => void daily(), 24 * 3_600_000));
 }
 
-/** Watches the GitHub and GitLab projects of the committed definitions, when there is a token for them. */
-async function poll(served: { engine: Engine; scheduler: Scheduler }, onHealth: (health: PollHealth[]) => void, stopping: () => boolean): Promise<Intake | null> {
-  const loaded = await loadDefinitions(root).catch((error) => void warn(`no intake: ${(error as Error).message}`));
-  if (stopping()) return null;
-  const projects = Object.values(loaded?.definitions.projects ?? {});
-  const access = projects.map((project) => ({ project, ...signIn(project, credentials) }));
-  const unwatched = new Map<string, string[]>();
-  for (const { project, hosted, tracker, reason } of access) {
-    if (hosted && !tracker && !project.paused) unwatched.set(reason!, [...(unwatched.get(reason!) ?? []), project.id]);
-  }
-  for (const [reason, ids] of unwatched) warn(`no intake for ${ids.join(", ")}: ${reason}`);
-  const watched = access.filter((a) => a.tracker);
-  if (!watched.length) return null;
+/**
+ * Watches the GitHub and GitLab projects of the current definitions that it has a token for. It reads them again at
+ * every poll, so a project added later is watched, and warned about once when it cannot be.
+ */
+function poll(served: { engine: Engine; scheduler: Scheduler }, onHealth: (health: PollHealth[]) => void, current?: () => Promise<Loaded>): Intake {
+  const told = new Set<string>();
+  const once = (key: string, say: () => void) => {
+    if (!told.has(key)) told.add(key), say();
+  };
   const intake = new Intake({
     engine: served.engine,
     scheduler: served.scheduler,
     root,
+    ...(current && { definitions: current }),
     tracker: (project) => {
-      const { tracker } = signIn(project, credentials);
-      return tracker && { source: tracker.tickets(), forge: tracker.forge(), label: tracker.label };
+      const where = signIn(project, credentials);
+      if (where.hosted && !where.tracker && !project.paused) once(`unwatched ${project.id} ${where.reason}`, () => warn(`no intake for ${project.id}: ${where.reason}`));
+      if (!where.tracker) return null;
+      const tickets = where.ticketRepository !== where.repository ? ` (tickets in ${where.ticketRepository})` : "";
+      once(`watched ${project.id} ${where.repository}${tickets} ${where.label}`, () => console.log(`intake: ${where.repository}${tickets}, label ${where.label}`));
+      return { source: where.tracker.tickets(), forge: where.tracker.forge(), label: where.tracker.label };
     },
     owns: (id, project) => projectTicketNumber(id, project) !== null,
     onHealth,
     warn,
   });
   intake.start();
-  for (const where of watched) {
-    const tickets = where.ticketRepository !== where.repository ? ` (tickets in ${where.ticketRepository})` : "";
-    console.log(`intake: ${where.repository}${tickets}, label ${where.label}`);
-  }
   return intake;
 }
 
@@ -861,6 +911,7 @@ async function statusCommand(): Promise<number> {
   for (const p of health?.polls ?? []) {
     if (p.lastError) console.log(`  ${p.project}: last error: ${p.lastError}${p.nextPollAt ? ` (next try ${new Date(p.nextPollAt).toISOString()})` : ""}`);
   }
+  for (const error of health?.factory?.errors ?? []) console.log(`  factory: ${error}`);
   return holder ? 0 : 3;
 }
 
@@ -1029,6 +1080,7 @@ async function main(): Promise<number> {
       return 1;
     }
     case "project": {
+      if (editsService && !existsSync(root)) throw new Error(`the installed service's factory ${root} does not exist yet: it is filled at the service's first start or upgrade (or name one with --factory)`);
       if (first === "setup" && second) {
         if (!flags.repo) throw new Error("project setup <id> --repo <path>");
         const done = await setupProject({ root, id: second, repo: flags.repo,

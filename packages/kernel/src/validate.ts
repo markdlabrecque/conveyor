@@ -532,12 +532,12 @@ function validateSite(at: string, site: unknown): string[] {
   const s = site as Record<string, unknown>;
   const errors: string[] = [];
   for (const key of Object.keys(s)) if (!["cms", "docroot", "tablePrefix", "snapshot"].includes(key)) errors.push(`${at}: site has no setting "${key}"`);
-  if (s.cms !== "wordpress") errors.push(`${at}: site.cms is "wordpress", the only CMS for now`);
+  if (s.cms !== "wordpress" && s.cms !== "drupal") errors.push(`${at}: site.cms is "wordpress" or "drupal"`);
   const docroot = s.docroot;
   if (typeof docroot !== "string" || !docroot || docroot.startsWith("/") || docroot.split("/").includes("..")) {
     errors.push(`${at}: site.docroot must be a folder inside the repository, such as "." or "web"`);
   }
-  if (s.tablePrefix !== undefined && (typeof s.tablePrefix !== "string" || !/^[A-Za-z0-9_]{1,20}$/.test(s.tablePrefix))) {
+  if (s.tablePrefix !== undefined && (typeof s.tablePrefix !== "string" || !/^[A-Za-z0-9_]{1,20}$/.test(s.tablePrefix)) && !(s.cms === "drupal" && s.tablePrefix === "")) {
     errors.push(`${at}: site.tablePrefix must be 1 to 20 letters, digits or underscores, such as "wp_"`);
   }
   if (s.snapshot !== undefined && (typeof s.snapshot !== "string" || !s.snapshot.startsWith("/"))) errors.push(`${at}: site.snapshot must be an absolute folder`);

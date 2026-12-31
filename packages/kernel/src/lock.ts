@@ -73,6 +73,13 @@ export function acquire(path: string, factory: string, data: string): () => void
   }
 }
 
+/** Takes only a factory's lock, for a second name of what this process serves; the returned function releases it. */
+export function holdFactory(path: string, factory: string, data: string): () => void {
+  const other = readHolder(renamedLock(path));
+  if (other) throw new LockHeld(other);
+  return take(path, { pid: process.pid, start: processStart(process.pid), since: Date.now(), factory: realpathSync(factory), data }, "factory");
+}
+
 function take(path: string, me: Holder, held: "factory" | "data folder"): () => void {
   mkdirSync(join(path, ".."), { recursive: true, mode: 0o700 });
   const mine = `${path}.${process.pid}`;

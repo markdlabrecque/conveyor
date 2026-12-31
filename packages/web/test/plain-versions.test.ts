@@ -2,9 +2,10 @@
 // versions are shown and compared like commits, numbered by when each was first saved, with the files that differ; the
 // page asks git for nothing when the factory is a plain folder.
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { cpSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
+import { LastGood } from "@conveyor/kernel";
 import { serveView } from "@conveyor/web";
 import { plainVersions, sandbox } from "../../kernel/test/support.ts";
 
@@ -64,4 +65,22 @@ test("the metrics page numbers saved versions by when each was first saved and c
 test("the workflows tab lists the plain folder's projects without git", async () => {
   const listed = await get("/api/workflows");
   assert.ok(listed.projects.some((p: { id: string }) => p.id === "greeter"), JSON.stringify(listed));
+});
+
+// Intent: CNV-176 - the service's page lists workflows from the last good version it was given, not the broken files.
+test("the workflows tab lists from the definitions it is given while the folder is broken", async () => {
+  const plain = join(box.base, "watched");
+  cpSync(made.plain, plain, { recursive: true });
+  const factory = new LastGood({ root: plain, dataDir: box.data });
+  await factory.current();
+  writeFileSync(join(plain, "projects/greeter.ts"), "export default {{ broken");
+  const given = await serveView({ dataDir: box.data, factory: plain, definitions: () => factory.current() });
+  try {
+    const listed = await (await fetch(new URL("/api/workflows", given.url))).json() as any;
+    assert.ok(listed.projects.some((p: { id: string }) => p.id === "greeter"), JSON.stringify(listed));
+    assert.match(factory.problem()!.errors.join("\n"), /greeter\.ts/);
+  } finally {
+    given.server.closeAllConnections();
+    given.server.close();
+  }
 });

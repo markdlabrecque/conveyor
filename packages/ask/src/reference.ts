@@ -72,7 +72,11 @@ export async function guide({ section }: { section?: string }): Promise<string> 
 const cache = new Map<string, Definitions>();
 
 /** The definitions of the factory's last commit, or of a plain folder as it is now; never of a version a caller names. */
-async function committed(root: string, data: string): Promise<{ definitions: Definitions; commit: string }> {
+async function committed(root: string, data: string, given?: Source["definitions"]): Promise<{ definitions: Definitions; commit: string }> {
+  if (given) {
+    const loaded = await given();
+    return { definitions: loaded.definitions, commit: loaded.commit ?? "" };
+  }
   const head = await factoryVersion(root);
   const key = `${root} ${head}`;
   let definitions = cache.get(key);
@@ -85,7 +89,7 @@ const stepsOf = (workflow: Workflow) => Object.entries(workflow.steps)
   .map(([id, step]) => `${id} (${step.kind}${step.kind === "agent" ? ` ${step.agent.name}` : ""}${step.timeout ? `, ${step.timeout}` : ""})`).join(", ");
 
 export async function settings(source: Source, { project }: { project?: string }): Promise<string> {
-  const { definitions, commit } = await committed(source.root, source.dataDir);
+  const { definitions, commit } = await committed(source.root, source.dataDir, source.definitions);
   const projects = sorted(definitions.projects);
   const found = project ? byEitherName(definitions.projects, project) : undefined;
   if (project && !found) {

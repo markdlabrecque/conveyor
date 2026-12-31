@@ -287,3 +287,55 @@ test("a service stopped while its credentials are being read starts again", { sk
   await serves("a stop in its first second");
   assert.equal(sh("systemctl", ["--user", "show", `${name}.service`, "--property=NRestarts", "--value"]).stdout.trim(), "0", "it started the first time");
 });
+
+// Intent: CNV-163 - upgrading Conveyor can no longer drop a project. With no --factory the service keeps its factory in
+// <data>/factory: a project the new version lacks stays, a second upgrade leaves local edits alone, and a version that
+// cannot load the folder is refused.
+test("the service's local factory keeps a project through upgrades, keeps edits, and refuses a version that rejects it", { skip: !available && "no systemd user manager", timeout: 400_000 }, async (t) => {
+  const box = sandbox();
+  const source = scratchSource();
+  const name = `conveyor-test-${Math.random().toString(36).slice(2, 8)}`;
+  const flags = ["--name", name, "--data", box.data, "--executor", "local", "--credentials", join(box.base, "credentials"), "--stop-seconds", "3", "--port", "0"];
+  const conveyor = (...args: string[]) => sh(process.execPath, [CLI, ...args, ...flags]);
+  t.after(() => {
+    conveyor("service", "uninstall", "--purge-credentials");
+    rmSync(source.dir, { recursive: true, force: true });
+  });
+  const extra = join(box.data, "factory", "projects", "extra.ts");
+  const head = () => execFileSync("git", ["rev-parse", "HEAD"], { cwd: source.dir, encoding: "utf8" }).trim().slice(0, 12);
+  const serves = async (commit: string) => {
+    const end = Date.now() + 40_000;
+    while (/^commit: (\w+)$/m.exec(conveyor("status").stdout)?.[1] !== commit) {
+      assert.ok(Date.now() < end, `the service does not serve ${commit}: ${sh("journalctl", ["--user", "--unit", `${name}.service`, "--no-pager", "--output", "cat"]).stdout}`);
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  };
+  writeFileSync(join(source.dir, "factory", "projects", "extra.ts"), readFileSync(join(source.dir, "factory", "projects", "sample.ts"), "utf8").replace('project("sample", {', 'project("extra", {\n  ticketPrefix: "EXT",'));
+  execFileSync("git", ["-C", source.dir, "add", "--all"]);
+  execFileSync("git", ["-C", source.dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "-m", "chore: an extra project"]);
+  const first = head();
+  const installed = conveyor("service", "install", "--source", source.dir);
+  assert.equal(installed.status, 0, installed.stderr + installed.stdout);
+  await serves(first);
+  assert.ok(existsSync(extra), "the first start fills the folder");
+  assert.match(conveyor("status").stdout, new RegExp(`^factory: ${join(box.data, "factory")}$`, "m"));
+
+  rmSync(join(source.dir, "factory", "projects", "extra.ts"));
+  const second = source.change("README.md", (text) => `${text}\nWithout the extra project.\n`, "chore: drop the extra project");
+  assert.equal(conveyor("service", "upgrade", "--source", source.dir).status, 0);
+  await serves(second.slice(0, 12));
+  assert.ok(existsSync(extra), "the project the new version lacks is still there");
+
+  writeFileSync(extra, `${readFileSync(extra, "utf8")}// edited here\n`);
+  const third = source.change("README.md", (text) => `${text}\nA third version.\n`, "docs: third");
+  assert.equal(conveyor("service", "upgrade", "--source", source.dir).status, 0);
+  await serves(third.slice(0, 12));
+  assert.match(readFileSync(extra, "utf8"), /\/\/ edited here\n$/, "a second upgrade leaves local edits as they are");
+
+  source.change("packages/cli/src/conveyor.ts", (text) => text.replace('case "validate": {', 'case "validate": {\n      if (isPlainFactory(root)) throw new Error("rejects plain folders on purpose");'), "fix: reject plain folders");
+  const refused = conveyor("service", "upgrade", "--source", source.dir);
+  assert.notEqual(refused.status, 0, refused.stdout);
+  assert.match(refused.stderr + refused.stdout, /do not validate in .*rejects plain folders on purpose/s);
+  await serves(third.slice(0, 12));
+  assert.match(readFileSync(extra, "utf8"), /\/\/ edited here\n$/);
+});

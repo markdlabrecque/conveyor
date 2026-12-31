@@ -79,3 +79,11 @@ test("it lists each repair with its kind, old and new value and why, and the fil
   assert.match(text, /\*\*Repairs\*\*\n\n- constraint-changed `php-http\/client`: `\^1\.0` → `\^1\.4`: 1\.4 satisfies shop 2\.9\.1\.\n/);
   assert.match(text, /\*\*Files the repair changed\*\*\n\n- `composer\.json`/);
 });
+
+// CNV-140 - a Drupal update lists the exported configuration it changed.
+test("it lists the configuration files a Drupal update changed, and no section when there are none", () => {
+  const changed = vendorText("run-4", { id: "CNV-203" }, { ...input, inputs: { update: { ...madeUpResult, configChanges: ["config/sync/views.view.x.yml"] }, risk: madeUpRisk } } as unknown as { [k: string]: Json });
+  assert.match(changed, /\*\*Configuration changes\*\*\n\n- `config\/sync\/views\.view\.x\.yml`/);
+  const none = vendorText("run-5", { id: "CNV-204" }, { ...input, inputs: { update: { ...madeUpResult, configChanges: [] }, risk: madeUpRisk } } as unknown as { [k: string]: Json });
+  assert.doesNotMatch(none, /Configuration changes/);
+});

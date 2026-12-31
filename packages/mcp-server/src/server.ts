@@ -34,7 +34,7 @@ function traceparentOf(context: ServerContext): string | undefined {
   return parseTraceparent(value) ? (value as string) : undefined;
 }
 
-export function createServer({ engine, root, scheduler, check }: Conveyor): McpServer {
+export function createServer({ engine, root, scheduler, check, current }: Conveyor): McpServer {
   const server = new McpServer({ name: "conveyor", version: VERSION }, {
     instructions:
       "Conveyor runs tickets through fixed workflows. Start a run with run_start, then poll run_events with the last seq you saw "
@@ -64,8 +64,11 @@ export function createServer({ engine, root, scheduler, check }: Conveyor): McpS
     return run;
   }
 
+  /** A named version, or else the service's current definitions: its folder's last good version when it watches one. */
+  const load = (commit?: string) => !commit && current ? current() : loadDefinitions(root, { ...(commit && { commit }), data: engine.dataDir });
+
   async function definitions(commit?: string): Promise<{ definitions: Definitions; commit: string }> {
-    const loaded = await loadDefinitions(root, { ...(commit && { commit }), data: engine.dataDir });
+    const loaded = await load(commit);
     return { definitions: loaded.definitions, commit: loaded.commit! };
   }
 
@@ -113,7 +116,7 @@ export function createServer({ engine, root, scheduler, check }: Conveyor): McpS
     }, ["project", "ticket"]),
     false,
     async (args, context) => {
-      const loaded = await loadDefinitions(root, { ...(args.commit && { commit: args.commit }), data: engine.dataDir });
+      const loaded = await load(args.commit);
       const traceparent = traceparentOf(context);
       const runId = await engine.createRun({ loaded, root, project: args.project, ticket: args.ticket as Ticket, ...(traceparent && { traceparent }) });
       scheduler.submit(runId);
@@ -334,7 +337,8 @@ export function createServer({ engine, root, scheduler, check }: Conveyor): McpS
     "Check factory/ at a commit, and list every error. It runs the definition files of that commit, so name only commits you trust.",
     object({ commit: COMMIT }), true,
     async (args) => {
-      const loaded = await definitions(args.commit);
+      // The files as they are now, not the last good version the service runs with.
+      const loaded = await loadDefinitions(root, { ...(args.commit && { commit: args.commit }), data: engine.dataDir });
       const errors = [...validate(loaded.definitions), ...(await check(loaded.definitions))];
       return { valid: !errors.length, commit: loaded.commit, errors };
     },
@@ -379,7 +383,7 @@ export function createServer({ engine, root, scheduler, check }: Conveyor): McpS
   );
 
   // The read-only tools for questions about Conveyor, which answer in short text.
-  for (const ask of askTools({ store: engine.store, artifacts: engine.artifacts, dataDir: engine.dataDir, root, ...(scheduler.dailyCapUsd !== undefined && { dailyCapUsd: scheduler.dailyCapUsd }) })) {
+  for (const ask of askTools({ store: engine.store, artifacts: engine.artifacts, dataDir: engine.dataDir, root, ...(current && { definitions: current }), ...(scheduler.dailyCapUsd !== undefined && { dailyCapUsd: scheduler.dailyCapUsd }) })) {
     server.registerTool(
       ask.name,
       { description: ask.description, inputSchema: fromJsonSchema<{ [key: string]: unknown }>(ask.inputSchema as never), annotations: { readOnlyHint: true } },

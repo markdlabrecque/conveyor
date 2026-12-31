@@ -17,6 +17,8 @@ export interface SiteLoad {
   /** The site's root inside the repository, without a leading "./": "." or "web". */
   docroot: string;
   tablePrefix: string;
+  /** Set for a Drupal site only; WordPress otherwise. */
+  cms?: "wordpress" | "drupal";
   /** Starts the web server in the background, from the repository root, with SITE_ROOT set to the docroot. */
   serve: string;
   database: SiteDatabase;
@@ -28,6 +30,7 @@ export function siteLoadOf(project: Project, environment: Environment, env: Node
   if (!site || !environment.site) return null;
   return {
     snapshot: site.snapshot, docroot: posix.normalize(site.docroot).replace(/\/+$/, ""), tablePrefix: site.tablePrefix,
+    ...(site.cms === "drupal" && { cms: "drupal" as const }),
     serve: environment.site.serve, database: { ...environment.site.database },
   };
 }
@@ -74,10 +77,53 @@ export function wpConfig(load: SiteLoad): string {
   ].join("\n");
 }
 
+/**
+ * The config sync directory a tracked Drupal settings.php sets, as the PHP expression it is written with, or null when it
+ * sets none. Only quoted strings, `$app_root`, `$site_path`, `DRUPAL_ROOT` and `__DIR__` joined by dots are taken.
+ */
+export function configSyncOf(text: string): string | null {
+  // Comments go first, strings kept whole: Drupal's scaffolded settings.php shows the line commented out above the real one.
+  const code = text.replace(/('(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*")|\/\*[\s\S]*?\*\/|(?:\/\/|#).*/g, "$1");
+  // The last assignment is the one PHP would keep.
+  const value = [...code.matchAll(/\$settings\[\s*['"]config_sync_directory['"]\s*\]\s*=\s*([^;]+);/g)].at(-1)?.[1]?.trim();
+  if (!value) return null;
+  const rest = value.replace(/'[^'\\]*'|"[^"\\$]*"|\$app_root|\$site_path|DRUPAL_ROOT|__DIR__|\.|\s/g, "");
+  return rest ? null : value;
+}
+
+/**
+ * The run's own Drupal settings, written at <docroot>/sites/default/settings.php. Production's is never used, nor its
+ * settings.local.php: its hosts, salt and caches stay out of the run. Mail is collected, never sent; automatic cron is off.
+ * `syncDir` is configSyncOf's expression.
+ */
+export function drupalSettings(load: SiteLoad, syncDir: string | null): string {
+  const { database: db } = load;
+  const host = new URL(SITE_URL).hostname.replaceAll(".", "\\.");
+  return [
+    "<?php",
+    "// Written by Conveyor for this run's copy of the site. It is never committed.",
+    "$databases['default']['default'] = [",
+    `  'driver' => 'mysql', 'database' => ${php(db.name)}, 'username' => ${php(db.user)}, 'password' => ${php(db.password)},`,
+    `  'host' => ${php(db.host)}, 'port' => '3306', 'prefix' => ${php(load.tablePrefix)}, 'collation' => 'utf8mb4_general_ci',`,
+    "];",
+    `$settings['hash_salt'] = ${php(randomBytes(48).toString("base64"))};`,
+    ...(syncDir ? [`$settings['config_sync_directory'] = ${syncDir};`] : []),
+    `$settings['trusted_host_patterns'] = ['^${host}$', '^127\\.0\\.0\\.1$'];`,
+    "$settings['update_free_access'] = FALSE;",
+    "$settings['file_public_path'] = 'sites/default/files';",
+    "if (file_exists($app_root . '/' . $site_path . '/services.yml')) $settings['container_yamls'][] = $app_root . '/' . $site_path . '/services.yml';",
+    "// No mail leaves the run: it is collected in state. Automatic cron never runs.",
+    "$config['system.mail']['interface']['default'] = 'test_mail_collector';",
+    "$config['automated_cron.settings']['interval'] = 0;",
+    "",
+  ].join("\n");
+}
+
 /** The site's paths that no checkpoint commit and no package cache holds, as lines of .git/info/exclude. */
-export function siteExcludes(docroot: string): string[] {
+export function siteExcludes(docroot: string, cms: "wordpress" | "drupal" = "wordpress"): string[] {
   const root = posix.normalize(docroot).replace(/\/+$/, "");
-  return ["wp-config.php", "wp-content/uploads/", "wp-content/cache/"].map((path) => `/${inRoot(root, path)}`);
+  const paths = cms === "drupal" ? ["sites/default/settings.php", "sites/default/files/"] : ["wp-config.php", "wp-content/uploads/", "wp-content/cache/"];
+  return paths.map((path) => `/${inRoot(root, path)}`);
 }
 
 /**
