@@ -77,4 +77,6 @@ export default project("seymour", {
     unmet: "open",
   },
   workflow: "ticket-to-merge-request-browser",
+  // The browser workflow already waits for a person to approve every plan; careful-development would only drop the pictures.
+  labels: { "conveyor:careful": "ticket-to-merge-request-browser" },
 });
