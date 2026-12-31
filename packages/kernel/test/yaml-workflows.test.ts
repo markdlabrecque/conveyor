@@ -18,7 +18,7 @@ test("the shipped workflows are all YAML, load without errors and validate", asy
   assert.deepEqual(validate(definitions), []);
   assert.deepEqual(Object.keys(definitions.workflows).sort(), [
     "careful-development", "quick-merge-request", "revise-and-merge-base", "revise-and-merge-base-browser", "revise-catch-up",
-    "revise-merge-request", "revise-merge-request-browser", "ticket-to-merge-request", "ticket-to-merge-request-browser",
+    "revise-merge-request", "revise-merge-request-browser", "security-update", "ticket-to-merge-request", "ticket-to-merge-request-browser",
   ]);
 });
 

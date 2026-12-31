@@ -51,3 +51,13 @@ export const reviser = defineAgent("reviser", {
 export const diagnoser = defineAgent("diagnoser", {
   model: "claude-sonnet-5-5", prompt: file("diagnoser.md"), tools: [], limits: { turns: 3, minutes: 5 },
 });
+
+// Judges each pair of a site's pictures that differ, before and after a security update. It sees only the pairs'
+// reasons and the pictures, reads no files and has no network.
+export const siteJudge = defineAgent("site-judge", {
+  model: "claude-sonnet-5-5", prompt: file("site-judge.md"), tools: [], limits: { turns: 3, minutes: 10 },
+});
+// Rates the risk of each update of a site's security update from the changed files in the workspace.
+export const riskRater = defineAgent("risk-rater", {
+  model: "claude-sonnet-5-5", prompt: file("risk-rater.md"), tools: read, limits: { turns: 30, minutes: 10 },
+});

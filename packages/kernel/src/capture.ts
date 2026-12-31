@@ -1,6 +1,8 @@
 // Full-page pictures of every page a site project lists, taken from the run's copy of the site. Pure: the sandbox runs
 // the browser, and this reads the page list and what the browser said.
 import type { Artifacts } from "./artifacts.ts";
+import type { AgentPicture } from "./backends.ts";
+import { SHOWN_LIMIT } from "./browse.ts";
 import { canonical } from "./canonical.ts";
 import { git } from "./git.ts";
 import { checkPng, decode, differ } from "./png.ts";
@@ -132,6 +134,8 @@ export interface CaptureOutput {
   pairs?: CapturePair[];
   /** The names of the pages that differ. */
   changed?: string[];
+  /** Whether any pair differs. */
+  differs?: boolean;
 }
 
 export type CaptureResult = { status: "succeeded"; output: Json } | { status: "failed"; output: Json; error: string };
@@ -172,8 +176,34 @@ export async function runCapture(options: {
   }
   const output: CaptureOutput = {
     pages: out, notes: captured.notes, compared: before.step, pairs, changed: pairs.filter((p) => p.differs).map((p) => p.name),
+    differs: pairs.some((p) => p.differs),
   };
   return { status: "succeeded", output: output as unknown as Json };
+}
+
+/**
+ * Both pictures of every part of each pair that differs, before then after, read back for an agent to look at. A part
+ * that is missing on one side, or too large to show, is named and not attached.
+ */
+export async function capturePictures(artifacts: Artifacts, runId: string, after: unknown, before: unknown): Promise<AgentPicture[]> {
+  const now = after as Partial<CaptureOutput> | null, was = before as Partial<CaptureOutput> | null;
+  const out: AgentPicture[] = [];
+  for (const pair of (now?.pairs ?? []).filter((p) => p.differs)) {
+    const sides = { before: was?.pages?.find((p) => p.name === pair.name)?.pictures ?? [], after: now?.pages?.find((p) => p.name === pair.name)?.pictures ?? [] };
+    const n = Math.max(sides.before.length, sides.after.length);
+    for (let i = 0; i < n; i++) {
+      for (const side of ["before", "after"] as const) {
+        const ref = sides[side][i];
+        const name = `${pair.name}, part ${i + 1} of ${n}, ${side} the update`;
+        const fits = !!ref && ref.width <= SHOWN_LIMIT.side && ref.height <= SHOWN_LIMIT.side;
+        const read = fits ? await artifacts.readBytes(runId, ref.artifact).catch(() => undefined) : undefined;
+        const png = read && read.length <= SHOWN_LIMIT.bytes ? read : undefined;
+        const why = !ref ? "which is missing" : !fits || read ? "which is too large" : "which could not be read";
+        out.push({ label: png ? `Picture: ${name}.` : `Not attached: ${name}, ${why}.`, artifact: ref?.artifact ?? "", ...(png && { png }) });
+      }
+    }
+  }
+  return out;
 }
 
 const pictures = (n: number) => `${n} picture${n === 1 ? "" : "s"}`;

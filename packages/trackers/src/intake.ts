@@ -7,7 +7,7 @@ import {
   allowLine, answerWaiting, listedProtected, PLAN_STEP, plannedFiles,
   BACKOFF_FROM, backoff, bothNames, byEitherName, git, hasEitherName, otherTicketPrefix, projectTicketNumber, pagesOf, type BrowserOutput, type Json, diagnose, diagnosisLines, hashOf, history, loadDefinitions, redact, unpath, repoPath, type ChangeRequest, type Engine, type Event, type Forge, type GateRow, type OpenGate, planId, standing as runStanding,
   LINKS_RUN, openLinks, ticketMatches, waitsFor, type Link,
-  type PollHealth, type Project, type ReviewForge, type RuleResult, type RunRow, type Scheduler, type Ticket, type TicketComment, type TicketSource, takesRevisions, workflowOf,
+  type PollHealth, type Project, type ReviewForge, type RuleResult, type RunRow, type Scheduler, type SiteVerdict, type Ticket, type TicketComment, type TicketSource, takesRevisions, workflowOf,
 } from "@conveyor/kernel";
 import { meansCommand, parseCommand, readCommands, readTrusted, type Given } from "./commands.ts";
 import { branchName, captureText, isOwnEmail, madeUpData, madeUpText } from "./deliver.ts";
@@ -1202,13 +1202,28 @@ export function stoppedText(events: Event[]): { lines: string[]; agents: string[
   return { lines: found ? ["", ...diagnosisLines(found, "bold")] : [], agents: agents.map((l) => unpath(redact(l))) };
 }
 
+const NOTHING_TO_UPDATE = "Nothing to update: WordPress core and plugins are current. No merge request was opened.";
+/** Whether a site-check step of the run found nothing offered. */
+const nothingToUpdate = (events: Event[]): boolean => events.some((e) =>
+  e.type === "step.finished" && e.payload.kind === "site-check" && e.payload.status === "succeeded" && (e.payload.output as { nothing?: boolean } | null)?.nothing === true);
+
+/** Why a site update failed, when its run stopped at a site-verdict step: each failing page and each item still pending. */
+function verdictLines(events: Event[]): string[] {
+  const stopped = events.findLast((e) => e.type === "run.finished")?.payload.stopped as { step: string; output?: SiteVerdict | null } | undefined;
+  const kind = stopped && events.findLast((e) => e.type === "step.finished" && e.step === stopped.step)?.payload.kind;
+  if (kind !== "site-verdict" || !stopped?.output) return [];
+  const { pages = [], pending = [] } = stopped.output;
+  return ["", ...pages.map((p) => `- ${p.name}: ${p.reason}`), ...pending.map((p) => `- ${p.name}: ${p.version} → ${p.offered ?? "no version offered"}, ${p.reason}`)]
+    .map((l) => unpath(redact(l)));
+}
+
 /** The comment a run's end leaves on its ticket. The diagnosis takes local paths and secrets out of errors of the engine. */
 export function endText(run: RunRow, events: Event[], noun: string = "pull request"): string {
   const steps = history(events);
   const delivery = events.findLast((e) => e.type === "step.finished" && e.payload.kind === "deliver" && e.payload.status === "succeeded");
   const refused = refusedPlan(events);
   const stop = run.state === "needs_person" || run.state === "failed" ? stoppedText(events) : { lines: [], agents: [] };
-  const lines =
+  const lines = run.state === "delivered" && !delivery && nothingToUpdate(events) ? [NOTHING_TO_UPDATE] :
     run.state === "cancelled" && refused ? [
       "Conveyor stopped before building: the plan changes workflow files that Conveyor cannot push. Nothing was delivered.", "",
       `- Files: ${refused.files.map((f) => `\`${f}\``).join(", ")}`, `- ${refused.why}`,
@@ -1216,7 +1231,7 @@ export function endText(run: RunRow, events: Event[], noun: string = "pull reque
     ]
     : run.state === "delivered" ? [`Conveyor opened a ${noun}: ${(delivery?.payload.output as { url: string } | undefined)?.url ?? "none"}`]
     : run.state === "cancelled" ? ["Conveyor cancelled this run. Nothing was delivered."]
-    : run.state === "needs_person" ? ["Conveyor stopped and needs a person. Nothing was delivered.", ...stop.lines]
+    : run.state === "needs_person" ? ["Conveyor stopped and needs a person. Nothing was delivered.", ...verdictLines(events), ...stop.lines]
     : ["Conveyor's run failed. Nothing was delivered.", ...stop.lines];
   return [
     ...lines,

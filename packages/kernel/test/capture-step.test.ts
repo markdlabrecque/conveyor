@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { test } from "node:test";
 import {
-  Artifacts, capture, command, encode, route, runCapture, workflow, type Captured, type CapturedPage, type CaptureOutput, type StepRecord,
+  Artifacts, capture, capturePictures, command, encode, route, runCapture, workflow, type Captured, type CapturedPage, type CaptureOutput, type StepRecord,
 } from "../src/index.ts";
 import { scratch } from "./scratch.ts";
 
@@ -84,4 +84,23 @@ test("a page that does not load after the change is recorded as differing, and t
     { step: "before", status: "succeeded", output: null }, { step: "implement", status: "succeeded", output: null }, { step: "after", ...result },
   ];
   assert.deepEqual(route(flow, history), { type: "run", step: "next" });
+});
+
+// Intent: CNV-137 - a compare capture says whether any pair differs, and the judge is shown both sides of every part of
+// the differing pairs only; a part missing on one side is named and not attached.
+test("a compare capture says whether any pair differs, and the judge sees both sides of each part of differing pairs only", async () => {
+  const same = await pair([shot("00-home"), shot("01-shop")]);
+  assert.equal(same.output.differs, false);
+  assert.deepEqual(await capturePictures(same.artifacts, "r-1", same.output, same.before), []);
+
+  const two = { ...shot("01-shop"), pictures: [shot("01-shop").pictures[0]!, { png: png(), top: 300, width: 200, height: 300 }] };
+  const { artifacts, before, output } = await pair([shot("00-home"), two]);
+  assert.equal(output.differs, true);
+  const shown = await capturePictures(artifacts, "r-1", output, before);
+  assert.deepEqual(shown.map((p) => p.label), [
+    "Picture: 01-shop, part 1 of 2, before the update.", "Picture: 01-shop, part 1 of 2, after the update.",
+    "Not attached: 01-shop, part 2 of 2, before the update, which is missing.", "Picture: 01-shop, part 2 of 2, after the update.",
+  ]);
+  assert.deepEqual(shown[0]!.png, png());
+  assert.equal(shown[2]!.png, undefined);
 });

@@ -2,7 +2,7 @@
 // becomes the same plain data, with the same defaults, as the TypeScript that says the same. See docs/workflows-yaml.md.
 import { parseAllDocuments } from "yaml";
 import {
-  agent, branch, browser, capture, command, defineAgent, deliver, extend, gate, human, loop, mcpTool, preflight, projectGates, site, siteUpdate, update, withBrowser, workflow,
+  agent, branch, browser, capture, command, defineAgent, deliver, extend, gate, human, loop, mcpTool, preflight, projectGates, site, siteCheck, siteUpdate, siteVerdict, update, withBrowser, workflow,
 } from "./define.ts";
 import type { AgentDef, FlowNode, StepDef, VendorDelivery, Workflow } from "./types.ts";
 
@@ -17,7 +17,7 @@ type Fields = { [key: string]: any };
 const COMMON = ["timeout", "retries", "backoff", "revises", "optional"];
 const KINDS: { [kind: string]: string[] } = {
   command: ["run", "network"], gate: ["gates", "record"], agent: ["agent", "in", "out", "continues", "pictures"], mcp: ["server", "tool", "args", "out"],
-  human: ["question", "choices", "auto"], deliver: ["in"], update: [], preflight: [], site: [], "site-update": [], capture: ["compare"], browser: ["in", "checks", "judge"],
+  human: ["question", "choices", "auto"], deliver: ["in"], update: [], preflight: [], site: [], "site-update": [], "site-check": [], "site-verdict": [], capture: ["compare"], browser: ["in", "checks", "judge"],
 };
 const AGENT = ["name", "model", "prompt", "tools", "mcp", "limits", "atTurnLimit", "backend"];
 const TOP = ["type", "id", "title", "steps", "flow", "extends", "browser", "replace", "insert", "remove", "vendor"];
@@ -73,6 +73,8 @@ function step(id: string, value: unknown, ctx: YamlContext): StepDef {
     case "preflight": return preflight(rest);
     case "site": return site(rest);
     case "site-update": return siteUpdate(rest);
+    case "site-check": return siteCheck(rest);
+    case "site-verdict": return siteVerdict(rest);
     case "capture": return capture(rest);
     default: return browser({ ...rest, judge: judge === undefined ? undefined : agentOf(judge, what, ctx) });
   }

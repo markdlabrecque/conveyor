@@ -80,6 +80,13 @@ export type StepDef = StepBase & (
    */
   | { kind: "site-update" }
   /**
+   * After a site step, with the network open: installs the site's locked Composer dependencies, which change no tracked
+   * file, then lists what WordPress and Composer offer. `nothing` is true when nothing is offered.
+   */
+  | { kind: "site-check" }
+  /** Passes a site update only when the judge found no page materially different and nothing is still pending. */
+  | { kind: "site-verdict" }
+  /**
    * Photographs every listed page of the served site and keeps the pictures as run artifacts. Without `compare` it is
    * the baseline, and a page that does not load ends the run needs_person.
    */
