@@ -1,6 +1,6 @@
 // What the Event Log draws for each run: its ticket's title, where its time went, and its cost.
 // A finished run's are kept, so that the page's frequent reads only read unfinished runs again.
-import { standing, type Event, type Manifest, type RunRow, type SqliteJournal } from "@conveyor/kernel";
+import { diagnose, standing, type Diagnosis, type Event, type Manifest, type RunRow, type SqliteJournal } from "@conveyor/kernel";
 
 export interface Span { kind: "work" | "wait" | "idle"; from: number; to: number }
 
@@ -33,26 +33,30 @@ export function spans(run: Pick<RunRow, "createdAt" | "finishedAt">, events: Pic
   return out;
 }
 
-interface Kept { finishedAt: number; title: string | null; spans: Span[]; costUsd: number }
+interface Kept { finishedAt: number; title: string | null; spans: Span[]; costUsd: number; diagnosis: Diagnosis | null }
 /** Each finished run's title, spans and cost, by run id; a retried run finishes again at another time and is read again. */
 export const eventsCache = () => new Map<string, Kept>();
 
 type Journal = Pick<SqliteJournal, "runs" | "events" | "steps">;
 
-/** Every run, newest first, with the step an unfinished one is at, its ticket's title, its spans and, once finished, its cost. */
+/**
+ * Every run, newest first, with the step an unfinished one is at, its ticket's title, its spans and, once finished, its cost;
+ * a failed or needs-person run also has its diagnosis, as its ticket comment says it.
+ */
 export async function runList(store: Journal, cache: Map<string, Kept>, now: number) {
   return Promise.all((await store.runs()).reverse().map(async (run) => {
     const kept = cache.get(run.runId);
     if (run.finishedAt !== null && kept?.finishedAt === run.finishedAt) {
-      return { ...run, current: null, title: kept.title, spans: kept.spans, costUsd: kept.costUsd };
+      return { ...run, current: null, title: kept.title, spans: kept.spans, costUsd: kept.costUsd, diagnosis: kept.diagnosis };
     }
     const events = await store.events(run.runId);
     const manifest: Manifest | undefined = events[0]?.payload.manifest;
     const title = manifest?.ticket?.title ?? null;
     const timed = spans(run, events, now);
-    if (run.finishedAt === null) return { ...run, current: standing(events).current?.step ?? null, title, spans: timed, costUsd: null };
+    if (run.finishedAt === null) return { ...run, current: standing(events).current?.step ?? null, title, spans: timed, costUsd: null, diagnosis: null };
     const costUsd = (await store.steps(run.runId)).reduce((sum, step) => sum + step.costUsd, 0);
-    cache.set(run.runId, { finishedAt: run.finishedAt, title, spans: timed, costUsd });
-    return { ...run, current: null, title, spans: timed, costUsd };
+    const diagnosis = run.state === "failed" || run.state === "needs_person" ? diagnose(events) : null;
+    cache.set(run.runId, { finishedAt: run.finishedAt, title, spans: timed, costUsd, diagnosis });
+    return { ...run, current: null, title, spans: timed, costUsd, diagnosis };
   }));
 }

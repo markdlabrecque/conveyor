@@ -82,6 +82,19 @@ test("a made-up plan has steps and files to review", () => {
   }
 });
 
+// Intent: CNV-158 - demo mode shows an example of what a stopped card says.
+test("the made-up stopped ticket says what happened and a possible fix, and no other made-up ticket does", () => {
+  for (const seed of [1, 2, 3, 7]) {
+    const tickets = demoNow(["fleet", "seymour"], seeded(seed)).tickets;
+    const stopped = tickets.filter((t) => t.state === "stop");
+    assert.equal(stopped.length, 1);
+    const { what, fix } = stopped[0]!.diagnosis!;
+    assert.ok(what.length > 0 && what.length <= 2 && fix.length > 0 && fix.length <= 2);
+    for (const line of [...what, ...fix]) assert.ok(line.length > 0 && line.length <= 160, line);
+    assert.deepEqual(tickets.filter((t) => t.diagnosis !== undefined).map((t) => t.state), ["stop"]);
+  }
+});
+
 test("with only sample and pilot there are no tickets", () => {
   const none = demoNow(["sample", "pilot"], seeded(1));
   assert.deepEqual(none.tickets, []);

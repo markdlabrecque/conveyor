@@ -11,6 +11,8 @@
 // localStorage. Filtered, the cards, station counts, lead and belt cover that project
 // alone, a line counts the hidden tickets that need a person, and the "usually" times,
 // After chips, holds counts and lit chains still go by every ticket.
+// A stopped card says what happened and a possible fix, as the server sent them.
+import { diagnosisBlock } from "./diagnosis.js";
 
 /** The plans waiting for approval, the longest wait first. */
 export const pendingPlans = (tickets) => tickets.filter((t) => t.state === "plan" && t.plan).sort((a, b) => a.since - b.since);
@@ -191,6 +193,7 @@ function token(ticket, { onPlans = false, active = false } = {}) {
     onPlans || ticket.demo ? h("span", { class: "title" }, ticket.title || ticket.ticket) : h("a", { class: "title", id: `t-${key}`, href: `#/runs/${ticket.runId}` }, ticket.title || ticket.ticket),
     h("span", { class: "status" }, `${status(ticket)} · ${duration(Date.now() - ticket.since)}`),
     ...(onPlans ? [] : waits(ticket)),
+    !onPlans && ticket.state === "stop" ? diagnosisBlock(ticket.diagnosis) : null,
     // A ticket's own buttons and links go here.
     move ? h("span", { class: "acts" }, h("a", { id: `a-${key}`, href: move[1], ...(move[2] ? { target: "_blank", rel: "noreferrer" } : {}), "aria-label": `${move[0]}: ${ticket.title}` }, move[0])) : null,
     ...(onPlans && ticket.plan ? [

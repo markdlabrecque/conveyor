@@ -10,9 +10,9 @@ import { request } from "node:http";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { after, before, test } from "node:test";
-import { SqliteJournal } from "@conveyor/kernel";
+import { diagnose, SqliteJournal, StepError } from "@conveyor/kernel";
 import { serveView } from "@conveyor/web";
-import { library } from "../../kernel/test/stand-ins.ts";
+import { forgeStandIn, library } from "../../kernel/test/stand-ins.ts";
 import { appears, clean, commitAll, runsIn, sandbox, steppingClock, write } from "../../kernel/test/support.ts";
 
 const CLI = join(import.meta.dirname, "../../cli/src/conveyor.ts");
@@ -230,6 +230,43 @@ test("a running run's position moves from step to step", { timeout: 60_000 }, as
   await ended;
   assert.equal(runsIn(out)[0]?.state, "delivered", out);
   assert.deepEqual(await position(), { list: null, page: null, state: "delivered", verify: "succeeded", repair: "succeeded" });
+});
+
+// Intent: CNV-158 - a failed and a needs-person run carry what happened and a possible fix; other runs carry none.
+test("a run that stopped short has its diagnosis on its run page and in /api/runs, and a delivered run has none", async () => {
+  const own = sandbox();
+  const path = "factory/projects/greeter.ts";
+  write(own.factory, { [path]: readFileSync(join(own.factory, path), "utf8").replace(/workflow: "[\w-]+",\n  labels/, 'workflow: "agent-change",\n  labels') });
+  commitAll(own.factory, "feat: use agents for greeter");
+  const kept = library(own, { now: steppingClock() });
+  const broken = await kept.create("greeter", { id: "GR-5", labels: ["stays-broken"] });
+  await kept.engine.drive(broken);
+  const fine = await kept.create("greeter", { id: "GR-6" });
+  await kept.engine.drive(fine);
+  await kept.store.close();
+  const refusing = library(own, { now: steppingClock(), backends: { agent: { run: async () => { throw new StepError("the login has expired", "refused"); } }, deliver: forgeStandIn() } });
+  const refused = await refusing.create("greeter", { id: "GR-7" });
+  await refusing.engine.drive(refused);
+  const events = { [broken]: await refusing.store.events(broken), [refused]: await refusing.store.events(refused) };
+  await refusing.store.close();
+  const served = await serveView({ dataDir: own.data, factory: own.factory });
+  try {
+    const read = async (at: string) => (await fetch(new URL(at, served.url))).json() as Promise<any>;
+    const list = await read("/api/runs");
+    for (const [id, state] of [[broken, "needs_person"], [refused, "failed"]] as const) {
+      const page = await read(`/api/runs/${id}`);
+      assert.equal(page.run.state, state);
+      assert.ok(page.diagnosis.what.length > 0 && page.diagnosis.fix.length > 0);
+      assert.deepEqual(page.diagnosis, diagnose(events[id]!));
+      assert.deepEqual(list.find((r: { runId: string }) => r.runId === id).diagnosis, page.diagnosis);
+    }
+    const page = await read(`/api/runs/${fine}`);
+    assert.deepEqual([page.run.state, page.diagnosis], ["delivered", null]);
+    assert.equal(list.find((r: { runId: string }) => r.runId === fine).diagnosis, null);
+  } finally {
+    served.server.closeAllConnections();
+    served.server.close();
+  }
 });
 
 test("the page needs nothing from outside this computer", async () => {

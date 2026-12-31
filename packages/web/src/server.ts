@@ -12,7 +12,7 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import {
   bothNames,
-  Artifacts, formatMetric, healthLine, loadDefinitions, pageOrigin, queue, readHealth, revParse, runFigures, runKind, SqliteJournal, standing, stats, ticketMatches,
+  Artifacts, diagnose, formatMetric, healthLine, loadDefinitions, pageOrigin, queue, readHealth, revParse, runFigures, runKind, SqliteJournal, standing, stats, ticketMatches,
   type Bundle, type Manifest, type RunRow,
 } from "@conveyor/kernel";
 import { APPLE_TOUCH_ICON } from "./icon.ts";
@@ -32,6 +32,7 @@ const FILES: { [path: string]: [string, string] } = {
   "/clutter.js": ["clutter.js", "text/javascript; charset=utf-8"],
   "/contents.js": ["contents.js", "text/javascript; charset=utf-8"],
   "/events.js": ["events.js", "text/javascript; charset=utf-8"],
+  "/diagnosis.js": ["diagnosis.js", "text/javascript; charset=utf-8"],
   "/workflows.js": ["workflows.js", "text/javascript; charset=utf-8"],
   "/flowchart.js": ["flowchart.js", "text/javascript; charset=utf-8"],
   "/ask.js": ["ask.js", "text/javascript; charset=utf-8"],
@@ -75,7 +76,8 @@ async function runView(store: SqliteJournal, artifacts: Artifacts, key: string) 
   const run = await store.run(key) ?? (await store.runs()).filter((r) => ticketMatches(r, key)).sort((a, b) => b.createdAt - a.createdAt)[0];
   if (!run) throw new NotFound(`run "${key}" does not exist`);
   const runId = run.runId;
-  const manifest: Manifest = (await store.events(runId))[0]!.payload.manifest;
+  const events = await store.events(runId);
+  const manifest: Manifest = events[0]!.payload.manifest;
   const bundle: Bundle = JSON.parse(await artifacts.read(runId, manifest.bundle));
   const rows = await store.steps(runId);
   const figures = await stats(store, ["step"], { run: runId });
@@ -104,7 +106,9 @@ async function runView(store: SqliteJournal, artifacts: Artifacts, key: string) 
       removed: named(output.removed), newlySkipped: named(output.newlySkipped),
     }]];
   }));
-  return { run, graph, steps, gates, current: current?.step ?? null, totals: cells(RUN_METRICS, whole.runs[0]!.metrics) };
+  // What happened and a possible fix, as the ticket comment says them; null for a run that did not stop short.
+  const diagnosis = run.finishedAt !== null ? diagnose(events) : null;
+  return { run, diagnosis, graph, steps, gates, current: current?.step ?? null, totals: cells(RUN_METRICS, whole.runs[0]!.metrics) };
 }
 
 const git = promisify(execFile);

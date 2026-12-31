@@ -98,6 +98,11 @@ export function demoNow(projects: string[], random: () => number = Math.random, 
   const tail = make(COUNT + 2, real[0]!, 0, "blocked");
   const stopped = make(COUNT + 3, pick(real), 3, "stop", "implement");
   stopped.text = "Tests failed after two fix rounds.";
+  // A made-up diagnosis, worded the way the ticket comment words a real one.
+  stopped.diagnosis = {
+    what: ["\"implement\" stopped: the gate verify still fails after 2 rounds of fixes.", "The first failing test, in verify: slug keeps accents."],
+    fix: ["Say more in the ticket about what that test should see, then run `convey retry`.", "If it also fails without this change, fix it on the target branch first."],
+  };
   const behind = make(COUNT + 4, pick(real), 0, "blocked");
   tickets.push(head, middle, tail, stopped, behind);
   const ref = (t: NowTicket) => ({ project: t.project, ticket: t.ticket });

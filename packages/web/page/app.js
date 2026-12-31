@@ -3,6 +3,7 @@
 import { advance, busy, cardPlaces, glide, mount, stop } from "./belt.js";
 import { metricsPage, metricsQuery } from "./metrics.js";
 import { nowPage, planInHash, plansPage, plansTab, savedProject, saveProject, shownTickets } from "./now.js";
+import { diagnosisBlock } from "./diagnosis.js";
 import { eventsPage, placeDays } from "./events.js";
 import { enter } from "./polish.js";
 import { place, recalled, remember } from "./scroll.js";
@@ -82,8 +83,10 @@ function runPage(view) {
   const now = view.current ? `, now at ${view.current}` : "";
   return [
     el("h2", {}, `${run.ticket} · ${run.workflow}`),
-    el("p", {}, el("code", {}, run.runId), " · ", state(run.state), now, run.reason ? ` · ${run.reason}` : "",
+    el("p", {}, el("code", {}, run.runId), " · ", state(run.state), now, run.reason && !view.diagnosis ? ` · ${run.reason}` : "",
       " · definitions ", el("code", {}, short(run.definitions))),
+    // A stopped run says what happened and a possible fix; the reason it recorded comes after, smaller.
+    ...(view.diagnosis ? [diagnosisBlock(view.diagnosis), run.reason ? el("p", { class: "muted raw-reason" }, `Recorded reason: ${run.reason}`) : null] : []),
     el("p", { class: "muted" }, run.finishedAt === null ? "The run's totals appear when it ends."
       : `Duration ${totals.durationMs.text} · cost ${totals.costUsd.text} · `
         + `tokens ${totals.inputTokens.text} in, ${totals.outputTokens.text} out · fix rounds ${totals.fixRounds.text} · unstable gates ${totals.unstableGates.text} · `
