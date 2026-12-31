@@ -50,6 +50,8 @@ export { PAGE_LIST, pageProblems, preflight as preflightCheck, siteOf, snapshotP
 export type { Page, Preflight } from "./preflight.ts";
 export { rewriteScript, SITE_URL, siteExcludes, siteLoaded, siteLoadOf, wpConfig } from "./site.ts";
 export type { SiteDatabase, SiteLoad } from "./site.ts";
+export { applyUpdates, cleanUrls, managedByComposer, STATE_PHP } from "./site-update.ts";
+export type { SiteUpdateResult } from "./site-update.ts";
 export { MODEL_ID, opensNetwork, validate, validateWorkflow } from "./validate.ts";
 export { VERSION } from "./version.ts";
 export { parseJunit, compareTests, MAX_TESTS } from "./junit.ts";

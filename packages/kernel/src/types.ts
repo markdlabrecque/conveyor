@@ -75,6 +75,11 @@ export type StepDef = StepBase & (
   /** Loads the project's snapshot into the run and serves the site at http://localhost:8080. */
   | { kind: "site" }
   /**
+   * After a site step, with the network open: updates WordPress core and plugins, runs the database upgrades, keeps the
+   * file changes in the run's tree and reports what is still pending. Only a shared workflow in factory/workflows/ may hold one.
+   */
+  | { kind: "site-update" }
+  /**
    * Photographs every listed page of the served site and keeps the pictures as run artifacts. Without `compare` it is
    * the baseline, and a page that does not load ends the run needs_person.
    */

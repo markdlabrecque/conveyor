@@ -20,6 +20,7 @@ import { repoPath } from "./repo-path.ts";
 import { PAGE_LIST, preflight } from "./preflight.ts";
 import { capturePagesAt, runCapture, type CaptureOutput } from "./capture.ts";
 import { SITE_URL, siteLoaded, siteLoadOf } from "./site.ts";
+import { applyUpdates, cleanUrls } from "./site-update.ts";
 import { parseJunit, type TestReport, type TestStatus } from "./junit.ts";
 import { limitsTold, plannedProtected, stepInput, fitOf, waitsForList } from "./input.ts";
 import { addLinks, inFlight, type InFlight } from "./links.ts";
@@ -439,7 +440,8 @@ export class Engine {
           const last = this.#lastRef(events);
           await workspace.reset(last ?? manifest.baseCommit);
           // Setup installed what the base commit names; a resumed run's changed packages come back.
-          if (last) await this.#dependencies(runId, bundle, workspace, manifest, manifest.baseCommit, last, merged(bundle, history(events)));
+          // A site project never uses the dependency stage: its site-update step installs, with plugins and patches on.
+          if (last && !bundle.project.site) await this.#dependencies(runId, bundle, workspace, manifest, manifest.baseCommit, last, merged(bundle, history(events)));
           // The site's database is never put back, so a resumed or retried run starts again from the snapshot.
           const load = siteLoaded(bundle.workflow, history(events)) ? siteLoadOf(bundle.project, bundle.environment) : null;
           if (load && workspace.loadSite) await this.#stage(runId, "setup", () => workspace.loadSite!(load, AbortSignal.timeout(30 * 60_000)));
@@ -689,7 +691,7 @@ export class Engine {
       let stop: DependencyStop | undefined;
       const update = step.kind === "update" ? result.output as { moved: boolean; target: string; conflicts: string[] } | null : null;
       // A lockfile with conflict markers cannot be fetched from: the fix that resolves it leads to the fetch.
-      if (step.kind === "agent" || step.kind === "command" || (update?.moved && !changedFolders(update.conflicts).length)) {
+      if (!bundle.project.site && (step.kind === "agent" || step.kind === "command" || (update?.moved && !changedFolders(update.conflicts).length))) {
         // A step that changed a manifest or lockfile leads to the one stage that fetches packages, or stops the run.
         try {
           if (await this.#dependencies(runId, bundle, workspace, manifest, startRef, ref, update?.target ?? merged(bundle, past))) ref = await workspace.checkpoint(past.length + 1);
@@ -699,7 +701,7 @@ export class Engine {
         }
       }
       // Packages the planner named that no lockfile holds are installed in the same one stage, then kept with the run.
-      if (step.kind === "agent" && result.status === "succeeded" && workspace.fetchDependencies) {
+      if (step.kind === "agent" && result.status === "succeeded" && workspace.fetchDependencies && !bundle.project.site) {
         const names = await missingPackages(workspace.repository, ref, result.output);
         if (names.length && await installable(workspace.repository, ref, names)) {
           await this.#stage(runId, "dependencies", () => workspace.fetchDependencies!({
@@ -741,7 +743,7 @@ export class Engine {
 
     if (kept) {
       await workspace.reset(kept.ref);
-      await this.#dependencies(runId, bundle, workspace, manifest, startRef, kept.ref, merged(bundle, past));
+      if (!bundle.project.site) await this.#dependencies(runId, bundle, workspace, manifest, startRef, kept.ref, merged(bundle, past));
     }
     for (;;) {
       let input: { [k: string]: Json };
@@ -1029,6 +1031,20 @@ export class Engine {
         await workspace.loadSite(load, signal);
         return checked({ url: SITE_URL });
       }
+      case "site-update": {
+        // The step installs and updates with the open network; everything it keeps has URL keys and passwords removed.
+        if (!siteLoaded(bundle.workflow, past)) return { status: "failed", output: null, error: "no site step has served the site yet" };
+        const load = siteLoadOf(bundle.project, bundle.environment);
+        if (!load) return { status: "failed", output: null, error: "the project or its environment has no site settings" };
+        if (!workspace.loadSite) return { status: "failed", output: null, error: "this executor cannot serve a site; run it with the Docker executor" };
+        const work = () => applyUpdates({ run: (command) => workspace.run(command, signal), docroot: load.docroot });
+        try {
+          const { value: { result, log }, hosts } = workspace.openNetwork ? await workspace.openNetwork(work) : { value: await work(), hosts: [] as string[] };
+          return { ...checked({ ...result, hosts } as unknown as Json), artifacts: { log: await this.artifacts.write(runId, log) } };
+        } catch (error) {
+          return { status: "failed", output: null, error: cleanUrls(redact((error as Error).message)) };
+        }
+      }
       case "capture": {
         if (!workspace.capture) return { status: "failed", output: null, error: "this executor cannot photograph a site; run it with the Docker executor" };
         if (!siteLoaded(bundle.workflow, past)) return { status: "failed", output: null, error: "no site step has served the site yet" };
@@ -1058,7 +1074,7 @@ export class Engine {
         // Packages no lockfile holds cannot be installed with no network: a person adds them, before a build is paid for.
         // An npm project's missing packages are installed by the one network stage after this step; any other stops the run.
         const wanted = result.status === "succeeded" && !big ? await missingPackages(workspace.repository, head, result.output) : [];
-        const missing = wanted.length && (bundle.project.dependencies ?? "fetch-only") === "fetch-only" && workspace.fetchDependencies
+        const missing = wanted.length && (bundle.project.dependencies ?? "fetch-only") === "fetch-only" && workspace.fetchDependencies && !bundle.project.site
           && await installable(workspace.repository, head, wanted) ? [] : wanted;
         const stop = big ? `too big for one change: ${big}`
           : missing.length ? `needs packages the run cannot install: ${missing.join(", ")}` : null;
