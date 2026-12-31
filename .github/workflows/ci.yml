@@ -26,5 +26,9 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      # Some tests run the workflows' own git commands outside a container, which sets an identity for them.
+      - run: |
+          git config --global user.name "Conveyor CI"
+          git config --global user.email "ci@conveyor.invalid"
       - run: npm ci
       - run: npm run check
