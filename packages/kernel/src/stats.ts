@@ -97,6 +97,11 @@ export const outcomeOf = (events: Event[]): Outcome | null => {
   return found ? (found.payload as unknown as Outcome) : null;
 };
 
+/** A run's total of cost or tokens: its steps' and those of the model calls that are no step, such as its diagnosis. */
+export function runTotal(run: RunRow, steps: StepRow[], key: "costUsd" | "inputTokens" | "outputTokens"): number {
+  return sum(steps.map((s) => s[key])) + (run.outsideSteps?.[key] ?? 0);
+}
+
 const fixRoundsOf = (steps: StepRow[]) => new Set(steps.filter((s) => s.round > 0).map((s) => `${s.loop} ${s.round}`)).size;
 
 function runMetrics(runs: RunRow[], steps: StepRow[], gates: GateRow[], outcomes: Map<string, Outcome>, held: Set<string>): RunMetrics {
@@ -124,9 +129,9 @@ function runMetrics(runs: RunRow[], steps: StepRow[], gates: GateRow[], outcomes
     fixRounds: mean(ended.map((r) => fixRoundsOf(stepsOf(r)))),
     ruleBlocks: perRun((s) => (ruleBlocked(s) ? 1 : 0)),
     unstableGates: mean(ended.map((r) => stepsOf(r).filter(unstable).length)),
-    costUsd: perRun((s) => s.costUsd),
-    inputTokens: perRun((s) => s.inputTokens),
-    outputTokens: perRun((s) => s.outputTokens),
+    costUsd: mean(ended.map((r) => runTotal(r, stepsOf(r), "costUsd"))),
+    inputTokens: mean(ended.map((r) => runTotal(r, stepsOf(r), "inputTokens"))),
+    outputTokens: mean(ended.map((r) => runTotal(r, stepsOf(r), "outputTokens"))),
     durationMs: mean(ended.map((r) => r.finishedAt! - r.createdAt)),
     gateWaitMs: mean(ended.map((r) => sum(waits(gates.filter((g) => g.runId === r.runId))))),
   };
@@ -185,9 +190,9 @@ export async function runFigures(store: JournalStore, filter: Pick<Filter, "wher
     const reviewed = reviews(steps);
     return {
       ...run,
-      costUsd: sum(steps.map((s) => s.costUsd)),
-      inputTokens: sum(steps.map((s) => s.inputTokens)),
-      outputTokens: sum(steps.map((s) => s.outputTokens)),
+      costUsd: runTotal(run, steps, "costUsd"),
+      inputTokens: runTotal(run, steps, "inputTokens"),
+      outputTokens: runTotal(run, steps, "outputTokens"),
       durationMs: run.finishedAt === null ? null : run.finishedAt - run.createdAt,
       gateWaitMs: sum(waits(gates)),
       workingMs: sum(steps.filter((s) => s.finishedAt !== null && !asked.has(`${s.step} ${s.visit}`)).map((s) => s.finishedAt! - s.startedAt)),

@@ -1,6 +1,6 @@
 // What the Event Log draws for each run: its ticket's title, where its time went, and its cost.
 // A finished run's are kept, so that the page's frequent reads only read unfinished runs again.
-import { diagnose, standing, type Diagnosis, type Event, type Manifest, type RunRow, type SqliteJournal } from "@conveyor/kernel";
+import { diagnose, runTotal, standing, type Diagnosis, type Event, type Manifest, type RunRow, type SqliteJournal } from "@conveyor/kernel";
 
 export interface Span { kind: "work" | "wait" | "idle"; from: number; to: number }
 
@@ -54,7 +54,8 @@ export async function runList(store: Journal, cache: Map<string, Kept>, now: num
     const title = manifest?.ticket?.title ?? null;
     const timed = spans(run, events, now);
     if (run.finishedAt === null) return { ...run, current: standing(events).current?.step ?? null, title, spans: timed, costUsd: null, diagnosis: null };
-    const costUsd = (await store.steps(run.runId)).reduce((sum, step) => sum + step.costUsd, 0);
+    // With the model calls that are no step, such as the diagnosis.
+    const costUsd = runTotal(run, await store.steps(run.runId), "costUsd");
     const diagnosis = run.state === "failed" || run.state === "needs_person" ? diagnose(events) : null;
     cache.set(run.runId, { finishedAt: run.finishedAt, title, spans: timed, costUsd, diagnosis });
     return { ...run, current: null, title, spans: timed, costUsd, diagnosis };

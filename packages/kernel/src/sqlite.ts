@@ -104,6 +104,15 @@ export class SqliteJournal implements JournalStore {
       case "run.renamed": return putRun({ ticket: payload.ticket, legacyTicket: payload.legacy ?? null });
       case "run.waiting": return putRun({ state: "waiting" });
       case "run.finished": return putRun({ state: payload.state, reason: payload.reason, finishedAt: at });
+      case "run.diagnosed": {
+        // Added up, so that a retried run diagnosed again counts both calls; no step row is written.
+        const had = run.outsideSteps ?? { inputTokens: 0, outputTokens: 0, costUsd: 0 };
+        const usage = payload.usage ?? {};
+        return putRun({ outsideSteps: {
+          inputTokens: had.inputTokens + (usage.inputTokens ?? 0), outputTokens: had.outputTokens + (usage.outputTokens ?? 0),
+          costUsd: had.costUsd + (usage.costUsd ?? 0),
+        } });
+      }
       case "step.started": {
         const known = stepRow();
         return putStep(known ? { ...known, attempts: event.attempt!, status: "running", finishedAt: null } : {
@@ -157,7 +166,7 @@ export class SqliteJournal implements JournalStore {
 
   async spent(since: number) {
     const row = this.#db.prepare(
-      "SELECT sum(json_extract(payload, '$.usage.costUsd')) AS usd FROM events WHERE type = 'step.finished' AND at >= ?",
+      "SELECT sum(json_extract(payload, '$.usage.costUsd')) AS usd FROM events WHERE type IN ('step.finished', 'run.diagnosed') AND at >= ?",
     ).get(since) as { usd: number | null };
     return row.usd ?? 0;
   }

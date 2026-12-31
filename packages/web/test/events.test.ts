@@ -111,6 +111,20 @@ test("a failed and a needs-person run carry their diagnosis through the cache; d
   for (const id of ["failed", "person", "done"]) assert.deepEqual(second.get(id)!.diagnosis, first.get(id)!.diagnosis);
 });
 
+// Intent: CNV-157 - a finished run's cost includes its diagnosis call, which is no step.
+test("a finished run's cost includes the usage of its run.diagnosed call", async () => {
+  const { SqliteJournal } = await import("@conveyor/kernel");
+  const store = new SqliteJournal(join(sandbox().data, "costs.sqlite"));
+  const manifest = { project: "p", workflow: "w", definitions: { commit: "abc" }, ticket: { id: "T-1", priority: 1, title: "Fix it" } };
+  await store.append("r1", { type: "run.manifest", payload: { manifest } });
+  await store.append("r1", { type: "run.started" });
+  await store.append("r1", { type: "run.diagnosed", payload: { what: ["x"], fix: ["y"], model: "m", usage: { inputTokens: 300, outputTokens: 40, costUsd: 0.003, turns: 1 } } });
+  await store.append("r1", { type: "run.finished", payload: { state: "failed", reason: "x" } });
+  const [run] = await runList(store, eventsCache(), Date.now());
+  assert.equal(run!.costUsd, 0.003);
+  await store.close();
+});
+
 let box: ReturnType<typeof sandbox>;
 let view: Awaited<ReturnType<typeof serveView>>;
 let runId: string;

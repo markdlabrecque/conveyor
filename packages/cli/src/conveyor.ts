@@ -283,6 +283,7 @@ function engine() {
     },
     executor: executor(),
     ...(otlpEndpoint && { otlpEndpoint }),
+    ...(dailyCap() !== undefined && { dailyCapUsd: dailyCap()! }),
     warn,
   });
 }

@@ -56,7 +56,7 @@ export function forgeStandIn(): Deliverer & { delivered: Map<string, Delivery> }
   };
 }
 
-export function library(box: Sandbox, options: { backends?: Backends; now?: () => number; otlpEndpoint?: string; warn?: (m: string) => void; diagnosisMs?: number } = {}) {
+export function library(box: Sandbox, options: { backends?: Backends; now?: () => number; otlpEndpoint?: string; warn?: (m: string) => void; diagnosisMs?: number; dailyCapUsd?: number } = {}) {
   const store = new SqliteJournal(join(box.data, "journal.sqlite"), options.now);
   const engine = new Engine({
     store,
@@ -65,6 +65,7 @@ export function library(box: Sandbox, options: { backends?: Backends; now?: () =
     ...(options.otlpEndpoint && { otlpEndpoint: options.otlpEndpoint }),
     ...(options.warn && { warn: options.warn }),
     ...(options.diagnosisMs && { diagnosisMs: options.diagnosisMs }),
+    ...(options.dailyCapUsd !== undefined && { dailyCapUsd: options.dailyCapUsd }),
   });
   const create = async (project: string, ticket: Partial<Ticket> & { id: string }) => {
     const loaded = await loadDefinitions(box.factory);

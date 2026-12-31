@@ -115,6 +115,8 @@ export interface EngineOptions {
   diagnosisMs?: number;
   /** The first wait of a run that could not reach the model; it doubles each time in a row, up to 30 minutes. Default 1 minute. */
   outageWaitMs?: number;
+  /** List-price dollars that may be spent in 24 hours; once reached, no diagnosis is asked for. The scheduler holds runs by it too. */
+  dailyCapUsd?: number;
 }
 
 interface Result {
@@ -232,6 +234,9 @@ export class Engine {
   #stageBackoffMs: number;
   #outageWaitMs: number;
   #diagnosisMs: number;
+  #dailyCapUsd: number | undefined;
+  /** The daily cap, which the diagnosis is held against and the scheduler defaults to. */
+  get dailyCapUsd(): number | undefined { return this.#dailyCapUsd; }
 
   constructor(options: EngineOptions) {
     this.store = options.store;
@@ -245,6 +250,7 @@ export class Engine {
     this.#stageBackoffMs = options.stageBackoffMs ?? 5000;
     this.#outageWaitMs = options.outageWaitMs ?? 60_000;
     this.#diagnosisMs = options.diagnosisMs ?? 5 * 60_000;
+    this.#dailyCapUsd = options.dailyCapUsd;
   }
 
   #started: Promise<void> | undefined;
@@ -680,6 +686,11 @@ export class Engine {
     const bundle: Bundle = JSON.parse(await this.artifacts.read(runId, manifest.bundle));
     const agent = bundle.diagnoser;
     if (!agent) return;
+    const cap = this.#dailyCapUsd;
+    if (cap !== undefined && await this.store.spent(Date.now() - 86_400_000) >= cap) {
+      this.#warn(`${runId}: no diagnosis was made: the daily cap of $${cap} is reached`);
+      return;
+    }
     const retried = events.findLast((e) => e.type === "run.retried")?.seq ?? -1;
     const stage = events.findLast((e) => e.type === "stage.finished" && e.seq > retried);
     // A workspace that could not be made or set up is not made again for this.

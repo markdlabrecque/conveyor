@@ -118,7 +118,7 @@ export function createServer({ engine, root, scheduler, check }: Conveyor): McpS
   );
 
   tool<{ run_id: string }>(
-    "run_get", "One run: its state, where it is, its pins, each step execution and any open gate; a failed or needs_person run adds diagnosis (what, fix: lines).", object({ run_id: RUN_ID }, ["run_id"]), true,
+    "run_get", "One run: its state, where it is, its pins, each step execution and any open gate; a failed or needs_person run adds diagnosis (what, fix: lines). run.outsideSteps holds the usage of the diagnosis call, which is no step but counts in the run's cost.", object({ run_id: RUN_ID }, ["run_id"]), true,
     async ({ run_id }) => {
       const run = await existing(run_id);
       const steps = await engine.store.steps(run_id);
@@ -132,7 +132,7 @@ export function createServer({ engine, root, scheduler, check }: Conveyor): McpS
   );
 
   tool<{ project?: string; state?: string; limit?: number }>(
-    "run_list", "Runs, newest first.",
+    "run_list", "Runs, newest first. A run's outsideSteps holds the usage of its diagnosis call, which counts in its cost.",
     object({
       project: string("Only this project's runs."),
       state: string("Only runs in this state.", { enum: RUN_STATES }),
