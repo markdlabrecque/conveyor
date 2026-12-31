@@ -1,5 +1,5 @@
 # Runs the full test suite on every release pull request into main.
-# Pull requests into develop run nothing here: Conveyor's own gates check them.
+# Pull requests into develop run only the type check and unit tests (ci.yml).
 # No secrets and no live suites (test:agent:live, test:workflow:live, CONVEYOR_REVIEW_LIVE).
 name: Release CI
 
