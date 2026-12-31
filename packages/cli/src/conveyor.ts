@@ -36,7 +36,7 @@ const USAGE = `convey <command> [options]
   run --resume
   replay <run> [--definitions <commit> | --dirty]
   stats [--by workflow,step,project,model,commit] [--since 7d] [--project <id>] [--workflow <id>]
-        [--run <id>] [--compare <commit> <commit>] [--json]
+        [--run <id>] [--compare <version> <version>] [--json]
   export [<workflow> [--project <p>]] [--commit <c> | --dirty]
   serve [--port <n>]                   on 127.0.0.1 (default port 4680): the web page of runs with its Ask panel, and the MCP
                                        server at /mcp, which asks for a bearer token; and the intake of GitHub
@@ -357,7 +357,7 @@ async function printStopped(conveyor: Engine, runId: string): Promise<void> {
 }
 
 const heading = (group: { [k: string]: string }) =>
-  Object.entries(group).map(([k, v]) => `${k}=${k === "commit" ? v.slice(0, 12) : v}`).join(" ") || "all";
+  Object.entries(group).map(([k, v]) => `${k}=${k === "commit" ? shortVersion(v) : v}`).join(" ") || "all";
 
 async function statsCommand(conveyor: Engine) {
   const by = (flags.by ?? "workflow").split(",") as Group[];
@@ -371,10 +371,11 @@ async function statsCommand(conveyor: Engine) {
   };
   if (flags.compare) {
     const [second] = positionals.slice(1);
-    if (!second) throw new Error("--compare takes two commits");
-    const result = await compare(conveyor.store, flags.compare, second, by, filter);
+    if (!second) throw new Error("--compare takes two versions: commits, or a plain folder's saved ids");
+    const result = await compare(conveyor.store, flags.compare, second, by, filter, { root, data: conveyor.dataDir });
     if (flags.json) return print(result);
-    console.log(`A = ${result.a.slice(0, 12)}  B = ${result.b.slice(0, 12)}`);
+    console.log(`A = ${shortVersion(result.a)}  B = ${shortVersion(result.b)}`);
+    if (result.files) console.log(`\nfiles that differ\n${result.files.map((f) => `  ${f}`).join("\n") || "  none"}`);
     for (const [title, rows] of [["runs", result.runs], ["steps", result.steps]] as const) {
       console.log(`\n${title}`);
       for (const row of rows) {

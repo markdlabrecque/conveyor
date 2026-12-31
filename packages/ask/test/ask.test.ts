@@ -4,9 +4,11 @@
 // only as committed; figures that match convey stats.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { cpSync, existsSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { diagnose, diagnosisLines, migrateTickets, writeHealth } from "@conveyor/kernel";
+import { diagnose, diagnosisLines, factoryVersion, migrateTickets, writeHealth } from "@conveyor/kernel";
 import { askTools, MAX_ANSWER, type Source } from "@conveyor/ask";
 import { clean, sandbox, write } from "../../kernel/test/support.ts";
 import { ALL, FIRST_46, OUT_OF_TURNS, recording, replayed, RETRIED, REVISION, SECOND_46, type Recording } from "./recordings.ts";
@@ -197,6 +199,20 @@ test("settings reads the committed definitions, and takes no commit", async () =
   assert.deepEqual(Object.keys(schema.properties), ["project", "offset"]);
   assert.equal(schema.additionalProperties, false);
   await assert.rejects(ask("settings", { project: "uncommitted" }), /no project "uncommitted"/);
+});
+
+// Intent: CNV-168 - Ask answers from a plain factory folder, asking git for nothing, and names the folder's version.
+test("settings reads a plain factory folder as it is now and names its version", async () => {
+  const box = sandbox();
+  const plain = join(box.base, "plain");
+  cpSync(fileURLToPath(new URL("../../kernel/test/fixtures/factory", import.meta.url)), plain, { recursive: true });
+  assert.ok(!existsSync(join(plain, ".git")));
+  const { ask } = await asking([], { root: plain, dataDir: box.data });
+  const answer = await ask("settings");
+  const version = (await factoryVersion(plain)).slice(0, 19);
+  assert.match(answer, new RegExp(`^Settings of the plain factory folder as it is now, version ${version}\\.`));
+  assert.match(answer, /^greeter: workflow /m);
+  assert.match(answer, /^fix-and-test \(Fix and test\): /m);
 });
 
 test("guide lists the README's sections and gives the one asked for", async () => {

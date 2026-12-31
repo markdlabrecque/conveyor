@@ -1,8 +1,9 @@
 // A factory repository and its two target repositories, made on disk with real git.
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, watch, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { SqliteJournal } from "@conveyor/kernel";
 import { scratch } from "./scratch.ts";
 
 const CLI = fileURLToPath(new URL("../../cli/src/conveyor.ts", import.meta.url));
@@ -87,6 +88,36 @@ export function sandbox(): Sandbox {
       return path;
     },
   };
+}
+
+/**
+ * A plain factory folder, no git repository, at `<base>/plain` with two saved versions: GR-1 delivered at `first`, then
+ * the timeout in workflows/fix-and-test.ts changed and GR-2 delivered at `second`.
+ */
+export async function plainVersions(box: Sandbox): Promise<{ plain: string; cli: (...args: string[]) => { code: number; out: string; err: string }; first: string; second: string }> {
+  const plain = join(box.base, "plain");
+  cpSync(fileURLToPath(new URL("fixtures/factory", import.meta.url)), plain, { recursive: true });
+  const cli = (...args: string[]) => {
+    const result = spawnSync(process.execPath, [CLI, ...args, "--factory", plain, "--data", box.data], { encoding: "utf8", env: clean(), timeout: 60_000 });
+    return { code: result.status ?? -1, out: result.stdout, err: result.stderr };
+  };
+  const deliver = async (ticket: string) => {
+    const ran = cli("run", "--project", "greeter", "--ticket", box.ticket(ticket));
+    const [run] = runsIn(ran.out);
+    if (run?.state !== "delivered") throw new Error(`${ticket} was not delivered: ${ran.err}${ran.out}`);
+    const store = new SqliteJournal(join(box.data, "journal.sqlite"));
+    try {
+      return (await store.events(run.id))[0]!.payload.manifest.definitions.commit as string;
+    } finally {
+      await store.close();
+    }
+  };
+  const first = await deliver("GR-1");
+  const path = join(plain, "workflows/fix-and-test.ts");
+  writeFileSync(path, readFileSync(path, "utf8").replace('command("sh ../../../change.sh", { timeout: "1m" })', 'command("sh ../../../change.sh", { timeout: "3m" })'));
+  const second = await deliver("GR-2");
+  if (first === second) throw new Error("the edit did not change the plain folder's version");
+  return { plain, cli, first, second };
 }
 
 /** The run id and end state on each line `convey run` prints. */

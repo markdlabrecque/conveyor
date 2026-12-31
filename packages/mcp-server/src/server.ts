@@ -1,5 +1,5 @@
 // Conveyor's control tools and run resources. No tool edits a definition: a
-// definition changes only through a git commit, which definitions_validate reads.
+// definition changes only through a git commit, or an edit of a plain factory folder, which definitions_validate reads.
 import { fromJsonSchema, McpServer, ResourceNotFoundError, ResourceTemplate, type ServerContext } from "@modelcontextprotocol/server";
 import {
   addLinks, answerWaiting, bothNames, byEitherName, LINKS_RUN, openLinks, removeLinks, UNDER_WAY_NOTE, underWay,
@@ -17,7 +17,10 @@ const integer = (description: string, more: Schema = {}) => ({ type: "integer", 
 const object = (properties: Schema, required: string[] = []) => ({ type: "object" as const, properties, required, additionalProperties: false });
 
 const RUN_ID = string("A run id, as run_start and run_list return it.", { pattern: "^r-[a-z0-9]+-[0-9a-f]+$" });
-const COMMIT = string("A commit of the repository holding factory/. Default: HEAD.", { pattern: "^[^-]" });
+const COMMIT = string(
+  "A commit of the repository holding factory/, or for a plain factory folder a saved version id (folder-…, or a unique start of it). Default: HEAD, or the plain folder as it is now.",
+  { pattern: "^[^-]" },
+);
 const RUN_STATES = ["queued", "running", "waiting", "parked", "delivered", "needs_person", "failed", "cancelled"];
 const ARTIFACT = /^[0-9a-f]{64}$/;
 
@@ -36,7 +39,8 @@ export function createServer({ engine, root, scheduler, check }: Conveyor): McpS
     instructions:
       "Conveyor runs tickets through fixed workflows. Start a run with run_start, then poll run_events with the last seq you saw "
       + "until finished is true. A run in state waiting needs gate_answer, and the answer should be a person's. Definitions live in "
-      + "factory/ in git and change only by a commit; check one with definitions_validate.",
+      + "factory/ in git and change only by a commit, or in a plain factory folder whose runs save the versions they used as folder-… ids; "
+      + "check one with definitions_validate.",
   });
 
   // Tools are listed in the order they are registered here.
@@ -61,7 +65,7 @@ export function createServer({ engine, root, scheduler, check }: Conveyor): McpS
   }
 
   async function definitions(commit?: string): Promise<{ definitions: Definitions; commit: string }> {
-    const loaded = await loadDefinitions(root, commit ? { commit } : {});
+    const loaded = await loadDefinitions(root, { ...(commit && { commit }), data: engine.dataDir });
     return { definitions: loaded.definitions, commit: loaded.commit! };
   }
 
@@ -109,7 +113,7 @@ export function createServer({ engine, root, scheduler, check }: Conveyor): McpS
     }, ["project", "ticket"]),
     false,
     async (args, context) => {
-      const loaded = await loadDefinitions(root, args.commit ? { commit: args.commit } : {});
+      const loaded = await loadDefinitions(root, { ...(args.commit && { commit: args.commit }), data: engine.dataDir });
       const traceparent = traceparentOf(context);
       const runId = await engine.createRun({ loaded, root, project: args.project, ticket: args.ticket as Ticket, ...(traceparent && { traceparent }) });
       scheduler.submit(runId);
@@ -358,7 +362,7 @@ export function createServer({ engine, root, scheduler, check }: Conveyor): McpS
       since: string("A date, or a span such as 24h or 7d."),
       project: string("Only this project's runs."),
       workflow: string("Only this workflow's runs."),
-      compare: { type: "array", items: { type: "string" }, minItems: 2, maxItems: 2, description: "Two definitions commits to set side by side." },
+      compare: { type: "array", items: { type: "string" }, minItems: 2, maxItems: 2, description: "Two definitions versions to set side by side: commits, or a plain folder's saved folder-… ids, which also get the files that differ." },
     }),
     true,
     async (args) => {
@@ -368,7 +372,7 @@ export function createServer({ engine, root, scheduler, check }: Conveyor): McpS
         ...(args.workflow && { workflow: args.workflow }),
       };
       const result = args.compare
-        ? await compare(engine.store, args.compare[0], args.compare[1], args.by, filter)
+        ? await compare(engine.store, args.compare[0], args.compare[1], args.by, filter, { root, data: engine.dataDir })
         : await stats(engine.store, args.by, filter);
       return { ...result };
     },

@@ -1,4 +1,5 @@
 // The metrics, computed from the journal's projections.
+import { isVersionId, versionFiles } from "./load.ts";
 import { bothNames } from "./names.ts";
 import { standing } from "./standing.ts";
 import type { Event, GateRow, JournalStore, RunRow, StepRow } from "./journal.ts";
@@ -288,8 +289,13 @@ export async function stats(store: JournalStore, by: Group[] = ["workflow"], fil
 
 export interface Compared<T> { group: { [key: string]: string }; a: T | null; b: T | null }
 
-/** Sets two definitions commits side by side. Commits may be given by any unique prefix. */
-export async function compare(store: JournalStore, a: string, b: string, by: Group[] = ["workflow"], filter: Filter = {}) {
+/**
+ * Sets two definitions versions side by side: commits, or a plain folder's saved `folder-…` ids, each by any unique
+ * prefix. Given where the versions are kept, two saved versions also get the files that differ between them.
+ */
+export async function compare(
+  store: JournalStore, a: string, b: string, by: Group[] = ["workflow"], filter: Filter = {}, versions?: { root: string; data: string },
+): Promise<{ a: string; b: string; runs: Compared<RunMetrics>[]; steps: Compared<StepMetrics>[]; files?: string[] }> {
   const commits = [...new Set((await store.runs()).map((r) => r.definitions ?? "unpinned"))];
   const resolve = (prefix: string) => {
     const found = commits.filter((c) => c.startsWith(prefix));
@@ -311,5 +317,6 @@ export async function compare(store: JournalStore, a: string, b: string, by: Gro
     }
     return [...out.values()];
   };
-  return { a: first, b: second, runs: pair(all.runs), steps: pair(all.steps) };
+  const files = versions && isVersionId(first) && isVersionId(second) ? await versionFiles(versions.data, first, second, versions.root) : undefined;
+  return { a: first, b: second, runs: pair(all.runs), steps: pair(all.steps), ...(files && { files }) };
 }

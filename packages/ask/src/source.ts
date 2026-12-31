@@ -19,7 +19,7 @@ export interface Source {
   artifacts: Artifacts;
   /** The service's data folder, which holds health.json. */
   dataDir: string;
-  /** The git repository holding factory/. Only its HEAD is ever read. */
+  /** The git repository holding factory/, of which only HEAD is read; or a plain factory folder, read as it is now. */
   root: string;
   dailyCapUsd?: number;
   /** Given by the Ask agent, whose tools then answer about the chat too. */

@@ -24,7 +24,7 @@ const table = (head, rows) => el("div", { class: "scroll" }, el("table", {},
   el("thead", {}, el("tr", {}, ...head.map((h) => el("th", {}, h)))),
   el("tbody", {}, ...rows.map((row) => el("tr", {}, ...row.map((cell) => el("td", {}, cell)))))));
 const state = (name) => el("span", { class: name.replaceAll(" ", "-") }, name.replace("_", " "));
-const short = (commit) => (commit === null || commit === "unpinned" ? "unpinned" : commit.slice(0, 12));
+const short = (commit) => (commit === null || commit === "unpinned" ? "unpinned" : commit.slice(0, commit.startsWith("folder-") ? 19 : 12));
 const seconds = (ms) => `${Math.max(0, Math.round(ms / 1000))}s`;
 
 const W = 180, H = 66, GX = 48, GY = 34, PAD = 8;
