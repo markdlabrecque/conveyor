@@ -30,8 +30,12 @@ test("an agent that can only read finds laravel-rust's documentation in the fold
   writeFileSync(project, readFileSync(project, "utf8").replace('environment: "node-24"', 'environment: "seymour"'));
   commitAll(box.factory, "chore: use Seymour's environment");
   const greeter = join(box.base, "greeter");
+  // The commit pins the Node of its day, and npm refuses any other than the image's.
+  const node = /^FROM node:(\d+\.\d+\.\d+)/m.exec(readFileSync(join(environments, "seymour.Dockerfile"), "utf8"))?.[1];
+  assert.ok(node, "the image names its Node");
   write(greeter, {
     ...Object.fromEntries(["Cargo.toml", "Cargo.lock", "package.json", "package-lock.json", "rust-toolchain.toml"].map((path) => [path, show(path)])),
+    "package.json": show("package.json").replace(/("name": "node",\s*"version": ")[^"]+/, `$1${node}`),
     "src/lib.rs": "", "src/main.rs": "fn main() {}\n",
   });
   commitAll(greeter, "chore: take Seymour's packages");
