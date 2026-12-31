@@ -4,7 +4,7 @@
 import { execFile } from "node:child_process";
 import { NO_PICTURES, postPictures, type Posted } from "./pictures.ts";
 import {
-  bothNames, changeSize, dependencyChanges, describeChanges, git, noDependencyChanges, oversize, targetOf, type DependencyChanges, type BrowserOutput, type ChangeRequest, type ChecksOutput, type Deliverer, type Delivery, type DeliveryRequest, type Forge, type Json, type Project, type Ticket,
+  bothNames, changeSize, dependencyChanges, describeChanges, git, noDependencyChanges, oversize, targetOf, type DependencyChanges, type BrowserOutput, type ChangeRequest, type ChecksOutput, type Deliverer, type Delivery, type DeliveryRequest, type Forge, type Json, type Project, type SiteUpdateResult, type Ticket, type VendorDelivery,
 } from "@conveyor/kernel";
 import { changeTitle } from "./title.ts";
 import { workflowRefusal } from "./workflow-files.ts";
@@ -174,6 +174,66 @@ export function changeText(runId: string, ticket: { id: string }, input: { [k: s
   ].join("\n");
 }
 
+/** One item of a risk report: an update by name, how risky it is, and why. */
+export interface RiskItem { name: string; risk: "low" | "medium" | "high"; reason: string }
+const RISKS = ["low", "medium", "high"];
+
+/**
+ * The description of a vendor delivery: what the site update changed, from its result, and how risky each update is,
+ * from the risk report. It has no plan; a file revert does not undo a database upgrade, and it says so.
+ */
+export function vendorText(runId: string, ticket: { id: string }, input: { [k: string]: Json }, project?: Pick<Project, "tracker">): string {
+  const vendor = input.vendor as unknown as VendorDelivery;
+  const given = (input.inputs ?? {}) as { [k: string]: any };
+  const result: Partial<SiteUpdateResult> = given[vendor.result] ?? {};
+  const report = Array.isArray(given[vendor.risk]?.items) ? (given[vendor.risk].items as Partial<RiskItem>[]) : [];
+  const riskOf = (name: string) => report.find((r) => r?.name === name && RISKS.includes(String(r.risk)));
+  const arr = <T>(items: T[] | undefined): T[] => (Array.isArray(items) ? items : []);
+  const updated = arr(result.updated);
+  const highest = RISKS.findLast((level) => updated.some((u) => riskOf(u.name)?.risk === level));
+  const { latest } = latestGates(input);
+  const passed = [...latest].filter(([, code]) => code === 0).map(([name]) => name);
+  const warnings = ((input.ruleFindings as { findings?: { rule: string; mode: string; path: string; line?: number; reason: string }[] } | undefined)?.findings ?? [])
+    .filter((f) => f.mode === "warn")
+    .map((f) => `${f.rule}: ${quote(f.path)}${f.line ? `:${f.line}` : ""}, ${oneLine(f.reason)}`);
+  const checks = Object.entries((input.checks ?? {}) as unknown as { [step: string]: Check });
+  const upgrades = arr(result.databaseUpgrades);
+  return [
+    `${updated.length} updated, ${highest ? `highest risk: ${highest}` : "risk not assessed"}.`,
+    "",
+    `- Ticket: ${ticketRef(ticket.id, project)}`,
+    ...(passed.length ? [`- Gates passed: ${passed.join(", ")}`] : []),
+    ...(warnings.length ? ["", "**Rule warnings**", "", ...warnings.map((w) => `- ${w}`)] : []),
+    "",
+    ...section("Updates", updated.map((u) => {
+      const risk = riskOf(u.name);
+      return `${quote(u.name)} (${u.kind}): ${quote(u.from)} → ${quote(u.to)}, ${risk ? `risk ${risk.risk}: ${oneLine(String(risk.reason ?? ""))}` : "risk not assessed"}`;
+    })),
+    ...section("Raised constraints", arr(result.raised).map((r) => `${quote(r.name)}: ${quote(r.from)} → ${quote(r.to)}`)),
+    ...(upgrades.length ? [
+      ...section("Database upgrades", upgrades.map((d) => `${quote(d.name)}: ${d.ok ? "ok" : "failed"}`)).slice(0, -1),
+      "", "Reverting these files does not undo a database upgrade; restore the database from a backup taken before it.", "",
+    ] : []),
+    ...section("Failed", arr(result.failed).map((f) => quote(f.name))),
+    ...section("Pending", arr(result.pending).map((p) => `${quote(p.name)}: ${quote(p.version)} → ${p.offered ? quote(p.offered) : "none offered"}: ${oneLine(p.reason)}`)),
+    ...section("Outside constraints", arr(result.availableNotApplied).map((a) => `${quote(a.name)}: ${quote(a.version)}, latest ${quote(a.latest)}`)),
+    "<details><summary>For agents</summary>",
+    "",
+    `Run: ${runId}`,
+    "",
+    ...section("Unchecked plugins", arr(result.unchecked).map(String).map(quote)),
+    ...section("Skipped themes", arr(result.skippedThemes).map(String).map(quote)),
+    "**Gate results**",
+    "",
+    "| Step | Gate | Exit code |",
+    "| --- | --- | --- |",
+    ...checks.flatMap(([step, check]) => check.results.map((r) => `| ${step} | ${r.name} | ${r.exitCode} |`)),
+    "",
+    "</details>",
+    "",
+  ].join("\n");
+}
+
 /** A commit of `tree` on `parents`. Its date is `date`, so that a delivery tried again makes the same commit. */
 async function commitOf(repository: string, tree: string, parents: string[], message: string, date: string): Promise<string> {
   const env = {
@@ -260,7 +320,8 @@ export class TicketDeliverer implements Deliverer {
     const commit = await squash(workspace.repository, baseCommit, head, `${title}\n\nTicket ${ticketRef(ticket.id, project)}, run ${runId}.`);
     await forge.pushBranch({ repository: workspace.repository, commit, branch });
     const made = await forge.openChangeRequest({
-      branch, title, key, body: changeText(runId, ticket, input, await dependencyChanges(workspace.repository, baseCommit, head), pictures, project), ...(project.branch && { base: project.branch }),
+      branch, title, key,
+      body: input.vendor ? vendorText(runId, ticket, input, project) : changeText(runId, ticket, input, await dependencyChanges(workspace.repository, baseCommit, head), pictures, project), ...(project.branch && { base: project.branch }),
     });
     return { url: made.url, branch: made.branch, text: `# ${made.title}\n\n${made.body}`, ...(await this.#merge(project, forge, made, input, commit)) };
   }

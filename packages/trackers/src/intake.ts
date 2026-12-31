@@ -7,7 +7,7 @@ import {
   allowLine, answerWaiting, listedProtected, PLAN_STEP, plannedFiles,
   BACKOFF_FROM, backoff, bothNames, byEitherName, git, hasEitherName, otherTicketPrefix, projectTicketNumber, pagesOf, type BrowserOutput, type Json, hashOf, history, loadDefinitions, redact, repoPath, type ChangeRequest, type Engine, type Event, type Forge, type GateRow, type OpenGate, planId, standing as runStanding,
   LINKS_RUN, openLinks, ticketMatches, waitsFor, type Link,
-  type PollHealth, type Project, type ReviewForge, type RuleResult, type RunRow, type Scheduler, type Ticket, type TicketComment, type TicketSource,
+  type PollHealth, type Project, type ReviewForge, type RuleResult, type RunRow, type Scheduler, type Ticket, type TicketComment, type TicketSource, takesRevisions, workflowOf,
 } from "@conveyor/kernel";
 import { meansCommand, parseCommand, readCommands, readTrusted, type Given } from "./commands.ts";
 import { branchName, captureText, isOwnEmail, madeUpData, madeUpText } from "./deliver.ts";
@@ -898,6 +898,8 @@ export class Intake {
     const commits = (await forge.commits(change)).filter((c) => !isOwnEmail(c.authorEmail)).length;
     const seen = Math.max(0, ...events.filter((e) => e.type === "change.observed").map((e) => Number(e.payload.peopleCommits)));
     if (commits > seen) await engine.store.append(run.runId, { type: "change.observed", payload: { peopleCommits: commits } });
+    // A vendor delivery takes no `/convey revise` and no catch-up, nor the notices that offer them.
+    if (!takesRevisions(workflowOf(loaded.definitions, project.id, run.workflow))) return;
 
     const standing = await this.#standing(project, change);
     const { head } = standing;

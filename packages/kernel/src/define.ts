@@ -2,7 +2,7 @@
 // field: `validate` reports it, with the rest of the errors.
 import type {
   AgentDef, Ask, Condition, Environment, FlowNode, Settle, GateCommand, Json, Limits, McpServer, Project, Schema, StepDef,
-  Workflow,
+  VendorDelivery, Workflow,
 } from "./types.ts";
 
 interface StepOptions { timeout?: string; retries?: number; backoff?: string; revises?: string }
@@ -86,8 +86,13 @@ export function stop(state: "needs_person" | "failed" | "cancelled"): FlowNode {
   return { stop: state };
 }
 
-export function workflow(id: string, body: { title: string; steps: { [id: string]: StepDef }; flow: FlowNode[] }): Workflow {
-  return compact({ type: "workflow" as const, id, title: body.title, steps: body.steps, flow: body.flow });
+export function workflow(id: string, body: { title: string; steps: { [id: string]: StepDef }; flow: FlowNode[]; vendor?: VendorDelivery }): Workflow {
+  return compact({ type: "workflow" as const, id, title: body.title, steps: body.steps, flow: body.flow, vendor: body.vendor });
+}
+
+/** Whether a workflow's change requests take `/convey revise` and the automatic catch-up: a vendor delivery takes neither. */
+export function takesRevisions(flow: Workflow | undefined): boolean {
+  return !flow?.vendor;
 }
 
 /** A workflow's human-readable name, or its slug when it has none. */
@@ -101,6 +106,8 @@ export interface Changes {
   replace?: { [id: string]: StepDef };
   insert?: ({ id: string; step: StepDef } & ({ after: string } | { before: string }))[];
   remove?: string[];
+  /** Kept from the base when left out. */
+  vendor?: VendorDelivery;
 }
 
 /** Builds a variant of a workflow. Steps that keep their id compare across both in the metrics. */
@@ -143,7 +150,7 @@ export function extend(id: string, base: Workflow, changes: Changes): Workflow {
     });
     if (!placed) throw new Error(`extend ${id}: "${anchor}" is not a place in the flow of ${base.id}`);
   }
-  return compact({ type: "workflow" as const, id, title: changes.title, steps, flow });
+  return compact({ type: "workflow" as const, id, title: changes.title, steps, flow, vendor: changes.vendor ?? base.vendor });
 }
 
 function rewrite(flow: FlowNode[], change: (node: FlowNode) => FlowNode[]): FlowNode[] {
@@ -222,6 +229,7 @@ export function withBrowser(base: Workflow, id: string, options: { title: string
   const loops = (node: FlowNode, step: string) => typeof node === "object" && "loop" in node && node.loop.step === step;
   return workflow(id, {
     title: options.title,
+    vendor: base.vendor,
     steps,
     flow: base.flow.flatMap((node): FlowNode[] =>
       loops(node, "verify") ? [node, again("browse", "fixBrowse", "recheckBrowse"), ...(checked ? [branch("browse.outcome", { verified: ["writeChecks", again("checks", "fixChecks", "recheckChecks", true)] }, { else: [] })] : [])]

@@ -24,7 +24,7 @@ export { yamlDocuments, yamlWorkflow } from "./yaml-workflow.ts";
 export type { YamlContext } from "./yaml-workflow.ts";
 export { exportTrace, parseTraceparent, traceId, tracePayload } from "./otel.ts";
 export { lookup, render, templatePaths } from "./refs.ts";
-export { allowedPaths, changeLimits, changeSize, evaluate, oversize, targetOf, tooBig, TooBig, protectedFiles, redact, DEFAULT_PROTECTED, DEFAULT_LIMITS, MODES, RULES } from "./rules.ts";
+export { allowedPaths, changeLimits, changeSize, evaluate, oversize, targetOf, tooBig, TooBig, protectedFiles, redact, DEFAULT_PROTECTED, DEFAULT_LIMITS, MODES, RULES, VENDOR_MODES, vendorRules } from "./rules.ts";
 export type { ChangeLimits, ChangeSize, Finding, RuleInput, RuleResult } from "./rules.ts";
 export { pageOrigin, parseAllowHost } from "./page-host.ts";
 export { repoPath } from "./repo-path.ts";

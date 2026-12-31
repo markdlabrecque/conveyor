@@ -114,7 +114,15 @@ export interface Workflow {
   title?: string;
   steps: { [id: string]: StepDef };
   flow: FlowNode[];
+  /**
+   * Delivers vendor updates (a site update) instead of hand-written code. Only a shared workflow in factory/workflows/
+   * may hold it; its rules and delivery follow from it: see `vendorRules` and the deliver step's description.
+   */
+  vendor?: VendorDelivery;
 }
+
+/** The steps a vendor delivery is described from: the `site-update` step's result and the risk report. */
+export interface VendorDelivery { result: string; risk: string }
 
 /**
  * How a project's app is started and looked at in a browser, so that a change that shows on a page can be shown as

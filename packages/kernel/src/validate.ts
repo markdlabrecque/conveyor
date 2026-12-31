@@ -55,6 +55,7 @@ export function validate(definitions: Definitions): string[] {
     for (const flow of Object.values(flows)) {
       errors.push(...validateWorkflow(flow, definitions));
       if (opensNetwork(flow)) errors.push(openRefused(`factory/workflows/${folder}/`, flow));
+      if (flow.vendor) errors.push(`factory/workflows/${folder}/: workflow "${flow.id}" delivers vendor updates; only a shared workflow in factory/workflows/ may`);
     }
   }
 
@@ -206,6 +207,23 @@ function ticketPrefixProblems(projects: Project[]): string[] {
 
 const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
+/** A vendor delivery names its site-update step and its risk report, and each deliver step is given both. */
+function validateVendor(flow: Workflow, error: (text: string) => void): void {
+  const { result, risk } = (flow.vendor ?? {}) as Partial<NonNullable<Workflow["vendor"]>>;
+  if (typeof result !== "string" || typeof risk !== "string") {
+    error("vendor needs result and risk, each a step id");
+    return;
+  }
+  if (flow.steps[result]?.kind !== "site-update") error(`vendor.result "${result}" is not a site-update step of the workflow`);
+  if (!flow.steps[risk] || risk === result) error(`vendor.risk "${risk}" is not another step of the workflow`);
+  if (flow.steps["plan"]) error("delivers vendor updates and has a step \"plan\", which nothing reads; the description comes from the update and the risk report");
+  for (const [id, step] of Object.entries(flow.steps)) {
+    if (step?.kind !== "deliver") continue;
+    const given = (step.in ?? []).map((ref) => ref.replace(/\?$/, ""));
+    for (const need of [result, risk]) if (!given.includes(need)) error(`step "${id}" delivers vendor updates and its "in" lacks "${need}"`);
+  }
+}
+
 export function validateWorkflow(flow: Workflow, definitions: Definitions): string[] {
   const errors: string[] = [];
   const error = (text: string) => errors.push(`workflow "${flow.id}": ${text}`);
@@ -242,6 +260,7 @@ export function validateWorkflow(flow: Workflow, definitions: Definitions): stri
       error(`step "${id}" revises "plan", and Conveyor finds such steps by id; name it ${PLAN_REVISERS.map((r) => `"${r}"`).join(" or ")}`);
     }
   }
+  if (flow.vendor !== undefined) validateVendor(flow, error);
   for (const id of PLAN_GATES) {
     if (flow.steps[id] && !flow.steps["plan"]) error(`step "${id}" waits on a plan, and the workflow has no step "plan"; the planning step's id must be "plan"`);
   }

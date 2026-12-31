@@ -47,9 +47,12 @@ title: Fix and check         # the human-readable name
 type: workflow               # optional
 steps: { … }                 # step id → step
 flow: [ … ]                  # flow nodes
+vendor: { result: update, risk: risk }   # optional: delivers vendor updates
 ```
 
 A document has either `steps` and `flow`, or `extends` (below), never both. Any other key is an error.
+
+`vendor` is for a site update delivered as vendor files, and only a shared workflow in `factory/workflows/` may hold it; a variant keeps it. `result` names a `site-update` step and `risk` the step whose output is the risk report, `{ items: [{ name, risk: low | medium | high, reason }] }`; every `deliver` step lists both in its `in`, and the workflow has no `plan` step. The rules `protected-path`, `change-size`, `deleted-test` and `binary-or-large` are off and `secret` only warns. The delivery is one commit, described from the update and the risk report: each update with its old and new version, risk and reason, the database upgrades and that a file revert does not undo them, pending items and items outside constraints. Its change request takes no `/convey revise` and no automatic catch-up.
 
 ## Steps
 

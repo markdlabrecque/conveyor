@@ -1,7 +1,7 @@
 // What a step is given. Replay rebuilds it from recorded outputs and compares.
 import { browsingText } from "./browse.ts";
 import type { InFlight } from "./links.ts";
-import { allowedPaths, changeLimits, protectedFiles, type ChangeLimits } from "./rules.ts";
+import { allowedPaths, changeLimits, protectedFiles, vendorRules, type ChangeLimits } from "./rules.ts";
 import { holds } from "./router.ts";
 import { lookup, render, stepReferences, templatePaths } from "./refs.ts";
 import type { Ask, FlowNode, Json, Project, RuleSettings, Settle, StepDef, StepRecord, Ticket, Workflow } from "./types.ts";
@@ -93,6 +93,7 @@ export function stepInput(
   if (step.kind === "deliver") {
     if (fit && !fit.settled) input.unfit = { branch: project.branch ?? null, conflicts: fit.conflicts };
     input.rules = ruleInput(flow, project, history);
+    if (flow.vendor) input.vendor = flow.vendor as unknown as Json;
     // The last word of every gate, so that the delivery reports the tree it ships.
     const checks: { [step: string]: Json } = {};
     for (const record of history) {
@@ -140,7 +141,9 @@ function ruleInput(flow: Workflow, project: Project, history: readonly StepRecor
     const gate = history.slice(0, i).findLast((h) => h.step === ask.gate)?.output as { askProtected?: string[] } | null;
     return gate?.askProtected ?? [];
   });
-  return { settings: (project.rules ?? {}) as unknown as Json, allowed: [...allowedPaths(comments), ...asked] };
+  // A vendor delivery is checked by the vendor modes, at the gates and once more before it is pushed.
+  const settings = flow.vendor ? vendorRules(project.rules ?? {}) : project.rules ?? {};
+  return { settings: settings as unknown as Json, allowed: [...allowedPaths(comments), ...asked] };
 }
 
 function asksOf(nodes: FlowNode[]): Ask[] {
