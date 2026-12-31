@@ -1,8 +1,8 @@
 {
   "name": "@conveyor/bench",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "private": true,
   "type": "module",
   "exports": { ".": "./src/index.ts" },
-  "dependencies": { "@conveyor/agent": "0.10.0", "@conveyor/kernel": "0.10.0", "@conveyor/trackers": "0.10.0" }
+  "dependencies": { "@conveyor/agent": "0.11.0", "@conveyor/kernel": "0.11.0", "@conveyor/trackers": "0.11.0" }
 }
