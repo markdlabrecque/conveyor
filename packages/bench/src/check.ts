@@ -3,8 +3,9 @@
 // last must fail and the middle one pass; a check that does otherwise cannot tell a right solution from a wrong one.
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { git, loadDefinitions, type Executor } from "@conveyor/kernel";
+import { git, type Executor } from "@conveyor/kernel";
 import { checkout, fetchSource, loadCases, type BenchCase } from "./cases.ts";
+import { benchDefinitions } from "./factory.ts";
 import { runHidden } from "./run.ts";
 
 export type Way = "nothing" | "delivered" | "wrong";
@@ -26,6 +27,8 @@ export interface CheckOptions {
   /** Where the fetched repositories and the trees checked go; `data` when absent. */
   scratch?: string;
   definitions?: string;
+  /** The folder whose factories/ holds saved plain folder versions, for `definitions` and for saving the version run. */
+  versions?: string;
   cases?: string[];
   executor?: Executor;
   onResult?: (result: CheckResult) => void;
@@ -64,7 +67,7 @@ export async function checkCases(options: CheckOptions): Promise<CheckResult[]> 
   const wanted = options.cases ?? all.map((c) => c.id);
   const unknown = wanted.filter((id) => !all.some((c) => c.id === id));
   if (unknown.length) throw new Error(`no case with a source named ${unknown.join(", ")}; the cases are ${all.map((c) => c.id).join(", ")}`);
-  const loaded = await loadDefinitions(options.factory, options.definitions ? { commit: options.definitions } : {});
+  const loaded = await benchDefinitions(options);
   const results: CheckResult[] = [];
   for (const c of all.filter((x) => wanted.includes(x.id))) {
     for (const { way, wanted: want } of waysOf(c)) {

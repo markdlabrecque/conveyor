@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
-  classify, Engine, loadDefinitions, LocalExecutor, replay, Scheduler, SqliteJournal, StepError, stats,
+  classify, diagnose, diagnosisLines, Engine, loadDefinitions, LocalExecutor, replay, Scheduler, SqliteJournal, StepError, stats,
   type AgentBackend, type Deliverer, type Event, type Executor,
 } from "@conveyor/kernel";
 import { agentStandIn, forgeStandIn, library } from "./stand-ins.ts";
@@ -370,7 +370,7 @@ test("a classified error is read from what a backend threw, or from its message"
 });
 
 // Intent: "convey retry <run> [--from <step>]" and "--daily-cap" on the command line.
-test("convey retry goes on with a failed run, and --daily-cap says why a run did not start", () => {
+test("convey retry goes on with a failed run, and --daily-cap says why a run did not start", async () => {
   const box = sandbox();
   write(box.data, { broken: "" });
   box.scripts("test ! -e ../../../broken");
@@ -378,6 +378,12 @@ test("convey retry goes on with a failed run, and --daily-cap says why a run did
   const [run] = runsIn(failed.out);
   assert.equal(run!.state, "failed", failed.out + failed.err);
   assert.match(failed.out, new RegExp(`goes on with: convey retry ${run!.id}`));
+  // CNV-155: the CLI says why it stopped, in the kernel's lines, before what it goes on with.
+  const store = new SqliteJournal(join(box.data, "journal.sqlite"));
+  const lines = diagnosisLines(diagnose(await store.events(run!.id))!, "plain").join("\n");
+  await store.close();
+  assert.match(lines, /^  What happened\n    The run stopped at "implement"\.\n    The error: exit code 1/);
+  assert.ok(failed.out.includes(`${lines}\n  goes on with: convey retry ${run!.id}`), failed.out);
   assert.match(box.cli(["retry", run!.id, "--from", "verify"]).err, /step "verify" has not finished/);
   rmSync(join(box.data, "broken"));
   const retried = box.cli(["retry", run!.id]);

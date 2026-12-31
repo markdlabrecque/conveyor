@@ -2,8 +2,8 @@
 // run did, one step of it, and the text it left behind. Everything is read from
 // the journal, the run's artifacts and health.json.
 import {
-  bothNames,
-  healthLine, outcomeOf, parseSince, PLAN_STEPS, queue, readHealth, redact, standing, ticketMatches,
+  bothNames, diagnose, diagnosisLines,
+  healthLine, outcomeOf, parseSince, PLAN_STEPS, queue, readHealth, redact, runTotal, shortVersion, standing, ticketMatches,
   type Event, type OpenGate, type RunRow, type StepRow,
 } from "@conveyor/kernel";
 import { brief } from "./page.ts";
@@ -23,7 +23,8 @@ export const span = (ms: number) => {
 const plural = (n: number, word: string, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
 const money = (usd: number) => `$${usd.toFixed(4)}`;
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
-const costOf = (steps: StepRow[]) => sum(steps.map((s) => s.costUsd));
+/** A run's cost: its steps' and its calls that are no step, such as its diagnosis. */
+const costOf = (run: RunRow, steps: StepRow[]) => runTotal(run, steps.filter((s) => s.runId === run.runId), "costUsd");
 const titleOf = (events: Event[]): string => events.find((e) => e.type === "run.manifest")?.payload.manifest.ticket.title ?? "";
 
 export interface RunKey { run: string; project?: string }
@@ -71,7 +72,7 @@ export async function now(source: Source): Promise<string> {
   for (const run of open) {
     const { current: step, gate } = standing(await store.events(run.runId), at);
     if (gate) gates.push(gate);
-    lines.push(`${run.runId} ${run.project} ${run.ticket} ${run.state}${step ? ` at ${step.step} (${step.status}, started ${time(step.startedAt)})` : ""}, cost so far ${money(costOf(steps.filter((s) => s.runId === run.runId)))}`
+    lines.push(`${run.runId} ${run.project} ${run.ticket} ${run.state}${step ? ` at ${step.step} (${step.status}, started ${time(step.startedAt)})` : ""}, cost so far ${money(costOf(run, steps))}`
       + `${run.resumeAt ? `, goes on at ${time(run.resumeAt)}` : ""}${run.reason ? `: ${brief(run.reason, 200)}` : ""}`);
   }
   lines.push("", `Open gates, waiting for a person: ${gates.length}`);
@@ -98,11 +99,18 @@ export async function findRuns(source: Source, args: { project?: string; state?:
     const events = await source.store.events(run.runId);
     const outcome = outcomeOf(events);
     lines.push(`${run.runId} ${run.project} ${run.ticket} ${run.state}${outcome ? ` (change ${outcome.state})` : ""}, ${time(run.createdAt)}, `
-      + `${run.finishedAt === null ? "not finished" : span(run.finishedAt - run.createdAt)}, ${money(costOf(steps.filter((s) => s.runId === run.runId)))}: ${brief(titleOf(events), 80)}`
+      + `${run.finishedAt === null ? "not finished" : span(run.finishedAt - run.createdAt)}, ${money(costOf(run, steps))}: ${brief(titleOf(events), 80)}`
       + `${run.state === "delivered" || !run.reason ? "" : ` [${brief(run.reason, 120)}]`}`);
+    lines.push(...diagnosed(events));
   }
   return lines.join("\n");
 }
+
+/** Why a failed or needs_person run stopped and what to do, as plain lines; none for any other run. */
+const diagnosed = (events: Event[]): string[] => {
+  const found = diagnose(events);
+  return found ? diagnosisLines(found, "plain") : [];
+};
 
 /** A step's result in a few words. */
 function gist(payload: Payload): string {
@@ -163,10 +171,11 @@ export async function runStory(source: Source, args: RunKey): Promise<string> {
   const retries = events.filter((e) => e.type === "run.retried").length;
   const lines = [
     `${run.runId}: ${run.project} ${run.ticket}, ${brief(titleOf(events), 150)}`,
-    `workflow ${run.workflow}, definitions ${run.definitions?.slice(0, 12) ?? "unpinned"}`,
+    `workflow ${run.workflow}, definitions ${(run.definitions ? shortVersion(run.definitions) : "unpinned")}`,
     `state ${run.state}${run.reason ? `: ${brief(run.reason, 300)}` : ""}`,
+    ...diagnosed(events),
     `started ${time(run.createdAt)}, ${run.finishedAt === null ? "not finished" : `finished ${time(run.finishedAt)} after ${span(run.finishedAt - run.createdAt)}`}`,
-    `cost ${money(costOf(steps))} list price, ${sum(steps.map((s) => s.inputTokens))} input and ${sum(steps.map((s) => s.outputTokens))} output tokens, ${plural(retries, "retry", "retries")} of the run`,
+    `cost ${money(costOf(run, steps))} list price, ${runTotal(run, steps, "inputTokens")} input and ${runTotal(run, steps, "outputTokens")} output tokens, ${plural(retries, "retry", "retries")} of the run`,
     `change request: ${outcome ? `${outcome.state}, ${outcome.peopleCommits} commits by people, ${outcome.revisions} revisions` : run.state === "delivered" ? "no merge or close recorded" : "none delivered"}`,
     ...(others.length ? [`other runs of ${run.ticket}: ${others.map((r) => `${r.runId} (${r.state}, ${time(r.createdAt)})`).join(", ")}`] : []),
     "",

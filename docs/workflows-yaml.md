@@ -47,9 +47,12 @@ title: Fix and check         # the human-readable name
 type: workflow               # optional
 steps: { … }                 # step id → step
 flow: [ … ]                  # flow nodes
+vendor: { result: update, risk: risk }   # optional: delivers vendor updates
 ```
 
 A document has either `steps` and `flow`, or `extends` (below), never both. Any other key is an error.
+
+`vendor` is for a site update delivered as vendor files, and only a shared workflow in `factory/workflows/` may hold it; a variant keeps it. `result` names a `site-update` step and `risk` the step whose output is the risk report, `{ items: [{ name, risk: low | medium | high, reason }] }`; every `deliver` step lists both in its `in`, and the workflow has no `plan` step. The rules `protected-path`, `change-size`, `deleted-test` and `binary-or-large` are off and `secret` only warns. The delivery is one commit, described from the update and the risk report: each update with its old and new version, risk and reason, the database upgrades and that a file revert does not undo them, pending items and items outside constraints. Its change request takes no `/convey revise` and no automatic catch-up.
 
 ## Steps
 
@@ -58,20 +61,52 @@ step whose output this one replaces under that name) and `optional` (a failure l
 
 | kind | fields | defaults |
 | --- | --- | --- |
-| `command` | `run`: a shell command | |
+| `command` | `run`: a shell command; `network: open`: any public host on ports 80 and 443 for this step alone, only in a shared workflow in `factory/workflows/` | |
 | `gate` | `gates`: `project`, or a list of `{ name, run, report: { format: junit, path } }`; `record: baseline` | |
-| `agent` | `agent`, `in`, `out`, `continues`, `pictures` | `in: []`; `timeout` is the agent's `limits.minutes` + 1, rounded up |
+| `agent` | `agent`, `in`, `out`, `continues`, `pictures`; `network: open`, as for `command`, while the agent runs | `in: []`; `timeout` is the agent's `limits.minutes` + 1, rounded up |
 | `mcp` | `server`, `tool`, `args`, `out` | `args: {}` |
 | `human` | `question`, `choices`, `auto` | `choices: [approve, reject]` |
 | `deliver` | `in` | `in: []` |
 | `update` | none | |
 | `browser` | `in`, `checks`, `judge` | `in: []` |
+| `preflight` | none | `timeout: 2m` |
+| `site` | none | `timeout: 30m` |
+| `capture` | `compare` | `timeout: 30m` |
+| `site-check` | none | `timeout: 30m` |
+| `site-update` | `repair` | `timeout: 60m` |
+| `site-verdict` | none | `timeout: 1m` |
 
 - `in` lists the steps whose output a step reads; a name ending in `?` may be missing, and `step.field` reads one field.
 - `out` is the JSON Schema of an agent's or tool's result, written inline. `continues` is how many new sessions an agent
-  that runs out of turns may go on in; `pictures` names the browser step whose pictures it is shown.
+  that runs out of turns may go on in; `pictures` names the browser step whose pictures it is shown, or a capture with
+  `compare`, whose differing pairs it is shown both pictures of every part of.
 - `question` is a template: `{{ticket.id}}`, `{{plan.summary}}` and the like.
 - `gates: project` is the project's own gates (`projectGates` in TypeScript).
+- `preflight` checks a site project's snapshot folder and `.claude/ab-screenshot.json` at the base commit before anything
+  costs money (see "Site projects" in the README). It lists every problem at once and its failure ends the run
+  `needs_person`. A project that offers a workflow with one needs `site` settings.
+- `site` loads a site project's snapshot into the run and serves the site at `http://localhost:8080`. The project and
+  its environment both need `site` settings.
+- `capture` photographs every page of `.claude/ab-screenshot.json`, full page at 1440 px, and keeps the pictures as run
+  artifacts. It needs `site` settings and a `site` step that has run before it. A capture without `compare` is the
+  baseline: if a page does not load, the run ends `needs_person` before anything is changed. A capture with
+  `compare: <baseline capture step>` photographs the pages again and pairs each page with the baseline's. A pair differs
+  when the decoded pixels or a picture's size differ, or the HTTP status, the load error or the PHP errors changed. Its
+  output's `changed` names the pages that differ and `pairs` gives each page's reasons. A page that does not load there
+  is recorded as differing, and the run goes on. `compare` must name a baseline capture step that has run on every path.
+  Its output's `differs` is true when any pair differs.
+- `site-check` comes after a `site` step and opens the network, so only a shared workflow may hold one. It installs the
+  locked Composer dependencies, when there is a `composer.json`, then lists what WordPress and Composer offer in
+  `offered`; `nothing` is true when nothing is offered. A failed install ends the run `needs_person`.
+- `site-update` with `repair: <agent step>` is the recheck after that agent repaired a failed update: it installs again,
+  reruns the database upgrades and the pending check, recomputes `updated` against the base commit's lock, and lists the
+  agent's `changes` in `repairs` and the files changed since the update in `repairFiles`. A package the repair removed,
+  downgraded or moved to a new major, and a changed theme or plugin outside Composer, is pending. When the agent did not
+  run, it hands on the update's result unchanged and runs nothing. The update's `repairable` is true when a Composer
+  command failed; a Composer dry run that does not resolve is pending. An agent step with `network: open` never leads to
+  the dependency stage.
+- `site-verdict` passes a site update when the judge agent, whose `pictures` names the compared capture, found no page
+  materially different and the `site-update` step's second check left nothing pending. A fail ends the run `needs_person`.
 - `auto: unprotected` (the only value; anything else fails validation, as does a step whose `choices` lack `approve`):
   at the step's first visit, when the newest plan lists no protected files, the engine approves it itself and the run
   goes on without waiting. The journal records `gate.opened`, then `gate.answered` with `choice: approve` and

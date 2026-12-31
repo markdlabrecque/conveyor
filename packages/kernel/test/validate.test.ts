@@ -320,3 +320,84 @@ test("the steps Conveyor finds by id keep their ids", () => {
     assert.doesNotMatch(renamed, /refers to step|which is not defined/, gate);
   }
 });
+
+// Intent: CNV-130 - site settings on a project: CMS (wordpress only), docroot, table prefix, snapshot folder.
+test("a project's site settings are checked, and a preflight workflow needs them", () => {
+  const site = (value: unknown) => errorsAfter((d) => { (d.projects["greeter"] as { site?: unknown }).site = value; });
+  const good = { cms: "wordpress", docroot: "." };
+  assert.equal(site(good), "");
+  assert.equal(site({ ...good, docroot: "web/public", tablePrefix: "shop_", snapshot: "/srv/snapshots/greeter" }), "");
+  assert.match(site({ ...good, cms: "drupal" }), /site\.cms is "wordpress"/);
+  assert.match(site({ ...good, docroot: "/var/www" }), /site\.docroot must be a folder inside the repository/);
+  assert.match(site({ ...good, docroot: "web/../.." }), /site\.docroot must be a folder inside the repository/);
+  assert.match(site({ ...good, tablePrefix: "wp-; drop" }), /site\.tablePrefix must be 1 to 20/);
+  assert.match(site({ ...good, snapshot: "snapshots/greeter" }), /site\.snapshot must be an absolute folder/);
+  assert.match(site({ ...good, multisite: true }), /site has no setting "multisite"/);
+  const withPreflight = (value: unknown) => errorsAfter((d) => {
+    const project = d.projects["greeter"] as { site?: unknown };
+    if (value) project.site = value;
+    const steps = d.workflows["fix-and-test"]!.steps as { [id: string]: StepDef };
+    steps.setup = { kind: "preflight", timeout: "2m" };
+  });
+  assert.match(withPreflight(undefined), /project "greeter": workflow "fix-and-test" has a preflight step and the project has no site settings/);
+  assert.equal(withPreflight(good), "");
+});
+
+// Intent: CNV-131 - a site step needs the project's site settings and an environment that can serve the site.
+test("a site step needs project and environment site settings, and a service's keep is true or false", () => {
+  const withSite = (projectSite: unknown, environmentSite: unknown) => errorsAfter((d) => {
+    if (projectSite) (d.projects["greeter"] as { site?: unknown }).site = projectSite;
+    if (environmentSite) (d.environments["node-24"] as { site?: unknown }).site = environmentSite;
+    (d.workflows["fix-and-test"]!.steps as { [id: string]: StepDef }).setup = { kind: "site", timeout: "30m" };
+  });
+  const serve = { serve: "conveyor-serve", database: { host: "db", name: "wordpress", user: "wordpress", password: "wordpress" } };
+  const good = { cms: "wordpress", docroot: "." };
+  assert.match(withSite(undefined, serve), /project "greeter": workflow "fix-and-test" has a site step and the project has no site settings/);
+  assert.match(withSite(good, undefined), /project "greeter": workflow "fix-and-test" has a site step and environment "node-24" has no site settings/);
+  assert.equal(withSite(good, serve), "");
+  const keep = (value: unknown) => errorsAfter((d) => { d.environments["node-24"]!.services = [{ name: "db", image: "mariadb:10.11", keep: value as boolean }]; });
+  assert.equal(keep(true), "");
+  assert.match(keep("yes"), /environment "node-24": service "db" keep must be true or false/);
+});
+
+// Intent: CNV-129 - a GitLab project may take its tickets from a shared ticket repository and assign them; two projects
+// with the same ticket repository and the same code repository could not tell a ticket apart.
+test("a GitLab project's ticket repository is a project path, its assignee a login, and no two projects share both repositories", () => {
+  const gitlab = (d: Definitions, id: string, tracker: object) => { d.projects[id]!.tracker = { kind: "gitlab", repository: `site/${id}`, ...tracker } as any; };
+  assert.equal(errorsAfter((d) => gitlab(d, "greeter", { ticketRepository: "team/retainers", assignee: "Mark_L" })), "");
+  assert.match(errorsAfter((d) => gitlab(d, "greeter", { ticketRepository: "retainers" })), /tracker.ticketRepository must be a GitLab project path/);
+  assert.match(errorsAfter((d) => gitlab(d, "greeter", { ticketRepository: "team/retainers", assignee: "bad name!" })), /tracker.assignee must be a tracker login/);
+  assert.match(errorsAfter((d) => { d.projects["greeter"]!.tracker = { kind: "github", repository: "o/r", ticketRepository: "team/retainers" }; }),
+    /tracker.ticketRepository is only for a GitLab tracker/);
+  assert.match(errorsAfter((d) => {
+    gitlab(d, "greeter", { ticketRepository: "team/retainers", repository: "site/one" });
+    gitlab(d, "handbook", { ticketRepository: "Team/Retainers", repository: "Site/One" });
+  }), /project "handbook": takes tickets from Team\/Retainers for Site\/One, as project "greeter" does/);
+  assert.equal(errorsAfter((d) => {
+    gitlab(d, "greeter", { ticketRepository: "team/retainers" });
+    gitlab(d, "handbook", { ticketRepository: "team/retainers" });
+  }), "");
+});
+
+// Intent: CNV-133 - a capture step compares only with a baseline capture that has run, and needs the project's site settings.
+test("a capture step's compare names a baseline capture that has run before it, and the project needs site settings", () => {
+  const serve = { serve: "conveyor-serve", database: { host: "db", name: "wordpress", user: "wordpress", password: "wordpress" } };
+  const captures = (steps: { [id: string]: StepDef }, flow: string[], projectSite: unknown = { cms: "wordpress", docroot: "." }) => errorsAfter((d) => {
+    if (projectSite) (d.projects["greeter"] as { site?: unknown }).site = projectSite;
+    (d.environments["node-24"] as { site?: unknown }).site = serve;
+    const workflow = d.workflows["fix-and-test"]!;
+    Object.assign(workflow.steps, { load: { kind: "site", timeout: "30m" }, ...steps });
+    workflow.flow = ["setup", "load", ...flow.slice(0, 1), "baseline", "implement", ...workflow.flow.slice(3), ...flow.slice(1)];
+  });
+  const before: StepDef = { kind: "capture", timeout: "30m" };
+  const after: StepDef = { kind: "capture", compare: "before", timeout: "30m" };
+  assert.equal(captures({ before, after }, ["before", "after"]), "");
+  assert.match(captures({ before, after: { ...after, compare: "nowhere" } }, ["before", "after"]),
+    /step "after" compares with "nowhere", which is not a baseline capture step of the workflow/);
+  assert.match(captures({ before, after: { ...after, compare: "baseline" } }, ["before", "after"]),
+    /step "after" compares with "baseline", which is not a baseline capture step of the workflow/);
+  assert.match(captures({ before, after, again: { ...after, compare: "after" } }, ["before", "after", "again"]),
+    /step "again" compares with "after", which is not a baseline capture step of the workflow/);
+  assert.match(captures({ before, after }, ["after", "before"]), /step "after" refers to step "before", which has not run on every path to it/);
+  assert.match(captures({ before, after }, ["before", "after"], null), /project "greeter": workflow "fix-and-test" has a capture step and the project has no site settings/);
+});

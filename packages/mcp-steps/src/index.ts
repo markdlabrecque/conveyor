@@ -3,7 +3,7 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
-  canonical, hashOf, loadDefinitions, mismatch, validate, ValidationError, VERSION,
+  canonical, factoryFolder, hashOf, loadDefinitions, mismatch, validate, ValidationError, VERSION,
   type Json, type McpCaller, type McpLock, type McpServer, type McpSession, type McpTool, type Schema,
 } from "@conveyor/kernel";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
@@ -170,7 +170,7 @@ export class McpSteps implements McpCaller {
 /** Keys in a fixed order, so that a new lock differs only where a server does. */
 const sorted = (value: unknown): unknown => JSON.parse(canonical(value));
 
-/** Lists every server in the working factory/mcp.ts and writes factory/mcp.lock.json. */
+/** Lists every server in the working factory/mcp.ts and writes factory/mcp.lock.json, or mcp.lock.json at a plain folder's top. */
 export async function writeLock(root: string): Promise<{ servers: number; tools: number }> {
   const { definitions } = await loadDefinitions(root, { dirty: true });
   // Only the registry matters here: the rest may not be valid until the lock is written.
@@ -191,6 +191,6 @@ export async function writeLock(root: string): Promise<{ servers: number; tools:
     }
   }
   if (errors.length) throw new ValidationError(errors);
-  await writeFile(join(root, "factory", "mcp.lock.json"), `${JSON.stringify(sorted(lock), null, 2)}\n`);
+  await writeFile(join(factoryFolder(root), "mcp.lock.json"), `${JSON.stringify(sorted(lock), null, 2)}\n`);
   return { servers: Object.keys(lock.servers).length, tools: Object.values(lock.servers).reduce((n, s) => n + Object.keys(s.tools).length, 0) };
 }

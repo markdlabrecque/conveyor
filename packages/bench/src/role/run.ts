@@ -8,13 +8,14 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
-  Engine, LocalExecutor, callsOf, finals, loadDefinitions, SqliteJournal, workflowOf, type AgentBackend, type Definitions, type Executor, type Json, type RunState,
+  Engine, LocalExecutor, callsOf, finals, SqliteJournal, workflowOf, type AgentBackend, type Definitions, type Executor, type Json, type RunState,
 } from "@conveyor/kernel";
 import { TicketDeliverer, LocalForge } from "@conveyor/trackers";
 import type { BenchCase } from "../cases.ts";
 import { loadCases } from "../cases.ts";
 import { current, missing, readTrials, runLedger, type VoidOutcome } from "../ledger.ts";
 import { caseWorkflow, ticketCeiling } from "../cost.ts";
+import { benchDefinitions } from "../factory.ts";
 import { variantSlug, withModels } from "../models.ts";
 import { catches } from "../review/score.ts";
 import { driveAnswering, inFreshWorkspace, setUpRevision, setUpWork, tailOf, watched } from "../run.ts";
@@ -72,6 +73,8 @@ export interface RoleOptions {
   /** The model to measure; the agent's own when absent. */
   model?: string;
   definitions?: string;
+  /** The folder whose factories/ holds saved plain folder versions, for `definitions` and for saving the version run. */
+  versions?: string;
   /** `case/name` or a start's name alone, as `--start` gives them; every start of the role when absent. */
   starts?: string[];
   trials: number;
@@ -140,8 +143,8 @@ export function startMinutes(definitions: Definitions, start: Start): number {
 export interface RolePlan { commit: string; model: string; starts: { id: string; missing: number; minutes: number }[]; minutes: number }
 
 /** What a run would still have to do: the trials not saved for each start, and the most they could take. */
-export async function planRole(options: Pick<RoleOptions, "factory" | "data" | "role" | "model" | "definitions" | "starts" | "trials">): Promise<RolePlan> {
-  const loaded = await loadDefinitions(options.factory, options.definitions ? { commit: options.definitions } : {});
+export async function planRole(options: Pick<RoleOptions, "factory" | "data" | "role" | "model" | "definitions" | "versions" | "starts" | "trials">): Promise<RolePlan> {
+  const loaded = await benchDefinitions(options);
   if (!loaded.commit) throw new Error("a role bench needs definitions at a commit; the results are kept under it");
   const starts = await startsFor(options.factory, options.role, options.starts);
   const model = options.model ?? agentDef(loaded.definitions, options.role).model;
@@ -154,7 +157,7 @@ export async function planRole(options: Pick<RoleOptions, "factory" | "data" | "
 }
 
 export async function runRole(options: RoleOptions): Promise<RoleRun> {
-  const loaded = await loadDefinitions(options.factory, options.definitions ? { commit: options.definitions } : {});
+  const loaded = await benchDefinitions({ ...options, save: true });
   if (!loaded.commit) throw new Error("a role bench needs definitions at a commit; the results are kept under it");
   const commit = loaded.commit;
   const starts = await startsFor(options.factory, options.role, options.starts);
@@ -225,8 +228,8 @@ async function playTo(input: {
 }
 
 /** The input pin of each start, read by playing the run up to the measured call; the call itself is never made. */
-export async function pinStarts(options: { factory: string; data: string; scratch?: string; definitions?: string; executor?: Executor; warn?: (m: string) => void; /** `case/name` or a start's name, as `bench role --start` takes them; every start when absent. */ starts?: string[] }): Promise<{ changed: string[]; skipped: string[] }> {
-  const loaded = await loadDefinitions(options.factory, options.definitions ? { commit: options.definitions } : {});
+export async function pinStarts(options: { factory: string; data: string; scratch?: string; definitions?: string; versions?: string; executor?: Executor; warn?: (m: string) => void; /** `case/name` or a start's name, as `bench role --start` takes them; every start when absent. */ starts?: string[] }): Promise<{ changed: string[]; skipped: string[] }> {
+  const loaded = await benchDefinitions(options);
   const run = await prepare(options.data, options.scratch ?? options.data, options.executor, options.warn);
   const changed: string[] = [];
   const skipped: string[] = [];

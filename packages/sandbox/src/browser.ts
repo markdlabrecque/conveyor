@@ -101,7 +101,7 @@ await browser.close();
 const hash = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 16);
 
 /** The pinned Playwright image with the matching npm package added, so that the script has a module to load. Built once. */
-export async function browserImage(settings: BrowserSettings): Promise<string> {
+export async function browserImage(settings: Pick<BrowserSettings, "image" | "playwright">): Promise<string> {
   const dockerfile = `FROM ${settings.image}\nRUN mkdir /pw && cd /pw && npm install --no-audit --no-fund --no-save playwright@${settings.playwright} @playwright/test@${settings.playwright}\n`;
   const tag = `conveyor/browser:${hash(dockerfile)}`;
   if ((await tryDocker(["image", "inspect", tag])).code === 0) return tag;

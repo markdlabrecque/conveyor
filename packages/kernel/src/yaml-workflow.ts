@@ -2,9 +2,9 @@
 // becomes the same plain data, with the same defaults, as the TypeScript that says the same. See docs/workflows-yaml.md.
 import { parseAllDocuments } from "yaml";
 import {
-  agent, branch, browser, command, defineAgent, deliver, extend, gate, human, loop, mcpTool, projectGates, update, withBrowser, workflow,
+  agent, branch, browser, capture, command, defineAgent, deliver, extend, gate, human, loop, mcpTool, preflight, projectGates, site, siteCheck, siteUpdate, siteVerdict, update, withBrowser, workflow,
 } from "./define.ts";
-import type { AgentDef, FlowNode, StepDef, Workflow } from "./types.ts";
+import type { AgentDef, FlowNode, StepDef, VendorDelivery, Workflow } from "./types.ts";
 
 export interface YamlContext {
   /** The agents a step may name: factory/agents/ and the agents of the workflows loaded before. */
@@ -16,11 +16,11 @@ export interface YamlContext {
 type Fields = { [key: string]: any };
 const COMMON = ["timeout", "retries", "backoff", "revises", "optional"];
 const KINDS: { [kind: string]: string[] } = {
-  command: ["run"], gate: ["gates", "record"], agent: ["agent", "in", "out", "continues", "pictures"], mcp: ["server", "tool", "args", "out"],
-  human: ["question", "choices", "auto"], deliver: ["in"], update: [], browser: ["in", "checks", "judge"],
+  command: ["run", "network"], gate: ["gates", "record"], agent: ["agent", "in", "out", "continues", "pictures", "network"], mcp: ["server", "tool", "args", "out"],
+  human: ["question", "choices", "auto"], deliver: ["in"], update: [], preflight: [], site: [], "site-update": ["repair"], "site-check": [], "site-verdict": [], capture: ["compare"], browser: ["in", "checks", "judge"],
 };
 const AGENT = ["name", "model", "prompt", "tools", "mcp", "limits", "atTurnLimit", "backend"];
-const TOP = ["type", "id", "title", "steps", "flow", "extends", "browser", "replace", "insert", "remove"];
+const TOP = ["type", "id", "title", "steps", "flow", "extends", "browser", "replace", "insert", "remove", "vendor"];
 
 const isMap = (value: unknown): value is Fields => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -70,6 +70,12 @@ function step(id: string, value: unknown, ctx: YamlContext): StepDef {
     case "human": return human(question, rest);
     case "deliver": return deliver(rest);
     case "update": return update(rest);
+    case "preflight": return preflight(rest);
+    case "site": return site(rest);
+    case "site-update": return siteUpdate(rest);
+    case "site-check": return siteCheck(rest);
+    case "site-verdict": return siteVerdict(rest);
+    case "capture": return capture(rest);
     default: return browser({ ...rest, judge: judge === undefined ? undefined : agentOf(judge, what, ctx) });
   }
 }
@@ -108,9 +114,10 @@ export function yamlWorkflow(doc: unknown, ctx: YamlContext): Workflow {
   const d = only(doc, TOP, "a workflow");
   if (d.type !== undefined && d.type !== "workflow") throw new Error(`type must be "workflow", not ${JSON.stringify(d.type)}`);
   if (typeof d.id !== "string" || typeof d.title !== "string") throw new Error("a workflow needs an id and a title");
+  const vendor = d.vendor === undefined ? undefined : only(d.vendor, ["result", "risk"], "vendor") as VendorDelivery;
   if (d.extends === undefined) {
     for (const key of ["browser", "replace", "insert", "remove"]) if (d[key] !== undefined) throw new Error(`workflow "${d.id}": "${key}" needs "extends"`);
-    return workflow(d.id, { title: d.title, steps: steps(d.steps, "steps", ctx), flow: nodes(d.flow, "flow") });
+    return workflow(d.id, { title: d.title, steps: steps(d.steps, "steps", ctx), flow: nodes(d.flow, "flow"), vendor });
   }
   if (d.steps !== undefined || d.flow !== undefined) throw new Error(`workflow "${d.id}": has either "extends" or "steps" and "flow", not both`);
   let base = ctx.workflow(d.extends);
@@ -127,5 +134,5 @@ export function yamlWorkflow(doc: unknown, ctx: YamlContext): Workflow {
     const { id, step: s, ...anchor } = only(i, ["id", "step", "after", "before"], "insert");
     return { id, step: step(id, s, ctx), ...anchor } as { id: string; step: StepDef; after: string };
   });
-  return extend(d.id, base, { title: d.title, replace: d.replace === undefined ? undefined : steps(d.replace, "replace", ctx), insert, remove: d.remove });
+  return extend(d.id, base, { title: d.title, replace: d.replace === undefined ? undefined : steps(d.replace, "replace", ctx), insert, remove: d.remove, vendor });
 }

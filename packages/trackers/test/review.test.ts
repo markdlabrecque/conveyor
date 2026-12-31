@@ -154,7 +154,7 @@ for (const kind of ["github", "gitlab"] as const) {
       assert.deepEqual([t.head(), t.model.calls.length], [first, calls], "nothing is pushed and no agent works");
       const told = t.ours().filter((c) => c.includes("merges cleanly with the newest main"));
       assert.equal(told.length, 1);
-      assert.match(told[0]!, /but the two fail together: test\. The merge was not pushed\.\n\nReply `\/convey revise`/);
+      assert.match(told[0]!, /but the two fail together: test\. The merge was not pushed\.\n\n\*\*What happened\*\*\n\n- "verify" stopped: the gate test still fails\.\n\n\*\*Possible fix\*\*\n\n- .*`convey retry r-[^`]+`\.\n.*\n\nReply `\/convey revise`/);
       t.say("alice", "/convey revise");
       await run.tick();
 
@@ -229,7 +229,8 @@ for (const kind of ["github", "gitlab"] as const) {
       assert.ok(!t.hosted.git("show", `${t.branch}:src/slug.js`).includes("one more line"), "it was not pushed");
       const told = t.model.calls.find((c) => c.agent === "reviser")!.input;
       assert.deepEqual(told.changeSize, { files: 2, lines: LINES + CHANGED, against: t.head("main") }, "main's 200 lines are not counted");
-      assert.match(t.ours().at(-1)!, new RegExp(`needs a person\\. Nothing was pushed\\.\\nFailing gates: rule:change-size\\nThe whole change request would hold ${LINES + CHANGED + 20} changed lines, over the limit of ${LINES + CHANGED + 15}; it held ${LINES + CHANGED} before this revision\\.`));
+      assert.match(t.ours().at(-1)!, new RegExp(`needs a person\\. Nothing was pushed\\.\\n\\n\\*\\*What happened\\*\\*\\n\\n- "verify" stopped on a blocking rule: change-size\\.\\n- The whole change request would hold ${LINES + CHANGED + 20} changed lines, over the limit of ${LINES + CHANGED + 15}; it held ${LINES + CHANGED} before this revision\\.\\n\\n\\*\\*Possible fix\\*\\*\\n\\n- Split the ticket, or raise the project's \`maxLines\` and \`maxFiles\` settings\\.`));
+      assert.match(t.ours().at(-1)!, /<details>[^]*\nFailing gates: rule:change-size\n/, "the detail is kept for agents");
       assert.deepEqual((await replay(run.engine, revision.runId)).difference, null);
     });
 

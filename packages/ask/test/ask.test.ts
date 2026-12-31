@@ -4,9 +4,11 @@
 // only as committed; figures that match convey stats.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { cpSync, existsSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { migrateTickets, writeHealth } from "@conveyor/kernel";
+import { diagnose, diagnosisLines, factoryVersion, migrateTickets, writeHealth } from "@conveyor/kernel";
 import { askTools, MAX_ANSWER, type Source } from "@conveyor/ask";
 import { clean, sandbox, write } from "../../kernel/test/support.ts";
 import { ALL, FIRST_46, OUT_OF_TURNS, recording, replayed, RETRIED, REVISION, SECOND_46, type Recording } from "./recordings.ts";
@@ -55,6 +57,17 @@ test("a retried run's story is told in order, with its cost, gates, retry and ch
   assert.deepEqual(at, [...at].sort((a, b) => a - b));
   // The sum of what the recording's finished steps cost.
   assert.match(story, /cost \$4\.2233 list price.*1 retry of the run/);
+});
+
+// Intent: CNV-155 - the ask tools say why a run stopped, in the same lines as the kernel's diagnosis, the CLI and run_get.
+test("a failed run's diagnosis reads the same in find_runs, run_story and the kernel", async () => {
+  const { ask, store } = await asking([recording(OUT_OF_TURNS), recording(SECOND_46)]);
+  const lines = diagnosisLines(diagnose(await store.events(OUT_OF_TURNS))!, "plain").join("\n");
+  assert.match(lines, /^  What happened\n    "implement" stopped: the agent used its limit of 60 turns before it finished\.\n  Possible fix\n    Run `convey retry r-mxr4m9us-5259ab`: the agent goes on from the files it left\./);
+  const found = await ask("find_runs", {});
+  assert.ok(found.includes(`GH-84 failed`) && found.includes(`]\n${lines}`), found);
+  assert.ok((await ask("run_story", { run: OUT_OF_TURNS })).includes(`\nstate failed: step "implement" could not run\n${lines}\n`));
+  assert.ok(!(await ask("run_story", { run: SECOND_46 })).includes("What happened"), "a run that did not fail has none");
 });
 
 test("a ticket with several runs gives its newest run and names the others", async () => {
@@ -186,6 +199,20 @@ test("settings reads the committed definitions, and takes no commit", async () =
   assert.deepEqual(Object.keys(schema.properties), ["project", "offset"]);
   assert.equal(schema.additionalProperties, false);
   await assert.rejects(ask("settings", { project: "uncommitted" }), /no project "uncommitted"/);
+});
+
+// Intent: CNV-168 - Ask answers from a plain factory folder, asking git for nothing, and names the folder's version.
+test("settings reads a plain factory folder as it is now and names its version", async () => {
+  const box = sandbox();
+  const plain = join(box.base, "plain");
+  cpSync(fileURLToPath(new URL("../../kernel/test/fixtures/factory", import.meta.url)), plain, { recursive: true });
+  assert.ok(!existsSync(join(plain, ".git")));
+  const { ask } = await asking([], { root: plain, dataDir: box.data });
+  const answer = await ask("settings");
+  const version = (await factoryVersion(plain)).slice(0, 19);
+  assert.match(answer, new RegExp(`^Settings of the plain factory folder as it is now, version ${version}\\.`));
+  assert.match(answer, /^greeter: workflow /m);
+  assert.match(answer, /^fix-and-test \(Fix and test\): /m);
 });
 
 test("guide lists the README's sections and gives the one asked for", async () => {

@@ -1,4 +1,5 @@
 // The metrics, computed from the journal's projections.
+import { isVersionId, versionFiles } from "./load.ts";
 import { bothNames } from "./names.ts";
 import { standing } from "./standing.ts";
 import type { Event, GateRow, JournalStore, RunRow, StepRow } from "./journal.ts";
@@ -97,6 +98,11 @@ export const outcomeOf = (events: Event[]): Outcome | null => {
   return found ? (found.payload as unknown as Outcome) : null;
 };
 
+/** A run's total of cost or tokens: its steps' and those of the model calls that are no step, such as its diagnosis. */
+export function runTotal(run: RunRow, steps: StepRow[], key: "costUsd" | "inputTokens" | "outputTokens"): number {
+  return sum(steps.map((s) => s[key])) + (run.outsideSteps?.[key] ?? 0);
+}
+
 const fixRoundsOf = (steps: StepRow[]) => new Set(steps.filter((s) => s.round > 0).map((s) => `${s.loop} ${s.round}`)).size;
 
 function runMetrics(runs: RunRow[], steps: StepRow[], gates: GateRow[], outcomes: Map<string, Outcome>, held: Set<string>): RunMetrics {
@@ -124,9 +130,9 @@ function runMetrics(runs: RunRow[], steps: StepRow[], gates: GateRow[], outcomes
     fixRounds: mean(ended.map((r) => fixRoundsOf(stepsOf(r)))),
     ruleBlocks: perRun((s) => (ruleBlocked(s) ? 1 : 0)),
     unstableGates: mean(ended.map((r) => stepsOf(r).filter(unstable).length)),
-    costUsd: perRun((s) => s.costUsd),
-    inputTokens: perRun((s) => s.inputTokens),
-    outputTokens: perRun((s) => s.outputTokens),
+    costUsd: mean(ended.map((r) => runTotal(r, stepsOf(r), "costUsd"))),
+    inputTokens: mean(ended.map((r) => runTotal(r, stepsOf(r), "inputTokens"))),
+    outputTokens: mean(ended.map((r) => runTotal(r, stepsOf(r), "outputTokens"))),
     durationMs: mean(ended.map((r) => r.finishedAt! - r.createdAt)),
     gateWaitMs: mean(ended.map((r) => sum(waits(gates.filter((g) => g.runId === r.runId))))),
   };
@@ -185,9 +191,9 @@ export async function runFigures(store: JournalStore, filter: Pick<Filter, "wher
     const reviewed = reviews(steps);
     return {
       ...run,
-      costUsd: sum(steps.map((s) => s.costUsd)),
-      inputTokens: sum(steps.map((s) => s.inputTokens)),
-      outputTokens: sum(steps.map((s) => s.outputTokens)),
+      costUsd: runTotal(run, steps, "costUsd"),
+      inputTokens: runTotal(run, steps, "inputTokens"),
+      outputTokens: runTotal(run, steps, "outputTokens"),
       durationMs: run.finishedAt === null ? null : run.finishedAt - run.createdAt,
       gateWaitMs: sum(waits(gates)),
       workingMs: sum(steps.filter((s) => s.finishedAt !== null && !asked.has(`${s.step} ${s.visit}`)).map((s) => s.finishedAt! - s.startedAt)),
@@ -283,8 +289,13 @@ export async function stats(store: JournalStore, by: Group[] = ["workflow"], fil
 
 export interface Compared<T> { group: { [key: string]: string }; a: T | null; b: T | null }
 
-/** Sets two definitions commits side by side. Commits may be given by any unique prefix. */
-export async function compare(store: JournalStore, a: string, b: string, by: Group[] = ["workflow"], filter: Filter = {}) {
+/**
+ * Sets two definitions versions side by side: commits, or a plain folder's saved `folder-…` ids, each by any unique
+ * prefix. Given where the versions are kept, two saved versions also get the files that differ between them.
+ */
+export async function compare(
+  store: JournalStore, a: string, b: string, by: Group[] = ["workflow"], filter: Filter = {}, versions?: { root: string; data: string },
+): Promise<{ a: string; b: string; runs: Compared<RunMetrics>[]; steps: Compared<StepMetrics>[]; files?: string[] }> {
   const commits = [...new Set((await store.runs()).map((r) => r.definitions ?? "unpinned"))];
   const resolve = (prefix: string) => {
     const found = commits.filter((c) => c.startsWith(prefix));
@@ -306,5 +317,6 @@ export async function compare(store: JournalStore, a: string, b: string, by: Gro
     }
     return [...out.values()];
   };
-  return { a: first, b: second, runs: pair(all.runs), steps: pair(all.steps) };
+  const files = versions && isVersionId(first) && isVersionId(second) ? await versionFiles(versions.data, first, second, versions.root) : undefined;
+  return { a: first, b: second, runs: pair(all.runs), steps: pair(all.steps), ...(files && { files }) };
 }

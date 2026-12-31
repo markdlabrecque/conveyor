@@ -5,15 +5,18 @@
 import { resolve } from "node:path";
 import {
   allowLine, answerWaiting, listedProtected, PLAN_STEP, plannedFiles,
-  BACKOFF_FROM, backoff, bothNames, byEitherName, git, hasEitherName, otherTicketPrefix, projectTicketNumber, pagesOf, type BrowserOutput, type Json, hashOf, history, loadDefinitions, redact, repoPath, type ChangeRequest, type Engine, type Event, type Forge, type GateRow, type OpenGate, planId, standing as runStanding,
+  BACKOFF_FROM, backoff, bothNames, byEitherName, git, hasEitherName, otherTicketPrefix, projectTicketNumber, pagesOf, type BrowserOutput, type Json, diagnose, diagnosisLines, hashOf, history, loadDefinitions, redact, unpath, repoPath, type ChangeRequest, type Engine, type Event, type Forge, type GateRow, type OpenGate, planId, standing as runStanding,
   LINKS_RUN, openLinks, ticketMatches, waitsFor, type Link,
-  type PollHealth, type Project, type ReviewForge, type RuleResult, type RunRow, type Scheduler, type Ticket, type TicketComment, type TicketSource,
+  type PollHealth, type Project, type ReviewForge, type RuleResult, type RunRow, type Scheduler, type SiteVerdict, type Ticket, type TicketComment, type TicketSource, takesRevisions, workflowOf,
 } from "@conveyor/kernel";
 import { meansCommand, parseCommand, readCommands, readTrusted, type Given } from "./commands.ts";
 import { branchName, captureText, isOwnEmail, madeUpData, madeUpText } from "./deliver.ts";
 import { postPictures, NO_PICTURES, type Posted } from "./pictures.ts";
+import { postSiteEvidence, siteRun } from "./site-evidence.ts";
 import { workflowFiles, workflowRefusal } from "./workflow-files.ts";
 import { sameTicket } from "./ticket-id.ts";
+import { GitLabTickets } from "./gitlab.ts";
+import { repoRefusalText, routeTicket } from "./repo-line.ts";
 import { CATCH_UP, changeDiff, isRevision, MAX_REVISIONS, mergeConflicts, reviseBody } from "./revise.ts";
 
 export interface Tracker {
@@ -726,7 +729,7 @@ export class Intake {
         const browse = history(events).findLast((r) => r.step === "browse" || r.step === "rebrowse")?.output as BrowserOutput | undefined;
         // A picture that cannot be posted is left out; the comment about the revision is still made.
         const pictures = run.state !== "delivered" || !browse ? NO_PICTURES : await postPictures(
-          browse, (artifact) => engine.artifacts.readBytes(run.runId, artifact), tracker.forge, `${run.ticket}-${run.runId}`,
+          browse, (artifact) => engine.artifacts.readBytes(run.runId, artifact), tracker.source.upload ? tracker.source : tracker.forge, `${run.ticket}-${run.runId}`,
           { heading: "Before and after, compared with the target branch" },
         ).catch((error: Error) => ({ ...NO_PICTURES, line: `Pictures were not posted: ${error.message.split("\n")[0]}` }));
         await tracker.source.comment(run.ticket, reviseText(run, events, pictures) + mention(project), key);
@@ -738,7 +741,13 @@ export class Intake {
         await engine.store.append(run.runId, { type: "ticket.reported", payload: { state: run.state } });
         return;
       }
-      await tracker.source.comment(run.ticket, endText(run, events, tracker.forge.noun) + mention(project), key);
+      // A security update's end carries its proof, pictures included; nothing here changes whether it passed.
+      if (siteRun(events)) {
+        await postSiteEvidence({
+          source: tracker.source, upload: tracker.source.upload ? tracker.source : tracker.forge, ticket: run.ticket, run, events,
+          read: (artifact) => engine.artifacts.readBytes(run.runId, artifact), key, noun: tracker.forge.noun ?? "pull request", mention: mention(project),
+        });
+      } else await tracker.source.comment(run.ticket, endText(run, events, tracker.forge.noun) + mention(project), key);
       const end = run.state === "delivered" ? LABELS.review : run.state === "cancelled" && !refusedPlan(events) ? null : LABELS.needsPerson;
       await tracker.source.setLabels(run.ticket, {
         add: end && !hasEitherName(found.ticket.labels, end) ? [end] : [],
@@ -896,6 +905,8 @@ export class Intake {
     const commits = (await forge.commits(change)).filter((c) => !isOwnEmail(c.authorEmail)).length;
     const seen = Math.max(0, ...events.filter((e) => e.type === "change.observed").map((e) => Number(e.payload.peopleCommits)));
     if (commits > seen) await engine.store.append(run.runId, { type: "change.observed", payload: { peopleCommits: commits } });
+    // A vendor delivery takes no `/convey revise` and no catch-up, nor the notices that offer them.
+    if (!takesRevisions(workflowOf(loaded.definitions, project.id, run.workflow))) return;
 
     const standing = await this.#standing(project, change);
     const { head } = standing;
@@ -936,11 +947,13 @@ export class Intake {
     }
     if (standing.conflicts && !told("conflict")) await tell("conflict", [`${change.url} conflicts with ${change.base}.`]);
     if (tried && stoppedShort(tried.run) && !told("catch-up")) {
-      const end = (await engine.store.events(tried.run.runId)).findLast((e) => e.type === "run.finished")!.payload;
+      const triedEvents = await engine.store.events(tried.run.runId);
+      const end = triedEvents.findLast((e) => e.type === "run.finished")!.payload;
       const failures = (end.stopped?.output as { failures?: string[] } | null | undefined)?.failures ?? [];
-      await tell("catch-up", failures.length
-        ? [`${change.url} merges cleanly with the newest ${change.base}, but the two fail together: ${failures.join(", ")}. The merge was not pushed.`]
-        : [`Conveyor could not bring ${change.url} up to date with ${change.base}: ${String(end.reason).split("\n")[0]!.slice(0, 300)}. Nothing was pushed.`]);
+      const found = diagnose(triedEvents);
+      await tell("catch-up", [failures.length
+        ? `${change.url} merges cleanly with the newest ${change.base}, but the two fail together: ${failures.join(", ")}. The merge was not pushed.`
+        : `Conveyor could not bring ${change.url} up to date with ${change.base}. Nothing was pushed.`, ...(found ? ["", ...diagnosisLines(found, "bold")] : [])]);
     }
   }
 
@@ -1099,6 +1112,20 @@ export class Intake {
     // A list can lag behind a label that was just removed; the ticket itself does not.
     const found = await tracker.source.get(id);
     if (!found?.open || !hasEitherName(found.ticket.labels, tracker.label)) return;
+    const source = tracker.source;
+    if (source instanceof GitLabTickets && source.shared) {
+      // A shared ticket repository: the ticket goes to the project its `Repo:` line names, decided here only, at its start.
+      const route = routeTicket(found.ticket.body, project, Object.values(loaded.definitions.projects), source.server);
+      if ("to" in route) {
+        if (route.to.id !== project.id) return;
+      } else {
+        // Keyed without the project, so each project polling this repository finds the one comment already there.
+        await source.comment(id, repoRefusalText(route.refuse, route.lines, String(project.tracker?.ticketRepository), source.server) + mention(project),
+          `repo-line:${route.refuse}:${hashOf(route.lines.join("\n")).slice(0, 16)}`);
+        await source.setLabels(id, { add: [LABELS.needsPerson], remove: carried(found.ticket.labels, [tracker.label]) });
+        return;
+      }
+    }
 
     const refused = await workflowRefusal(tracker.forge, found.ticket);
     if (refused) {
@@ -1139,6 +1166,8 @@ export class Intake {
     await this.#waits(runId, id, project, tracker);
     await this.#markRunning(id, found.ticket.labels, tracker);
     await this.#moment(id, "start", found.ticket.labels, project, tracker);
+    const assignee = project.tracker?.assignee;
+    if (typeof assignee === "string" && assignee) await tracker.source.assign?.(id, assignee);
   }
 }
 
@@ -1163,32 +1192,58 @@ const refusedText = (why: string, words: string): string => [
 const refusedPlan = (events: Event[]): { files: string[]; why: string } | undefined =>
   events.findLast((e) => e.type === "ticket.refused")?.payload as { files: string[]; why: string } | undefined;
 
-/** The comment a run's end leaves on its ticket. Errors of the engine stay here: they can hold this computer's paths. */
-export function endText(run: RunRow, events: Event[], noun: string = "pull request"): string {
+/**
+ * What a failed or needs_person run's comment says under its headline: why it stopped and what to do, from the kernel's
+ * diagnosis; and, for agents, the failing gates, the blocking findings and the reason in full, without secrets or paths.
+ */
+export function stoppedText(events: Event[]): { lines: string[]; agents: string[] } {
   const finished = events.findLast((e) => e.type === "run.finished")!.payload;
+  const stopped = finished.stopped?.output as { failures?: string[]; blocking?: string[]; rules?: RuleResult } | undefined;
+  const found = diagnose(events);
+  const agents = [
+    ...(stopped?.failures?.length ? [`Failing gates: ${stopped.failures.join(", ")}`] : []),
+    ...(stopped?.rules?.findings ?? []).filter((f) => f.mode === "block").map((f) => `Rule ${f.rule}: ${f.path}, ${f.reason}`),
+    ...(stopped?.blocking ?? []).map((b) => `Blocking: ${b}`),
+    `Reason: ${unpath(redact(String(finished.reason))).split("\n")[0]!.slice(0, 600)}`,
+  ];
+  return { lines: found ? ["", ...diagnosisLines(found, "bold")] : [], agents: agents.map((l) => unpath(redact(l))) };
+}
+
+const NOTHING_TO_UPDATE = "Nothing to update: WordPress core and plugins are current. No merge request was opened.";
+/** Whether a site-check step of the run found nothing offered. */
+const nothingToUpdate = (events: Event[]): boolean => events.some((e) =>
+  e.type === "step.finished" && e.payload.kind === "site-check" && e.payload.status === "succeeded" && (e.payload.output as { nothing?: boolean } | null)?.nothing === true);
+
+/** Why a site update failed, when its run stopped at a site-verdict step: each failing page and each item still pending. */
+function verdictLines(events: Event[]): string[] {
+  const stopped = events.findLast((e) => e.type === "run.finished")?.payload.stopped as { step: string; output?: SiteVerdict | null } | undefined;
+  const kind = stopped && events.findLast((e) => e.type === "step.finished" && e.step === stopped.step)?.payload.kind;
+  if (kind !== "site-verdict" || !stopped?.output) return [];
+  const { pages = [], pending = [] } = stopped.output;
+  return ["", ...pages.map((p) => `- ${p.name}: ${p.reason}`), ...pending.map((p) => `- ${p.name}: ${p.version} → ${p.offered ?? "no version offered"}, ${p.reason}`)]
+    .map((l) => unpath(redact(l)));
+}
+
+/**
+ * The comment a run's end leaves on its ticket. The diagnosis takes local paths and secrets out of errors of the engine.
+ * `evidence`, a security update's proof, goes under the headline in place of the failing pages alone.
+ */
+export function endText(run: RunRow, events: Event[], noun: string = "pull request", evidence?: string[]): string {
   const steps = history(events);
   const delivery = events.findLast((e) => e.type === "step.finished" && e.payload.kind === "deliver" && e.payload.status === "succeeded");
-  const stopped = finished.stopped?.output as { failures?: string[]; blocking?: string[]; reason?: string; too_big?: unknown; missing_packages?: unknown } | undefined;
   const refused = refusedPlan(events);
-  const lines =
+  const stop = run.state === "needs_person" || run.state === "failed" ? stoppedText(events) : { lines: [], agents: [] };
+  const proof = evidence ? ["", ...evidence] : [];
+  const lines = run.state === "delivered" && !delivery && nothingToUpdate(events) ? [NOTHING_TO_UPDATE] :
     run.state === "cancelled" && refused ? [
       "Conveyor stopped before building: the plan changes workflow files that Conveyor cannot push. Nothing was delivered.", "",
       `- Files: ${refused.files.map((f) => `\`${f}\``).join(", ")}`, `- ${refused.why}`,
       "- Make that change by hand. For the rest, say in the ticket to leave those files unchanged and label it again.",
     ]
-    : run.state === "delivered" ? [`Conveyor opened a ${noun}: ${(delivery?.payload.output as { url: string } | undefined)?.url ?? "none"}`]
-    : run.state === "cancelled" ? ["Conveyor cancelled this run. Nothing was delivered."]
-    : run.state === "needs_person" ? [
-      "Conveyor stopped and needs a person. Nothing was delivered.",
-      "",
-      ...(stopped?.failures?.length ? [`- Failing gates: ${stopped.failures.join(", ")}`] : []),
-      ...(stopped?.reason ? [`- ${stopped.reason.split("\n")[0]!.slice(0, 300)}`] : []),
-      ...(stopped?.too_big ? [`- ${finished.reason}`, "- Split the ticket, or raise the project's limit (`maxLines`, `maxFiles`), and label it again."] : []),
-      ...(!stopped?.too_big && Array.isArray(stopped?.missing_packages) && stopped.missing_packages.length
-        ? [`- ${finished.reason}`, "- Add them to the project's dependencies and lockfile, and label it again."] : []),
-      ...(stopped?.blocking ?? []).map((b) => `- Blocking: ${b}`),
-    ]
-    : ["Conveyor's run failed. Nothing was delivered.", "", `- ${whyFailed(finished.reason, steps)}`];
+    : run.state === "delivered" ? [`Conveyor opened a ${noun}: ${(delivery?.payload.output as { url: string } | undefined)?.url ?? "none"}`, ...proof]
+    : run.state === "cancelled" ? ["Conveyor cancelled this run. Nothing was delivered.", ...proof]
+    : run.state === "needs_person" ? ["Conveyor stopped and needs a person. Nothing was delivered.", ...(evidence ? proof : verdictLines(events)), ...stop.lines]
+    : ["Conveyor's run failed. Nothing was delivered.", ...proof, ...stop.lines];
   return [
     ...lines,
     "",
@@ -1197,6 +1252,7 @@ export function endText(run: RunRow, events: Event[], noun: string = "pull reque
     `Run: ${run.runId}`,
     `State: ${run.state}`,
     `Workflow: ${run.workflow}`,
+    ...stop.agents,
     "",
     ...steps.map((s) => `- ${s.step}: ${s.status}`),
     "",
@@ -1338,19 +1394,12 @@ async function branchExists(mirror: string, branch: string): Promise<boolean> {
   return git(mirror, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`).then(() => true, () => false);
 }
 
-/** Why a failed run stopped: the error of the step that could not run, or else the run's own reason. */
-function whyFailed(reason: string, steps: ReturnType<typeof history>): string {
-  const broke = steps.findLast((s) => s.status === "error" && s.error);
-  return redact(broke && !reason.startsWith("engine error") ? `${broke.step}: ${broke.error}` : reason).split("\n")[0]!.slice(0, 300);
-}
-
 /** The short comment a revision's end leaves on its ticket. */
 export function reviseText(run: RunRow, events: Event[], pictures: Posted = NO_PICTURES): string {
   const manifest = events[0]!.payload.manifest as { ticket: Ticket };
   const steps = history(events);
   const delivery = events.findLast((e) => e.type === "step.finished" && e.payload.kind === "deliver" && e.payload.status === "succeeded");
-  const finished = events.findLast((e) => e.type === "run.finished")!.payload;
-  const stopped = finished.stopped?.output as { failures?: string[]; blocking?: string[]; reason?: string; too_big?: unknown; rules?: RuleResult } | undefined;
+  const stop = run.state === "needs_person" || run.state === "failed" ? stoppedText(events) : { lines: [], agents: [] };
   const summary = (steps.findLast((s) => s.step === "revise")?.output as { summary?: string } | undefined)?.summary ?? "";
   const round = manifest.ticket.revise?.round ?? 0;
   const catchUp = !!manifest.ticket.revise?.catchUp;
@@ -1361,20 +1410,14 @@ export function reviseText(run: RunRow, events: Event[], pictures: Posted = NO_P
       catchUp ? `Conveyor brought ${to} up to date with its target branch. It is not counted: ${round} of ${MAX_REVISIONS} revisions are used.` : `Conveyor pushed revision ${round} of ${MAX_REVISIONS} to ${to}.`,
       ...(summary ? [summary.split("\n")[0]!.slice(0, 300)] : []), ...(oversize ? [oversize] : [])]
     : run.state === "cancelled" ? [`Conveyor cancelled ${named}. Nothing was pushed.`]
-    : run.state === "needs_person" ? [
-      `Conveyor could not finish ${named} and needs a person. Nothing was pushed.`,
-      ...(stopped?.failures?.length ? [`Failing gates: ${stopped.failures.join(", ")}`] : []),
-      ...(stopped?.rules?.findings ?? []).filter((f) => f.rule === "change-size" && f.mode === "block").map((f) => `${f.reason}.`),
-      ...(stopped?.too_big ? [finished.reason] : []),
-      ...(stopped?.blocking ?? []).map((b) => `Blocking: ${b}`),
-    ]
-    : [catchUp ? "Conveyor failed at bringing the branch up to date. Nothing was pushed." : `Conveyor's revision ${round} failed. Nothing was pushed.`, `Reason: ${whyFailed(finished.reason, steps)}`];
+    : run.state === "needs_person" ? [`Conveyor could not finish ${named} and needs a person. Nothing was pushed.`, ...stop.lines]
+    : [catchUp ? "Conveyor failed at bringing the branch up to date. Nothing was pushed." : `Conveyor's revision ${round} failed. Nothing was pushed.`, ...stop.lines];
   const unread = manifest.ticket.revise?.checksUnread;
-  if (unread) lines.push(`Conveyor could not read the failed checks (${unread}), so this revision was made without them.`);
+  if (unread) lines.push(...(stop.lines.length ? [""] : []), `Conveyor could not read the failed checks (${unread}), so this revision was made without them.`);
   const madeUp = run.state === "delivered" ? madeUpData(steps.map((s) => s.output)) : [];
   return [
     ...lines, ...(pictures.line ? [`Browser: ${pictures.line}`] : []), ...(madeUp.length ? ["", ...madeUpText(madeUp).slice(0, -1)] : []), ...(pictures.section.length ? ["", ...pictures.section] : []),
-    "", "<details><summary>For agents</summary>", "", `Run: ${run.runId}`, `State: ${run.state}`, `Workflow: ${run.workflow}`, "",
+    "", "<details><summary>For agents</summary>", "", `Run: ${run.runId}`, `State: ${run.state}`, `Workflow: ${run.workflow}`, ...stop.agents, "",
     ...(pictures.agents.length ? [...pictures.agents, ""] : []), ...captureText(madeUp),
     ...steps.map((s) => `- ${s.step}: ${s.status}`), "", "</details>", "",
   ].join("\n");

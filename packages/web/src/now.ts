@@ -2,8 +2,8 @@
 // in progress from when Conveyor takes it until its pull or merge request is merged
 // or closed; a stopped one stays until it is started again or closed, and a
 // cancelled one leaves. The page places each at its station and draws it.
-import type { Artifacts, Bundle, Event, GateRow, HoldCause, Link, Manifest, RunRow, RunStanding, SqliteJournal, StepRow } from "@conveyor/kernel";
-import { bothNames, LINKS_RUN, openLinks, planId, projectTicketNumber, runKind, standing, waitsFor } from "@conveyor/kernel";
+import type { Artifacts, Bundle, Diagnosis, Event, GateRow, HoldCause, Link, Manifest, RunRow, RunStanding, SqliteJournal, StepRow } from "@conveyor/kernel";
+import { bothNames, diagnose, LINKS_RUN, openLinks, planId, projectTicketNumber, runKind, standing, waitsFor } from "@conveyor/kernel";
 
 /** The stations of the line, in order. */
 export const STATIONS = ["In line", "Plan", "Your answer", "Build", "Check", "Review", "Pull request"] as const;
@@ -11,7 +11,7 @@ const LINE = 0, PLAN = 1, YOU = 2, BUILD = 3, CHECK = 4, REVIEW = 5, PULL = 6;
 
 /** Where every step of every workflow sits on the line. */
 export const STEP_STATIONS: { [step: string]: number } = {
-  baseline: PLAN, plan: PLAN, refine: PLAN, replan: PLAN,
+  baseline: PLAN, preflight: PLAN, plan: PLAN, refine: PLAN, replan: PLAN,
   clarify: YOU, approve: YOU, protect: YOU, protectCheck: YOU,
   implement: BUILD, merge: BUILD, revise: BUILD,
   verify: CHECK, fix: CHECK, browse: CHECK, fixBrowse: CHECK, recheckBrowse: CHECK,
@@ -20,6 +20,10 @@ export const STEP_STATIONS: { [step: string]: number } = {
   rechecks: REVIEW, fixRechecks: REVIEW, recheckRechecks: REVIEW,
   // The newest target branch is merged in after the review.
   update: REVIEW, remerged: REVIEW, mend: REVIEW, rereview: REVIEW,
+  // A site's security update: the copy, the check and the baseline pictures come first, the update is built, and the
+  // pictures after it are judged before its risk is rated.
+  // The repair of a failed update sits between the update and its recheck, which share their stations with fix-and-test.
+  copy: PLAN, check: PLAN, before: PLAN, repair: REVIEW, after: CHECK, judge: CHECK, verdict: CHECK, risk: REVIEW,
   deliver: PULL,
 };
 /** A step a project's own workflow adds is taken for building. */
@@ -53,6 +57,8 @@ export interface NowTicket {
   heldBy?: HoldCause;
   /** The plan to approve, the question asked, or why it stopped. */
   text: string | null;
+  /** What happened and a possible fix, for a stopped ticket: the ticket comment's own words. */
+  diagnosis?: Diagnosis | null;
   forge: "github" | "gitlab" | null;
   issueUrl: string | null;
   change: { url: string; number: string | null } | null;
@@ -150,7 +156,8 @@ export function tracked(ticket: string, project: Bundle["project"] | null): { fo
   if (kind !== "github" && kind !== "gitlab") return null;
   const number = projectTicketNumber(ticket, project);
   if (number === null) return null;
-  const repository = project.tracker?.repository;
+  // A ticket kept in a ticket repository of its own is that repository's issue, not the code repository's.
+  const repository = project.tracker?.ticketRepository ?? project.tracker?.repository;
   return { forge: kind, number: String(number), repository: typeof repository === "string" ? repository : null };
 }
 
@@ -165,7 +172,7 @@ function changeOf(events: Event[]): NowTicket["change"] {
   return url ? { url, number: /(\d+)$/.exec(url)?.[1] ?? null } : null;
 }
 
-type Position = Pick<NowTicket, "state" | "station" | "step" | "since" | "resumeAt" | "text" | "plan" | "heldBy">;
+type Position = Pick<NowTicket, "state" | "station" | "step" | "since" | "resumeAt" | "text" | "plan" | "heldBy" | "diagnosis">;
 const strings = (value: unknown): string[] => (Array.isArray(value) && value.every((v) => typeof v === "string") ? value : []);
 
 /** Where a run that has not ended stands, in the page's words. `polled` says a poll follows its ticket. */
@@ -213,18 +220,20 @@ function live(run: RunRow, events: Event[], where: RunStanding, polled: boolean,
 }
 
 /** A run that stopped short, at the step it got to. */
-const stop = (run: RunRow, steps: StepRow[]): Position => {
+const stop = (run: RunRow, steps: StepRow[], events: Event[]): Position => {
   const last = steps.toSorted((a, b) => a.startedAt - b.startedAt).at(-1);
-  return { state: "stop", station: last ? stationOf(last.step) : LINE, step: last?.step ?? null, since: run.finishedAt!, resumeAt: null, text: firstLine(run.reason) };
+  return { state: "stop", station: last ? stationOf(last.step) : LINE, step: last?.step ?? null, since: run.finishedAt!, resumeAt: null, text: firstLine(run.reason),
+    diagnosis: diagnose(events) };
 };
 
 /** A delivered change request with no revision under way: what a person has to do about it. */
-function delivered(base: RunRow, events: Event[], revisions: RunRow[], stepsOf: (runId: string) => StepRow[]): Position & { runId: string } {
+async function delivered(base: RunRow, events: Event[], revisions: RunRow[], stepsOf: (runId: string) => StepRow[],
+  eventsOf: (runId: string) => Promise<Event[]>): Promise<Position & { runId: string }> {
   const observed = events.findLast((e) => e.type === "change.observed");
   const done = revisions.filter((r) => r.state === "delivered");
   const newest = revisions.filter((r) => runKind(r.workflow) === "revision").at(-1);
   if (newest && stopped(newest) && !done.some((r) => r.createdAt > newest.createdAt) && !(observed && observed.at > newest.finishedAt!)) {
-    return { ...stop(newest, stepsOf(newest.runId)), runId: newest.runId };
+    return { ...stop(newest, stepsOf(newest.runId), await eventsOf(newest.runId)), runId: newest.runId };
   }
   // A conflict or failed check told to the ticket clears on a later revision or a person's newer commit.
   const problems = events.filter((e) => e.type === "change.reported"
@@ -306,13 +315,13 @@ export async function now(store: SqliteJournal, artifacts: Artifacts, cache: Now
     } else if (stopped(base)) {
       const end = events.findLastIndex((e) => e.type === "run.finished");
       if (events.slice(end).some((e) => e.type === "ticket.closed")) continue;
-      position = { ...stop(base, stepsOf(base.runId)), runId: base.runId };
+      position = { ...stop(base, stepsOf(base.runId), events), runId: base.runId };
     } else if (underWay) {
       const its = await store.events(underWay.runId);
       const where = standing(its);
       position = { ...live(underWay, its, where, source !== null, false), runId: underWay.runId };
       if (where.revision && !where.revision.catchUp) revision = where.revision.round;
-    } else position = delivered(base, events, revisions, stepsOf);
+    } else position = await delivered(base, events, revisions, stepsOf, (runId) => store.events(runId));
 
     const issueUrl = issueLink(source, gitlabUrl);
     tickets.push({

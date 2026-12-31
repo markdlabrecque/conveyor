@@ -1,3 +1,4 @@
+import { shortVersion } from "@conveyor/kernel";
 import type { CaseComparison, Comparison, Side } from "./compare.ts";
 import type { Ceiling } from "./cost.ts";
 import type { TrialResult } from "./run.ts";
@@ -30,7 +31,7 @@ export function formatTrials(results: TrialResult[]): string {
 const cell = (s: Side) => `${s.passes}/${s.trials}${s.allPassed ? " all" : ""}`;
 
 export function formatComparison(c: Comparison): string {
-  const label = (commit: string, o: { [role: string]: string }) => commit.slice(0, 12) + Object.entries(o).sort().map(([r, m]) => ` +${r}=${m}`).join("");
+  const label = (commit: string, o: { [role: string]: string }) => shortVersion(commit) + Object.entries(o).sort().map(([r, m]) => ` +${r}=${m}`).join("");
   const lines = [`A = ${label(c.a, c.overridesA)}  B = ${label(c.b, c.overridesB)}`, "", c.summary, ""];
   const head = (name: string) => name.padEnd(22);
   lines.push(`${head("case")} ${"passes A".padEnd(10)} ${"passes B".padEnd(10)} changed`);

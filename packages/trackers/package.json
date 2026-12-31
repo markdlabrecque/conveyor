@@ -1,8 +1,8 @@
 {
   "name": "@conveyor/trackers",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "private": true,
   "type": "module",
   "exports": { ".": "./src/index.ts" },
-  "dependencies": { "@conveyor/kernel": "0.9.1" }
+  "dependencies": { "@conveyor/kernel": "0.10.0" }
 }

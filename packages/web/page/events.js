@@ -1,6 +1,7 @@
 // The Event Log: a row of days, and the chosen day's runs as bars on a timeline, one lane per ticket under its project.
 // Days and times are the browser's own. Text reaches the page through textContent alone, and sizes through style.setProperty,
 // since the page's content security policy ignores style attributes. The functions before the drawing use no DOM, so the tests import them.
+import { diagnosisBlock } from "./diagnosis.js";
 
 const HOUR = 3_600_000;
 const pad = (n) => String(n).padStart(2, "0");
@@ -46,7 +47,7 @@ const ticketOf = (r) => `${r.project} ${r.ticket}`;
 const lengthOf = (r, now) => (r.finishedAt ?? now) - r.createdAt;
 const waitOf = (rs) => rs.flatMap((r) => r.spans).filter((g) => g.kind === "wait").reduce((n, g) => n + g.to - g.from, 0);
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
-const short = (commit) => (commit === null || commit === "unpinned" ? "unpinned" : commit.slice(0, 12));
+const short = (commit) => (commit === null || commit === "unpinned" ? "unpinned" : commit.slice(0, commit.startsWith("folder-") ? 19 : 12));
 const format = (options) => (ms) => new Intl.DateTimeFormat(undefined, options).format(ms);
 const time = format({ hour: "2-digit", minute: "2-digit" }), exact = format({ day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 const dayName = format({ weekday: "long", day: "numeric", month: "long" }), weekday = format({ weekday: "short" }), dayShort = format({ day: "numeric", month: "short" });
@@ -150,6 +151,7 @@ function opened(r, now) {
     ["Finished", r.finishedAt === null ? "-" : exact(r.finishedAt)], ["Cost", money(r.costUsd) ?? "-"], ["Definitions", h("code", {}, short(r.definitions))]];
   return h("div", {},
     h("h4", {}, r.workflow, stateWord(r.state), h("small", {}, `${time(r.createdAt)}, ${r.finishedAt === null ? "running for" : "took"} ${took(lengthOf(r, now))}${waited ? `, ${took(waited)} of it waiting for a person` : ""}`)),
-    r.reason && r.state !== "delivered" ? h("div", { class: "ev-why" }, reason(r.reason).map((line) => h(line.tag, {}, line.parts.map((p) => (p.tag ? h(p.tag, {}, p.text) : p.text))))) : null,
+    r.diagnosis ? h("div", { class: "ev-why" }, diagnosisBlock(r.diagnosis))
+      : r.reason && r.state !== "delivered" ? h("div", { class: "ev-why" }, reason(r.reason).map((line) => h(line.tag, {}, line.parts.map((p) => (p.tag ? h(p.tag, {}, p.text) : p.text))))) : null,
     h("dl", { class: "ev-facts" }, facts.map(([k, v]) => h("div", {}, h("dt", {}, k), h("dd", {}, v)))));
 }

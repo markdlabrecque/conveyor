@@ -21,7 +21,7 @@ export interface SchedulerOptions {
   onError?: (error: Error) => void;
   /**
    * List-price dollars the agent steps may spend in 24 hours. Once the last 24 hours reach it, no new run
-   * starts; runs that have started finish. Unset: no cap.
+   * starts; runs that have started finish, and no diagnosis of a failed run is asked for. Unset: the engine's cap.
    */
   dailyCapUsd?: number;
   now?: () => number;
@@ -42,7 +42,7 @@ export class Scheduler {
 
   constructor(engine: Engine, options: SchedulerOptions = {}) {
     this.#engine = engine;
-    this.#cap = options.dailyCapUsd;
+    this.#cap = options.dailyCapUsd ?? engine.dailyCapUsd;
     this.#now = options.now ?? Date.now;
     this.#concurrency = options.concurrency ?? DEFAULT_CONCURRENCY;
     this.#onError = options.onError ?? (() => {});

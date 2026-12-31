@@ -7,12 +7,13 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
   byEitherName,
-  allowLine, Engine, git, listedProtected, loadDefinitions, LocalExecutor, SqliteJournal, standing, stats, validate, ValidationError,
+  allowLine, DIAGNOSER, Engine, git, listedProtected, LocalExecutor, SqliteJournal, standing, stats, validate, ValidationError,
   type AgentBackend, type Definitions, type EndState, type Executor, type Project, type RunState, type Ticket, type Workspace,
 } from "@conveyor/kernel";
 import { branchOf, LocalForge, TicketDeliverer } from "@conveyor/trackers";
 import { HIDDEN_DIR, loadCases, materialize, moveTarget, type AnswerRule, type BenchCase } from "./cases.ts";
 import { caseWorkflow } from "./cost.ts";
+import { benchDefinitions } from "./factory.ts";
 import { readTrials, runLedger, type VoidOutcome, type Voided } from "./ledger.ts";
 import { variantKey, variantSlug, withModels, type ModelOverrides } from "./models.ts";
 
@@ -60,6 +61,8 @@ export interface BenchOptions {
   /** Where refetchable checkouts and each trial's working copies go, kept out of `data`; `data` when absent. */
   scratch?: string;
   definitions?: string;
+  /** The folder whose factories/ holds saved plain folder versions, for `definitions` and for saving the version run. */
+  versions?: string;
   /** Models swapped in for agents by role, for this run only. */
   models?: ModelOverrides;
   trials: number;
@@ -146,7 +149,7 @@ export async function runBench(options: BenchOptions): Promise<TrialResult[]> {
   const unknown = wanted.filter((id) => !all.some((c) => c.id === id));
   if (unknown.length) throw new Error(`no case named ${unknown.join(", ")}; the cases are ${all.map((c) => c.id).join(", ")}`);
   const cases = all.filter((c) => wanted.includes(c.id));
-  const loaded = await loadDefinitions(options.factory, options.definitions ? { commit: options.definitions } : {});
+  const loaded = await benchDefinitions({ ...options, save: true });
   if (!loaded.commit) throw new Error("a bench run needs definitions at a commit");
   const commit = loaded.commit;
   const overrides = options.models ?? {};
@@ -238,8 +241,10 @@ export async function setUpWork(c: BenchCase, definitions: Definitions, work: st
   const forge = join(work, "forge.git");
   await git(work, "clone", "--quiet", "--bare", repo, forge);
   const owner = caseWorkflow(definitions, c.workflow)?.owner;
+  // A trial is measured on its steps alone: no diagnoser is asked when it stops.
+  const { [DIAGNOSER]: _, ...agents } = definitions.agents;
   const withProject = {
-    ...definitions, projects: { ...definitions.projects, [`bench-${c.id}`]: project(c, repo, forge) },
+    ...definitions, agents, projects: { ...definitions.projects, [`bench-${c.id}`]: project(c, repo, forge) },
     ...(owner && { projectWorkflows: { ...definitions.projectWorkflows, [`bench-${c.id}`]: definitions.projectWorkflows![owner]! } }),
   };
   const problems = validate(withProject);

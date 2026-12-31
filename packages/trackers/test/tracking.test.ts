@@ -7,8 +7,8 @@
 // and git are the real ones; the tracker and model are played.
 import assert from "node:assert/strict";
 import { before, describe, test } from "node:test";
-import { loadDefinitions, replay, validate } from "@conveyor/kernel";
-import { endText } from "@conveyor/trackers";
+import { loadDefinitions, replay, validate, type Event, type RunRow } from "@conveyor/kernel";
+import { endText, reviseText } from "@conveyor/trackers";
 import { played } from "./harness.ts";
 
 before(() => void delete process.env.NODE_TEST_CONTEXT);
@@ -194,7 +194,48 @@ test("the comment on a failed run's ticket names the step and its error", async 
   await run.tick();
   await run.tick();
   assert.equal((await run.runs())[0]!.state, "failed");
-  assert.match(t.ours().at(-1)!, /^- plan: Claude Code failed: API Error: 400 prompt is too long$/m);
+  assert.match(t.ours().at(-1)!, /^Conveyor's run failed\. Nothing was delivered\.\n\n\*\*What happened\*\*\n\n- The run stopped at "plan"\.\n- The error: Claude Code failed: API Error: 400 prompt is too long\n\n\*\*Possible fix\*\*\n\n- Read the run's events/);
+});
+
+// Intent: CNV-156 - a cause no rule knows is explained by the diagnoser, whose lines the comment shows; it is given redacted facts.
+test("the comment on a run that failed for an unknown cause shows the diagnoser's lines", async () => {
+  const diagnosis = { what: ["The model refused the plan's prompt as too long."], fix: ["Shorten the ticket, then retry the run."] };
+  const token = `ghp_${"a1B2".repeat(9)}`;
+  const t = await played("github", { diagnosis, before: (agent) => { if (agent === "planner") throw new Error(`Claude Code failed at /home/pat/x: ${token} prompt is too long`); } });
+  const run = t.start();
+  await run.tick();
+  await run.tick();
+  assert.equal((await run.runs())[0]!.state, "failed");
+  assert.match(t.ours().at(-1)!, /^Conveyor's run failed\. Nothing was delivered\.\n\n\*\*What happened\*\*\n\n- The model refused the plan's prompt as too long\.\n\n\*\*Possible fix\*\*\n\n- Shorten the ticket, then retry the run\.\n/);
+  assert.equal(t.model.diagnoses.length, 1);
+  const { inputs } = t.model.diagnoses[0]!;
+  assert.equal(inputs.step, "plan");
+  assert.match(inputs.error, /Claude Code failed at …: \[redacted [^\]]+\] prompt is too long/);
+  assert.match(inputs.reason, /"plan"/);
+  assert.doesNotMatch(JSON.stringify(t.model.diagnoses), /\/home\/pat|ghp_/);
+});
+
+// Intent: CNV-155 - every failed or needs-person comment, of new work and of a revision, says what happened and a fix
+// under its headline, and keeps the detail for agents. Hand-made events; no engine runs.
+test("no failed or needs-person comment is only its headline, for new work or a revision", () => {
+  const runId = "r-mytrack-0a1b2c";
+  const events = (revise: object | undefined, ...raw: Partial<Event>[]): Event[] =>
+    [{ type: "run.manifest", payload: { manifest: { project: "greeter", ticket: { id: "GH-7", title: "t", revise } } } }, ...raw]
+      .map((e, i) => ({ runId, seq: i + 1, at: i + 1, step: null, attempt: null, payload: {}, ...e }) as Event);
+  const gates = { type: "run.finished", payload: { state: "needs_person", reason: '"verify" still fails after 2 rounds', stopped: { step: "verify", output: { failures: ["test"], blocking: ["Keep the old name."] } } } } as const;
+  const broke = [{ type: "step.finished", step: "implement", payload: { visit: 1, final: true, kind: "agent", status: "error", error: "Claude Code failed at /home/pat/x", errorClass: "engine" } },
+    { type: "run.finished", payload: { state: "failed", reason: 'step "implement" could not run' } }] as const;
+  for (const revise of [undefined, { round: 1 }]) {
+    for (const [state, raw] of [["needs_person", [gates]], ["failed", broke]] as const) {
+      const run = { runId, state, workflow: revise ? "revise-merge-request" : "careful-development" } as RunRow;
+      const text = (revise ? reviseText : endText)(run, events(revise, ...raw));
+      const people = text.split("<details>")[0]!;
+      assert.match(people, /Nothing was (delivered|pushed)\.\n\n\*\*What happened\*\*\n\n- \S[^]*\n\n\*\*Possible fix\*\*\n\n- \S/, text);
+      assert.doesNotMatch(text, /\/home\/pat/);
+      if (state === "needs_person") assert.match(text, /<details>[^]*\nFailing gates: test\nBlocking: Keep the old name\.\nReason: "verify" still fails after 2 rounds\n/);
+      else assert.match(people, /- The error: Claude Code failed at …/);
+    }
+  }
 });
 
 test("the validator checks a project's tracking settings, and the real projects pass", async () => {

@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { test, type TestContext } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { Engine, LocalExecutor, SqliteJournal, type Executor } from "@conveyor/kernel";
+import { diagnose, Engine, LocalExecutor, SqliteJournal, type Executor } from "@conveyor/kernel";
 import { conveyor, serveOverHttp } from "@conveyor/mcp-server";
 import { appears, clean, commitAll, git, sandbox, write, type Sandbox } from "../../kernel/test/support.ts";
 import { answeredComment, waitingPlan } from "../../kernel/test/waiting-plan.ts";
@@ -198,6 +198,12 @@ test("run_retry goes on with a failed run from its failed step, and run_list sho
   const { client } = await stdio(t, box, ["--daily-cap", "5"]);
   const runId = await start(client, "greeter", "GR-8");
   assert.equal((await follow(client, t, runId)).state, "failed");
+  // CNV-155: run_get says why it stopped, as the kernel's diagnosis of the same events does.
+  const { diagnosis } = await call(client, "run_get", { run_id: runId });
+  const events = (await call(client, "run_events", { run_id: runId, limit: 1000 })).events.map((e: any) => ({ ...e, runId, at: Date.parse(e.at) }));
+  assert.deepEqual(diagnose(events), diagnosis);
+  assert.match(diagnosis.what[0], /"implement"/);
+  assert.ok(diagnosis.fix.some((l: string) => l.includes(`convey retry ${runId}`)), diagnosis.fix.join("\n"));
   assert.match(await refused(client, "run_retry", { run_id: runId, from: "verify" }), /step "verify" has not finished/);
   rmSync(join(box.data, "broken"));
   const retried = await call(client, "run_retry", { run_id: runId });
@@ -207,6 +213,7 @@ test("run_retry goes on with a failed run from its failed step, and run_list sho
   const listed = await call(client, "run_list");
   assert.deepEqual(listed.daily_cap, { cap_usd: 5, spent_last_24h_usd: 0 });
   assert.equal(listed.runs[0].state, "delivered");
+  assert.equal((await call(client, "run_get", { run_id: runId })).diagnosis, undefined, "a delivered run has none");
 });
 
 test("with one slot, later runs wait their turn, the most urgent first", { timeout: 60_000 }, async (t) => {
@@ -374,4 +381,24 @@ test("gate_answer approving a plan allows the protected files it lists, and noth
     assert.equal(await answeredComment(box, runId), typed ? "" : "allow: .gitlab-ci.yml");
     await client.close();
   }
+});
+
+// Intent: CNV-156 - run_get shows the diagnoser's lines a run's journal holds for a cause no rule knows.
+test("run_get gives the diagnoser's lines as the diagnosis of an unknown cause", { timeout: 60_000 }, async (t) => {
+  const box = sandbox();
+  const runId = "r-mydiag-0c0d0e";
+  const store = new SqliteJournal(join(box.data, "journal.sqlite"));
+  const manifest = { project: "greeter", workflow: "fix-and-test", definitions: { commit: null, pinned: false, hash: "x" }, ticket: { id: "GR-60", title: "t" }, baseCommit: "0".repeat(40) };
+  const what = ["The script ran out of widgets."];
+  const fix = ["Give it more widgets, then retry the run."];
+  await store.append(runId, { type: "run.manifest", payload: { manifest } });
+  await store.append(runId, { type: "step.finished", step: "implement", attempt: 1, payload: { visit: 1, final: true, kind: "command", status: "error", output: null, error: "frobnicator ran dry", errorClass: "engine" } });
+  await store.append(runId, { type: "run.diagnosed", payload: { what, fix, model: "claude-sonnet-5-5", usage: { inputTokens: 1, outputTokens: 1, costUsd: 0.001, turns: 1 } } });
+  await store.append(runId, { type: "run.finished", payload: { state: "failed", reason: 'step "implement" could not run', routed: true } });
+  store.close?.();
+  const { client } = await stdio(t, box);
+  const { diagnosis } = await call(client, "run_get", { run_id: runId });
+  assert.deepEqual(diagnosis, { what, fix });
+  const events = (await call(client, "run_events", { run_id: runId, limit: 1000 })).events.map((e: any) => ({ ...e, runId, at: Date.parse(e.at) }));
+  assert.deepEqual(diagnose(events), diagnosis);
 });

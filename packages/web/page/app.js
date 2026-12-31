@@ -2,7 +2,8 @@
 // The Now and Plans pages are in now.js, the Metrics page in metrics.js, the Workflows page in workflows.js, the Event Log in events.js.
 import { advance, busy, cardPlaces, glide, mount, stop } from "./belt.js";
 import { metricsPage, metricsQuery } from "./metrics.js";
-import { nowPage, planInHash, plansPage, plansTab } from "./now.js";
+import { nowPage, planInHash, plansPage, plansTab, savedProject, saveProject, shownTickets } from "./now.js";
+import { diagnosisBlock } from "./diagnosis.js";
 import { eventsPage, placeDays } from "./events.js";
 import { enter } from "./polish.js";
 import { place, recalled, remember } from "./scroll.js";
@@ -23,7 +24,7 @@ const table = (head, rows) => el("div", { class: "scroll" }, el("table", {},
   el("thead", {}, el("tr", {}, ...head.map((h) => el("th", {}, h)))),
   el("tbody", {}, ...rows.map((row) => el("tr", {}, ...row.map((cell) => el("td", {}, cell)))))));
 const state = (name) => el("span", { class: name.replaceAll(" ", "-") }, name.replace("_", " "));
-const short = (commit) => (commit === null || commit === "unpinned" ? "unpinned" : commit.slice(0, 12));
+const short = (commit) => (commit === null || commit === "unpinned" ? "unpinned" : commit.slice(0, commit.startsWith("folder-") ? 19 : 12));
 const seconds = (ms) => `${Math.max(0, Math.round(ms / 1000))}s`;
 
 const W = 180, H = 66, GX = 48, GY = 34, PAD = 8;
@@ -82,8 +83,10 @@ function runPage(view) {
   const now = view.current ? `, now at ${view.current}` : "";
   return [
     el("h2", {}, `${run.ticket} · ${run.workflow}`),
-    el("p", {}, el("code", {}, run.runId), " · ", state(run.state), now, run.reason ? ` · ${run.reason}` : "",
+    el("p", {}, el("code", {}, run.runId), " · ", state(run.state), now, run.reason && !view.diagnosis ? ` · ${run.reason}` : "",
       " · definitions ", el("code", {}, short(run.definitions))),
+    // A stopped run says what happened and a possible fix; the reason it recorded comes after, smaller.
+    ...(view.diagnosis ? [diagnosisBlock(view.diagnosis), run.reason ? el("p", { class: "muted raw-reason" }, `Recorded reason: ${run.reason}`) : null] : []),
     el("p", { class: "muted" }, run.finishedAt === null ? "The run's totals appear when it ends."
       : `Duration ${totals.durationMs.text} · cost ${totals.costUsd.text} · `
         + `tokens ${totals.inputTokens.text} in, ${totals.outputTokens.text} out · fix rounds ${totals.fixRounds.text} · unstable gates ${totals.unstableGates.text} · `
@@ -117,13 +120,27 @@ async function get(path) {
 
 let drawn = "";
 let shown = "";
+// The project the Now page last drew; a draw of another one is a filter change, whoever started it.
+let drawnProject = null;
 let asked = 0;
+
+// The Now page's project, "" for all; it stays here too, so the filter works where localStorage cannot be used.
+const storage = (() => { try { return localStorage; } catch { return null; } })();
+let project = savedProject(storage);
+function pickProject(p) {
+  project = p;
+  saveProject(storage, p);
+  // Any belt motion is called off, so that the choice applies at once.
+  stop();
+  refresh("filter");
+}
 
 /** Redraws only when what was read has changed, so that a chart under the pointer stays put. */
 async function refresh(picked) {
   // While boxes move, the page they move over stays; the next read draws what came in meanwhile.
   const same = (location.hash || "#/now") === shown;
-  if (busy() && same) return;
+  // A filter changing is not tickets moving: it plays nothing and applies at once.
+  if (busy() && same && picked !== "filter") return;
   if (!same) stop();
   const mine = ++asked;
   // The list of runs was the first page once; a bookmark of it opens the Event Log.
@@ -152,13 +169,15 @@ async function refresh(picked) {
     const unfinished = page === "events" && data.some((r) => r.finishedAt === null);
     const minute = page === "now" || page === "plans" || unfinished ? Math.floor(Date.now() / 60_000) : 0;
     const compared = page === "events" ? data.map((r) => (r.finishedAt === null ? { ...r, spans: r.spans.map((g, i, all) => (i === all.length - 1 ? { ...g, to: null } : g)) } : r)) : data;
-    const next = JSON.stringify([hash, compared, elapsing, minute]);
-    // A redraw would close a list being chosen from.
-    if (next === drawn || (!picked && document.activeElement?.tagName === "SELECT")) return;
+    const next = JSON.stringify([hash, compared, elapsing, minute, page === "now" ? project : ""]);
+    const shownNow = page === "now" ? { tickets: shownTickets(data.tickets, project), lastMerged: data.lastMerged } : null;
+    // A redraw would close a list being chosen from; the Now page's project list still takes the timed updates.
+    if (next === drawn || (!picked && document.activeElement?.tagName === "SELECT" && document.activeElement.id !== "now-project")) return;
     // On the Now page the boxes move first, and the cards follow once it is redrawn.
-    const moving = page === "now" && shown === hash;
+    const filter = picked === "filter" || (page === "now" && shown === hash && drawnProject !== project);
+    const moving = page === "now" && shown === hash && !filter;
     if (moving) {
-      await advance(data);
+      await advance(shownNow);
       if (mine !== asked) return;
     }
     const cards = moving ? cardPlaces(main) : null;
@@ -168,19 +187,20 @@ async function refresh(picked) {
     const lefts = shown === hash ? [...main.querySelectorAll(".scroll")].map((s) => s.scrollLeft) : [];
     // A page arriving or a filter changing plays its entry; a redraw of the same page does not.
     const arrived = shown !== hash;
-    const arriving = arrived || Boolean(picked);
+    const arriving = arrived || (Boolean(picked) && !filter);
     // A redraw keeps the reader's place; the first draw after a reload goes back to where they were.
     const before = scrollY;
     const first = shown === "";
     shown = hash;
-    main.replaceChildren(...page === "metrics" ? metricsPage(data, () => refresh(true)) : { now: nowPage, plans: (d) => plansPage(d, active), workflows: (d) => workflowsPage(d, workflow && decodeURIComponent(workflow)), events: eventsPage, run: runPage }[page](data));
+    drawnProject = page === "now" ? project : null;
+    main.replaceChildren(...page === "metrics" ? metricsPage(data, () => refresh(true)) : { now: (d) => nowPage(d, { project, onPick: pickProject }), plans: (d) => plansPage(d, active), workflows: (d) => workflowsPage(d, workflow && decodeURIComponent(workflow)), events: eventsPage, run: runPage }[page](data));
     if (page === "events") placeDays(main);
     enter(arriving);
-    scrollTo(scrollX, place({ arrived, picked: Boolean(picked), first, before, saved: first ? recalled(sessionStorage, hash) : null }));
+    scrollTo(scrollX, place({ arrived, picked: Boolean(picked) && !filter, first, before, saved: first ? recalled(sessionStorage, hash) : null }));
     // Only on arriving, so that the poll does not keep scrolling.
     if (arrived && active) main.querySelector(".token.active")?.scrollIntoView({ block: "center" });
     main.querySelectorAll(".scroll").forEach((s, i) => { if (lefts[i]) s.scrollLeft = lefts[i]; });
-    if (page === "now") mount(main.querySelector(".line"), data.tickets);
+    if (page === "now") mount(main.querySelector(".line"), shownNow.tickets, { quiet: filter });
     if (cards) glide(main, cards);
     if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
   } catch (error) {

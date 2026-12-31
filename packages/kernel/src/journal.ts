@@ -10,6 +10,12 @@ export type EventType =
   | "run.based"
   /** A finished run goes on from a checkpoint; payload: keep (finished steps reused), from, reason. Nothing before it changes. */
   | "run.retried"
+  /**
+   * The diagnoser's explanation of a stop no written rule knows, written once per end just before run.finished;
+   * payload: what, fix (lines), model, usage. Its usage counts in the run's totals (RunRow.outsideSteps) and in spent(),
+   * but it is no step. Code that does not know it ignores it.
+   */
+  | "run.diagnosed"
   /** The scheduler holds a queued run back; payload: reason, capUsd, spentUsd. */
   | "run.held"
   /** The run's ticket id was renamed by `convey tickets migrate`; payload: ticket, legacy (the old id, or null when undone). */
@@ -83,6 +89,8 @@ export interface RunRow {
   resumeAt?: number | null;
   /** The id the ticket had before `convey tickets migrate`, such as GH-85; it still finds the run. */
   legacyTicket?: string | null;
+  /** Model calls that are no step, such as the run.diagnosed explanation, added up; they count in the run's totals. */
+  outsideSteps?: { inputTokens: number; outputTokens: number; costUsd: number };
 }
 
 /** One row per step execution (a visit); retries of it share the row. */
@@ -123,7 +131,7 @@ export interface JournalStore {
   append(runId: string, event: NewEvent): Promise<Event>;
   events(runId: string): Promise<Event[]>;
   cancelRequested(runId: string): Promise<boolean>;
-  /** List-price dollars the agent steps finished with since this time, over every run. */
+  /** List-price dollars the agent steps finished with since this time, and the run.diagnosed calls, over every run. */
   spent(since: number): Promise<number>;
   /** Whether the model could not be reached by an unfinished run's step, and no agent step has had an answer since. */
   outage(): Promise<boolean>;

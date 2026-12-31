@@ -14,7 +14,7 @@ const HOST = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/
 const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,98}[A-Za-z0-9])?$/;
 const SERVICE = /^[a-z][a-z0-9-]{0,30}$/;
 const SECOND_LOOK_GIVEN = ["inputs", "points", "diff", "checks", "pages"];
-const KINDS = ["command", "gate", "agent", "mcp", "human", "deliver", "browser", "update"];
+const KINDS = ["command", "gate", "agent", "mcp", "human", "deliver", "browser", "update", "preflight", "site", "site-update", "site-check", "site-verdict", "capture"];
 /** Tools that start further agents, whose turns the step's limit would not count. */
 const SUBAGENT_TOOLS = ["Agent", "Task", "Workflow"];
 /** Names a prompt or an "in" list gives a meaning of its own, so no step may take them. */
@@ -30,6 +30,16 @@ const HUMAN_STEPS = ["approve", "clarify", "protect", "protectCheck"];
 const PLAN_GATES = ["approve", "clarify"];
 const PLAN_REVISERS = PLAN_STEPS.filter((id) => id !== "plan");
 
+/** The first step that opens the network to any public host, or null when none does. */
+export function opensNetwork(flow: Workflow): string | null {
+  return Object.entries(flow.steps ?? {}).find(([, s]) => ((s?.kind === "command" || s?.kind === "agent") && s.network === "open") || s?.kind === "site-update" || s?.kind === "site-check")?.[0] ?? null;
+}
+
+/** Why a workflow that is not a shared one may not open the network. */
+export function openRefused(where: string, flow: Workflow): string {
+  return `${where}: workflow "${flow.id}" opens the network in step "${opensNetwork(flow)}"; only a shared workflow in factory/workflows/ may`;
+}
+
 export function validate(definitions: Definitions): string[] {
   const errors = [...definitions.loadErrors];
   for (const flow of Object.values(definitions.workflows)) errors.push(...validateWorkflow(flow, definitions));
@@ -42,7 +52,11 @@ export function validate(definitions: Definitions): string[] {
   }
   for (const [folder, flows] of Object.entries(definitions.projectWorkflows ?? {})) {
     if (!byEitherName(definitions.projects, folder)) errors.push(`factory/workflows/${folder}/: names no project`);
-    for (const flow of Object.values(flows)) errors.push(...validateWorkflow(flow, definitions));
+    for (const flow of Object.values(flows)) {
+      errors.push(...validateWorkflow(flow, definitions));
+      if (opensNetwork(flow)) errors.push(openRefused(`factory/workflows/${folder}/`, flow));
+      if (flow.vendor) errors.push(`factory/workflows/${folder}/: workflow "${flow.id}" delivers vendor updates; only a shared workflow in factory/workflows/ may`);
+    }
   }
 
   for (const server of Object.values(definitions.mcp)) {
@@ -71,6 +85,7 @@ export function validate(definitions: Definitions): string[] {
     egress(at, environment.egress);
     for (const service of environment.services ?? []) {
       if (service.data !== undefined && !/^\/[\w.\-/]*$/.test(service.data)) errors.push(`${at}: service "${service.name}" has a data path that is not an absolute folder`);
+      if (service.keep !== undefined && typeof service.keep !== "boolean") errors.push(`${at}: service "${service.name}" keep must be true or false`);
     }
   }
 
@@ -98,12 +113,14 @@ export function validate(definitions: Definitions): string[] {
     if (project.approval !== undefined && !["command", "thumbs-up", "plain-words"].includes(project.approval)) {
       errors.push(`${at}: approval is "command", "thumbs-up" or "plain-words"`);
     }
+    errors.push(...validateTicketRepository(at, project.tracker));
     errors.push(...validateTracking(at, project.tracking));
     errors.push(...validateMerge(at, project.merge, project.branch));
     if (project.noPlanReviewLabel !== undefined && (typeof project.noPlanReviewLabel !== "string" || !/^[^,\s][^,]{0,49}$/.test(project.noPlanReviewLabel))) errors.push(`${at}: noPlanReviewLabel must be one label name`);
     if (project.protectedOk !== undefined && !["thumbs-up", "typed"].includes(project.protectedOk)) errors.push(`${at}: protectedOk is "thumbs-up" or "typed"`);
     errors.push(...validateRules(at, project.rules));
     errors.push(...validateBrowser(at, project.browser));
+    errors.push(...validateSite(at, project.site));
     for (const problem of gateProblems(project.gates ?? [])) errors.push(`${at}: ${problem}`);
     if (!byEitherName(definitions.environments, project.environment)) errors.push(`${at}: environment "${project.environment}" does not exist`);
     const listed: unknown = project.workflows;
@@ -123,9 +140,51 @@ export function validate(definitions: Definitions): string[] {
       else if (!project.gates?.length && Object.values(flow.steps).some((s) => s.kind === "gate" && !Array.isArray(s.gates))) {
         errors.push(`${at}: workflow "${name}" runs the project's gates and the project has none`);
       }
+      if (flow && !project.site && Object.values(flow.steps).some((s) => s.kind === "preflight")) {
+        errors.push(`${at}: workflow "${name}" has a preflight step and the project has no site settings`);
+      }
+      if (flow && !project.site && Object.values(flow.steps).some((s) => s.kind === "capture")) {
+        errors.push(`${at}: workflow "${name}" has a capture step and the project has no site settings`);
+      }
+      for (const kind of ["site", "site-update", "site-check"] as const) {
+        if (!flow || !Object.values(flow.steps).some((s) => s.kind === kind)) continue;
+        if (!project.site) errors.push(`${at}: workflow "${name}" has a ${kind} step and the project has no site settings`);
+        if (!byEitherName(definitions.environments, project.environment)?.site) errors.push(`${at}: workflow "${name}" has a ${kind} step and environment "${project.environment}" has no site settings`);
+      }
     }
   }
   errors.push(...ticketPrefixProblems(Object.values(definitions.projects)));
+  errors.push(...sharedTicketProblems(Object.values(definitions.projects)));
+  return errors;
+}
+
+/** A GitLab project's path, `group/name` or deeper; the same shape as the trackers' PROJECT_PATH. */
+const GITLAB_PATH = /^[A-Za-z0-9_][A-Za-z0-9_.-]*(\/[A-Za-z0-9_][A-Za-z0-9_.-]*)+$/;
+
+/** A GitLab project may take its tickets from another repository, and assign them to a login. */
+function validateTicketRepository(at: string, tracker: Project["tracker"]): string[] {
+  const errors: string[] = [];
+  const { kind, ticketRepository, assignee } = tracker ?? {};
+  if (ticketRepository !== undefined) {
+    if (kind !== "gitlab") errors.push(`${at}: tracker.ticketRepository is only for a GitLab tracker`);
+    else if (typeof ticketRepository !== "string" || !GITLAB_PATH.test(ticketRepository)) errors.push(`${at}: tracker.ticketRepository must be a GitLab project path such as group/name`);
+  }
+  if (assignee !== undefined && (typeof assignee !== "string" || !LOGIN.test(assignee))) errors.push(`${at}: tracker.assignee must be a tracker login`);
+  return errors;
+}
+
+/** Two projects taking tickets from the same repository may not change the same repository: a ticket could not tell them apart. */
+function sharedTicketProblems(projects: Project[]): string[] {
+  const errors: string[] = [];
+  const seen = new Map<string, string>();
+  for (const project of projects) {
+    const { kind, ticketRepository, repository } = project.tracker ?? {};
+    if (kind !== "gitlab" || typeof ticketRepository !== "string" || typeof repository !== "string") continue;
+    const pair = `${ticketRepository.toLowerCase()} ${repository.toLowerCase()}`;
+    const other = seen.get(pair);
+    if (other) errors.push(`project "${project.id}": takes tickets from ${ticketRepository} for ${repository}, as project "${other}" does; a ticket could not tell them apart`);
+    else seen.set(pair, project.id);
+  }
   return errors;
 }
 
@@ -147,6 +206,23 @@ function ticketPrefixProblems(projects: Project[]): string[] {
 }
 
 const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+/** A vendor delivery names its site-update step and its risk report, and each deliver step is given both. */
+function validateVendor(flow: Workflow, error: (text: string) => void): void {
+  const { result, risk } = (flow.vendor ?? {}) as Partial<NonNullable<Workflow["vendor"]>>;
+  if (typeof result !== "string" || typeof risk !== "string") {
+    error("vendor needs result and risk, each a step id");
+    return;
+  }
+  if (flow.steps[result]?.kind !== "site-update") error(`vendor.result "${result}" is not a site-update step of the workflow`);
+  if (!flow.steps[risk] || risk === result) error(`vendor.risk "${risk}" is not another step of the workflow`);
+  if (flow.steps["plan"]) error("delivers vendor updates and has a step \"plan\", which nothing reads; the description comes from the update and the risk report");
+  for (const [id, step] of Object.entries(flow.steps)) {
+    if (step?.kind !== "deliver") continue;
+    const given = (step.in ?? []).map((ref) => ref.replace(/\?$/, ""));
+    for (const need of [result, risk]) if (!given.includes(need)) error(`step "${id}" delivers vendor updates and its "in" lacks "${need}"`);
+  }
+}
 
 export function validateWorkflow(flow: Workflow, definitions: Definitions): string[] {
   const errors: string[] = [];
@@ -170,6 +246,18 @@ export function validateWorkflow(flow: Workflow, definitions: Definitions): stri
     }
   }
   for (const [id, step] of Object.entries(flow.steps)) {
+    if (step?.kind === "site-update" && step.repair !== undefined && flow.steps[step.repair]?.kind !== "agent") {
+      error(`step "${id}" rechecks after "${step.repair}", which is not an agent step of the workflow`);
+    }
+  }
+  for (const [id, step] of Object.entries(flow.steps)) {
+    if (step?.kind !== "capture" || step.compare === undefined) continue;
+    const target = flow.steps[step.compare];
+    if (step.compare === id || target?.kind !== "capture" || target.compare !== undefined) {
+      error(`step "${id}" compares with "${step.compare}", which is not a baseline capture step of the workflow`);
+    }
+  }
+  for (const [id, step] of Object.entries(flow.steps)) {
     if (step?.kind === "human" && !HUMAN_STEPS.includes(id)) {
       error(`step "${id}" is a human step, and Conveyor finds those by id; name it "approve", "clarify", "protect" or "protectCheck" (no other human steps for now)`);
     }
@@ -177,6 +265,7 @@ export function validateWorkflow(flow: Workflow, definitions: Definitions): stri
       error(`step "${id}" revises "plan", and Conveyor finds such steps by id; name it ${PLAN_REVISERS.map((r) => `"${r}"`).join(" or ")}`);
     }
   }
+  if (flow.vendor !== undefined) validateVendor(flow, error);
   for (const id of PLAN_GATES) {
     if (flow.steps[id] && !flow.steps["plan"]) error(`step "${id}" waits on a plan, and the workflow has no step "plan"; the planning step's id must be "plan"`);
   }
@@ -361,6 +450,9 @@ function checkStep(id: string, step: StepDef, definitions: Definitions, report: 
     if (!definitions.mcp[name]) error(`names MCP server "${name}", which does not exist`);
   };
   if (step.kind === "command" && !step.run) error("has no command");
+  const { network } = step as { network?: unknown };
+  if (network !== undefined && step.kind !== "command" && step.kind !== "agent") error("has a network value, which only a command or agent step may have");
+  else if (network !== undefined && network !== "open") error('has a network value that is not "open"');
   if (step.kind === "command" && templatePaths(step.run ?? "").some((p) => !p.startsWith("ticket."))) error("may name only the ticket in its command");
   if (step.kind === "gate" && Array.isArray(step.gates) && !step.gates.length) error("has no gate commands");
   if (step.kind === "gate" && Array.isArray(step.gates)) for (const problem of gateProblems(step.gates)) error(problem);
@@ -433,6 +525,24 @@ function validateRules(at: string, rules: unknown): string[] {
 
 const TYPE_WORD = /^[a-z]+$/;
 const isLabels = (v: unknown): boolean => Array.isArray(v) && v.every((l) => typeof l === "string" && l.trim() !== "" && !l.includes(","));
+
+function validateSite(at: string, site: unknown): string[] {
+  if (site === undefined) return [];
+  if (typeof site !== "object" || site === null || Array.isArray(site)) return [`${at}: site must be an object`];
+  const s = site as Record<string, unknown>;
+  const errors: string[] = [];
+  for (const key of Object.keys(s)) if (!["cms", "docroot", "tablePrefix", "snapshot"].includes(key)) errors.push(`${at}: site has no setting "${key}"`);
+  if (s.cms !== "wordpress") errors.push(`${at}: site.cms is "wordpress", the only CMS for now`);
+  const docroot = s.docroot;
+  if (typeof docroot !== "string" || !docroot || docroot.startsWith("/") || docroot.split("/").includes("..")) {
+    errors.push(`${at}: site.docroot must be a folder inside the repository, such as "." or "web"`);
+  }
+  if (s.tablePrefix !== undefined && (typeof s.tablePrefix !== "string" || !/^[A-Za-z0-9_]{1,20}$/.test(s.tablePrefix))) {
+    errors.push(`${at}: site.tablePrefix must be 1 to 20 letters, digits or underscores, such as "wp_"`);
+  }
+  if (s.snapshot !== undefined && (typeof s.snapshot !== "string" || !s.snapshot.startsWith("/"))) errors.push(`${at}: site.snapshot must be an absolute folder`);
+  return errors;
+}
 
 function validateMerge(at: string, merge: unknown, branch: unknown): string[] {
   if (merge === undefined) return [];

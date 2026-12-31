@@ -1,18 +1,18 @@
 #!/usr/bin/env node
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { Agents, PI_PROVIDERS, type PiOptions } from "@conveyor/agent";
 import { askService } from "@conveyor/ask-agent";
 import {
-  ceiling, checkCases, formatChecks, formatRolePlan, formatRoleReport, formatRoleScores, loadSuite, pinStarts, planRole, roleScores, runRole, startsFor, planRoleBench, runRoleBench, compareBench, describePlan, formatCeiling, formatComparison, formatScores, formatTrials, keepReadme, lastingPlaces, loadCases, loadReviewSet, parseModelFlags, pendingReviews, pinCases, reviewSetDir, writeRealStarts, reviewStep, runBench, runReviewBench, savedResults, savedReviews, scoreModel, withModels,
+  benchDefinitions, ceiling, checkCases, formatChecks, formatRolePlan, formatRoleReport, formatRoleScores, loadSuite, pinStarts, planRole, roleScores, runRole, startsFor, planRoleBench, runRoleBench, compareBench, describePlan, formatCeiling, formatComparison, formatScores, formatTrials, keepReadme, lastingPlaces, loadCases, loadReviewSet, parseModelFlags, pendingReviews, pinCases, reviewSetDir, writeRealStarts, reviewStep, runBench, runReviewBench, savedResults, savedReviews, scoreModel, withModels,
 } from "@conveyor/bench";
 import {
-  acquire, addLinks, answerWaiting, LINKS_RUN, openLinks, removeLinks, UNDER_WAY_NOTE, underWay, type Link, Artifacts, checkProject, MERGED_LOOKED_AT, clean as cleanUp, compare, diskUsed, durationMs, Engine, formatCheck, formatMetric, gateLimitMs, GROUPS, healthLine, loadDefinitions, lockPath, LocalExecutor, migrateTickets,
+  acquire, addLinks, answerWaiting, diagnose, diagnosisLines, LINKS_RUN, openLinks, removeLinks, UNDER_WAY_NOTE, underWay, type Link, Artifacts, checkProject, MERGED_LOOKED_AT, clean as cleanUp, compare, diskUsed, durationMs, Engine, formatCheck, formatMetric, gateLimitMs, GROUPS, healthLine, loadDefinitions, lockPath, LocalExecutor, migrateTickets,
   DEFAULT_CONCURRENCY, parseAllowHost, parseSince, parseTicket, queue, readHealth, type TokenHealth, replay, repoPath, Scheduler, SqliteJournal, standing, stats, byEitherName, dropEnv, factoryHolder, namedEnv, namedFolder, validate, ValidationError, VERSION, workflowOf, writeHealth,
-  type Executor, type Group, type PollHealth, type Project, type Workflow,
+  factoryFolder, isPlainFactory, shortVersion, type Executor, type Group, type PollHealth, type Project, type Workflow,
 } from "@conveyor/kernel";
 import { McpSteps, writeLock } from "@conveyor/mcp-steps";
 import { DockerExecutor, conveyorImages } from "@conveyor/sandbox";
@@ -24,17 +24,19 @@ import { connect } from "./github-connect.ts";
 import { setupProject } from "./project-setup.ts";
 import { leftForAnother, mergedBasesReader, signIn, type Credentials } from "./sign-in.ts";
 import * as service from "./service.ts";
+import { installSkill } from "./skill.ts";
 import { renewToken, TokenWatch } from "./token-renewal.ts";
 
 const USAGE = `convey <command> [options]
 
   validate [--commit <c> | --dirty]    also lists each MCP server's tools and compares them with the lock file
-  mcp lock                             write factory/mcp.lock.json from the servers in the working factory/mcp.ts
+  mcp lock                             write factory/mcp.lock.json from the servers in the working factory/mcp.ts; a plain
+                                       folder gets mcp.lock.json at its top
   run --project <id> --ticket <file.json>... [--commit <c> | --dirty] [--graph <export.json>]
   run --resume
   replay <run> [--definitions <commit> | --dirty]
   stats [--by workflow,step,project,model,commit] [--since 7d] [--project <id>] [--workflow <id>]
-        [--run <id>] [--compare <commit> <commit>] [--json]
+        [--run <id>] [--compare <version> <version>] [--json]
   export [<workflow> [--project <p>]] [--commit <c> | --dirty]
   serve [--port <n>]                   on 127.0.0.1 (default port 4680): the web page of runs with its Ask panel, and the MCP
                                        server at /mcp, which asks for a bearer token; and the intake of GitHub
@@ -88,7 +90,7 @@ const USAGE = `convey <command> [options]
   project setup <id> --repo <path> [--environment <id>] [--branch <b>]
                                        writes factory/projects/<id>.ts and copies the default careful and quick
                                        workflows into factory/workflows/<id>/ as YAML, the project's own to edit;
-                                       never overwrites a file
+                                       a plain folder gets projects/ and workflows/<id>/ at its top; never overwrites a file
   status                               the service's last poll per project, its errors, queue and disk used
   clean [--workspaces 14d] [--artifacts 90d] [--images 30d] [--dry-run]
                                        removes what Conveyor made and no longer needs; never the journal or a run not ended
@@ -124,7 +126,9 @@ const USAGE = `convey <command> [options]
                                        failed): finished steps are reused, nothing in the journal is rewritten. A step
                                        that reached its own limit goes on from its files; --from <step> starts it over
 
-  --factory <dir>        git repository holding factory/ (default: the current directory)
+  --factory <dir>        git repository holding factory/, or a plain factory folder with projects/, agents/... at its top
+                         (default: the current directory). A plain folder is read as it is; each run saves the version it
+                         used in <data>/factories/, and --commit and --definitions take that id (folder-…) or a unique start of it
   --data <dir>           journal, artifacts and workspaces (default: CONVEYOR_HOME, or <factory>/.conveyor; the service: $XDG_DATA_HOME/conveyor/<name>,
                          which stats, replay, gate list, link, unlink, links and status read too when a service of that --name is installed)
                          The bench keeps its results in $XDG_DATA_HOME/conveyor/bench (~/.local/share), its fetched repositories
@@ -166,7 +170,7 @@ const readsService = !flags.help && flags.data === undefined && namedEnv("HOME")
 const dataDir = resolve(flags.data ?? namedEnv("HOME")
   ?? (positionals[0] === "service" || readsService || (positionals[0] === "status" && service.readState(serviceData)) ? serviceData : namedFolder(root, ".")));
 if (readsService) console.error(`reading the installed service's data: ${dataDir} (--data names another folder)`);
-const source = { ...(flags.commit && { commit: flags.commit }), ...(flags.dirty && { dirty: true }) };
+const source = { ...(flags.commit && { commit: flags.commit }), ...(flags.dirty && { dirty: true }), data: dataDir };
 const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
 const mcp = new McpSteps({ cwd: root });
 // A secret comes from the environment (development), or from a file of the unit's
@@ -282,6 +286,7 @@ function engine() {
     },
     executor: executor(),
     ...(otlpEndpoint && { otlpEndpoint }),
+    ...(dailyCap() !== undefined && { dailyCapUsd: dailyCap()! }),
     warn,
   });
 }
@@ -313,6 +318,7 @@ async function drain(conveyor: Engine, only?: string[]): Promise<number> {
   for (const [runId, state] of states) {
     const run = (await conveyor.store.run(runId))!;
     console.log(`${runId}  ${run.ticket}  ${run.workflow}  ${state}${run.reason ? `  ${run.reason}` : ""}`);
+    if (state === "failed" || state === "needs_person") await printDiagnosis(conveyor, runId);
     if (state === "failed" || state === "needs_person") console.log(`  goes on with: convey retry ${runId}`);
     if (state === "needs_person") await printStopped(conveyor, runId);
     if (state === "delivered") {
@@ -326,6 +332,12 @@ async function drain(conveyor: Engine, only?: string[]): Promise<number> {
   return [...states.values()].every((s) => s === "delivered" || s === "waiting" || s === "parked") ? 0 : 1;
 }
 
+
+/** Why a run that failed or needs a person stopped, and what to do about it, as the comments and tools say it. */
+async function printDiagnosis(conveyor: Engine, runId: string): Promise<void> {
+  const found = diagnose(await conveyor.store.events(runId));
+  if (found) console.log(diagnosisLines(found, "plain").join("\n"));
+}
 
 /** What a run that needs a person stopped on: the failed gates with their output, or the blocking findings. */
 async function printStopped(conveyor: Engine, runId: string): Promise<void> {
@@ -345,7 +357,7 @@ async function printStopped(conveyor: Engine, runId: string): Promise<void> {
 }
 
 const heading = (group: { [k: string]: string }) =>
-  Object.entries(group).map(([k, v]) => `${k}=${k === "commit" ? v.slice(0, 12) : v}`).join(" ") || "all";
+  Object.entries(group).map(([k, v]) => `${k}=${k === "commit" ? shortVersion(v) : v}`).join(" ") || "all";
 
 async function statsCommand(conveyor: Engine) {
   const by = (flags.by ?? "workflow").split(",") as Group[];
@@ -359,10 +371,11 @@ async function statsCommand(conveyor: Engine) {
   };
   if (flags.compare) {
     const [second] = positionals.slice(1);
-    if (!second) throw new Error("--compare takes two commits");
-    const result = await compare(conveyor.store, flags.compare, second, by, filter);
+    if (!second) throw new Error("--compare takes two versions: commits, or a plain folder's saved ids");
+    const result = await compare(conveyor.store, flags.compare, second, by, filter, { root, data: conveyor.dataDir });
     if (flags.json) return print(result);
-    console.log(`A = ${result.a.slice(0, 12)}  B = ${result.b.slice(0, 12)}`);
+    console.log(`A = ${shortVersion(result.a)}  B = ${shortVersion(result.b)}`);
+    if (result.files) console.log(`\nfiles that differ\n${result.files.map((f) => `  ${f}`).join("\n") || "  none"}`);
     for (const [title, rows] of [["runs", result.runs], ["steps", result.steps]] as const) {
       console.log(`\n${title}`);
       for (const row of rows) {
@@ -410,7 +423,7 @@ async function benchCommand(sub: string | undefined, a: string | undefined, b: s
     await rm(join(scratch, "pin"), { recursive: true, force: true });
     console.log(changed.length ? `pinned: ${changed.join(", ")}` : "every case is pinned");
     // The starts are pinned on the cases as they are now, so the case pins come first.
-    const { changed: pinned, skipped } = await pinStarts({ factory: root, data, scratch, executor: executor(), warn, ...(flags.start && { starts: flags.start.split(",").map((x) => x.trim()).filter(Boolean) }) });
+    const { changed: pinned, skipped } = await pinStarts({ factory: root, data, scratch, versions: dataDir, executor: executor(), warn, ...(flags.start && { starts: flags.start.split(",").map((x) => x.trim()).filter(Boolean) }) });
     console.log(pinned.length ? `pinned starts: ${pinned.join(", ")}` : skipped.length ? "every start that can be pinned here is pinned" : "every start is pinned");
     if (skipped.length) console.log(`not pinned, they need the Docker executor: ${skipped.join(", ")}`);
     return 0;
@@ -428,7 +441,7 @@ async function benchCommand(sub: string | undefined, a: string | undefined, b: s
   if (sub === "check") {
     const only = flags.case?.split(",").map((id) => id.trim()).filter(Boolean);
     const checked = await checkCases({
-      factory: root, data, scratch, ...(flags.definitions && { definitions: flags.definitions }), ...(only && { cases: only }), executor: executor(),
+      factory: root, data, scratch, versions: dataDir, ...(flags.definitions && { definitions: flags.definitions }), ...(only && { cases: only }), executor: executor(),
       onResult: (r) => { if (!flags.json) console.log(formatChecks([r])); },
     });
     if (flags.json) print(checked);
@@ -444,18 +457,18 @@ async function benchCommand(sub: string | undefined, a: string | undefined, b: s
   const unknown = (only ?? []).filter((id) => !all.some((c) => c.id === id));
   if (unknown.length) throw new Error(`no case named ${unknown.join(", ")}; the cases are ${all.map((c) => c.id).join(", ")}`);
   const cases = only ? all.filter((c) => only.includes(c.id)) : all;
-  const loaded = await loadDefinitions(root, flags.definitions ? { commit: flags.definitions } : {});
+  const loaded = await benchDefinitions({ factory: root, versions: dataDir, ...(flags.definitions && { definitions: flags.definitions }) });
   const models = parseModelFlags(flags.model ?? []);
   const { commit } = loaded;
   const most = ceiling(withModels(loaded.definitions, models), cases, trials);
   if (!flags.yes) {
     if (flags.json) print({ ran: false, definitions: commit, models, cases: cases.length, trials, ...most });
-    else console.log(`definitions ${commit?.slice(0, 12)}${Object.keys(models).length ? `\nmodels ${Object.entries(models).map(([r, m]) => `${r}=${m}`).join(" ")}` : ""}\n${formatCeiling(most, trials, cases.length)}`);
+    else console.log(`definitions ${commit && shortVersion(commit)}${Object.keys(models).length ? `\nmodels ${Object.entries(models).map(([r, m]) => `${r}=${m}`).join(" ")}` : ""}\n${formatCeiling(most, trials, cases.length)}`);
     return 2;
   }
   let halted: string | null = null;
   const ran = await runBench({
-    factory: root, data, scratch, trials, ...(flags.definitions && { definitions: flags.definitions }), models, ...(only && { cases: only }),
+    factory: root, data, scratch, versions: dataDir, trials, ...(flags.definitions && { definitions: flags.definitions }), models, ...(only && { cases: only }),
     agent: new Agents({ mcp, warn, pi: piSettings() }), executor: executor(), warn, ...(stopAt !== undefined && { stopAtUsd: stopAt }),
     onStop: (s) => { if (!flags.json) console.log(`stopped at $${s.spentUsd.toFixed(2)} (limit $${s.stopAtUsd}); not started: ${s.leftOut.map((l) => `${l.case} #${l.trial}`).join(", ")}`); },
     onTrial: (r) => { if (!flags.json) console.log(`${r.case} #${r.trial}: ${r.passed ? "passed" : `failed, ${r.why}`}`); },
@@ -478,13 +491,13 @@ async function benchRole(data: string, scratch: string, role: string | undefined
   if ((flags.model?.length ?? 0) > 1) throw new Error("bench role measures one model; --model takes one id");
   const model = flags.model?.[0];
   const starts = flags.start?.split(",").map((s) => s.trim()).filter(Boolean);
-  const base = { factory: root, data, scratch, role, trials, ...(model && { model }), ...(starts && { starts }), ...(flags.definitions && { definitions: flags.definitions }) };
+  const base = { factory: root, data, scratch, versions: dataDir, role, trials, ...(model && { model }), ...(starts && { starts }), ...(flags.definitions && { definitions: flags.definitions }) };
   if (!flags.yes) {
     const plan = await planRole(base);
     if (flags.json) print({ ran: false, definitions: plan.commit, role, model: plan.model, trials, starts: plan.starts, minutes: plan.minutes });
     else {
       console.log([
-        `definitions ${plan.commit.slice(0, 12)}; ${role} on ${plan.model}, ${trials} trials of each start`,
+        `definitions ${shortVersion(plan.commit)}; ${role} on ${plan.model}, ${trials} trials of each start`,
         ...plan.starts.map((s) => `${s.id.padEnd(40)} ${s.missing} to run, up to ${s.minutes} agent minutes`),
         `Most it could take: ${plan.minutes} agent minutes. Saved trials are reused, so a rerun costs less.`,
         "Nothing ran. Run again with --yes to start.",
@@ -510,7 +523,7 @@ async function benchRoles(data: string, scratch: string): Promise<number> {
   const round = flags.round === undefined ? undefined : Number(flags.round);
   const stopAt = flags["stop-at-usd"] === undefined ? undefined : Number(flags["stop-at-usd"]);
   if (stopAt !== undefined && !(stopAt > 0)) throw new Error("--stop-at-usd takes a number of dollars above 0");
-  const base = { factory: root, data, scratch, suite, ...(flags.definitions && { definitions: flags.definitions }), ...(round !== undefined && { round }) };
+  const base = { factory: root, data, scratch, versions: dataDir, suite, ...(flags.definitions && { definitions: flags.definitions }), ...(round !== undefined && { round }) };
   if (!flags.yes) {
     const plan = await planRoleBench(base);
     const cap = stopAt ?? suite.capUsd;
@@ -542,7 +555,7 @@ async function benchReview(data: string): Promise<number> {
   if (!Number.isInteger(trials) || trials < 1) throw new Error("--trials must be 1 or more");
   const stopAt = flags["stop-at-usd"] === undefined ? undefined : Number(flags["stop-at-usd"]);
   if (stopAt !== undefined && !(stopAt > 0)) throw new Error("--stop-at-usd takes a number of dollars above 0");
-  const { definitions, commit } = await loadDefinitions(root, flags.definitions ? { commit: flags.definitions } : {});
+  const { definitions, commit } = await benchDefinitions({ factory: root, versions: dataDir, save: flags.yes === true, ...(flags.definitions && { definitions: flags.definitions }) });
   if (!commit) throw new Error("a review bench needs definitions at a commit; the results are kept under it");
   const models = (flags.model?.length ? flags.model : [reviewStep(definitions).model]).flatMap((m) => m.split(",")).map((m) => m.trim()).filter(Boolean);
   if (!models.length || models.some((m) => !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(m))) throw new Error("--model takes model names such as claude-opus-5-5, separated by commas");
@@ -569,7 +582,7 @@ async function benchReview(data: string): Promise<number> {
   const left = flags.yes ? (await pendingReviews(input)).length : pending;
   if (flags.json) print({ definitions: commit, models, trials, pending: left, dropped: set.dropped, scores });
   else {
-    console.log(`definitions ${commit.slice(0, 12)}; ${describePlan(items, left)}\n\n${formatScores(scores, set.dropped)}`);
+    console.log(`definitions ${shortVersion(commit)}; ${describePlan(items, left)}\n\n${formatScores(scores, set.dropped)}`);
     if (left && !flags.yes) console.log("\nNothing ran. Run again with --yes to run the missing reviews; they spend the model's allowance.");
   }
   if (halted) {
@@ -607,6 +620,26 @@ async function backupBeforeUpgrade(): Promise<void> {
   }
   mkdirSync(dataDir, { recursive: true });
   writeFileSync(file, `${VERSION}\n`);
+}
+
+const realPath = (path: string) => {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+};
+
+/**
+ * Writes the `writing-tickets` skill of the version this is, when this is the installed service of the default name
+ * running one of its copies. Null otherwise. The new version writes it, since `upgrade` runs the old code.
+ */
+function serviceSkill(): string | null {
+  const copy = realPath(fileURLToPath(new URL("../../..", import.meta.url)));
+  const data = realPath(dataDir);
+  if (data !== realPath(service.dataDirectory(service.defaultName())) || service.readState(dataDir) === null) return null;
+  if (!copy.startsWith(join(data, "versions") + sep)) return null;
+  return installSkill(join(copy, "skills", "writing-tickets"));
 }
 
 /** `convey tickets migrate`: a dry run unless --apply, which backs up the journal first. Holds the factory's lock throughout. */
@@ -653,6 +686,15 @@ async function serveCommand(): Promise<void> {
   // Only one process polls a factory: a second would start a second run of every ticket.
   const release = flags.stdio ? () => {} : acquire(lockPath(root), root, dataDir);
   await backupBeforeUpgrade();
+  if (!flags.stdio) {
+    // A skill that cannot be written never stops the service.
+    try {
+      const line = serviceSkill();
+      if (line) console.log(line);
+    } catch (error) {
+      warn(`skill: ${(error as Error).message.split("\n")[0]}`);
+    }
+  }
   const conveyor = engine();
   const served = server.conveyor({
     engine: conveyor, root, concurrency: concurrency(), ...(dailyCap() !== undefined && { dailyCapUsd: dailyCap()! }),
@@ -798,7 +840,10 @@ async function poll(served: { engine: Engine; scheduler: Scheduler }, onHealth: 
     warn,
   });
   intake.start();
-  for (const where of watched) console.log(`intake: ${where.repository}, label ${where.label}`);
+  for (const where of watched) {
+    const tickets = where.ticketRepository !== where.repository ? ` (tickets in ${where.ticketRepository})` : "";
+    console.log(`intake: ${where.repository}${tickets}, label ${where.label}`);
+  }
   return intake;
 }
 
@@ -928,13 +973,14 @@ async function main(): Promise<number> {
       const { definitions, commit } = await loadDefinitions(root, source);
       const errors = [...validate(definitions), ...(await mcp.check(Object.values(definitions.mcp), definitions.lock))];
       if (errors.length) throw new ValidationError(errors);
-      console.log(`valid: ${Object.keys(definitions.workflows).length} workflows, ${Object.keys(definitions.projects).length} projects at ${commit?.slice(0, 12) ?? "the working files"}`);
+      console.log(`valid: ${Object.keys(definitions.workflows).length} workflows, ${Object.keys(definitions.projects).length} projects at ${commit ? shortVersion(commit) : "the working files"}`);
       return 0;
     }
     case "mcp": {
       if (first !== "lock") throw new Error("mcp takes: lock");
       const { servers, tools } = await writeLock(root);
-      console.log(`factory/mcp.lock.json: ${tools} tools of ${servers} servers; commit it`);
+      const plain = isPlainFactory(root);
+      console.log(`${relative(root, join(factoryFolder(root), "mcp.lock.json"))}: ${tools} tools of ${servers} servers${plain ? "" : "; commit it"}`);
       return 0;
     }
     case "export": {
@@ -965,7 +1011,7 @@ async function main(): Promise<number> {
       let definitions;
       if (flags.definitions || flags.dirty) {
         const commit = flags.definitions;
-        definitions = (await loadDefinitions(root, commit ? { commit } : { dirty: true })).definitions;
+        definitions = (await loadDefinitions(root, { ...(commit ? { commit } : { dirty: true }), data: dataDir })).definitions;
         const errors = validate(definitions);
         if (errors.length) throw new ValidationError(errors);
       }
@@ -994,7 +1040,7 @@ async function main(): Promise<number> {
         const errors = validate(definitions);
         for (const error of errors) console.error(`error: ${error}`);
         if (errors.length) return 1;
-        console.log("next: edit the gates, then commit factory/");
+        console.log(done.plain ? "next: edit the gates" : "next: edit the gates, then commit factory/");
         return 0;
       }
       if (first !== "check" || !second) throw new Error("project check <id> | project setup <id> --repo <path>");
@@ -1096,8 +1142,10 @@ async function main(): Promise<number> {
     }
     case "cancel": {
       if (!first) throw new Error("cancel takes a run id");
-      const state = await engine().cancel(first);
+      const conveyor = engine();
+      const state = await conveyor.cancel(first);
       console.log(state === "running" ? `${first}: asked to stop` : `${first}: ${state}`);
+      if (state === "failed" || state === "needs_person") await printDiagnosis(conveyor, first);
       return 0;
     }
     default:

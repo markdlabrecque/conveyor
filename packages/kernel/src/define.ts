@@ -2,7 +2,7 @@
 // field: `validate` reports it, with the rest of the errors.
 import type {
   AgentDef, Ask, Condition, Environment, FlowNode, Settle, GateCommand, Json, Limits, McpServer, Project, Schema, StepDef,
-  Workflow,
+  VendorDelivery, Workflow,
 } from "./types.ts";
 
 interface StepOptions { timeout?: string; retries?: number; backoff?: string; revises?: string }
@@ -13,7 +13,7 @@ function compact<T>(value: T): T {
 
 export const projectGates = { from: "project" } as const;
 
-export function command(run: string, options: StepOptions = {}): StepDef {
+export function command(run: string, options: StepOptions & { network?: "open" } = {}): StepDef {
   return compact({ kind: "command" as const, run, ...options });
 }
 
@@ -21,7 +21,7 @@ export function gate(gates: GateCommand[] | { from: "project" }, options: StepOp
   return compact({ kind: "gate" as const, gates, ...options });
 }
 
-export function agent(definition: AgentDef, options: StepOptions & { in?: string[]; out?: Schema; pictures?: string; optional?: boolean; continues?: number } = {}): StepDef {
+export function agent(definition: AgentDef, options: StepOptions & { in?: string[]; out?: Schema; pictures?: string; optional?: boolean; continues?: number; network?: "open" } = {}): StepDef {
   // The backend stops the agent at its minutes; the step's timeout is the backstop behind that.
   const timeout = options.timeout ?? (definition.limits?.minutes ? `${Math.ceil(definition.limits.minutes) + 1}m` : undefined);
   return compact({ kind: "agent" as const, agent: definition, ...options, in: options.in ?? [], timeout });
@@ -49,6 +49,36 @@ export function update(options: StepOptions = {}): StepDef {
   return compact({ kind: "update" as const, ...options });
 }
 
+/** Checks a site project's snapshot and page list before anything costs money. */
+export function preflight(options: StepOptions = {}): StepDef {
+  return compact({ kind: "preflight" as const, timeout: "2m", ...options });
+}
+
+/** Installs the site's locked dependencies and lists the updates offered, with the open network, after a site step. */
+export function siteCheck(options: StepOptions = {}): StepDef {
+  return compact({ kind: "site-check" as const, timeout: "30m", ...options });
+}
+
+/** Passes or fails a site update from its pending list, the compared capture and the judge's verdicts. */
+export function siteVerdict(options: StepOptions = {}): StepDef {
+  return compact({ kind: "site-verdict" as const, timeout: "1m", ...options });
+}
+
+/** Photographs every listed page of the site; with `compare`, names the pages that differ from that earlier capture. */
+export function capture(options: StepOptions & { compare?: string } = {}): StepDef {
+  return compact({ kind: "capture" as const, timeout: "30m", ...options });
+}
+
+/** Loads a site project's snapshot into the run and serves the site at http://localhost:8080. */
+export function site(options: StepOptions = {}): StepDef {
+  return compact({ kind: "site" as const, timeout: "30m", ...options });
+}
+
+/** Applies the pending WordPress core and plugin updates with the open network, after a site step. */
+export function siteUpdate(options: StepOptions & { repair?: string } = {}): StepDef {
+  return compact({ kind: "site-update" as const, timeout: "60m", ...options });
+}
+
 export function settle(options: Settle): FlowNode {
   return { settle: options };
 }
@@ -66,8 +96,13 @@ export function stop(state: "needs_person" | "failed" | "cancelled"): FlowNode {
   return { stop: state };
 }
 
-export function workflow(id: string, body: { title: string; steps: { [id: string]: StepDef }; flow: FlowNode[] }): Workflow {
-  return compact({ type: "workflow" as const, id, title: body.title, steps: body.steps, flow: body.flow });
+export function workflow(id: string, body: { title: string; steps: { [id: string]: StepDef }; flow: FlowNode[]; vendor?: VendorDelivery }): Workflow {
+  return compact({ type: "workflow" as const, id, title: body.title, steps: body.steps, flow: body.flow, vendor: body.vendor });
+}
+
+/** Whether a workflow's change requests take `/convey revise` and the automatic catch-up: a vendor delivery takes neither. */
+export function takesRevisions(flow: Workflow | undefined): boolean {
+  return !flow?.vendor;
 }
 
 /** A workflow's human-readable name, or its slug when it has none. */
@@ -81,6 +116,8 @@ export interface Changes {
   replace?: { [id: string]: StepDef };
   insert?: ({ id: string; step: StepDef } & ({ after: string } | { before: string }))[];
   remove?: string[];
+  /** Kept from the base when left out. */
+  vendor?: VendorDelivery;
 }
 
 /** Builds a variant of a workflow. Steps that keep their id compare across both in the metrics. */
@@ -123,7 +160,7 @@ export function extend(id: string, base: Workflow, changes: Changes): Workflow {
     });
     if (!placed) throw new Error(`extend ${id}: "${anchor}" is not a place in the flow of ${base.id}`);
   }
-  return compact({ type: "workflow" as const, id, title: changes.title, steps, flow });
+  return compact({ type: "workflow" as const, id, title: changes.title, steps, flow, vendor: changes.vendor ?? base.vendor });
 }
 
 function rewrite(flow: FlowNode[], change: (node: FlowNode) => FlowNode[]): FlowNode[] {
@@ -202,6 +239,7 @@ export function withBrowser(base: Workflow, id: string, options: { title: string
   const loops = (node: FlowNode, step: string) => typeof node === "object" && "loop" in node && node.loop.step === step;
   return workflow(id, {
     title: options.title,
+    vendor: base.vendor,
     steps,
     flow: base.flow.flatMap((node): FlowNode[] =>
       loops(node, "verify") ? [node, again("browse", "fixBrowse", "recheckBrowse"), ...(checked ? [branch("browse.outcome", { verified: ["writeChecks", again("checks", "fixChecks", "recheckChecks", true)] }, { else: [] })] : [])]

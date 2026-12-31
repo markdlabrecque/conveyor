@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { git, revParse } from "./git.ts";
 import { alive, processStart } from "./process.ts";
 import type { BrowseRequest, Browsed } from "./browse.ts";
+import type { CaptureRequest, Captured } from "./capture.ts";
+import type { SiteLoad } from "./site.ts";
 import type { Environment } from "./types.ts";
 
 export interface CommandResult { exitCode: number; output: string }
@@ -45,6 +47,21 @@ export interface Workspace {
   observe?<T>(work: () => Promise<T>): Promise<{ value: T; peakMb: number | null; network: string[] | null }>;
   /** The decisions the egress proxy has logged so far, by host: how many were allowed. */
   egress?(): Promise<{ host: string; allowed: boolean }[]>;
+  /**
+   * Runs work while the egress proxy accepts any public host on ports 80 and 443; inward and private addresses stay
+   * refused. It closes when work ends, failure included, ending every process work left. Returns the hosts reached.
+   */
+  openNetwork?<T>(work: () => Promise<T>): Promise<{ value: T; hosts: string[] }>;
+  /**
+   * Loads a site project's snapshot into the run and serves the site at SITE_URL, from then on also after every
+   * restart. Its errors name only the phase and the exit code, never what the snapshot holds.
+   */
+  loadSite?(load: SiteLoad, signal: AbortSignal): Promise<void>;
+  /**
+   * Photographs every listed page of the site that is already running, full page at 1440 px, in Conveyor's own browser
+   * with no outside network. It leaves both the tree and the app as they are. Absent where there is no browser.
+   */
+  capture?(request: CaptureRequest, signal: AbortSignal): Promise<Captured>;
   dispose(): Promise<void>;
 }
 

@@ -184,6 +184,8 @@ export interface TicketSource {
   get(id: string): Promise<TrackedTicket | null>;
   /** Posts once: nothing is posted when a comment with this key is already there. */
   comment(id: string, body: string, key: string): Promise<void>;
+  /** Whether Conveyor's own comment with this key is already on the ticket. */
+  posted?(id: string, key: string): Promise<boolean>;
   setLabels(id: string, change: { add: string[]; remove: string[] }): Promise<void>;
   /** The comments of people, oldest first. Conveyor's own and the tracker's system notes are left out. */
   comments?(id: string): Promise<TicketComment[]>;
@@ -195,6 +197,10 @@ export interface TicketSource {
   userId?(login: string): Promise<string | null>;
   /** Closes the ticket. Nothing happens when it is already closed. */
   close?(id: string): Promise<void>;
+  /** Makes this login the ticket's one assignee, in place of any others. */
+  assign?(id: string, login: string): Promise<void>;
+  /** A file added where the tickets are, which a comment on one can show. */
+  upload?(file: { name: string; bytes: Buffer }): Promise<{ url: string }>;
 }
 
 export interface Backends { agent?: AgentBackend; mcp?: McpCaller; deliver?: Deliverer }

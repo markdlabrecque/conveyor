@@ -7,6 +7,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { DEFAULT_CONCURRENCY, factoryHolder, namedFolder, SqliteJournal } from "@conveyor/kernel";
 import { promisify } from "node:util";
+import { removeSkill } from "./skill.ts";
 
 const run = promisify(execFile);
 
@@ -494,6 +495,8 @@ export async function versionLines(data: string): Promise<string[]> {
 
 export async function uninstall(name: string, credentials: string, purge: boolean, data: string = dataDirectory(name)): Promise<string[]> {
   const unit = `${name}.service`;
+  // The service a command without --name means owns the skill, as it owns `convey`; asked before its unit goes.
+  const owner = name === defaultName();
   await tryRun("systemctl", ["--user", "disable", "--now", unit]);
   rmSync(join(unitDirectory(), unit), { force: true });
   await systemctl("daemon-reload");
@@ -510,7 +513,8 @@ export async function uninstall(name: string, credentials: string, purge: boolea
       said = `command: ${command} could not be removed (${(error as Error).message})`;
     }
   }
-  return [`removed ${unit}`, ...(said ? [said] : []), purge ? "removed its credentials" : `kept its credentials in ${credentials} (--purge-credentials removes them)`];
+  const skill = owner ? removeSkill() : null;
+  return [`removed ${unit}`, ...(said ? [said] : []), ...(skill ? [skill] : []), purge ? "removed its credentials" : `kept its credentials in ${credentials} (--purge-credentials removes them)`];
 }
 
 async function lingering(): Promise<boolean> {

@@ -1,6 +1,7 @@
 // Removes what Conveyor made and no longer needs: the workspace and the files of
 // a run that ended long ago, and Conveyor's own images that no unfinished run
 // uses. The journal is never touched, nor is anything of a run that has not ended.
+// Only runs/<id> and images are removed: the saved factory versions in factories/ are never touched.
 import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { JournalStore } from "./journal.ts";

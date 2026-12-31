@@ -1,6 +1,7 @@
-// Loads factory/ at one git commit into plain data. The files are TypeScript and
+// Loads factory/ at one git commit, or a plain factory folder by its content id, into plain data. The files are TypeScript and
 // run once, here; nothing they export keeps a function. A workflow may also be YAML, which is data and runs no code.
-import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { createHash, randomBytes } from "node:crypto";
+import { cp, lstat, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { dirname, join, resolve, sep } from "node:path";
@@ -15,8 +16,122 @@ const agentOf = (step: StepDef | undefined) => step?.kind === "agent" ? step.age
 
 export interface Loaded {
   definitions: Definitions;
-  /** Null when loaded from the working files (`dirty`). */
+  /** Null when loaded from the working files (`dirty`). A plain folder's is its content id, `folder-<sha256>`. */
   commit: string | null;
+  /** A plain folder's files by path, which a run saves as the version it used. */
+  files?: Map<string, Buffer>;
+}
+
+const FOLDER = "folder-";
+const VERSION_ID = /^folder-[0-9a-f]{64}$/;
+const PARTS = ["projects", "environments", "agents", "workflows", "mcp.ts"];
+
+/** Where the plain folder versions that runs used are kept. `convey clean` never removes them. */
+export const versionsFolder = (dataDir: string): string => join(dataDir, "factories");
+
+/** A folder holding the factory's parts at its top, with no factory/ in it. */
+export function isPlainFactory(root: string): boolean {
+  return !existsSync(join(root, "factory")) && PARTS.some((part) => existsSync(join(root, part)));
+}
+
+/** Where the factory's files live: the folder itself when plain, its factory/ otherwise. */
+export const factoryFolder = (root: string): string => isPlainFactory(root) ? root : join(root, "factory");
+
+/** A version id short enough to print: `folder-` and 12 hex for a plain folder, 12 hex for a commit. */
+export const shortVersion = (id: string): string => id.slice(0, id.startsWith(FOLDER) ? 19 : 12);
+
+/** The files the loader reads, in path order: no dotfiles (.git, .conveyor), node_modules or the top bench/. */
+async function readPlain(folder: string): Promise<Map<string, Buffer>> {
+  const dir = resolve(folder);
+  const files = new Map<string, Buffer>();
+  const walk = async (rel: string): Promise<void> => {
+    for (const name of (await readdir(rel ? join(dir, rel) : dir)).sort()) {
+      const path = rel ? `${rel}/${name}` : name;
+      if (name.startsWith(".") || name === "node_modules" || path === "bench") continue;
+      const target = resolve(dir, path);
+      if (!target.startsWith(dir + sep)) throw new Error(`${path}: outside factory/`);
+      const stat = await lstat(target);
+      if (stat.isDirectory()) await walk(path);
+      else if (stat.isFile()) files.set(path, await readFile(target));
+      else throw new Error(`${path}: links and submodules are not allowed in factory/`);
+    }
+  };
+  await walk("");
+  return new Map([...files].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+}
+
+/** The same files give the same id; the prefix keeps it from being taken for a commit. */
+export function folderId(files: Map<string, Buffer>): string {
+  const hash = createHash("sha256");
+  for (const [path, bytes] of [...files].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    hash.update(path).update("\0").update(String(bytes.length)).update("\0").update(bytes);
+  }
+  return FOLDER + hash.digest("hex");
+}
+
+/** Keeps a plain folder version a run used, so that it can be loaded again. Written whole, then renamed into place. */
+export async function saveVersion(dataDir: string, loaded: Loaded): Promise<void> {
+  if (!loaded.files || !loaded.commit) return;
+  const target = join(versionsFolder(dataDir), loaded.commit);
+  if (existsSync(target)) return;
+  const temp = join(versionsFolder(dataDir), `.saving-${loaded.commit}-${randomBytes(4).toString("hex")}`);
+  try {
+    await writeFiles(temp, loaded.files);
+    await rename(temp, target).catch((error) => { if (!existsSync(target)) throw error; });
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
+}
+
+async function writeFiles(dir: string, files: Map<string, Buffer>): Promise<void> {
+  await mkdir(dir, { recursive: true });
+  for (const [path, bytes] of files) {
+    const target = join(dir, path);
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(target, bytes);
+  }
+}
+
+/** A saved version, or the current plain folder when `root` is one, whose id starts with `prefix`. */
+async function findVersion(root: string | undefined, prefix: string, data?: string): Promise<{ commit: string; files: Map<string, Buffer> }> {
+  const ids = new Set(data ? (await readdir(versionsFolder(data)).catch(() => [] as string[])).filter((n) => VERSION_ID.test(n) && n.startsWith(prefix)) : []);
+  let current: { commit: string; files: Map<string, Buffer> } | undefined;
+  if (root && isPlainFactory(root)) {
+    const files = await readPlain(root);
+    const id = folderId(files);
+    if (id.startsWith(prefix)) ids.add(id), current = { commit: id, files };
+  }
+  if (ids.size === 0) throw new Error(`no saved factory version ${prefix}`);
+  if (ids.size > 1) throw new Error(`factory version ${prefix} is ambiguous`);
+  const [id] = [...ids] as [string];
+  if (current?.commit === id) return current;
+  const files = await readPlain(join(versionsFolder(data!), id));
+  if (folderId(files) !== id) throw new Error(`saved factory version ${id} does not match its id`);
+  return { commit: id, files };
+}
+
+/** A saved plain folder version's id, or a start of one, as against a commit. */
+export const isVersionId = (id: string): boolean => id.startsWith(FOLDER);
+
+/** The factory's current version: a plain folder's content id, read without git, or the commit at HEAD. */
+export async function factoryVersion(root: string): Promise<string> {
+  return isPlainFactory(root) ? folderId(await readPlain(root)) : revParse(root, "HEAD");
+}
+
+/** When a saved version was first saved, or null when it is not saved. A saved version is never written again. */
+export async function versionSavedAt(dataDir: string, id: string): Promise<number | null> {
+  if (!VERSION_ID.test(id)) return null;
+  return stat(join(versionsFolder(dataDir), id)).then((s) => s.isDirectory() ? s.mtimeMs : null, () => null);
+}
+
+/** The paths, in path order, added, removed or changed between two saved versions (or the current plain folder). */
+export async function versionFiles(dataDir: string, a: string, b: string, root?: string): Promise<string[]> {
+  const [older, newer] = [(await findVersion(root, a, dataDir)).files, (await findVersion(root, b, dataDir)).files];
+  return [...new Set([...older.keys(), ...newer.keys()])].sort()
+    .filter((path) => {
+      const [x, y] = [older.get(path), newer.get(path)];
+      return !x || !y || !x.equals(y);
+    });
 }
 
 let hooked = false;
@@ -30,11 +145,21 @@ function hookKernelImport(): void {
   });
 }
 
-export async function loadDefinitions(root: string, options: { commit?: string; dirty?: boolean } = {}): Promise<Loaded> {
+/**
+ * `commit` may name a saved plain folder version (`folder-…`, or a unique start of it), looked up in `data`. A plain
+ * folder is read as it is now: `dirty` changes nothing there.
+ */
+export async function loadDefinitions(root: string, options: { commit?: string; dirty?: boolean; data?: string } = {}): Promise<Loaded> {
   const temp = tempFolder("defs");
   try {
     let commit: string | null = null;
-    if (options.dirty) {
+    let files: Map<string, Buffer> | undefined;
+    if (options.commit?.startsWith(FOLDER)) {
+      ({ commit, files } = await findVersion(root, options.commit, options.data));
+    } else if (isPlainFactory(root)) {
+      files = await readPlain(root);
+      commit = folderId(files);
+    } else if (options.dirty) {
       if (!existsSync(join(root, "factory"))) throw new Error(`no factory/ folder in ${root}`);
       await cp(join(root, "factory"), join(temp, "factory"), { recursive: true });
     } else {
@@ -53,8 +178,9 @@ export async function loadDefinitions(root: string, options: { commit?: string; 
         await writeFile(target, blobs.get(object) ?? await git(root, "cat-file", "blob", object));
       }
     }
+    if (files) await writeFiles(join(temp, "factory"), files);
     await writeFile(join(temp, "package.json"), '{"type":"module"}');
-    return { definitions: await readFactory(join(temp, "factory")), commit };
+    return { definitions: await readFactory(join(temp, "factory")), commit, ...(files && { files }) };
   } finally {
     await rm(temp, { recursive: true, force: true });
   }

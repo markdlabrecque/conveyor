@@ -467,7 +467,7 @@ async function judgeTests(run: BrowserRun, request: BrowseRequest, before: Brows
 export const browserTimeoutMs = (settings: BrowserSettings): number => durationMs(settings.startTimeout ?? "4m") ?? 240_000;
 
 /** The most a model takes in one picture: pixels a side, and bytes before they are encoded. */
-const SHOWN_LIMIT = { side: 8000, bytes: 3_500_000 };
+export const SHOWN_LIMIT = { side: 8000, bytes: 3_500_000 };
 
 /** The pictures a browser step's result names, read back for an agent to look at, in the order they are listed. */
 export async function picturesFor(artifacts: Artifacts, runId: string, output: unknown): Promise<AgentPicture[]> {

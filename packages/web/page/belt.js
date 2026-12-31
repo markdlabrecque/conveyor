@@ -181,8 +181,8 @@ function place() {
   });
 }
 
-/** Puts the boxes on a newly drawn line. */
-export function mount(next, tickets) {
+/** Puts the boxes on a newly drawn line; a quiet mount (a filter changing) moves, adds and removes them without motion. */
+export function mount(next, tickets, { quiet = false } = {}) {
   if (!deck) build();
   const before = new Map([...boxes].map(([key, box]) => [key, { x: box.x, y: box.y }]));
   const returning = line?.isConnected;
@@ -205,7 +205,7 @@ export function mount(next, tickets) {
   place();
   resized.observe(line);
   // Down the page, a station's boxes shift with the cards above them: they glide there with the cards.
-  if (returning !== undefined && line.classList.contains("down") && !still()) {
+  if (!quiet && returning !== undefined && line.classList.contains("down") && !still()) {
     for (const [key, box] of boxes) {
       const was = before.get(key);
       if (was && (was.x !== box.x || was.y !== box.y)) {
@@ -342,6 +342,8 @@ export async function advance({ tickets, lastMerged }) {
             { transform: moveTo(off.x, off.y, 50), opacity: 0 },
           ], { duration: 900, easing: "ease-in" });
         } else await play(box.node, [{ opacity: 1 }, { opacity: 0 }], { duration: 300 });
+        // Called off (a filter changing): the next mount takes the box away or keeps it.
+        if (mine !== run) return;
         box.node.remove();
         boxes.delete(key);
         held.delete(key);

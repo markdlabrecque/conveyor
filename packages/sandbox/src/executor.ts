@@ -3,15 +3,17 @@
 // so git on this computer never runs inside a tree the run could write to.
 import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
+import { createReadStream, existsSync } from "node:fs";
 import { appendFile, chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
+import type { Readable } from "node:stream";
 import {
   bothNames,
-  alive, git, patch, processStart, revParse, type BrowseRequest, type Browsed, type CommandResult, type Environment, type Executor, type RunSpec, type Service,
-  type Workspace,
+  alive, git, patch, processStart, revParse, rewriteScript, siteExcludes, wpConfig, type BrowseRequest, type Browsed, type CaptureRequest, type Captured, type CommandResult, type Environment,
+  type Executor, type RunSpec, type Service, type SiteLoad, type Workspace,
 } from "@conveyor/kernel";
 import { browse } from "./browser.ts";
+import { capture } from "./capture.ts";
 import { docker, lines, tryDocker, type DockerResult } from "./docker.ts";
 import { CLAUDE_CODE_VERSION, PI_VERSION, ensureImage, IMAGE_LABEL, NODE_IMAGE, runImage } from "./images.ts";
 
@@ -67,9 +69,16 @@ export interface SandboxWorkspace extends Workspace {
 const PROXY = "conveyor-proxy:3128";
 const CACHE_HOME = "/home/conveyor";
 /** What the package cache holds, inside the container's home. */
-const CACHE_PATHS = [".cache/npm", ".cache/composer", ".cargo/registry"];
+export const CACHE_PATHS = [".cache/npm", ".cache/composer", ".cargo/registry"];
 const LOCKFILES = new Set(["package-lock.json", "npm-shrinkwrap.json", "composer.lock", "Cargo.lock"]);
 const RUN_LABEL = "conveyor.run";
+/** Where a site's copy answers inside the run's container. */
+const SITE_PORT = 8080;
+
+/** The services whose data is copied and put back before gates: not those that keep it, such as a site's database. */
+export function resettable(services: Service[]): Service[] {
+  return services.filter((service) => !service.keep);
+}
 const OWNER_LABEL = "conveyor.owner";
 
 const owner = `${process.pid}:${processStart(process.pid) ?? ""}`;
@@ -283,7 +292,7 @@ async function startProxy(id: string, proxy: string, internal: string, external:
 }
 
 /** Tells a proxy what is open now. It waits for a proxy that is still starting. */
-async function control(proxy: string, change: { hosts?: string[]; model?: string | null; drain?: true }, stdoutFile?: string): Promise<void> {
+async function control(proxy: string, change: { hosts?: string[]; open?: boolean; model?: string | null; drain?: true }, stdoutFile?: string): Promise<void> {
   const send = `for (let n = 0; ; n++) {
       try { process.stdout.write(await (await fetch("http://127.0.0.1:9000/", { method: "POST", body: process.argv[1] })).text()); break; }
       catch (error) { if (n > 200) throw error; await new Promise((r) => setTimeout(r, 50)); }
@@ -313,10 +322,14 @@ export function withUmask(args: string[]): string[] {
   return ["sh", "-c", 'umask 022; exec "$@"', "sh", ...args];
 }
 
-/** `docker exec` with its pipes left open. Variables are named, never put on the command line. */
+/**
+ * `docker exec` with its pipes left open. Variables are named, never put on the command line, except `PATH` and `HOME`:
+ * these go to the container as values, so that the host's `docker` is looked up in, and reads its settings from, the host's own.
+ */
 function execSpawn(container: string, args: string[], env: { [name: string]: string }): ChildProcessWithoutNullStreams {
-  const names = Object.keys(env).flatMap((name) => ["--env", name]);
-  return spawn("docker", ["exec", "--interactive", ...names, container, ...withUmask(args)], { env: { ...process.env, ...env } });
+  const names = Object.entries(env).flatMap(([name, value]) => ["--env", name === "PATH" || name === "HOME" ? `${name}=${value}` : name]);
+  const { PATH, HOME, ...rest } = env;
+  return spawn("docker", ["exec", "--interactive", ...names, container, ...withUmask(args)], { env: { ...process.env, ...rest } });
 }
 
 async function startService(runId: string, network: string, name: string, service: Service): Promise<void> {
@@ -378,6 +391,10 @@ class ContainerWorkspace implements SandboxWorkspace {
   #released: () => void;
   #image: string;
   cache: "filled" | "hit" | "none" = "none";
+  /** The closing of an opened network, which every later command in the container waits for. */
+  #closing: Promise<void> | null = null;
+  /** The site this run serves, once loaded: served again after every restart, its files written again after every reset. */
+  #site: SiteLoad | null = null;
 
   constructor(run: RunSpec, image: string, hostRepo: string, options: DockerExecutorOptions, released: () => void) {
     this.#image = image;
@@ -547,7 +564,29 @@ class ContainerWorkspace implements SandboxWorkspace {
     return { value, peakMb: read.code === 0 && Number.isFinite(bytes) && bytes > 0 ? Math.ceil(bytes / 1048576) : null, network };
   }
 
+  /**
+   * Lets any public host through the proxy while `work` runs. It closes again however `work` ends, and the container
+   * restarts, so nothing `work` started keeps running. A step the engine stopped waiting for, by timeout or cancel,
+   * still closes before any later command: run() and dispose() wait for the closing.
+   */
+  async openNetwork<T>(work: () => Promise<T>): Promise<{ value: T; hosts: string[] }> {
+    await this.#closing;
+    const before = (await this.egress()).length;
+    await this.control({ open: true });
+    try {
+      const value = await work();
+      return { value, hosts: [...new Set((await this.egress()).slice(before).filter((d) => d.allowed).map((d) => d.host))] };
+    } finally {
+      const closing = this.#closing = (async () => {
+        await this.control({ open: false });
+        await this.restart();
+      })();
+      await closing;
+    }
+  }
+
   async run(command: string, signal: AbortSignal): Promise<CommandResult> {
+    await this.#closing;
     signal.throwIfAborted();
     await docker(["start", this.container]);
     const result = await this.#exec(["sh", "-c", 'exec sh -c "$1" 2>&1', "sh", command], { signal });
@@ -556,7 +595,7 @@ class ContainerWorkspace implements SandboxWorkspace {
 
   /** The services of this run: their containers, and the volume that holds each one's data as setup left it. */
   get #services() {
-    return (this.#run.environment.services ?? []).map((service) => ({
+    return resettable(this.#run.environment.services ?? []).map((service) => ({
       service, name: `${this.names.container}-${service.name}`, snapshot: `${this.names.container}-${service.name}-snapshot`,
     }));
   }
@@ -591,6 +630,75 @@ class ContainerWorkspace implements SandboxWorkspace {
   /** Ends every process in the container, so nothing a step started outlives it. Files stay. */
   async restart(): Promise<void> {
     await docker(["restart", "--time", "0", this.container]);
+    if (this.#site) await this.#serve(this.#site);
+  }
+
+  /**
+   * Loads the snapshot into the site's database and uploads folder, rewrites the stored address and serves the site.
+   * Each phase streams; its errors name the phase and exit code only, never the snapshot's rows or files.
+   */
+  async loadSite(load: SiteLoad, signal: AbortSignal): Promise<void> {
+    await docker(["start", this.container]);
+    this.#site = load;
+    await this.#siteFiles();
+    const db = load.database;
+    const quoted = `\`${db.name.replace(/`/g, "``")}\``;
+    const env = { MYSQL_PWD: db.password, SITE_DB_HOST: db.host, SITE_DB_USER: db.user, SITE_DB_NAME: db.name, SITE_DB_SQL: `DROP DATABASE IF EXISTS ${quoted}; CREATE DATABASE ${quoted}` };
+    const client = 'mariadb -h "$SITE_DB_HOST" -u "$SITE_DB_USER"';
+    await this.#phase("loading the database", ["sh", "-c", `${client} -e "$SITE_DB_SQL" && gunzip -c | ${client} "$SITE_DB_NAME"`], env, createReadStream(join(load.snapshot, "db.sql.gz")), signal);
+    const tar = spawn("tar", ["-C", join(load.snapshot, "files"), "-cf", "-", "."], { stdio: ["ignore", "pipe", "ignore"] });
+    const packed = new Promise<number>((resolve) => { tar.on("error", () => resolve(127)); tar.on("close", (code) => resolve(code ?? 128)); });
+    await this.#phase("copying the uploads", ["sh", "-c", 'cd "$1" && mkdir -p wp-content && cd wp-content && rm -rf uploads && mkdir uploads && tar -xf - --no-same-owner -C uploads', "sh", this.#root(load)], {}, tar.stdout, signal);
+    const code = await packed;
+    if (code !== 0) throw new Error(`loading the site: reading the uploads exited ${code}`);
+    await this.#phase("rewriting the address", ["sh", "-c", `cd "$1" && { [ -f wp-settings.php ] || cd wp; } && sh -c "$2"`, "sh", this.#root(load), rewriteScript()], {}, null, signal);
+    await this.#serve(load);
+  }
+
+  #root(load: SiteLoad): string {
+    return load.docroot === "." ? this.dir : `${this.dir}/${load.docroot}`;
+  }
+
+  /** A command in the container that is given a stream, or nothing, and whose output is not kept. */
+  async #phase(phase: string, args: string[], env: { [name: string]: string }, input: Readable | null, signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted();
+    const child = execSpawn(this.container, args, env);
+    child.stdout.resume();
+    child.stderr.resume();
+    const kill = () => child.kill("SIGKILL");
+    signal.addEventListener("abort", kill, { once: true });
+    try {
+      const code = await new Promise<number>((resolve) => {
+        child.on("error", () => resolve(127));
+        child.on("close", (c) => resolve(c ?? 128));
+        child.stdin.on("error", () => {});
+        if (!input) return void child.stdin.end();
+        input.on("error", kill);
+        input.pipe(child.stdin);
+      });
+      signal.throwIfAborted();
+      if (code !== 0) throw new Error(`loading the site: ${phase} exited ${code}`);
+    } finally {
+      signal.removeEventListener("abort", kill);
+    }
+  }
+
+  /** The run's own wp-config.php, and the site's paths that no commit holds. A tracked wp-config.php is left out of commits too. */
+  async #siteFiles(): Promise<void> {
+    const load = this.#site!;
+    const config = load.docroot === "." ? "wp-config.php" : `${load.docroot}/wp-config.php`;
+    await this.#shell([
+      'set -e; cfg="$1"; shift; mkdir -p "$(dirname "$cfg")" .git/info; cat > "$cfg"; touch .git/info/exclude',
+      'for line in "$@"; do grep -qxF -- "$line" .git/info/exclude || printf \'%s\\n\' "$line" >> .git/info/exclude; done',
+      'if git ls-files --error-unmatch -- "$cfg" >/dev/null 2>&1; then git update-index --skip-worktree -- "$cfg"; fi',
+    ].join("\n"), [config, ...siteExcludes(load.docroot)], { input: wpConfig(load) });
+  }
+
+  /** Starts the site's web server and waits until it answers. */
+  async #serve(load: SiteLoad): Promise<void> {
+    const wait = `n=0; until curl -s -o /dev/null http://127.0.0.1:${SITE_PORT}/; do n=$((n+1)); [ $n -lt 120 ] || exit 1; sleep 0.5; done`;
+    const result = await this.#exec(["sh", "-c", `SITE_ROOT="$1" sh -c "$2" >/dev/null 2>&1 && ${wait}`, "sh", this.#root(load), load.serve]);
+    if (result.code !== 0) throw new Error(`loading the site: starting the web server exited ${result.code}`);
   }
 
   async checkpoint(n: number): Promise<string> {
@@ -629,6 +737,8 @@ class ContainerWorkspace implements SandboxWorkspace {
       'rm -f .git/index.lock && git -c core.hooksPath=/dev/null checkout --quiet --force --detach "$1" && git clean --quiet --force -d',
       [ref],
     );
+    // git clean without -x leaves the excluded uploads, caches and config; the config is written again all the same.
+    if (this.#site) await this.#siteFiles();
   }
 
   openModelRoute(): Promise<ModelRoute> {
@@ -666,12 +776,19 @@ class ContainerWorkspace implements SandboxWorkspace {
     }
   }
 
+  /** Photographs the listed pages of the site already running here. No restart and no reset: the site keeps running. */
+  async capture(request: CaptureRequest, signal: AbortSignal): Promise<Captured> {
+    await docker(["start", this.container]);
+    return capture({ runId: this.#run.runId, container: this.container, labels: labels(this.#run.runId), confined }, request, signal);
+  }
+
   spawn(args: string[], env: { [name: string]: string } = {}): ChildProcessWithoutNullStreams {
     return execSpawn(this.container, args, env);
   }
 
   /** Keeps the proxy's log with the run, then removes everything the run has in Docker. */
   async dispose(): Promise<void> {
+    await this.#closing?.catch(() => {});
     const log = await tryDocker(["logs", this.names.proxy]);
     if (log.code === 0 && log.stdout) await appendFile(join(this.#run.dir, "egress.log"), log.stdout);
     await removeRun(this.#run.runId);

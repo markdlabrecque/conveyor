@@ -57,9 +57,9 @@ interface StepBase {
   optional?: boolean;
 }
 export type StepDef = StepBase & (
-  | { kind: "command"; run: string }
+  | { kind: "command"; run: string; /** Any public host for this step alone. Only a shared workflow in factory/workflows/ may say so. */ network?: "open" }
   | { kind: "gate"; gates: GateCommand[] | { from: "project" }; record?: "baseline" }
-  | { kind: "agent"; agent: AgentDef; in: string[]; out?: Schema; /** How often a try that used up its turns is followed by one that goes on from its files. */ continues?: number; /** The input, a browser step's output, whose pictures the agent is shown with its prompt. */ pictures?: string; }
+  | { kind: "agent"; agent: AgentDef; in: string[]; out?: Schema; /** How often a try that used up its turns is followed by one that goes on from its files. */ continues?: number; /** The input, a browser step's output, whose pictures the agent is shown with its prompt. */ pictures?: string; /** Any public host while the agent runs. Only a shared workflow in factory/workflows/ may say so. */ network?: "open" }
   | { kind: "mcp"; server: string; tool: string; args: { [key: string]: Json }; out?: Schema }
   | {
     kind: "human"; question: string; choices: string[];
@@ -70,6 +70,29 @@ export type StepDef = StepBase & (
   /** Merges the target branch as it is now into the run's change, leaving any conflict markers in the files. */
   | { kind: "update" }
   | { kind: "browser"; in: string[]; checks?: boolean; /** Takes a second look at checks that failed, in a session of its own. */ judge?: AgentDef }
+  /** Checks that a site project's snapshot and page list are in place; a failure lists every missing thing and ends the run needs_person. */
+  | { kind: "preflight" }
+  /** Loads the project's snapshot into the run and serves the site at http://localhost:8080. */
+  | { kind: "site" }
+  /**
+   * After a site step, with the network open: updates WordPress core and plugins, runs the database upgrades, keeps the
+   * file changes in the run's tree and reports what is still pending. Only a shared workflow in factory/workflows/ may hold one.
+   * With `repair`, the id of an agent step that repaired a failed update, it is the recheck after it: the install, the
+   * database upgrades and the pending check run again. When that agent did not run, it hands on the update's result unchanged.
+   */
+  | { kind: "site-update"; repair?: string }
+  /**
+   * After a site step, with the network open: installs the site's locked Composer dependencies, which change no tracked
+   * file, then lists what WordPress and Composer offer. `nothing` is true when nothing is offered.
+   */
+  | { kind: "site-check" }
+  /** Passes a site update only when the judge found no page materially different and nothing is still pending. */
+  | { kind: "site-verdict" }
+  /**
+   * Photographs every listed page of the served site and keeps the pictures as run artifacts. Without `compare` it is
+   * the baseline, and a page that does not load ends the run needs_person.
+   */
+  | { kind: "capture"; /** An earlier capture step to compare with: this one then pairs its pages with that one's. */ compare?: string }
 );
 export type StepKind = StepDef["kind"];
 
@@ -100,7 +123,15 @@ export interface Workflow {
   title?: string;
   steps: { [id: string]: StepDef };
   flow: FlowNode[];
+  /**
+   * Delivers vendor updates (a site update) instead of hand-written code. Only a shared workflow in factory/workflows/
+   * may hold it; its rules and delivery follow from it: see `vendorRules` and the deliver step's description.
+   */
+  vendor?: VendorDelivery;
 }
+
+/** The steps a vendor delivery is described from: the `site-update` step's result and the risk report. */
+export interface VendorDelivery { result: string; risk: string }
 
 /**
  * How a project's app is started and looked at in a browser, so that a change that shows on a page can be shown as
@@ -171,6 +202,21 @@ export interface TrackingSettings {
   closeOnMerge?: boolean;
 }
 
+/**
+ * A website whose security updates Conveyor runs. Conveyor only reads the snapshot folder: it holds `db.sql.gz`, a
+ * gzipped SQL dump that is not empty, and `files/`, the contents of wp-content/uploads. A separate process puts it there.
+ */
+export interface SiteSettings {
+  /** Only WordPress for now, without multisite. */
+  cms: "wordpress";
+  /** The site's root inside the repository, such as "." or "web". */
+  docroot: string;
+  /** The database table prefix. Default `wp_`. */
+  tablePrefix?: string;
+  /** An absolute folder. Default `$XDG_DATA_HOME/conveyor-snapshots/<project id>/`. */
+  snapshot?: string;
+}
+
 export interface Project {
   type: "project";
   id: string;
@@ -236,6 +282,8 @@ export interface Project {
    * cannot be merged stays open, and the run says why.
    */
   merge?: { enabled: boolean; method?: "squash" | "merge" };
+  /** The website the project is, for a workflow with a `preflight` step. */
+  site?: SiteSettings;
 }
 
 /** A container beside the run's own, such as a database, reached by its name. */
@@ -253,6 +301,8 @@ export interface Service {
   data?: string;
   /** The service's memory limit in MiB; 2048 when absent. */
   memoryMb?: number;
+  /** Its data is kept as the run leaves it: never copied, never put back before gates, never started again. */
+  keep?: boolean;
 }
 
 export interface Environment {
@@ -270,6 +320,13 @@ export interface Environment {
   setup?: string[];
   egress?: string[];
   limits?: { cpus?: number; memoryMb?: number; pids?: number };
+  /** How a `site` step serves a site project's copy. */
+  site?: {
+    /** Starts the web server in the background, from the repository root, with SITE_ROOT set to the docroot; it answers on port 8080. */
+    serve: string;
+    /** The database the copy is loaded into, in one of the services. */
+    database: { host: string; name: string; user: string; password: string };
+  };
 }
 
 export interface McpServer {

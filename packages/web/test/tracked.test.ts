@@ -22,6 +22,12 @@ test("a gitlab project's ticket is gitlab's", () => {
   assert.equal(issueLink(source, "https://gitlab.example/"), "https://gitlab.example/group/registry/-/issues/5");
 });
 
+// Intent: CNV-129. A site project's ticket is an issue of its shared ticket repository.
+test("a gitlab project with a ticket repository links to that repository's issue", () => {
+  const site = project("site", { kind: "gitlab", repository: "sites/alpha", ticketRepository: "team/retainers" });
+  assert.equal(issueLink(tracked("ST-5", site), "https://gitlab.example"), "https://gitlab.example/team/retainers/-/issues/5");
+});
+
 test("without its project only an old id gives a forge, and a local tracker gives none", () => {
   assert.deepEqual(tracked("GH-9", null), { forge: "github", number: "9", repository: null });
   assert.equal(tracked("GL-9", null)?.forge, "gitlab");

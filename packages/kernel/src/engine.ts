@@ -17,22 +17,28 @@ import { acceptChecks, keepChecks } from "./checks.ts";
 import { runChecks, SECOND_LOOK, type ChecksOutput } from "./ticket-checks.ts";
 import { git, mergeTree, revParse } from "./git.ts";
 import { repoPath } from "./repo-path.ts";
+import { PAGE_LIST, preflight } from "./preflight.ts";
+import { capturePagesAt, capturePictures, runCapture, type CaptureOutput } from "./capture.ts";
+import { SITE_URL, siteLoaded, siteLoadOf } from "./site.ts";
+import { applyUpdates, checkUpdates, cleanUrls, recheckUpdates, type Repair, type SiteUpdateResult } from "./site-update.ts";
+import { siteVerdictOf } from "./site-verdict.ts";
 import { parseJunit, type TestReport, type TestStatus } from "./junit.ts";
 import { limitsTold, plannedProtected, stepInput, fitOf, waitsForList } from "./input.ts";
 import { addLinks, inFlight, type InFlight } from "./links.ts";
 import { ticketMatches } from "./migrate-tickets.ts";
 import type { Event, JournalStore } from "./journal.ts";
-import type { Loaded } from "./load.ts";
+import { saveVersion, type Loaded } from "./load.ts";
 import { classify, type ErrorClass } from "./errors.ts";
+import { DIAGNOSER, DIAGNOSIS_SCHEMA, explainInput, factsOf, fitted, ruled } from "./diagnosis.ts";
 import { exportTrace, traceparent } from "./otel.ts";
 import { route, type Decision } from "./router.ts";
 import { finals, OUTAGE_REASON, runKind, standing } from "./standing.ts";
 import { asJson, changeSize, evaluate, redact, sizeBefore, targetOf, tooBig, type ChangeLimits, type RuleInput } from "./rules.ts";
 import { mismatch, outputSchema } from "./schema.ts";
 import type {
-  Definitions, Environment, GateCommand, Json, McpLock, McpServer, Project, RunState, StepDef, StepRecord, Ticket, Usage, Workflow,
+  AgentDef, Definitions, Environment, GateCommand, Json, McpLock, McpServer, Project, RunState, StepDef, StepRecord, Ticket, Usage, Workflow,
 } from "./types.ts";
-import { validate, validateWorkflow } from "./validate.ts";
+import { openRefused, opensNetwork, validate, validateWorkflow } from "./validate.ts";
 import { VERSION } from "./version.ts";
 
 export interface Manifest {
@@ -68,6 +74,8 @@ export interface Bundle {
   mcp: { [name: string]: McpServer };
   /** Every project, for a tracked run: the tickets on their way and the links it adds may be of any of them. */
   projects?: { [id: string]: Project };
+  /** The agent asked once, as the run ends, about a stop no written rule knows; without it the general fallback shows. */
+  diagnoser?: AgentDef;
 }
 
 /** The target branch's commit a run merged in, from which its own change is read; nothing when it merged none. */
@@ -104,8 +112,12 @@ export interface EngineOptions {
   /** Tries again after a passing error in provision or setup: how many, and the fixed wait between. Default 2 and 5 seconds. */
   stageRetries?: number;
   stageBackoffMs?: number;
+  /** How long the diagnoser may take before the fallback shows. Default 5 minutes. */
+  diagnosisMs?: number;
   /** The first wait of a run that could not reach the model; it doubles each time in a row, up to 30 minutes. Default 1 minute. */
   outageWaitMs?: number;
+  /** List-price dollars that may be spent in 24 hours; once reached, no diagnosis is asked for. The scheduler holds runs by it too. */
+  dailyCapUsd?: number;
 }
 
 interface Result {
@@ -222,6 +234,10 @@ export class Engine {
   #stageRetries: number;
   #stageBackoffMs: number;
   #outageWaitMs: number;
+  #diagnosisMs: number;
+  #dailyCapUsd: number | undefined;
+  /** The daily cap, which the diagnosis is held against and the scheduler defaults to. */
+  get dailyCapUsd(): number | undefined { return this.#dailyCapUsd; }
 
   constructor(options: EngineOptions) {
     this.store = options.store;
@@ -234,6 +250,8 @@ export class Engine {
     this.#stageRetries = options.stageRetries ?? 2;
     this.#stageBackoffMs = options.stageBackoffMs ?? 5000;
     this.#outageWaitMs = options.outageWaitMs ?? 60_000;
+    this.#diagnosisMs = options.diagnosisMs ?? 5 * 60_000;
+    this.#dailyCapUsd = options.dailyCapUsd;
   }
 
   #started: Promise<void> | undefined;
@@ -297,6 +315,9 @@ export class Engine {
       }
       if (problems.length) throw new ValidationError(problems);
     }
+    if (opensNetwork(workflow) && definitions.workflows[workflow.id] !== workflow) {
+      throw new ValidationError([openRefused(`project "${project.id}"`, workflow)]);
+    }
     const missing = this.#missing(workflow);
     if (missing.length) throw new Error(missing.join("\n"));
     const agentsOf = Object.values(workflow.steps).flatMap((s) => (s.kind === "agent" ? [s.agent] : s.kind === "browser" && s.judge ? [s.judge] : []));
@@ -319,6 +340,7 @@ export class Engine {
       lock: definitions.lock,
       mcp,
       ...(request.tracked && { projects: definitions.projects }),
+      ...(definitions.agents[DIAGNOSER] && { diagnoser: definitions.agents[DIAGNOSER] }),
     };
     const runId = `r-${Date.now().toString(36)}-${randomBytes(3).toString("hex")}`;
     const manifest: Manifest = {
@@ -337,6 +359,8 @@ export class Engine {
       ...(request.traceparent && { traceparent: request.traceparent }),
       ...(request.tracked && { tracked: true as const }),
     };
+    // A plain folder's version is kept, so the run can be replayed against it after the folder has changed.
+    if (!request.graph) await saveVersion(this.#dataDir, request.loaded);
     await this.store.append(runId, { type: "run.manifest", payload: { manifest } });
     // The manifest is the snapshot: the ticket, the definitions and the base commit, pinned.
     await this.store.append(runId, { type: "stage.finished", payload: { stage: "snapshot", status: "succeeded" } });
@@ -415,6 +439,8 @@ export class Engine {
         return (await this.store.run(runId))!.state;
       }
 
+      // Set when an engine error already ended the run, before its workspace was removed.
+      let endedOn: RunState | undefined;
       try {
         const bundle: Bundle = JSON.parse(await this.artifacts.read(runId, manifest.bundle));
         const based = await this.#rebase(runId, manifest, bundle, events);
@@ -422,25 +448,27 @@ export class Engine {
         manifest = based;
         await this.store.append(runId, { type: events.some((e) => e.type === "run.started") ? "run.resumed" : "run.started" });
         await this.#markInterrupted(runId, events);
-        const workspace = await this.#stage(runId, "provision", () => this.#executor.prepare({
-          runId, project: bundle.project.id, dir: join(this.#dataDir, "runs", runId), repo: bundle.project.repo,
-          baseCommit: manifest.baseCommit, environment: bundle.environment, image: manifest.image,
-          ...(bundle.project.egress && { egress: bundle.project.egress }),
-          ...(manifest.ticket.revise?.merge && { merge: manifest.ticket.revise.merge }),
-        }));
+        const workspace = await this.#stage(runId, "provision", () => this.#executor.prepare(this.#prepareRequest(runId, manifest, bundle)));
+        // Once set up, the workspace is the one a diagnosis of an engine error runs in, before it is removed.
+        let ready = false;
         try {
           await this.#stage(runId, "setup", async () => workspace.setup?.());
+          ready = true;
           const last = this.#lastRef(events);
           await workspace.reset(last ?? manifest.baseCommit);
           // Setup installed what the base commit names; a resumed run's changed packages come back.
-          if (last) await this.#dependencies(runId, bundle, workspace, manifest, manifest.baseCommit, last, merged(bundle, history(events)));
+          // A site project never uses the dependency stage: its site-update step installs, with plugins and patches on.
+          if (last && !bundle.project.site) await this.#dependencies(runId, bundle, workspace, manifest, manifest.baseCommit, last, merged(bundle, history(events)));
+          // The site's database is never put back, so a resumed or retried run starts again from the snapshot.
+          const load = siteLoaded(bundle.workflow, history(events)) ? siteLoadOf(bundle.project, bundle.environment) : null;
+          if (load && workspace.loadSite) await this.#stage(runId, "setup", () => workspace.loadSite!(load, AbortSignal.timeout(30 * 60_000)));
           for (;;) {
             events = await this.store.events(runId);
             if (await this.store.cancelRequested(runId)) return await this.#finish(runId, "cancelled", "cancelled on request", false);
             // Left as it stands: the next process resumes from the last checkpoint.
             if (this.#stopping) return "running";
             const decision = route(bundle.workflow, history(events));
-            if (decision.type === "end") return await this.#finish(runId, decision.state, decision.reason, true);
+            if (decision.type === "end") return await this.#finish(runId, decision.state, decision.reason, true, undefined, workspace);
             const done = await this.#execute(runId, manifest, bundle, workspace, events, decision);
             if (done === "waiting") {
               await this.store.append(runId, { type: "run.waiting" });
@@ -453,16 +481,34 @@ export class Engine {
             // The run was parked by the step; the workspace and its container go in the finally below.
             if (done === "parked") return "parked";
           }
+        } catch (error) {
+          return (endedOn = await this.#failed(runId, error, ready ? workspace : undefined));
         } finally {
           await this.#stage(runId, "teardown", () => workspace.dispose());
         }
       } catch (error) {
-        if (error instanceof DependencyStop) return await this.#finish(runId, "needs_person", error.message, false);
-        return await this.#finish(runId, "failed", `engine error: ${(error as Error).message}`, false, classify(error).errorClass);
+        // A removal that failed after the run ended is in its teardown stage event; the end stays as it was written.
+        if (endedOn) return endedOn;
+        return await this.#failed(runId, error);
       }
     } finally {
       await release();
     }
+  }
+
+  #prepareRequest(runId: string, manifest: Manifest, bundle: Bundle): Parameters<Executor["prepare"]>[0] {
+    return {
+      runId, project: bundle.project.id, dir: join(this.#dataDir, "runs", runId), repo: bundle.project.repo,
+      baseCommit: manifest.baseCommit, environment: bundle.environment, image: manifest.image,
+      ...(bundle.project.egress && { egress: bundle.project.egress }),
+      ...(manifest.ticket.revise?.merge && { merge: manifest.ticket.revise.merge }),
+    };
+  }
+
+  /** Ends a run on an error the engine met: a dependency stop needs a person, any other fails it. */
+  #failed(runId: string, error: unknown, workspace?: Workspace): Promise<RunState> {
+    if (error instanceof DependencyStop) return this.#finish(runId, "needs_person", error.message, false, undefined, workspace);
+    return this.#finish(runId, "failed", `engine error: ${(error as Error).message}`, false, classify(error).errorClass, workspace);
   }
 
   /** Whether the newest finished step is the `visit`th finished call of the agent. A step that failed counts: it was called. */
@@ -607,7 +653,7 @@ export class Engine {
     }
   }
 
-  async #finish(runId: string, state: RunState, reason: string, routed: boolean, errorClass?: ErrorClass): Promise<RunState> {
+  async #finish(runId: string, state: RunState, reason: string, routed: boolean, errorClass?: ErrorClass, workspace?: Workspace): Promise<RunState> {
     // What a person is to look at: the result the run stopped on, such as the failed gates and their output.
     const records = state === "needs_person" ? history(await this.store.events(runId)) : [];
     const stopped = records.at(-1);
@@ -616,10 +662,10 @@ export class Engine {
     // An agent that found the work too big, or packages missing, says why itself; the rule that may have led to it adds nothing.
     if (stopped?.status === "failed" && stopped.error) reason = `stopped at "${stopped.step}": ${stopped.error}`;
     else if (named.length) reason = `${reason} (rule: ${named.join(", ")})`;
-    await this.store.append(runId, {
-      type: "run.finished",
-      payload: { state, reason, routed, ...(errorClass && { errorClass }), ...(stopped && { stopped: { step: stopped.step, output: stopped.output } }) },
-    });
+    const payload = { state, reason, routed, ...(errorClass && { errorClass }), ...(stopped && { stopped: { step: stopped.step, output: stopped.output } }) };
+    // Before the end is written, so that whatever reports the run already finds the diagnosis.
+    if (state === "failed" || state === "needs_person") await this.#explain(runId, payload, workspace);
+    await this.store.append(runId, { type: "run.finished", payload });
     if (this.#otlp) {
       try {
         await exportTrace(this.#otlp, await this.store.events(runId));
@@ -628,6 +674,50 @@ export class Engine {
       }
     }
     return state;
+  }
+
+  /**
+   * Asks the run's pinned diagnoser, once, about a stop no written rule knows, and records its answer as run.diagnosed.
+   * It never changes how the run ends: any failure leaves the general fallback, with a warning.
+   */
+  async #explain(runId: string, payload: { [k: string]: unknown }, workspace?: Workspace): Promise<void> {
+    const events = await this.store.events(runId);
+    const ending: Event = { runId, seq: (events.at(-1)?.seq ?? 0) + 1, at: Date.now(), type: "run.finished", step: null, attempt: null, payload };
+    const facts = factsOf([...events, ending]);
+    if (!facts || ruled(facts) || this.#stopping || !this.#backends.agent || await this.store.cancelRequested(runId)) return;
+    const manifest = manifestOf(events);
+    const bundle: Bundle = JSON.parse(await this.artifacts.read(runId, manifest.bundle));
+    const agent = bundle.diagnoser;
+    if (!agent) return;
+    const cap = this.#dailyCapUsd;
+    if (cap !== undefined && await this.store.spent(Date.now() - 86_400_000) >= cap) {
+      this.#warn(`${runId}: no diagnosis was made: the daily cap of $${cap} is reached`);
+      return;
+    }
+    const retried = events.findLast((e) => e.type === "run.retried")?.seq ?? -1;
+    const stage = events.findLast((e) => e.type === "stage.finished" && e.seq > retried);
+    // A workspace that could not be made or set up is not made again for this.
+    const broken = facts.stage !== null || (stage?.payload.status === "error" && ["provision", "setup"].includes(stage.payload.stage));
+    let made: Workspace | undefined;
+    try {
+      if (!workspace) {
+        if (broken) return;
+        workspace = made = await this.#executor.prepare(this.#prepareRequest(runId, manifest, bundle));
+      }
+      const signal = AbortSignal.any([this.#stopper.signal, AbortSignal.timeout(this.#diagnosisMs)]);
+      const done = await this.#backends.agent.run({
+        runId, signal, traceparent: traceparent(runId, DIAGNOSER, ending.seq), workspace, agent, input: explainInput(facts, manifest.ticket),
+        schema: DIAGNOSIS_SCHEMA, servers: [], lock: null, gates: [], services: [],
+      });
+      signal.throwIfAborted();
+      const diagnosis = fitted(done.output);
+      if (!diagnosis) throw new Error("the answer has no usable what and fix");
+      await this.store.append(runId, { type: "run.diagnosed", payload: { ...diagnosis, model: agent.model, usage: done.usage } });
+    } catch (error) {
+      this.#warn(`${runId}: no diagnosis was made: ${redact((error as Error)?.message ?? String(error))}`);
+    } finally {
+      if (made) await made.dispose().catch((error: Error) => this.#warn(`${runId}: the diagnosis workspace was not removed: ${error.message}`));
+    }
   }
 
   #lastRef(events: Event[]): string | undefined {
@@ -675,12 +765,14 @@ export class Engine {
         baseline: step.kind === "gate" && step.record === "baseline" ? true : undefined,
       });
     };
+    // A site project's steps and an agent with the network open never lead to the dependency stage.
+    const noDependencies = !!bundle.project.site || (step.kind === "agent" && step.network === "open");
     const finished = async (result: Result, final: boolean, parked = false, mayContinue = false): Promise<Kept | null> => {
       let ref = await workspace.checkpoint(past.length + 1);
       let stop: DependencyStop | undefined;
       const update = step.kind === "update" ? result.output as { moved: boolean; target: string; conflicts: string[] } | null : null;
       // A lockfile with conflict markers cannot be fetched from: the fix that resolves it leads to the fetch.
-      if (step.kind === "agent" || step.kind === "command" || (update?.moved && !changedFolders(update.conflicts).length)) {
+      if (!noDependencies && (step.kind === "agent" || step.kind === "command" || (update?.moved && !changedFolders(update.conflicts).length))) {
         // A step that changed a manifest or lockfile leads to the one stage that fetches packages, or stops the run.
         try {
           if (await this.#dependencies(runId, bundle, workspace, manifest, startRef, ref, update?.target ?? merged(bundle, past))) ref = await workspace.checkpoint(past.length + 1);
@@ -690,7 +782,7 @@ export class Engine {
         }
       }
       // Packages the planner named that no lockfile holds are installed in the same one stage, then kept with the run.
-      if (step.kind === "agent" && result.status === "succeeded" && workspace.fetchDependencies) {
+      if (step.kind === "agent" && result.status === "succeeded" && workspace.fetchDependencies && !noDependencies) {
         const names = await missingPackages(workspace.repository, ref, result.output);
         if (names.length && await installable(workspace.repository, ref, names)) {
           await this.#stage(runId, "dependencies", () => workspace.fetchDependencies!({
@@ -732,7 +824,7 @@ export class Engine {
 
     if (kept) {
       await workspace.reset(kept.ref);
-      await this.#dependencies(runId, bundle, workspace, manifest, startRef, kept.ref, merged(bundle, past));
+      if (!noDependencies) await this.#dependencies(runId, bundle, workspace, manifest, startRef, kept.ref, merged(bundle, past));
     }
     for (;;) {
       let input: { [k: string]: Json };
@@ -903,10 +995,13 @@ export class Engine {
     };
     switch (step.kind) {
       case "command": {
-        const { exitCode, output } = await workspace.run((input.command as string | undefined) ?? step.run, signal);
+        const run = () => workspace.run((input.command as string | undefined) ?? step.run, signal);
+        // The local executor confines nothing, so it has no network to open.
+        const { value: { exitCode, output }, hosts } = step.network !== "open" ? { value: await run(), hosts: undefined }
+          : workspace.openNetwork ? await workspace.openNetwork(run) : { value: await run(), hosts: [] as string[] };
         return {
           status: exitCode === 0 ? "succeeded" : "failed",
-          output: { exitCode, output: tail(output.trim(), 8000) },
+          output: { exitCode, output: tail(output.trim(), 8000), ...(hosts && { hosts }) },
           artifacts: { log: await this.artifacts.write(runId, output) },
         };
       }
@@ -1003,9 +1098,76 @@ export class Engine {
         if (exitCode !== 0) throw new Error(`the target branch could not be merged in: ${tail(output.trim(), 2000)}`);
         return { status: "succeeded", output: { moved: true, target, conflicts: conflicted, from: head } };
       }
+      case "preflight": {
+        const list = await git(workspace.repository, "show", `${manifest.baseCommit}:${PAGE_LIST}`).catch(() => null);
+        const result = preflight({ project: bundle.project, list });
+        const output = result as unknown as Json;
+        return result.passed ? checked(output) : { status: "failed", output, error: result.problems.join("; ") };
+      }
+      case "site": {
+        // Only the URL is handed on: no row, dump text or file name of the snapshot reaches a later prompt.
+        const load = siteLoadOf(bundle.project, bundle.environment);
+        if (!load) return { status: "failed", output: null, error: "the project or its environment has no site settings" };
+        if (!workspace.loadSite) return { status: "failed", output: null, error: "this executor cannot serve a site; run it with the Docker executor" };
+        await workspace.loadSite(load, signal);
+        return checked({ url: SITE_URL });
+      }
+      case "site-check":
+      case "site-update": {
+        // The step installs and updates with the open network; everything it keeps has URL keys and passwords removed.
+        if (!siteLoaded(bundle.workflow, past)) return { status: "failed", output: null, error: "no site step has served the site yet" };
+        const load = siteLoadOf(bundle.project, bundle.environment);
+        if (!load) return { status: "failed", output: null, error: "the project or its environment has no site settings" };
+        if (!workspace.loadSite) return { status: "failed", output: null, error: "this executor cannot serve a site; run it with the Docker executor" };
+        const options = { run: (command: string) => workspace.run(command, signal), docroot: load.docroot };
+        const repair = step.kind === "site-update" && step.repair !== undefined;
+        const update = repair ? past.findLast((r) => r.status === "succeeded" && bundle.workflow.steps[r.step]?.kind === "site-update") : undefined;
+        const repaired = repair ? past.findLast((r) => r.step === step.repair) : undefined;
+        if (repair && !update) return { status: "failed", output: null, error: "no site update to check again" };
+        // No repair ran: the update's result stands, with no command and no network.
+        if (update && !repaired) return checked(update.output);
+        const before = update && finals(await this.store.events(runId)).findLast((e) => e.step === update.step)?.payload.ref as string;
+        const work = async (): Promise<{ result: object; log: string }> => step.kind === "site-check" ? checkUpdates(options)
+          : update ? recheckUpdates({
+            ...options, earlier: update.output as unknown as SiteUpdateResult, base: manifest.baseCommit, before: before!,
+            repairs: ((repaired!.output as { changes?: Repair[] } | null)?.changes ?? []),
+          }) : applyUpdates(options);
+        try {
+          const { value: { result, log }, hosts } = workspace.openNetwork ? await workspace.openNetwork(work) : { value: await work(), hosts: [] as string[] };
+          return { ...checked({ ...result, hosts } as unknown as Json), artifacts: { log: await this.artifacts.write(runId, log) } };
+        } catch (error) {
+          return { status: "failed", output: null, error: cleanUrls(redact((error as Error).message)) };
+        }
+      }
+      case "site-verdict": {
+        const kindOf = (r: StepRecord) => bundle.workflow.steps[r.step];
+        const update = past.findLast((r) => r.status === "succeeded" && kindOf(r)?.kind === "site-update");
+        const after = past.findLast((r) => r.status === "succeeded" && (kindOf(r) as { compare?: string } | undefined)?.compare !== undefined && kindOf(r)?.kind === "capture");
+        if (!update || !after) return { status: "failed", output: null, error: "no site update and compared capture to judge" };
+        const judged = past.findLast((r) => r.status === "succeeded" && (kindOf(r) as { pictures?: string } | undefined)?.pictures === after.step);
+        const verdict = siteVerdictOf({ update: update.output as never, after: after.output as never, judge: (judged?.output ?? null) as never });
+        const output = verdict as unknown as Json;
+        if (verdict.passed) return checked(output);
+        const named = [...verdict.pages.map((p) => `${p.name}: ${p.reason}`), ...verdict.pending.map((p) => `${p.name} still pending: ${p.reason}`)];
+        return { status: "failed", output, error: redact(`the update did not pass: ${named.join("; ")}`).slice(0, 2000) };
+      }
+      case "capture": {
+        if (!workspace.capture) return { status: "failed", output: null, error: "this executor cannot photograph a site; run it with the Docker executor" };
+        if (!siteLoaded(bundle.workflow, past)) return { status: "failed", output: null, error: "no site step has served the site yet" };
+        const pages = await capturePagesAt(workspace.repository, manifest.baseCommit);
+        const earlier = step.compare ? (input.inputs as { [k: string]: Json } | undefined)?.[step.compare] : undefined;
+        if (step.compare && !earlier) return { status: "failed", output: null, error: `capture "${step.compare}" has no result to compare with` };
+        const before = step.compare ? { step: step.compare, output: earlier as unknown as CaptureOutput } : undefined;
+        const result = await runCapture({ workspace, pages, artifacts: this.artifacts, runId, signal, before });
+        return result.status === "succeeded" ? checked(result.output) : result;
+      }
       case "agent": {
-        const pictures = step.pictures ? await picturesFor(this.artifacts, runId, (input.inputs as { [k: string]: Json } | undefined)?.[step.pictures]) : [];
-        const done = await this.#backends.agent!.run({
+        const given = (input.inputs as { [k: string]: Json } | undefined) ?? {};
+        const shown = step.pictures ? given[step.pictures] as { compared?: string } | undefined : undefined;
+        // A compared capture shows the pairs that differ; a browser step's output, its own pictures.
+        const pictures = !step.pictures ? [] : typeof shown?.compared === "string"
+          ? await capturePictures(this.artifacts, runId, shown, given[shown.compared]) : await picturesFor(this.artifacts, runId, shown);
+        const call = () => this.#backends.agent!.run({
           ...context, agent: step.agent, input, schema: step.out!, lock: bundle.lock,
           servers: step.agent.mcp.map((name) => bundle.mcp[name]!),
           gates: gatesOf(bundle), services: bundle.environment.services ?? [],
@@ -1013,6 +1175,8 @@ export class Engine {
           ...(pictures.length && { pictures }),
           ...(going.continues && { continues: going.continues }),
         });
+        // Only an agent step that asks for it runs with the network open; every other one reaches only the model.
+        const done = step.network === "open" && workspace.openNetwork ? (await workspace.openNetwork(call)).value : await call();
         // A backend that answers after the stop has not met the step's limit.
         signal.throwIfAborted();
         const artifacts = done.transcript === undefined ? undefined : { transcript: await this.artifacts.write(runId, done.transcript) };
@@ -1022,7 +1186,7 @@ export class Engine {
         // Packages no lockfile holds cannot be installed with no network: a person adds them, before a build is paid for.
         // An npm project's missing packages are installed by the one network stage after this step; any other stops the run.
         const wanted = result.status === "succeeded" && !big ? await missingPackages(workspace.repository, head, result.output) : [];
-        const missing = wanted.length && (bundle.project.dependencies ?? "fetch-only") === "fetch-only" && workspace.fetchDependencies
+        const missing = wanted.length && (bundle.project.dependencies ?? "fetch-only") === "fetch-only" && workspace.fetchDependencies && !bundle.project.site
           && await installable(workspace.repository, head, wanted) ? [] : wanted;
         const stop = big ? `too big for one change: ${big}`
           : missing.length ? `needs packages the run cannot install: ${missing.join(", ")}` : null;

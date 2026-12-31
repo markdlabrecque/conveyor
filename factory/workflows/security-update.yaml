@@ -1,0 +1,108 @@
+# Security update: a site project's WordPress core and plugins, updated on a copy of the site and passed or failed on
+# its own. The locked dependencies are installed before the first update check and the baseline pictures; the pictures
+# before and after are compared, and an offline judge looks at each pair that differs. Only a pass opens a merge
+# request; a fail asks for a person and pushes nothing. There is no plan, approval or gate step. See the README.
+# When the update fails to apply through Composer (a conflict or a patch), the site-repairer agent tries once, with the
+# network open, and the recheck installs, upgrades the database and checks what is pending again; the verdict, the risk
+# report and the merge request read the recheck. Without a failure the recheck hands on the update's result unchanged.
+id: security-update
+title: Security update
+steps:
+  preflight: { kind: preflight }
+  copy: { kind: site }
+  check: { kind: site-check }
+  before: { kind: capture }
+  update: { kind: site-update }
+  repair:
+    kind: agent
+    agent: site-repairer
+    in: [update]
+    network: open
+    optional: true
+    retries: 0
+    out:
+      type: object
+      required: [changes, summary]
+      additionalProperties: false
+      properties:
+        changes:
+          type: array
+          items:
+            type: object
+            required: [kind, name, from, to, why]
+            additionalProperties: false
+            properties:
+              kind: { type: string, enum: [patch-rebased, patch-removed, constraint-changed] }
+              name: { type: string }
+              from: { type: string }
+              to: { type: string }
+              why: { type: string }
+        summary: { type: string }
+  recheck: { kind: site-update, repair: repair }
+  after: { kind: capture, compare: before }
+  judge:
+    kind: agent
+    agent: site-judge
+    in: [before, after]
+    pictures: after
+    retries: 1
+    out:
+      type: object
+      required: [pages]
+      additionalProperties: false
+      properties:
+        pages:
+          type: array
+          items:
+            type: object
+            required: [name, verdict, reason]
+            additionalProperties: false
+            properties:
+              name: { type: string }
+              verdict: { type: string, enum: [same, material, cannot-judge] }
+              reason: { type: string }
+  verdict: { kind: site-verdict }
+  risk:
+    kind: agent
+    agent: risk-rater
+    in: [recheck]
+    retries: 2
+    backoff: 30s
+    out:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [name, risk, reason]
+            additionalProperties: false
+            properties:
+              name: { type: string }
+              risk: { type: string, enum: [low, medium, high] }
+              reason: { type: string }
+  deliver: { kind: deliver, in: [recheck, risk, verdict], timeout: 5m, retries: 2, backoff: 30s }
+vendor: { result: recheck, risk: risk }
+flow:
+  - preflight
+  - copy
+  - check
+  # Nothing offered: the run ends delivered with no merge request, no pictures and no model call.
+  - branch:
+      on: check.nothing
+      cases:
+        true: []
+        false:
+          - before
+          - update
+          # Only a Composer failure is repaired: one attempt, then the recheck.
+          - branch: { on: update.repairable, cases: { true: [repair], false: [] } }
+          - recheck
+          - after
+          # Identical pairs need no model call.
+          - branch: { on: after.differs, cases: { true: [judge], false: [] } }
+          - verdict
+          - risk
+          - deliver

@@ -7,6 +7,12 @@
 // the blocker's tone, and says how many tickets wait on it; the Plans page shows neither.
 // Pointing at, focusing or clicking a card in a chain lights every ticket before and
 // after it on the line and dims the rest; the lit ticket outlives the timed redraw.
+// A dropdown by the heading shows one project or all of them, saved in the browser's
+// localStorage. Filtered, the cards, station counts, lead and belt cover that project
+// alone, a line counts the hidden tickets that need a person, and the "usually" times,
+// After chips, holds counts and lit chains still go by every ticket.
+// A stopped card says what happened and a possible fix, as the server sent them.
+import { diagnosisBlock } from "./diagnosis.js";
 
 /** The plans waiting for approval, the longest wait first. */
 export const pendingPlans = (tickets) => tickets.filter((t) => t.state === "plan" && t.plan).sort((a, b) => a.since - b.since);
@@ -28,6 +34,33 @@ const STATIONS = ["In line", "Plan", "Your answer", "Build", "Check", "Review", 
 const YOURS = [2, 6];
 const YOUR_MOVE = ["plan", "question", "protected", "conflict", "checks", "pr"];
 const WORKING = ["planning", "building", "checking", "reviewing", "delivering"];
+
+/** Where the browser keeps the Now page's project. */
+export const NOW_PROJECT_KEY = "conveyor-now-project";
+/** The saved project, or "" (all projects), also when storage cannot be read. */
+export function savedProject(storage) {
+  try {
+    return storage.getItem(NOW_PROJECT_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+/** Saves the project, or forgets it for "" (all projects); storage that fails is left alone. */
+export function saveProject(storage, project) {
+  try {
+    if (project) storage.setItem(NOW_PROJECT_KEY, project);
+    else storage.removeItem(NOW_PROJECT_KEY);
+  } catch {}
+}
+/** The projects the dropdown lists, alphabetically: those with a ticket, and the chosen one. */
+export const nowProjects = (tickets, chosen = "") => [...new Set([...tickets.map((t) => t.project), ...(chosen ? [chosen] : [])])].sort();
+/** The tickets the page shows: all for "", otherwise the project's. */
+export const shownTickets = (tickets, project = "") => (project ? tickets.filter((t) => t.project === project) : tickets);
+/** How many tickets outside the chosen project need a person; 0 when all projects show. */
+export const othersNeedingYou = (tickets, project = "") =>
+  project ? tickets.filter((t) => t.project !== project && (YOUR_MOVE.includes(t.state) || t.state === "stop")).length : 0;
+/** The line about them, or null when there are none. */
+export const hiddenNote = (n) => (n > 0 ? `${count(n, "ticket")} in other projects ${n === 1 ? "needs" : "need"} you` : null);
 
 function h(tag, attributes = {}, ...children) {
   const node = document.createElement(tag);
@@ -160,6 +193,7 @@ function token(ticket, { onPlans = false, active = false } = {}) {
     onPlans || ticket.demo ? h("span", { class: "title" }, ticket.title || ticket.ticket) : h("a", { class: "title", id: `t-${key}`, href: `#/runs/${ticket.runId}` }, ticket.title || ticket.ticket),
     h("span", { class: "status" }, `${status(ticket)} · ${duration(Date.now() - ticket.since)}`),
     ...(onPlans ? [] : waits(ticket)),
+    !onPlans && ticket.state === "stop" ? diagnosisBlock(ticket.diagnosis) : null,
     // A ticket's own buttons and links go here.
     move ? h("span", { class: "acts" }, h("a", { id: `a-${key}`, href: move[1], ...(move[2] ? { target: "_blank", rel: "noreferrer" } : {}), "aria-label": `${move[0]}: ${ticket.title}` }, move[0])) : null,
     ...(onPlans && ticket.plan ? [
@@ -199,11 +233,13 @@ function light(cards, tickets, key) {
   }
 }
 
-export function nowPage({ tickets, usual, lastMerged, demo }) {
-  const merged = lastMerged
+/** The Now page for one project, or all of them for ""; `onPick` is told the project chosen in the dropdown. */
+export function nowPage({ tickets: every, usual, lastMerged, demo }, { project = "", onPick = () => {} } = {}) {
+  const tickets = shownTickets(every, project);
+  const merged = lastMerged && (!project || lastMerged.project === project)
     ? `The last ticket, ${named(lastMerged.project)} ${lastMerged.ticket}, was merged ${duration(Date.now() - lastMerged.at)} ago. ` : "";
   const lead = tickets.length
-    ? `${count(tickets.length, "ticket")} in ${count(new Set(tickets.map((t) => t.project)).size, "project")}. The orange stops are yours; a merged ticket leaves the line.`
+    ? `${count(tickets.length, "ticket")}${project ? "" : ` in ${count(new Set(tickets.map((t) => t.project)).size, "project")}`}. The orange stops are yours; a merged ticket leaves the line.`
     : `${merged}A ticket appears here as soon as Conveyor takes it.`;
   const cards = new Map();
   const stations = STATIONS.map((name, station) => {
@@ -228,8 +264,8 @@ export function nowPage({ tickets, usual, lastMerged, demo }) {
     // The id lets the page put keyboard focus back after a redraw.
     node.setAttribute("tabindex", "0");
     node.setAttribute("id", `k-${key}`);
-    const on = () => light(cards, tickets, key);
-    const off = () => light(cards, tickets, null);
+    const on = () => light(cards, every, key);
+    const off = () => light(cards, every, null);
     for (const type of ["mouseenter", "focusin", "click"]) node.addEventListener(type, on);
     node.addEventListener("mouseleave", off);
     node.addEventListener("focusout", (event) => {
@@ -239,11 +275,17 @@ export function nowPage({ tickets, usual, lastMerged, demo }) {
   }
   // Only a redraw of a Now page that still shows the lit card keeps it; coming back from another page starts clear.
   if (lit !== null && !document.querySelector?.(`[data-key="${lit}"]`)) lit = null;
-  if (lit !== null) light(cards, tickets, cards.has(lit) ? lit : null);
+  if (lit !== null) light(cards, every, cards.has(lit) ? lit : null);
+  const select = h("select", { id: "now-project", "aria-label": "Project" },
+    h("option", { value: "" }, "All projects"), ...nowProjects(every, project).map((p) => h("option", { value: p }, named(p))));
+  select.value = project;
+  select.addEventListener("change", () => onPick(select.value));
+  const note = hiddenNote(othersNeedingYou(every, project));
   return [
-    heading("Tickets in progress across all projects", demo),
-    tickets.length ? null : h("p", { class: "nothing" }, "Nothing is in progress"),
+    h("div", { class: "now-head" }, heading(project ? `Tickets in progress in ${named(project)}` : "Tickets in progress across all projects", demo), select),
+    tickets.length ? null : h("p", { class: "nothing" }, project ? `Nothing is in progress in ${named(project)}` : "Nothing is in progress"),
     h("p", { class: "lead" }, `${demo ? DEMO_LEAD : ""}${lead}`),
+    note === null ? null : said("p", "now-note", note),
     h("div", { class: "line" }, ...stations),
   ].filter(Boolean);
 }

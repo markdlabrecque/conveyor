@@ -45,3 +45,24 @@ export const reviewer = defineAgent("reviewer", {
 export const reviser = defineAgent("reviser", {
   model: "claude-sonnet-5-5", prompt: file("reviser.md"), tools: write, limits: { turns: 60, minutes: 30 },
 });
+
+// Explains, once as a run ends, a stop that no written rule knows: two short lines of what happened and two of a fix.
+// It reads no files and runs nothing; the engine gives it only redacted facts about the stopping step.
+export const diagnoser = defineAgent("diagnoser", {
+  model: "claude-sonnet-5-5", prompt: file("diagnoser.md"), tools: [], limits: { turns: 3, minutes: 5 },
+});
+
+// Judges each pair of a site's pictures that differ, before and after a security update. It sees only the pairs'
+// reasons and the pictures, reads no files and has no network.
+export const siteJudge = defineAgent("site-judge", {
+  model: "claude-sonnet-5-5", prompt: file("site-judge.md"), tools: [], limits: { turns: 3, minutes: 10 },
+});
+// Rates the risk of each update of a site's security update from the changed files in the workspace.
+export const riskRater = defineAgent("risk-rater", {
+  model: "claude-sonnet-5-5", prompt: file("risk-rater.md"), tools: read, limits: { turns: 30, minutes: 10 },
+});
+// Repairs a site update that failed to apply through Composer (a conflict or a patch), once, on the run's copy of the
+// site with the network open. It never removes or downgrades a plugin, edits plugin code or updates a theme.
+export const siteRepairer = defineAgent("site-repairer", {
+  model: "claude-sonnet-5-5", prompt: file("site-repairer.md"), tools: write, limits: { turns: 60, minutes: 30 },
+});

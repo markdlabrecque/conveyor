@@ -6,7 +6,7 @@ import { readdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import { loadDefinitions, validate } from "@conveyor/kernel";
+import { capture, loadDefinitions, preflight, validate } from "@conveyor/kernel";
 import { commitAll, sandbox, write } from "./support.ts";
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
@@ -18,7 +18,7 @@ test("the shipped workflows are all YAML, load without errors and validate", asy
   assert.deepEqual(validate(definitions), []);
   assert.deepEqual(Object.keys(definitions.workflows).sort(), [
     "careful-development", "quick-merge-request", "revise-and-merge-base", "revise-and-merge-base-browser", "revise-catch-up",
-    "revise-merge-request", "revise-merge-request-browser", "ticket-to-merge-request", "ticket-to-merge-request-browser",
+    "revise-merge-request", "revise-merge-request-browser", "security-update", "ticket-to-merge-request", "ticket-to-merge-request-browser",
   ]);
 });
 
@@ -142,4 +142,32 @@ test("a linked YAML file in factory/ is refused", async () => {
   symlinkSync("../../elsewhere.yaml", join(box.factory, "factory", "workflows", "far.yaml"));
   commitAll(box.factory, "test: a link");
   await assert.rejects(loadDefinitions(box.factory), /factory\/workflows\/far\.yaml: links and submodules are not allowed/);
+});
+
+// Intent: CNV-130 - "A pre-flight step kind, valid in TypeScript and YAML workflows."
+test("a YAML preflight step builds the same data as preflight(), and an unknown key on it is refused", async () => {
+  const box = sandbox();
+  write(box.factory, {
+    "factory/workflows/site.yaml": "id: site\ntitle: Site\nsteps: { check: { kind: preflight }, slow: { kind: preflight, timeout: 5m } }\nflow: [check, slow]\n",
+    "factory/workflows/odd.yaml": "id: odd\ntitle: Odd\nsteps: { check: { kind: preflight, snapshot: /tmp } }\nflow: [check]\n",
+  });
+  commitAll(box.factory, "test: preflight yaml");
+  const { definitions } = await loadDefinitions(box.factory);
+  assert.deepEqual(definitions.workflows.site!.steps, { check: preflight(), slow: preflight({ timeout: "5m" }) });
+  assert.deepEqual(preflight(), { kind: "preflight", timeout: "2m" });
+  assert.deepEqual(definitions.loadErrors, ['factory/workflows/odd.yaml: step "check": unknown key "snapshot"']);
+});
+
+// Intent: CNV-133 - "The step is valid in TypeScript and YAML workflows."
+test("YAML capture steps build the same data as capture(), and an unknown key on one is refused", async () => {
+  const box = sandbox();
+  write(box.factory, {
+    "factory/workflows/pictures.yaml": "id: pictures\ntitle: Pictures\nsteps: { before: { kind: capture }, after: { kind: capture, compare: before } }\nflow: [before, after]\n",
+    "factory/workflows/odd.yaml": "id: odd\ntitle: Odd\nsteps: { before: { kind: capture, pages: [home] } }\nflow: [before]\n",
+  });
+  commitAll(box.factory, "test: capture yaml");
+  const { definitions } = await loadDefinitions(box.factory);
+  assert.deepEqual(definitions.workflows.pictures!.steps, { before: capture(), after: capture({ compare: "before" }) });
+  assert.deepEqual(capture({ compare: "before" }), { kind: "capture", timeout: "30m", compare: "before" });
+  assert.deepEqual(definitions.loadErrors, ['factory/workflows/odd.yaml: step "before": unknown key "pages"']);
 });
