@@ -26,7 +26,7 @@ import { limitsTold, plannedProtected, stepInput, fitOf, waitsForList } from "./
 import { addLinks, inFlight, type InFlight } from "./links.ts";
 import { ticketMatches } from "./migrate-tickets.ts";
 import type { Event, JournalStore } from "./journal.ts";
-import type { Loaded } from "./load.ts";
+import { saveVersion, type Loaded } from "./load.ts";
 import { classify, type ErrorClass } from "./errors.ts";
 import { DIAGNOSER, DIAGNOSIS_SCHEMA, explainInput, factsOf, fitted, ruled } from "./diagnosis.ts";
 import { exportTrace, traceparent } from "./otel.ts";
@@ -358,6 +358,8 @@ export class Engine {
       ...(request.traceparent && { traceparent: request.traceparent }),
       ...(request.tracked && { tracked: true as const }),
     };
+    // A plain folder's version is kept, so the run can be replayed against it after the folder has changed.
+    if (!request.graph) await saveVersion(this.#dataDir, request.loaded);
     await this.store.append(runId, { type: "run.manifest", payload: { manifest } });
     // The manifest is the snapshot: the ticket, the definitions and the base commit, pinned.
     await this.store.append(runId, { type: "stage.finished", payload: { stage: "snapshot", status: "succeeded" } });

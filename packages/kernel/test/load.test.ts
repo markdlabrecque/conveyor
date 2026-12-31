@@ -3,8 +3,9 @@
 // errors for a missing or unreadable object stay as they are". The link refusal is owned by yaml-workflows.test.ts.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { loadDefinitions } from "@conveyor/kernel";
 import { scratch } from "./scratch.ts";
@@ -88,4 +89,43 @@ test("an unreadable object is reported by its id, with what git says about it", 
     assert.match(error.message, new RegExp(`fatal: loose object ${id} .*is corrupt$`));
     return true;
   });
+});
+
+// Intent: CNV-162 - a plain folder, not a git repository, is read with a content id that only its readable files change.
+const FIXTURE = fileURLToPath(new URL("fixtures/factory", import.meta.url));
+
+test("a plain folder gets a stable id that only the files the loader reads change", async () => {
+  const plain = scratch("plain");
+  cpSync(FIXTURE, plain, { recursive: true });
+  const first = await loadDefinitions(plain);
+  const again = await loadDefinitions(plain, { dirty: true });
+  assert.match(first.commit!, /^folder-[0-9a-f]{64}$/);
+  assert.equal(again.commit, first.commit);
+  assert.deepEqual(first.definitions.loadErrors, []);
+  const fromGit = repo({ "README.md": "x\n" });
+  cpSync(FIXTURE, join(fromGit, "factory"), { recursive: true });
+  commitAll(fromGit, "chore: add the factory");
+  assert.deepEqual(first.definitions, (await loadDefinitions(fromGit)).definitions);
+
+  write(plain, { ".notes": "x", "node_modules/x.js": "x", "bench/a.txt": "x", ".conveyor/x": "x" });
+  assert.equal((await loadDefinitions(plain)).commit, first.commit);
+
+  const flow = join(plain, "workflows/fix-and-test.ts");
+  writeFileSync(flow, readFileSync(flow, "utf8").replace('timeout: "1m"', 'timeout: "2m"'));
+  const edited = await loadDefinitions(plain);
+  assert.notEqual(edited.commit, first.commit);
+  assert.deepEqual(edited.definitions.loadErrors, []);
+});
+
+test("a link in a plain folder is refused, and a folder with factory/ is still read from git", async () => {
+  const plain = scratch("plain");
+  cpSync(FIXTURE, plain, { recursive: true });
+  symlinkSync(join(plain, "agents/planner.md"), join(plain, "agents/linked.md"));
+  await assert.rejects(loadDefinitions(plain), { message: "agents/linked.md: links and submodules are not allowed in factory/" });
+
+  const root = repo(agentFiles(["implementer"]));
+  write(root, { "projects/stray.ts": "export default {};\n" });
+  const loaded = await loadDefinitions(root);
+  assert.equal(loaded.commit, git(root, "rev-parse", "HEAD"));
+  assert.equal(loaded.files, undefined);
 });
