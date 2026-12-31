@@ -47,7 +47,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { parseAllowHost, repoPath } from "@conveyor/kernel";
-import { dataDirectory, install, moveExisting, refreshUnit, worktreeAround } from "../src/service.ts";
+import { dataDirectory, install, moveExisting, refreshUnit, rollback, validationTarget, versionDirectory, worktreeAround } from "../src/service.ts";
+import { write } from "../../kernel/test/support.ts";
 import { scratch } from "../../kernel/test/scratch.ts";
 
 test("the data folder is under XDG_DATA_HOME, or ~/.local/share", (t) => {
@@ -174,5 +175,49 @@ test("the unit's PATH is not the calling shell's, and a unit that is there keeps
       else process.env[name] = value;
     }
     rmSync(base, { recursive: true, force: true });
+  }
+});
+
+// Intent: CNV-163 - rolling back to a version that reads plain folders but rejects the local one is refused, and nothing changes.
+test("a rollback to a version that cannot load the local factory is refused, and the state is left as it was", async () => {
+  const data = join(scratch("rollback"), "data");
+  const [current, previous] = ["c".repeat(40), "d".repeat(40)];
+  const local = join(data, "factory");
+  write(versionDirectory(data, previous), {
+    "packages/kernel/src/load.ts": "export function isPlainFactory() {}\n",
+    "packages/cli/src/conveyor.ts": `if (process.argv.includes(${JSON.stringify(local)})) { console.error("cannot load it"); process.exit(1); }\n`,
+  });
+  write(local, { "projects/mine.ts": "// kept\n" });
+  const state = JSON.stringify({ source: data, factory: null, current, previous });
+  writeFileSync(join(data, "service.json"), state);
+  const flags = { name: "conveyor-test-rollback", data, executor: "local" as const, credentials: join(data, "c"), stopSeconds: 3, start: false, retention: [] };
+  try {
+    await assert.rejects(rollback(flags, () => {}), /cannot load .*factory, so the service is not rolled back to it:\ncannot load it/);
+    assert.equal(readFileSync(join(data, "service.json"), "utf8"), state);
+    assert.equal(readFileSync(join(local, "projects", "mine.ts"), "utf8"), "// kept\n");
+  } finally {
+    rmSync(dirname(data), { recursive: true, force: true });
+  }
+});
+
+// Intent: CNV-163 - an upgrade validates what the new version will read: the local folder once it is there, before
+// that the running factory it would be filled from.
+test("an upgrade validates the new copy against the local folder, or before it exists against the running copy", () => {
+  const data = join(scratch("target"), "data");
+  const [copy, running, outside, local] = [versionDirectory(data, "e".repeat(40)), versionDirectory(data, "f".repeat(40)), join(data, "..", "mine"), join(data, "factory")];
+  try {
+    write(running, { "factory/projects/a.ts": "\n" });
+    write(copy, { "factory/projects/b.ts": "\n" });
+    assert.equal(validationTarget(data, copy, null, running), copy, "a version that does not use the local folder reads its own");
+    write(copy, { "packages/cli/src/local-factory.ts": "\n" });
+    assert.equal(validationTarget(data, copy, null, running), running);
+    assert.equal(validationTarget(data, copy, null, null), copy, "a fresh install fills from the copy itself");
+    write(local, { "projects/a.ts": "\n", ".unconfirmed": "" });
+    assert.equal(validationTarget(data, copy, null, running), running, "a fill never confirmed is filled again");
+    rmSync(join(local, ".unconfirmed"));
+    assert.equal(validationTarget(data, copy, null, running), local);
+    assert.equal(validationTarget(data, copy, outside, running), outside, "a named factory is the one read");
+  } finally {
+    rmSync(dirname(data), { recursive: true, force: true });
   }
 });
