@@ -74,7 +74,7 @@ export function site(options: StepOptions = {}): StepDef {
   return compact({ kind: "site" as const, timeout: "30m", ...options });
 }
 
-/** Applies the pending WordPress core and plugin updates with the open network, after a site step. */
+/** Applies the pending WordPress or Drupal updates with the open network, after a site step. */
 export function siteUpdate(options: StepOptions & { repair?: string } = {}): StepDef {
   return compact({ kind: "site-update" as const, timeout: "60m", ...options });
 }

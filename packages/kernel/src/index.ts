@@ -48,7 +48,7 @@ export type { Compared, Filter, Group, Outcome as ChangeOutcome, Row, RunFigures
 export { mismatch } from "./schema.ts";
 export { PAGE_LIST, pageProblems, preflight as preflightCheck, siteOf, snapshotProblems } from "./preflight.ts";
 export type { Page, Preflight } from "./preflight.ts";
-export { rewriteScript, SITE_URL, siteExcludes, siteLoaded, siteLoadOf, wpConfig } from "./site.ts";
+export { configSyncOf, drupalSettings, rewriteScript, SITE_URL, siteExcludes, siteLoaded, siteLoadOf, wpConfig } from "./site.ts";
 export type { SiteDatabase, SiteLoad } from "./site.ts";
 export { applyUpdates, checkUpdates, cleanUrls, managedByComposer, pendingUpdates, recheckUpdates, STATE_PHP } from "./site-update.ts";
 export type { Repair, SiteCheckResult, SiteUpdateResult } from "./site-update.ts";

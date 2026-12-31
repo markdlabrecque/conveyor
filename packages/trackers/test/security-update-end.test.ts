@@ -42,3 +42,11 @@ test("a fail at the verdict lists each failing page and each pending item, witho
   assert.match(people, /^Conveyor stopped and needs a person\. Nothing was delivered\.\n\n- 00-home: The footer is gone\.\n- 01-news: could not be judged: \[redacted[^\]]*\]\n- seo: 1\.0 → 1\.1, still offered after the update\n/);
   assert.doesNotMatch(text, /ghp_/);
 });
+
+// CNV-140 - a Drupal site's check names Drupal's parts.
+test("a Drupal security update with nothing to update names Drupal core, modules and themes", () => {
+  const run = { runId, state: "delivered", workflow: "security-update" } as RunRow;
+  const text = endText(run, events(finished("check", "site-check", "succeeded", { installed: true, offered: [], nothing: true, cms: "drupal" }),
+    { type: "run.finished", payload: { state: "delivered", reason: null } }), "merge request");
+  assert.match(text, /^Nothing to update: Drupal core, modules and themes are current\. No merge request was opened\.\n/);
+});

@@ -75,7 +75,7 @@ export type StepDef = StepBase & (
   /** Loads the project's snapshot into the run and serves the site at http://localhost:8080. */
   | { kind: "site" }
   /**
-   * After a site step, with the network open: updates WordPress core and plugins, runs the database upgrades, keeps the
+   * After a site step, with the network open: updates WordPress core and plugins, or Drupal core, modules and themes, runs the database upgrades, keeps the
    * file changes in the run's tree and reports what is still pending. Only a shared workflow in factory/workflows/ may hold one.
    * With `repair`, the id of an agent step that repaired a failed update, it is the recheck after it: the install, the
    * database upgrades and the pending check run again. When that agent did not run, it hands on the update's result unchanged.
@@ -83,7 +83,7 @@ export type StepDef = StepBase & (
   | { kind: "site-update"; repair?: string }
   /**
    * After a site step, with the network open: installs the site's locked Composer dependencies, which change no tracked
-   * file, then lists what WordPress and Composer offer. `nothing` is true when nothing is offered.
+   * file, then lists what the CMS and Composer offer. `nothing` is true when nothing is offered.
    */
   | { kind: "site-check" }
   /** Passes a site update only when the judge found no page materially different and nothing is still pending. */
@@ -204,14 +204,14 @@ export interface TrackingSettings {
 
 /**
  * A website whose security updates Conveyor runs. Conveyor only reads the snapshot folder: it holds `db.sql.gz`, a
- * gzipped SQL dump that is not empty, and `files/`, the contents of wp-content/uploads. A separate process puts it there.
+ * gzipped SQL dump that is not empty, and `files/`, the contents of wp-content/uploads (sites/default/files for Drupal). A separate process puts it there.
  */
 export interface SiteSettings {
-  /** Only WordPress for now, without multisite. */
-  cms: "wordpress";
+  /** WordPress without multisite, or Drupal managed by Composer (no major core upgrades). */
+  cms: "wordpress" | "drupal";
   /** The site's root inside the repository, such as "." or "web". */
   docroot: string;
-  /** The database table prefix. Default `wp_`. */
+  /** The database table prefix. Default `wp_` for WordPress, none for Drupal. */
   tablePrefix?: string;
   /** An absolute folder. Default `$XDG_DATA_HOME/conveyor-snapshots/<project id>/`. */
   snapshot?: string;
