@@ -7,7 +7,7 @@
 // put on both: what the pair shows is then the field alone. Skipped where Seymour's clone is not on this computer.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -65,7 +65,11 @@ test("Seymour's Updated date commits give the article editor pair on a played Gi
       const dir = scratch("joined-seymour");
       git(tmpdir(), "clone", "--quiet", "--no-hardlinks", SEYMOUR, dir);
       git(dir, "checkout", "--quiet", "-B", "main", BASE);
-      write(dir, { "database/seeders/mod.rs": SEEDER });
+      // Both commits also pin the Node of their day, and npm refuses any other than the image's.
+      const node = /^FROM node:(\d+\.\d+\.\d+)/m.exec(readFileSync(new URL("../../../factory/environments/seymour.Dockerfile", import.meta.url), "utf8"))?.[1];
+      assert.ok(node, "the image names its Node");
+      const manifest = readFileSync(join(dir, "package.json"), "utf8").replace(/("name": "node",\s*"version": ")[^"]+/, `$1${node}`);
+      write(dir, { "database/seeders/mod.rs": SEEDER, "package.json": manifest });
       commitAll(dir, "chore: fixed demo content");
       return dir;
     },
