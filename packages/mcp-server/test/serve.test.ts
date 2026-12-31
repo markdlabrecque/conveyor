@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { test, type TestContext } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { Engine, LocalExecutor, SqliteJournal, type Executor } from "@conveyor/kernel";
+import { diagnose, Engine, LocalExecutor, SqliteJournal, type Executor } from "@conveyor/kernel";
 import { conveyor, serveOverHttp } from "@conveyor/mcp-server";
 import { appears, clean, commitAll, git, sandbox, write, type Sandbox } from "../../kernel/test/support.ts";
 import { answeredComment, waitingPlan } from "../../kernel/test/waiting-plan.ts";
@@ -198,6 +198,12 @@ test("run_retry goes on with a failed run from its failed step, and run_list sho
   const { client } = await stdio(t, box, ["--daily-cap", "5"]);
   const runId = await start(client, "greeter", "GR-8");
   assert.equal((await follow(client, t, runId)).state, "failed");
+  // CNV-155: run_get says why it stopped, as the kernel's diagnosis of the same events does.
+  const { diagnosis } = await call(client, "run_get", { run_id: runId });
+  const events = (await call(client, "run_events", { run_id: runId, limit: 1000 })).events.map((e: any) => ({ ...e, runId, at: Date.parse(e.at) }));
+  assert.deepEqual(diagnose(events), diagnosis);
+  assert.match(diagnosis.what[0], /"implement"/);
+  assert.ok(diagnosis.fix.some((l: string) => l.includes(`convey retry ${runId}`)), diagnosis.fix.join("\n"));
   assert.match(await refused(client, "run_retry", { run_id: runId, from: "verify" }), /step "verify" has not finished/);
   rmSync(join(box.data, "broken"));
   const retried = await call(client, "run_retry", { run_id: runId });
@@ -207,6 +213,7 @@ test("run_retry goes on with a failed run from its failed step, and run_list sho
   const listed = await call(client, "run_list");
   assert.deepEqual(listed.daily_cap, { cap_usd: 5, spent_last_24h_usd: 0 });
   assert.equal(listed.runs[0].state, "delivered");
+  assert.equal((await call(client, "run_get", { run_id: runId })).diagnosis, undefined, "a delivered run has none");
 });
 
 test("with one slot, later runs wait their turn, the most urgent first", { timeout: 60_000 }, async (t) => {

@@ -10,7 +10,7 @@ import {
   ceiling, checkCases, formatChecks, formatRolePlan, formatRoleReport, formatRoleScores, loadSuite, pinStarts, planRole, roleScores, runRole, startsFor, planRoleBench, runRoleBench, compareBench, describePlan, formatCeiling, formatComparison, formatScores, formatTrials, keepReadme, lastingPlaces, loadCases, loadReviewSet, parseModelFlags, pendingReviews, pinCases, reviewSetDir, writeRealStarts, reviewStep, runBench, runReviewBench, savedResults, savedReviews, scoreModel, withModels,
 } from "@conveyor/bench";
 import {
-  acquire, addLinks, answerWaiting, LINKS_RUN, openLinks, removeLinks, UNDER_WAY_NOTE, underWay, type Link, Artifacts, checkProject, MERGED_LOOKED_AT, clean as cleanUp, compare, diskUsed, durationMs, Engine, formatCheck, formatMetric, gateLimitMs, GROUPS, healthLine, loadDefinitions, lockPath, LocalExecutor, migrateTickets,
+  acquire, addLinks, answerWaiting, diagnose, diagnosisLines, LINKS_RUN, openLinks, removeLinks, UNDER_WAY_NOTE, underWay, type Link, Artifacts, checkProject, MERGED_LOOKED_AT, clean as cleanUp, compare, diskUsed, durationMs, Engine, formatCheck, formatMetric, gateLimitMs, GROUPS, healthLine, loadDefinitions, lockPath, LocalExecutor, migrateTickets,
   DEFAULT_CONCURRENCY, parseAllowHost, parseSince, parseTicket, queue, readHealth, type TokenHealth, replay, repoPath, Scheduler, SqliteJournal, standing, stats, byEitherName, dropEnv, factoryHolder, namedEnv, namedFolder, validate, ValidationError, VERSION, workflowOf, writeHealth,
   type Executor, type Group, type PollHealth, type Project, type Workflow,
 } from "@conveyor/kernel";
@@ -314,6 +314,7 @@ async function drain(conveyor: Engine, only?: string[]): Promise<number> {
   for (const [runId, state] of states) {
     const run = (await conveyor.store.run(runId))!;
     console.log(`${runId}  ${run.ticket}  ${run.workflow}  ${state}${run.reason ? `  ${run.reason}` : ""}`);
+    if (state === "failed" || state === "needs_person") await printDiagnosis(conveyor, runId);
     if (state === "failed" || state === "needs_person") console.log(`  goes on with: convey retry ${runId}`);
     if (state === "needs_person") await printStopped(conveyor, runId);
     if (state === "delivered") {
@@ -327,6 +328,12 @@ async function drain(conveyor: Engine, only?: string[]): Promise<number> {
   return [...states.values()].every((s) => s === "delivered" || s === "waiting" || s === "parked") ? 0 : 1;
 }
 
+
+/** Why a run that failed or needs a person stopped, and what to do about it, as the comments and tools say it. */
+async function printDiagnosis(conveyor: Engine, runId: string): Promise<void> {
+  const found = diagnose(await conveyor.store.events(runId));
+  if (found) console.log(diagnosisLines(found, "plain").join("\n"));
+}
 
 /** What a run that needs a person stopped on: the failed gates with their output, or the blocking findings. */
 async function printStopped(conveyor: Engine, runId: string): Promise<void> {
@@ -1129,8 +1136,10 @@ async function main(): Promise<number> {
     }
     case "cancel": {
       if (!first) throw new Error("cancel takes a run id");
-      const state = await engine().cancel(first);
+      const conveyor = engine();
+      const state = await conveyor.cancel(first);
       console.log(state === "running" ? `${first}: asked to stop` : `${first}: ${state}`);
+      if (state === "failed" || state === "needs_person") await printDiagnosis(conveyor, first);
       return 0;
     }
     default:
