@@ -263,6 +263,10 @@ export class GitLabTickets implements TicketSource {
     await post(this.#client, `/issues/${this.#number(id)}/notes`, body, key);
   }
 
+  async posted(id: string, key: string): Promise<boolean> {
+    return (await this.#client.list<Note>(`/issues/${this.#number(id)}/notes`)).some((n) => holdsMark(n.body ?? "", `comment: ${key}`));
+  }
+
   async comments(id: string): Promise<TicketComment[]> {
     const path = `/issues/${this.#number(id)}/notes`;
     return notesOf(this.#client, path, await this.#client.list<Note>(`${path}?sort=asc&order_by=created_at`));

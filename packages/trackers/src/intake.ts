@@ -12,6 +12,7 @@ import {
 import { meansCommand, parseCommand, readCommands, readTrusted, type Given } from "./commands.ts";
 import { branchName, captureText, isOwnEmail, madeUpData, madeUpText } from "./deliver.ts";
 import { postPictures, NO_PICTURES, type Posted } from "./pictures.ts";
+import { postSiteEvidence, siteRun } from "./site-evidence.ts";
 import { workflowFiles, workflowRefusal } from "./workflow-files.ts";
 import { sameTicket } from "./ticket-id.ts";
 import { GitLabTickets } from "./gitlab.ts";
@@ -740,7 +741,13 @@ export class Intake {
         await engine.store.append(run.runId, { type: "ticket.reported", payload: { state: run.state } });
         return;
       }
-      await tracker.source.comment(run.ticket, endText(run, events, tracker.forge.noun) + mention(project), key);
+      // A security update's end carries its proof, pictures included; nothing here changes whether it passed.
+      if (siteRun(events)) {
+        await postSiteEvidence({
+          source: tracker.source, upload: tracker.source.upload ? tracker.source : tracker.forge, ticket: run.ticket, run, events,
+          read: (artifact) => engine.artifacts.readBytes(run.runId, artifact), key, noun: tracker.forge.noun ?? "pull request", mention: mention(project),
+        });
+      } else await tracker.source.comment(run.ticket, endText(run, events, tracker.forge.noun) + mention(project), key);
       const end = run.state === "delivered" ? LABELS.review : run.state === "cancelled" && !refusedPlan(events) ? null : LABELS.needsPerson;
       await tracker.source.setLabels(run.ticket, {
         add: end && !hasEitherName(found.ticket.labels, end) ? [end] : [],
@@ -1217,22 +1224,26 @@ function verdictLines(events: Event[]): string[] {
     .map((l) => unpath(redact(l)));
 }
 
-/** The comment a run's end leaves on its ticket. The diagnosis takes local paths and secrets out of errors of the engine. */
-export function endText(run: RunRow, events: Event[], noun: string = "pull request"): string {
+/**
+ * The comment a run's end leaves on its ticket. The diagnosis takes local paths and secrets out of errors of the engine.
+ * `evidence`, a security update's proof, goes under the headline in place of the failing pages alone.
+ */
+export function endText(run: RunRow, events: Event[], noun: string = "pull request", evidence?: string[]): string {
   const steps = history(events);
   const delivery = events.findLast((e) => e.type === "step.finished" && e.payload.kind === "deliver" && e.payload.status === "succeeded");
   const refused = refusedPlan(events);
   const stop = run.state === "needs_person" || run.state === "failed" ? stoppedText(events) : { lines: [], agents: [] };
+  const proof = evidence ? ["", ...evidence] : [];
   const lines = run.state === "delivered" && !delivery && nothingToUpdate(events) ? [NOTHING_TO_UPDATE] :
     run.state === "cancelled" && refused ? [
       "Conveyor stopped before building: the plan changes workflow files that Conveyor cannot push. Nothing was delivered.", "",
       `- Files: ${refused.files.map((f) => `\`${f}\``).join(", ")}`, `- ${refused.why}`,
       "- Make that change by hand. For the rest, say in the ticket to leave those files unchanged and label it again.",
     ]
-    : run.state === "delivered" ? [`Conveyor opened a ${noun}: ${(delivery?.payload.output as { url: string } | undefined)?.url ?? "none"}`]
-    : run.state === "cancelled" ? ["Conveyor cancelled this run. Nothing was delivered."]
-    : run.state === "needs_person" ? ["Conveyor stopped and needs a person. Nothing was delivered.", ...verdictLines(events), ...stop.lines]
-    : ["Conveyor's run failed. Nothing was delivered.", ...stop.lines];
+    : run.state === "delivered" ? [`Conveyor opened a ${noun}: ${(delivery?.payload.output as { url: string } | undefined)?.url ?? "none"}`, ...proof]
+    : run.state === "cancelled" ? ["Conveyor cancelled this run. Nothing was delivered.", ...proof]
+    : run.state === "needs_person" ? ["Conveyor stopped and needs a person. Nothing was delivered.", ...(evidence ? proof : verdictLines(events)), ...stop.lines]
+    : ["Conveyor's run failed. Nothing was delivered.", ...proof, ...stop.lines];
   return [
     ...lines,
     "",
