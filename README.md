@@ -42,7 +42,7 @@ npm run convey -- cancel <run>
 npm run convey -- retry <run> [--from <step>]
 npm run convey -- serve --daily-cap 40   # no new run once the last 24 hours cost $40 at list price
 npm run convey -- replay <run> --definitions <commit>
-npm run convey -- stats --by workflow,step --compare <commit> <commit>
+npm run convey -- stats --by workflow,step --compare <version> <version>   # commits, or a plain folder's saved ids
 npm run convey -- stats --run <run> --by step
 npm run convey -- bench list
 npm run convey -- bench run [--definitions <commit>] [--model <role>=<model>]... [--trials n] [--case id,id] [--yes] [--json]
@@ -132,7 +132,7 @@ The whole YAML form is in [docs/workflows-yaml.md](docs/workflows-yaml.md).
 
 ## The bench
 
-`stats --compare` sets two definitions commits side by side over whatever tickets each ran, so a difference proves little. `convey bench` runs the same fixed cases at each commit.
+`stats --compare` sets two definitions versions (commits, or a plain folder's saved ids) side by side over whatever tickets each ran, so a difference proves little. `convey bench` runs the same fixed cases at each commit.
 
 A case is a folder, `factory/bench/<case>/`:
 
@@ -477,7 +477,7 @@ Its id, `folder-<sha256>`, covers the files the loader reads: not dotfiles or do
 
 `mcp lock` writes `mcp.lock.json`, and `project setup` writes `projects/<id>.ts` and `workflows/<id>/`, at the folder's top, with nothing to commit. The bench takes a plain folder and `--definitions <saved id>`, saves the version it ran under `<data>/factories/`, and reads its cases, the role suite and the review set from Conveyor's own `factory/bench/` and labelled diffs, so `bench pin` and `bench real-starts` write there too.
 
-`stats --compare`, the MCP server, Ask, the web page and the service do not take a plain folder yet.
+`stats --compare`, the MCP server's tools that take `commit`, Ask and the web page accept saved ids and show them as `folder-` and 12 hex. Comparing two saved versions lists the files that differ, and the web page numbers them by when each was first saved (by its first run when it is not saved). Ask and the web page read a plain folder's current version from its files, never from git. Only the service does not take a plain folder yet.
 
 `packages/kernel/test/fixtures/factory` is a working example with two projects and three workflows.
 

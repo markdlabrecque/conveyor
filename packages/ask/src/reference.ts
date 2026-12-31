@@ -2,14 +2,14 @@
 import { readFile } from "node:fs/promises";
 import {
   bothNames, byEitherName,
-  compare, DEFAULT_LIMITS, formatMetric, git, loadDefinitions, parseSince, stats, workflowOf, workflowsOf, workflowTitle,
+  compare, DEFAULT_LIMITS, factoryVersion, formatMetric, isVersionId, loadDefinitions, parseSince, shortVersion, stats, workflowOf, workflowsOf, workflowTitle,
   type Definitions, type Group, type Workflow,
 } from "@conveyor/kernel";
 import { brief } from "./page.ts";
 import { chatSpending } from "./runs.ts";
 import type { Source } from "./source.ts";
 
-const heading = (group: { [key: string]: string }) => Object.entries(group).map(([k, v]) => `${k}=${k === "commit" ? v.slice(0, 12) : v}`).join(" ") || "all runs";
+const heading = (group: { [key: string]: string }) => Object.entries(group).map(([k, v]) => `${k}=${k === "commit" ? shortVersion(v) : v}`).join(" ") || "all runs";
 
 export interface MetricArgs { by?: Group[]; since?: string; project?: string; workflow?: string; run?: string; compare?: [string, string] }
 
@@ -22,8 +22,9 @@ export async function metrics(source: Source, args: MetricArgs): Promise<string>
   };
   const lines: string[] = [];
   if (args.compare) {
-    const result = await compare(source.store, args.compare[0], args.compare[1], args.by, filter);
-    lines.push(`Metrics as convey stats --compare gives them. A = ${result.a.slice(0, 12)}, B = ${result.b.slice(0, 12)}. costUsd, tokens and times are means per run or step execution, never totals.`);
+    const result = await compare(source.store, args.compare[0], args.compare[1], args.by, filter, { root: source.root, data: source.dataDir });
+    lines.push(`Metrics as convey stats --compare gives them. A = ${shortVersion(result.a)}, B = ${shortVersion(result.b)}. costUsd, tokens and times are means per run or step execution, never totals.`);
+    if (result.files) lines.push(`Files that differ between A and B: ${result.files.join(", ") || "none"}.`);
     const since = filter.since ?? -Infinity;
     const tickets = (commit: string) => source.store.runs().then((runs) => new Set(runs
       .filter((r) => (r.definitions ?? "unpinned") === commit && r.createdAt >= since && (!filter.run || r.runId === filter.run)
@@ -70,12 +71,12 @@ export async function guide({ section }: { section?: string }): Promise<string> 
 
 const cache = new Map<string, Definitions>();
 
-/** The definitions of the factory's last commit, never of a commit a caller names. */
-async function committed(root: string): Promise<{ definitions: Definitions; commit: string }> {
-  const head = (await git(root, "rev-parse", "HEAD")).trim();
+/** The definitions of the factory's last commit, or of a plain folder as it is now; never of a version a caller names. */
+async function committed(root: string, data: string): Promise<{ definitions: Definitions; commit: string }> {
+  const head = await factoryVersion(root);
   const key = `${root} ${head}`;
   let definitions = cache.get(key);
-  if (!definitions) cache.set(key, definitions = (await loadDefinitions(root, { commit: head })).definitions);
+  if (!definitions) cache.set(key, definitions = (await loadDefinitions(root, { commit: head, data })).definitions);
   return { definitions, commit: head };
 }
 
@@ -84,7 +85,7 @@ const stepsOf = (workflow: Workflow) => Object.entries(workflow.steps)
   .map(([id, step]) => `${id} (${step.kind}${step.kind === "agent" ? ` ${step.agent.name}` : ""}${step.timeout ? `, ${step.timeout}` : ""})`).join(", ");
 
 export async function settings(source: Source, { project }: { project?: string }): Promise<string> {
-  const { definitions, commit } = await committed(source.root);
+  const { definitions, commit } = await committed(source.root, source.dataDir);
   const projects = sorted(definitions.projects);
   const found = project ? byEitherName(definitions.projects, project) : undefined;
   if (project && !found) {
@@ -95,7 +96,7 @@ export async function settings(source: Source, { project }: { project?: string }
   const agents = sorted(definitions.agents);
   const chat = await source.chat?.();
   const lines = [
-    `Settings committed at ${commit.slice(0, 12)}.${source.dailyCapUsd === undefined ? "" : ` Daily cap of the runs: $${source.dailyCapUsd}.`}${project ? "" : " Call settings with project for one project's gate commands."}`,
+    `${isVersionId(commit) ? `Settings of the plain factory folder as it is now, version ${shortVersion(commit)}` : `Settings committed at ${shortVersion(commit)}`}.${source.dailyCapUsd === undefined ? "" : ` Daily cap of the runs: $${source.dailyCapUsd}.`}${project ? "" : " Call settings with project for one project's gate commands."}`,
     ...definitions.loadErrors.map((e) => `load error: ${brief(e, 300)}`),
     ...(chat ? ["", "chat (the Ask panel)", `model ${chat.model}, at most ${chat.turns} turns, $${chat.usd} and ${chat.minutes} minutes a question`, chatSpending(chat)] : []),
     "", "projects",

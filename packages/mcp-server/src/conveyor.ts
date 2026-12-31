@@ -5,7 +5,7 @@ import { Scheduler, type Definitions, type Engine } from "@conveyor/kernel";
 
 export interface Options {
   engine: Engine;
-  /** The git repository holding factory/. */
+  /** The git repository holding factory/, or a plain factory folder. */
   root: string;
   /** Runs at once. */
   concurrency?: number;

@@ -1,12 +1,14 @@
 // Intent: CNV-162 - a plain factory folder, not a git repository, validates and runs; each run saves the version it
 // used, so the run replays against that version after the folder has changed. `convey clean` keeps saved versions.
+// CNV-168 - two saved versions are compared like commits: the files that differ, and the order in which they were first saved.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { clean as cleanUp, SqliteJournal } from "@conveyor/kernel";
+import { setTimeout as delay } from "node:timers/promises";
+import { clean as cleanUp, factoryVersion, folderId, loadDefinitions, saveVersion, SqliteJournal, versionFiles, versionSavedAt } from "@conveyor/kernel";
 import { clean, runsIn, sandbox } from "./support.ts";
 
 const CLI = fileURLToPath(new URL("../../cli/src/conveyor.ts", import.meta.url));
@@ -58,4 +60,30 @@ test("a plain folder validates, runs, saves its version and replays it after an 
   await store.close();
   assert.deepEqual(done.artifacts, [run!.id]);
   assert.ok(existsSync(join(box.data, "factories", id)), "clean keeps saved versions");
+});
+
+test("two saved versions list the files that differ, in path order, and the first saved is the older", async () => {
+  const box = sandbox();
+  const plain = join(box.base, "plain");
+  cpSync(fileURLToPath(new URL("fixtures/factory", import.meta.url)), plain, { recursive: true });
+  const older = await loadDefinitions(plain);
+  await saveVersion(box.data, older);
+  await delay(20);
+  writeFileSync(join(plain, "agents/notes.md"), "Notes.\n");
+  writeFileSync(join(plain, "agents/planner.md"), readFileSync(join(plain, "agents/planner.md"), "utf8") + "Be brief.\n");
+  rmSync(join(plain, "workflows/docs-change.ts"));
+  const newer = await loadDefinitions(plain);
+  await saveVersion(box.data, newer);
+  const [a, b] = [older.commit!, newer.commit!];
+
+  assert.deepEqual(await versionFiles(box.data, a, b), ["agents/notes.md", "agents/planner.md", "workflows/docs-change.ts"]);
+  assert.deepEqual(await versionFiles(box.data, a.slice(0, 20), b, plain), ["agents/notes.md", "agents/planner.md", "workflows/docs-change.ts"]);
+  assert.deepEqual(await versionFiles(box.data, b, b), []);
+  const [savedA, savedB] = [await versionSavedAt(box.data, a), await versionSavedAt(box.data, b)];
+  assert.ok(savedA !== null && savedB !== null && savedA < savedB, `${savedA} < ${savedB}`);
+  assert.equal(await versionSavedAt(box.data, `folder-${"f".repeat(64)}`), null);
+  assert.equal(await versionSavedAt(box.data, "../factories"), null);
+  assert.ok(!existsSync(join(plain, ".git")));
+  assert.equal(await factoryVersion(plain), b);
+  assert.equal(b, folderId(newer.files!));
 });

@@ -12,7 +12,7 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import {
   bothNames,
-  Artifacts, diagnose, formatMetric, healthLine, loadDefinitions, pageOrigin, queue, readHealth, revParse, runFigures, runKind, SqliteJournal, standing, stats, ticketMatches,
+  Artifacts, diagnose, factoryVersion, formatMetric, healthLine, isVersionId, loadDefinitions, pageOrigin, queue, readHealth, runFigures, runKind, SqliteJournal, standing, stats, ticketMatches, versionFiles, versionSavedAt,
   type Bundle, type Manifest, type RunRow,
 } from "@conveyor/kernel";
 import { APPLE_TOUCH_ICON } from "./icon.ts";
@@ -131,18 +131,26 @@ async function commitLine(factory: string | undefined, id: string) {
   return line;
 }
 
-/** The definitions commits that have runs, numbered oldest first by commit time, or by first run when git does not know one. */
-async function versions(runs: RunRow[], factory: string | undefined) {
+/**
+ * The definitions versions that have runs, numbered oldest first: a commit by its commit time, a plain folder's saved
+ * version by when it was first saved, and either by its first run when that is not known.
+ */
+async function versions(runs: RunRow[], factory: string | undefined, dataDir: string) {
   const found = await Promise.all([...Map.groupBy(runs, commitOf)].map(async ([id, ran]) => {
+    const first = Math.min(...ran.map((r) => r.createdAt));
+    if (isVersionId(id)) return { id, at: await versionSavedAt(dataDir, id) ?? first, subject: null };
     const line = await commitLine(factory, id);
     const [seconds, ...subject] = line?.split("\t") ?? [];
-    return { id, at: seconds ? Number(seconds) * 1000 : Math.min(...ran.map((r) => r.createdAt)), subject: line ? subject.join("\t") : null };
+    return { id, at: seconds ? Number(seconds) * 1000 : first, subject: line ? subject.join("\t") : null };
   }));
   return found.sort((x, y) => x.at - y.at).map((version, index) => ({ ...version, number: index + 1 }));
 }
 
-/** What the commits between two versions say they did, and which of the factory's own files differ. */
-async function changes(factory: string | undefined, older: string, newer: string) {
+/** What the commits between two versions say they did, and which of the factory's own files differ. Saved versions have no commits. */
+async function changes(factory: string | undefined, dataDir: string, older: string, newer: string) {
+  if (older !== newer && isVersionId(older) && isVersionId(newer)) {
+    return { commits: null, files: await versionFiles(dataDir, older, newer, factory).catch(() => null) };
+  }
   if (older === newer || !isCommit(older) || !isCommit(newer)) return { commits: null, files: null };
   return {
     commits: await gitLines(factory, ["log", "--format=%s", `${older}..${newer}`, "--"]),
@@ -153,7 +161,7 @@ async function changes(factory: string | undefined, older: string, newer: string
 interface Asked { project: string | null; kind: string; older: string | null; newer: string | null }
 
 /** Every number here is counted by the kernel, as `convey stats` counts it, over the runs the filters leave. */
-async function metrics(store: SqliteJournal, factory: string | undefined, asked: Asked) {
+async function metrics(store: SqliteJournal, factory: string | undefined, dataDir: string, asked: Asked) {
   const all = await store.runs();
   const projects = [...new Set(all.map((r) => r.project))].sort();
   // No project chosen, or one with no runs: the page shows its picker, so nothing is counted.
@@ -161,7 +169,7 @@ async function metrics(store: SqliteJournal, factory: string | undefined, asked:
     return { total: all.length, projects, project: null };
   }
   const project: string = asked.project;
-  const known = await versions(all, factory);
+  const known = await versions(all, factory, dataDir);
   const pick = (given: string | null, fallback: number) => {
     if (given === null) return known.at(fallback)?.id ?? known.at(-1)?.id ?? null;
     if (!known.some((v) => v.id === given)) throw new BadRequest(`no runs at definitions commit "${given}"`);
@@ -184,7 +192,7 @@ async function metrics(store: SqliteJournal, factory: string | undefined, asked:
     metrics: await over(where),
     steps: (await stats(store, ["workflow", "step"], { where })).steps
       .map((row) => ({ workflow: row.group.workflow!, step: row.group.step!, metrics: cells(STEP_METRICS, row.metrics) })),
-    compare: { older: await side(older), newer: await side(newer), ...(await changes(factory, older!, newer!)) },
+    compare: { older: await side(older), newer: await side(newer), ...(await changes(factory, dataDir, older!, newer!)) },
   };
 }
 
@@ -250,11 +258,11 @@ export function viewHandler(options: ViewOptions) {
     return read;
   };
 
-  // Loading runs the factory's files, so the list is kept until the factory's HEAD moves.
+  // Loading runs the factory's files, so the list is kept until the factory's HEAD, or a plain folder's files, change.
   let listed: { commit: string; list: Promise<WorkflowList> } | undefined;
   const workflows = async (factory: string) => {
-    const commit = await revParse(factory, "HEAD");
-    if (listed?.commit !== commit) listed = { commit, list: loadDefinitions(factory, { commit }).then((loaded) => workflowList(loaded.definitions)) };
+    const commit = await factoryVersion(factory);
+    if (listed?.commit !== commit) listed = { commit, list: loadDefinitions(factory, { commit, data: dataDir }).then((loaded) => workflowList(loaded.definitions)) };
     const mine = listed;
     return mine.list.catch((error) => {
       if (listed === mine) listed = undefined;
@@ -286,7 +294,7 @@ export function viewHandler(options: ViewOptions) {
     }
     if (url.pathname === "/api/metrics") {
       const asked = url.searchParams;
-      return open ? metrics(open, options.factory, {
+      return open ? metrics(open, options.factory, dataDir, {
         project: asked.get("project"), kind: asked.get("kind") === "revision" ? "revision" : "new",
         older: asked.get("older"), newer: asked.get("newer"),
       }) : { total: 0 };

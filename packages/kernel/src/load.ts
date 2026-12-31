@@ -1,7 +1,7 @@
 // Loads factory/ at one git commit, or a plain factory folder by its content id, into plain data. The files are TypeScript and
 // run once, here; nothing they export keeps a function. A workflow may also be YAML, which is data and runs no code.
 import { createHash, randomBytes } from "node:crypto";
-import { cp, lstat, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { dirname, join, resolve, sep } from "node:path";
@@ -92,11 +92,11 @@ async function writeFiles(dir: string, files: Map<string, Buffer>): Promise<void
   }
 }
 
-/** A saved version, or the current plain folder, whose id starts with `prefix`. */
-async function findVersion(root: string, prefix: string, data?: string): Promise<{ commit: string; files: Map<string, Buffer> }> {
+/** A saved version, or the current plain folder when `root` is one, whose id starts with `prefix`. */
+async function findVersion(root: string | undefined, prefix: string, data?: string): Promise<{ commit: string; files: Map<string, Buffer> }> {
   const ids = new Set(data ? (await readdir(versionsFolder(data)).catch(() => [] as string[])).filter((n) => VERSION_ID.test(n) && n.startsWith(prefix)) : []);
   let current: { commit: string; files: Map<string, Buffer> } | undefined;
-  if (isPlainFactory(root)) {
+  if (root && isPlainFactory(root)) {
     const files = await readPlain(root);
     const id = folderId(files);
     if (id.startsWith(prefix)) ids.add(id), current = { commit: id, files };
@@ -108,6 +108,30 @@ async function findVersion(root: string, prefix: string, data?: string): Promise
   const files = await readPlain(join(versionsFolder(data!), id));
   if (folderId(files) !== id) throw new Error(`saved factory version ${id} does not match its id`);
   return { commit: id, files };
+}
+
+/** A saved plain folder version's id, or a start of one, as against a commit. */
+export const isVersionId = (id: string): boolean => id.startsWith(FOLDER);
+
+/** The factory's current version: a plain folder's content id, read without git, or the commit at HEAD. */
+export async function factoryVersion(root: string): Promise<string> {
+  return isPlainFactory(root) ? folderId(await readPlain(root)) : revParse(root, "HEAD");
+}
+
+/** When a saved version was first saved, or null when it is not saved. A saved version is never written again. */
+export async function versionSavedAt(dataDir: string, id: string): Promise<number | null> {
+  if (!VERSION_ID.test(id)) return null;
+  return stat(join(versionsFolder(dataDir), id)).then((s) => s.isDirectory() ? s.mtimeMs : null, () => null);
+}
+
+/** The paths, in path order, added, removed or changed between two saved versions (or the current plain folder). */
+export async function versionFiles(dataDir: string, a: string, b: string, root?: string): Promise<string[]> {
+  const [older, newer] = [(await findVersion(root, a, dataDir)).files, (await findVersion(root, b, dataDir)).files];
+  return [...new Set([...older.keys(), ...newer.keys()])].sort()
+    .filter((path) => {
+      const [x, y] = [older.get(path), newer.get(path)];
+      return !x || !y || !x.equals(y);
+    });
 }
 
 let hooked = false;

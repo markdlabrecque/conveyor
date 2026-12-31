@@ -3,7 +3,7 @@
 // the journal, the run's artifacts and health.json.
 import {
   bothNames, diagnose, diagnosisLines,
-  healthLine, outcomeOf, parseSince, PLAN_STEPS, queue, readHealth, redact, runTotal, standing, ticketMatches,
+  healthLine, outcomeOf, parseSince, PLAN_STEPS, queue, readHealth, redact, runTotal, shortVersion, standing, ticketMatches,
   type Event, type OpenGate, type RunRow, type StepRow,
 } from "@conveyor/kernel";
 import { brief } from "./page.ts";
@@ -171,7 +171,7 @@ export async function runStory(source: Source, args: RunKey): Promise<string> {
   const retries = events.filter((e) => e.type === "run.retried").length;
   const lines = [
     `${run.runId}: ${run.project} ${run.ticket}, ${brief(titleOf(events), 150)}`,
-    `workflow ${run.workflow}, definitions ${run.definitions?.slice(0, 12) ?? "unpinned"}`,
+    `workflow ${run.workflow}, definitions ${(run.definitions ? shortVersion(run.definitions) : "unpinned")}`,
     `state ${run.state}${run.reason ? `: ${brief(run.reason, 300)}` : ""}`,
     ...diagnosed(events),
     `started ${time(run.createdAt)}, ${run.finishedAt === null ? "not finished" : `finished ${time(run.finishedAt)} after ${span(run.finishedAt - run.createdAt)}`}`,

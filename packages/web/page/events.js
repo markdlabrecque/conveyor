@@ -47,7 +47,7 @@ const ticketOf = (r) => `${r.project} ${r.ticket}`;
 const lengthOf = (r, now) => (r.finishedAt ?? now) - r.createdAt;
 const waitOf = (rs) => rs.flatMap((r) => r.spans).filter((g) => g.kind === "wait").reduce((n, g) => n + g.to - g.from, 0);
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
-const short = (commit) => (commit === null || commit === "unpinned" ? "unpinned" : commit.slice(0, 12));
+const short = (commit) => (commit === null || commit === "unpinned" ? "unpinned" : commit.slice(0, commit.startsWith("folder-") ? 19 : 12));
 const format = (options) => (ms) => new Intl.DateTimeFormat(undefined, options).format(ms);
 const time = format({ hour: "2-digit", minute: "2-digit" }), exact = format({ day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 const dayName = format({ weekday: "long", day: "numeric", month: "long" }), weekday = format({ weekday: "short" }), dayShort = format({ day: "numeric", month: "short" });
