@@ -6,9 +6,10 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { loadDefinitions, MODEL_ID, type AgentBackend, type Definitions, type Executor } from "@conveyor/kernel";
+import { MODEL_ID, shortVersion, type AgentBackend, type Definitions, type Executor } from "@conveyor/kernel";
 import type { BenchCase } from "./cases.ts";
 import { loadCases } from "./cases.ts";
+import { benchDefinitions, benchHome } from "./factory.ts";
 import { compareBench, type Side } from "./compare.ts";
 import { caseWorkflow, ceiling } from "./cost.ts";
 import { rolesOf, variantKey, withModels, type ModelOverrides } from "./models.ts";
@@ -52,7 +53,7 @@ export function checkSuite(suite: RoleSuite): RoleSuite {
   return suite;
 }
 
-export const suitePath = (root: string) => join(root, "factory", "bench", "roles.ts");
+export const suitePath = (root: string) => join(benchHome(root), "factory", "bench", "roles.ts");
 
 export async function loadSuite(root: string): Promise<RoleSuite> {
   const path = suitePath(root);
@@ -217,6 +218,8 @@ export interface RoleBenchOptions {
   scratch?: string;
   suite: RoleSuite;
   definitions?: string;
+  /** The folder whose factories/ holds saved plain folder versions, for `definitions` and for saving the version run. */
+  versions?: string;
   round?: number;
   /** Overrides the suite's cap for this run. */
   stopAtUsd?: number;
@@ -247,8 +250,8 @@ function missingMinutes(definitions: Definitions, saved: TrialResult[], cases: B
 }
 
 /** What a run would do, without running: each role's one-role trials still to run, the whole runs still missing, and the most agent minutes they could take. */
-export async function planRoleBench(options: Pick<RoleBenchOptions, "factory" | "data" | "suite" | "definitions" | "round">) {
-  const loaded = await loadDefinitions(options.factory, options.definitions ? { commit: options.definitions } : {});
+export async function planRoleBench(options: Pick<RoleBenchOptions, "factory" | "data" | "suite" | "definitions" | "versions" | "round">) {
+  const loaded = await benchDefinitions(options);
   if (!loaded.commit) throw new Error("a role bench needs definitions at a commit; the results are kept under it");
   const commit = loaded.commit;
   const { suite } = options;
@@ -268,7 +271,7 @@ export async function planRoleBench(options: Pick<RoleBenchOptions, "factory" | 
     if (!own.length) continue;
     const models = [];
     for (const model of [suite.baseline, suite.swapTo]) {
-      const plan = await planRole({ factory: options.factory, data: options.data, role, model, definitions: loaded.commit, trials: suite.trials });
+      const plan = await planRole({ factory: options.factory, data: options.data, role, model, definitions: loaded.commit, ...(options.versions && { versions: options.versions }), trials: suite.trials });
       models.push({ model, starts: plan.starts, minutes: plan.minutes });
     }
     oneRole.push({ role, starts: own.map((s) => s.id), models, minutes: models.reduce((t, m) => t + m.minutes, 0) });
@@ -305,7 +308,7 @@ export async function runRoleBench(options: RoleBenchOptions): Promise<RoleRepor
     const have = counted(await savedResults(data), chosen, key, suite.trials);
     if (!mayStart(chosen.some((c) => have.filter((r) => r.case === c.id).length < suite.trials))) return;
     await runBench({
-      factory: options.factory, data, ...(options.scratch && { scratch: options.scratch }), trials: suite.trials, fill: true, definitions: plan.commit, models, cases: caseIds, agent: options.agent,
+      factory: options.factory, data, ...(options.scratch && { scratch: options.scratch }), trials: suite.trials, fill: true, definitions: plan.commit, ...(options.versions && { versions: options.versions }), models, cases: caseIds, agent: options.agent,
       ...(options.executor && { executor: options.executor }), ...(options.warn && { warn: options.warn }), stopAtUsd: room(),
       onStop: () => { stopped = true; },
       onHalt: () => { stopped = true; },
@@ -319,7 +322,7 @@ export async function runRoleBench(options: RoleBenchOptions): Promise<RoleRepor
     for (const m of r.models) {
       if (!mayStart(m.starts.some((s) => s.missing > 0))) continue;
       const ran = await runRole({
-        factory: options.factory, data, ...(options.scratch && { scratch: options.scratch }), role: r.role, model: m.model, definitions: plan.commit, trials: suite.trials, agent: options.agent,
+        factory: options.factory, data, ...(options.scratch && { scratch: options.scratch }), role: r.role, model: m.model, definitions: plan.commit, ...(options.versions && { versions: options.versions }), trials: suite.trials, agent: options.agent,
         ...(options.executor && { executor: options.executor }), ...(options.warn && { warn: options.warn }), stopAtUsd: room(),
         onTrial: (t) => { spent += t.costUsd; options.onRoleTrial?.(t); },
         onVoid: (v) => { spent += v.costUsd; options.onRoleVoid?.(v); },
@@ -405,7 +408,7 @@ export async function runRoleBench(options: RoleBenchOptions): Promise<RoleRepor
 export function formatRolePlan(plan: Awaited<ReturnType<typeof planRoleBench>>, suite: RoleSuite, capUsd: number): string {
   const toRun = (r: (typeof plan.oneRole)[number]) => r.models.reduce((t, m) => t + m.starts.reduce((n, s) => n + s.missing, 0), 0);
   return [
-    `definitions ${plan.commit.slice(0, 12)}; baseline ${suite.baseline}, swaps to ${suite.swapTo}, ${suite.trials} trials a start; each role alone on the one-role harness, and the rounds of whole-run swaps beside them`,
+    `definitions ${shortVersion(plan.commit)}; baseline ${suite.baseline}, swaps to ${suite.swapTo}, ${suite.trials} trials a start; each role alone on the one-role harness, and the rounds of whole-run swaps beside them`,
     ...plan.oneRole.map((r) => `${r.role.padEnd(12)} ${r.starts.length} start${r.starts.length === 1 ? "" : "s"}, ${toRun(r)} trials to run, up to ${r.minutes} agent minutes`),
     ...plan.noStart.map((r) => `${r.padEnd(12)} no start yet, measured by its whole-run round`),
     `rounds baseline: ${plan.baselineCases.length} cases, up to ${plan.baselineMinutes} agent minutes still missing`,
@@ -419,7 +422,7 @@ const usd = (v: number | null) => (v === null ? "-" : `$${v.toFixed(2)}`);
 const secs = (v: number | null) => (v === null ? "-" : `${v.toFixed(0)}s`);
 
 export function formatRoleReport(report: RoleReport): string {
-  const lines = [`definitions ${report.definitions.slice(0, 12)}; baseline ${report.suite.baseline}, swapped to ${report.suite.swapTo}, ${report.suite.trials} trials; one-role scores with the rounds of whole runs beside them`, ""];
+  const lines = [`definitions ${shortVersion(report.definitions)}; baseline ${report.suite.baseline}, swapped to ${report.suite.swapTo}, ${report.suite.trials} trials; one-role scores with the rounds of whole runs beside them`, ""];
   for (const v of report.verdicts) {
     lines.push(`${v.role.padEnd(12)} ${v.verdict.toUpperCase()}  (from ${v.basis === "one-role" ? "the one-role scores" : "the whole-run round; no start measures it yet"})`);
     if (v.oneRole?.baseline && v.oneRole.swapped) {

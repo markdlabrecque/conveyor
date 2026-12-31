@@ -4,15 +4,16 @@
 // small server kept here and one published server - and its rules: a version
 // pin, `convey mcp lock`, and the lock file's hash in the run manifest.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { hashOf, loadDefinitions, SqliteJournal, type McpServer } from "@conveyor/kernel";
 import { McpSteps } from "@conveyor/mcp-steps";
-import { commitAll, runsIn, sandbox, write, type Sandbox } from "../../kernel/test/support.ts";
+import { clean, commitAll, runsIn, sandbox, write, type Sandbox } from "../../kernel/test/support.ts";
 
 const TRACKER = fileURLToPath(new URL("tracker-server.ts", import.meta.url));
 /** The published reference server, pinned in this package.json. It reports 2.0.0 itself. */
@@ -196,4 +197,24 @@ test("a server is reached by url", async (t) => {
   });
   lockAndCommit(box);
   assert.deepEqual((await run(box, "Say it")).finished[0]!.payload.output, { text: "Echo: GR-1" });
+});
+
+test("mcp lock writes mcp.lock.json at the top of a plain factory folder, with nothing to commit", (t) => {
+  const tmp = mkdtempSync(join(tmpdir(), "mcp-plain-"));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const plain = join(tmp, "plain");
+  mkdirSync(plain);
+  writeFileSync(join(plain, "mcp.ts"), registry(tracker()));
+  const cli = (...args: string[]) => spawnSync(process.execPath, [fileURLToPath(new URL("../../cli/src/conveyor.ts", import.meta.url)), ...args,
+    "--factory", plain, "--data", join(tmp, "data")], { encoding: "utf8", env: { ...clean(), CONVEYOR_HOME: "" }, timeout: 60_000 });
+  const locked = cli("mcp", "lock");
+  assert.equal(locked.status, 0, locked.stderr);
+  const lockFile = JSON.parse(readFileSync(join(plain, "mcp.lock.json"), "utf8"));
+  assert.deepEqual(Object.keys(lockFile.servers.tracker.tools), ["close_issue", "triage"]);
+  assert.equal(existsSync(join(plain, "factory")), false);
+  assert.match(locked.stdout, /^mcp\.lock\.json: 2 tools of 1 servers$/m);
+  assert.doesNotMatch(locked.stdout + locked.stderr, /commit/);
+  const validated = cli("validate");
+  assert.equal(validated.status, 0, validated.stderr);
+  assert.match(validated.stdout, /^valid: .* at folder-[0-9a-f]{12}$/m);
 });

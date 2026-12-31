@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Json } from "@conveyor/kernel";
+import { benchHome } from "../factory.ts";
 import type { ReviewInput } from "./ask.ts";
 
 /** The five kinds the plan plants, and `bug` for a real fault that is none of them (a wrong result, an exposed secret). */
@@ -68,7 +69,7 @@ export function itemHash(item: ReviewItem, labels: Label[]): string {
   return createHash("sha256").update(stable({ ticket, diff, system, reworkMadeUp: reworkMadeUp ?? null, labels } as unknown as Json)).digest("hex");
 }
 
-export const reviewSetDir = (root: string) => join(root, "packages", "trackers", "test", "fixtures", "reviews", "labelled");
+export const reviewSetDir = (root: string) => join(benchHome(root), "packages", "trackers", "test", "fixtures", "reviews", "labelled");
 
 export interface ReviewSet {
   /** The items whose passes agree. */

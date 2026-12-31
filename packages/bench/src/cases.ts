@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join, relative } from "node:path";
+import { benchHome } from "./factory.ts";
 import { parseTicket, type BrowserSettings, type EndState, type GateCommand, type Ticket } from "@conveyor/kernel";
 
 /**
@@ -68,7 +69,7 @@ export interface BenchCase {
 export const HIDDEN_DIR = ".bench-hidden";
 const STATES = ["delivered", "needs_person", "failed", "cancelled"];
 
-export const benchDir = (factory: string) => join(factory, "factory", "bench");
+export const benchDir = (factory: string) => join(benchHome(factory), "factory", "bench");
 
 async function files(dir: string, top = true): Promise<string[]> {
   if (!existsSync(dir)) return [];

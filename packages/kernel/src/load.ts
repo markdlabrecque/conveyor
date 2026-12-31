@@ -34,6 +34,12 @@ export function isPlainFactory(root: string): boolean {
   return !existsSync(join(root, "factory")) && PARTS.some((part) => existsSync(join(root, part)));
 }
 
+/** Where the factory's files live: the folder itself when plain, its factory/ otherwise. */
+export const factoryFolder = (root: string): string => isPlainFactory(root) ? root : join(root, "factory");
+
+/** A version id short enough to print: `folder-` and 12 hex for a plain folder, 12 hex for a commit. */
+export const shortVersion = (id: string): string => id.slice(0, id.startsWith(FOLDER) ? 19 : 12);
+
 /** The files the loader reads, in path order: no dotfiles (.git, .conveyor), node_modules or the top bench/. */
 async function readPlain(folder: string): Promise<Map<string, Buffer>> {
   const dir = resolve(folder);

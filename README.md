@@ -475,7 +475,9 @@ A folder that is not a git repository can hold the factory too: `projects/`, `en
 
 Its id, `folder-<sha256>`, covers the files the loader reads: not dotfiles or dot folders (`.git`, `.conveyor`), `node_modules` or the top `bench/`. The same contents give the same id. An edit counts the next time definitions are loaded; nothing needs committing, `--dirty` has no effect, and runs count as pinned. When a run is created, the version it used is saved under `<data>/factories/<id>/`, and `--commit` (validate, run, export) and `replay --definitions` take that id or a unique start of it. `convey clean` never removes saved versions. Links and paths outside the folder are refused, as in git. Keep `--data` outside the folder or under a dotted name, or it becomes part of the id.
 
-`mcp lock`, `project setup`, the bench, `stats --compare`, the MCP server, Ask, the web page and the service do not take a plain folder yet.
+`mcp lock` writes `mcp.lock.json`, and `project setup` writes `projects/<id>.ts` and `workflows/<id>/`, at the folder's top, with nothing to commit. The bench takes a plain folder and `--definitions <saved id>`, saves the version it ran under `<data>/factories/`, and reads its cases, the role suite and the review set from Conveyor's own `factory/bench/` and labelled diffs, so `bench pin` and `bench real-starts` write there too.
+
+`stats --compare`, the MCP server, Ask, the web page and the service do not take a plain folder yet.
 
 `packages/kernel/test/fixtures/factory` is a working example with two projects and three workflows.
 
