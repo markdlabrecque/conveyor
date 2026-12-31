@@ -85,7 +85,7 @@ for (const kind of ["github", "gitlab"] as const) {
       await run.tick();
       assert.deepEqual(t.labels(), ["conveyor:needs-person"]);
       assert.equal(t.ours().length, 1);
-      assert.match(t.ours()[0]!.split("<details>")[0]!, /- stopped at "plan": too big for one change: about 1391 lines in 25 files, and one change may hold 1000 lines in 30 files\. Split off paste and drop\.\n- Split the ticket, or raise/);
+      assert.match(t.ours()[0]!.split("<details>")[0]!, /Nothing was delivered\.\n\n\*\*What happened\*\*\n\n- "plan" found the whole work too big for one change\.\n- It is about 1391 lines in 25 files, and one change may hold 1000 lines in 30 files\.\n\n\*\*Possible fix\*\*\n\n- Split the ticket into smaller tickets.*\n- Or raise the project's `maxLines` and `maxFiles`/);
     });
 
     // Intent: a plan that names packages the offline run cannot install "stops at planning and says which packages are missing".
@@ -95,7 +95,7 @@ for (const kind of ["github", "gitlab"] as const) {
       await run.tick();
       assert.deepEqual(t.labels(), ["conveyor:needs-person"]);
       assert.equal(t.ours().length, 1);
-      assert.match(t.ours()[0]!.split("<details>")[0]!, /- stopped at "plan": needs packages the run cannot install: @fontsource\/instrument-sans, @fontsource\/instrument-serif\n- Add them to the project's dependencies and lockfile, and label it again\./);
+      assert.match(t.ours()[0]!.split("<details>")[0]!, /\*\*What happened\*\*\n\n- "plan" found the change needs packages no lockfile holds: @fontsource\/instrument-sans, @fontsource\/instrument-serif\.\n.*\n\n\*\*Possible fix\*\*\n\n- Add those packages to the project's dependencies and lockfile on the target branch\./);
     });
 
     test("a plan's question waits for /convey answer, then goes on to approval", async () => {

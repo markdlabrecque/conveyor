@@ -182,7 +182,8 @@ test("a run that needs a person says why; labelling the issue again starts a new
   await watching.approve();
   await watching.tick();
   assert.deepEqual(issue.labels, ["conveyor:needs-person"]);
-  assert.match(issue.comments.at(-1)!.body, /- Failing gates: test/);
+  assert.match(issue.comments.at(-1)!.body, /Nothing was delivered\.\n\n\*\*What happened\*\*\n\n- "verify" stopped: the gate test still fails after 2 rounds of fixes\.\n\n\*\*Possible fix\*\*\n\n- Say more in the ticket/);
+  assert.match(issue.comments.at(-1)!.body, /<details>[^]*\nFailing gates: test\n/, "the detail is kept for agents");
 
   // A list that still shows the label just removed starts nothing.
   github.state.staleList = [7];

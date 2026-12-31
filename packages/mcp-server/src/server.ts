@@ -3,7 +3,7 @@
 import { fromJsonSchema, McpServer, ResourceNotFoundError, ResourceTemplate, type ServerContext } from "@modelcontextprotocol/server";
 import {
   addLinks, answerWaiting, bothNames, byEitherName, LINKS_RUN, openLinks, removeLinks, UNDER_WAY_NOTE, underWay,
-  compare, GROUPS, loadDefinitions, parseSince, parseTraceparent, standing, stats, validate, ValidationError, VERSION, workflowOf, workflowsOf, workflowTitle,
+  compare, diagnose, GROUPS, loadDefinitions, parseSince, parseTraceparent, standing, stats, validate, ValidationError, VERSION, workflowOf, workflowsOf, workflowTitle,
   type Definitions, type Group, type RunRow, type Ticket,
 } from "@conveyor/kernel";
 import { askTools } from "@conveyor/ask";
@@ -118,13 +118,15 @@ export function createServer({ engine, root, scheduler, check }: Conveyor): McpS
   );
 
   tool<{ run_id: string }>(
-    "run_get", "One run: its state, where it is, its pins, each step execution and any open gate.", object({ run_id: RUN_ID }, ["run_id"]), true,
+    "run_get", "One run: its state, where it is, its pins, each step execution and any open gate; a failed or needs_person run adds diagnosis (what, fix: lines).", object({ run_id: RUN_ID }, ["run_id"]), true,
     async ({ run_id }) => {
       const run = await existing(run_id);
       const steps = await engine.store.steps(run_id);
+      // Why a failed or needs_person run stopped and what to do, as the comments and the CLI say it.
+      const diagnosis = run.finishedAt ? diagnose(await engine.store.events(run_id)) : null;
       return {
         run, position: await position(run), manifest: await engine.manifest(run_id), steps,
-        gates: await openGates(run_id), resources: resources(run_id),
+        gates: await openGates(run_id), resources: resources(run_id), ...(diagnosis && { diagnosis }),
       };
     },
   );

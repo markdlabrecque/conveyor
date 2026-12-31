@@ -2,7 +2,7 @@
 // run did, one step of it, and the text it left behind. Everything is read from
 // the journal, the run's artifacts and health.json.
 import {
-  bothNames,
+  bothNames, diagnose, diagnosisLines,
   healthLine, outcomeOf, parseSince, PLAN_STEPS, queue, readHealth, redact, standing, ticketMatches,
   type Event, type OpenGate, type RunRow, type StepRow,
 } from "@conveyor/kernel";
@@ -100,9 +100,16 @@ export async function findRuns(source: Source, args: { project?: string; state?:
     lines.push(`${run.runId} ${run.project} ${run.ticket} ${run.state}${outcome ? ` (change ${outcome.state})` : ""}, ${time(run.createdAt)}, `
       + `${run.finishedAt === null ? "not finished" : span(run.finishedAt - run.createdAt)}, ${money(costOf(steps.filter((s) => s.runId === run.runId)))}: ${brief(titleOf(events), 80)}`
       + `${run.state === "delivered" || !run.reason ? "" : ` [${brief(run.reason, 120)}]`}`);
+    lines.push(...diagnosed(events));
   }
   return lines.join("\n");
 }
+
+/** Why a failed or needs_person run stopped and what to do, as plain lines; none for any other run. */
+const diagnosed = (events: Event[]): string[] => {
+  const found = diagnose(events);
+  return found ? diagnosisLines(found, "plain") : [];
+};
 
 /** A step's result in a few words. */
 function gist(payload: Payload): string {
@@ -165,6 +172,7 @@ export async function runStory(source: Source, args: RunKey): Promise<string> {
     `${run.runId}: ${run.project} ${run.ticket}, ${brief(titleOf(events), 150)}`,
     `workflow ${run.workflow}, definitions ${run.definitions?.slice(0, 12) ?? "unpinned"}`,
     `state ${run.state}${run.reason ? `: ${brief(run.reason, 300)}` : ""}`,
+    ...diagnosed(events),
     `started ${time(run.createdAt)}, ${run.finishedAt === null ? "not finished" : `finished ${time(run.finishedAt)} after ${span(run.finishedAt - run.createdAt)}`}`,
     `cost ${money(costOf(steps))} list price, ${sum(steps.map((s) => s.inputTokens))} input and ${sum(steps.map((s) => s.outputTokens))} output tokens, ${plural(retries, "retry", "retries")} of the run`,
     `change request: ${outcome ? `${outcome.state}, ${outcome.peopleCommits} commits by people, ${outcome.revisions} revisions` : run.state === "delivered" ? "no merge or close recorded" : "none delivered"}`,

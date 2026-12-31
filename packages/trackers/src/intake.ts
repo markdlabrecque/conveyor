@@ -5,7 +5,7 @@
 import { resolve } from "node:path";
 import {
   allowLine, answerWaiting, listedProtected, PLAN_STEP, plannedFiles,
-  BACKOFF_FROM, backoff, bothNames, byEitherName, git, hasEitherName, otherTicketPrefix, projectTicketNumber, pagesOf, type BrowserOutput, type Json, hashOf, history, loadDefinitions, redact, repoPath, type ChangeRequest, type Engine, type Event, type Forge, type GateRow, type OpenGate, planId, standing as runStanding,
+  BACKOFF_FROM, backoff, bothNames, byEitherName, git, hasEitherName, otherTicketPrefix, projectTicketNumber, pagesOf, type BrowserOutput, type Json, diagnose, diagnosisLines, hashOf, history, loadDefinitions, redact, unpath, repoPath, type ChangeRequest, type Engine, type Event, type Forge, type GateRow, type OpenGate, planId, standing as runStanding,
   LINKS_RUN, openLinks, ticketMatches, waitsFor, type Link,
   type PollHealth, type Project, type ReviewForge, type RuleResult, type RunRow, type Scheduler, type Ticket, type TicketComment, type TicketSource, takesRevisions, workflowOf,
 } from "@conveyor/kernel";
@@ -940,11 +940,13 @@ export class Intake {
     }
     if (standing.conflicts && !told("conflict")) await tell("conflict", [`${change.url} conflicts with ${change.base}.`]);
     if (tried && stoppedShort(tried.run) && !told("catch-up")) {
-      const end = (await engine.store.events(tried.run.runId)).findLast((e) => e.type === "run.finished")!.payload;
+      const triedEvents = await engine.store.events(tried.run.runId);
+      const end = triedEvents.findLast((e) => e.type === "run.finished")!.payload;
       const failures = (end.stopped?.output as { failures?: string[] } | null | undefined)?.failures ?? [];
-      await tell("catch-up", failures.length
-        ? [`${change.url} merges cleanly with the newest ${change.base}, but the two fail together: ${failures.join(", ")}. The merge was not pushed.`]
-        : [`Conveyor could not bring ${change.url} up to date with ${change.base}: ${String(end.reason).split("\n")[0]!.slice(0, 300)}. Nothing was pushed.`]);
+      const found = diagnose(triedEvents);
+      await tell("catch-up", [failures.length
+        ? `${change.url} merges cleanly with the newest ${change.base}, but the two fail together: ${failures.join(", ")}. The merge was not pushed.`
+        : `Conveyor could not bring ${change.url} up to date with ${change.base}. Nothing was pushed.`, ...(found ? ["", ...diagnosisLines(found, "bold")] : [])]);
     }
   }
 
@@ -1183,13 +1185,29 @@ const refusedText = (why: string, words: string): string => [
 const refusedPlan = (events: Event[]): { files: string[]; why: string } | undefined =>
   events.findLast((e) => e.type === "ticket.refused")?.payload as { files: string[]; why: string } | undefined;
 
-/** The comment a run's end leaves on its ticket. Errors of the engine stay here: they can hold this computer's paths. */
-export function endText(run: RunRow, events: Event[], noun: string = "pull request"): string {
+/**
+ * What a failed or needs_person run's comment says under its headline: why it stopped and what to do, from the kernel's
+ * diagnosis; and, for agents, the failing gates, the blocking findings and the reason in full, without secrets or paths.
+ */
+export function stoppedText(events: Event[]): { lines: string[]; agents: string[] } {
   const finished = events.findLast((e) => e.type === "run.finished")!.payload;
+  const stopped = finished.stopped?.output as { failures?: string[]; blocking?: string[]; rules?: RuleResult } | undefined;
+  const found = diagnose(events);
+  const agents = [
+    ...(stopped?.failures?.length ? [`Failing gates: ${stopped.failures.join(", ")}`] : []),
+    ...(stopped?.rules?.findings ?? []).filter((f) => f.mode === "block").map((f) => `Rule ${f.rule}: ${f.path}, ${f.reason}`),
+    ...(stopped?.blocking ?? []).map((b) => `Blocking: ${b}`),
+    `Reason: ${unpath(redact(String(finished.reason))).split("\n")[0]!.slice(0, 600)}`,
+  ];
+  return { lines: found ? ["", ...diagnosisLines(found, "bold")] : [], agents: agents.map((l) => unpath(redact(l))) };
+}
+
+/** The comment a run's end leaves on its ticket. The diagnosis takes local paths and secrets out of errors of the engine. */
+export function endText(run: RunRow, events: Event[], noun: string = "pull request"): string {
   const steps = history(events);
   const delivery = events.findLast((e) => e.type === "step.finished" && e.payload.kind === "deliver" && e.payload.status === "succeeded");
-  const stopped = finished.stopped?.output as { failures?: string[]; blocking?: string[]; reason?: string; too_big?: unknown; missing_packages?: unknown } | undefined;
   const refused = refusedPlan(events);
+  const stop = run.state === "needs_person" || run.state === "failed" ? stoppedText(events) : { lines: [], agents: [] };
   const lines =
     run.state === "cancelled" && refused ? [
       "Conveyor stopped before building: the plan changes workflow files that Conveyor cannot push. Nothing was delivered.", "",
@@ -1198,17 +1216,8 @@ export function endText(run: RunRow, events: Event[], noun: string = "pull reque
     ]
     : run.state === "delivered" ? [`Conveyor opened a ${noun}: ${(delivery?.payload.output as { url: string } | undefined)?.url ?? "none"}`]
     : run.state === "cancelled" ? ["Conveyor cancelled this run. Nothing was delivered."]
-    : run.state === "needs_person" ? [
-      "Conveyor stopped and needs a person. Nothing was delivered.",
-      "",
-      ...(stopped?.failures?.length ? [`- Failing gates: ${stopped.failures.join(", ")}`] : []),
-      ...(stopped?.reason ? [`- ${stopped.reason.split("\n")[0]!.slice(0, 300)}`] : []),
-      ...(stopped?.too_big ? [`- ${finished.reason}`, "- Split the ticket, or raise the project's limit (`maxLines`, `maxFiles`), and label it again."] : []),
-      ...(!stopped?.too_big && Array.isArray(stopped?.missing_packages) && stopped.missing_packages.length
-        ? [`- ${finished.reason}`, "- Add them to the project's dependencies and lockfile, and label it again."] : []),
-      ...(stopped?.blocking ?? []).map((b) => `- Blocking: ${b}`),
-    ]
-    : ["Conveyor's run failed. Nothing was delivered.", "", `- ${whyFailed(finished.reason, steps)}`];
+    : run.state === "needs_person" ? ["Conveyor stopped and needs a person. Nothing was delivered.", ...stop.lines]
+    : ["Conveyor's run failed. Nothing was delivered.", ...stop.lines];
   return [
     ...lines,
     "",
@@ -1217,6 +1226,7 @@ export function endText(run: RunRow, events: Event[], noun: string = "pull reque
     `Run: ${run.runId}`,
     `State: ${run.state}`,
     `Workflow: ${run.workflow}`,
+    ...stop.agents,
     "",
     ...steps.map((s) => `- ${s.step}: ${s.status}`),
     "",
@@ -1358,19 +1368,12 @@ async function branchExists(mirror: string, branch: string): Promise<boolean> {
   return git(mirror, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`).then(() => true, () => false);
 }
 
-/** Why a failed run stopped: the error of the step that could not run, or else the run's own reason. */
-function whyFailed(reason: string, steps: ReturnType<typeof history>): string {
-  const broke = steps.findLast((s) => s.status === "error" && s.error);
-  return redact(broke && !reason.startsWith("engine error") ? `${broke.step}: ${broke.error}` : reason).split("\n")[0]!.slice(0, 300);
-}
-
 /** The short comment a revision's end leaves on its ticket. */
 export function reviseText(run: RunRow, events: Event[], pictures: Posted = NO_PICTURES): string {
   const manifest = events[0]!.payload.manifest as { ticket: Ticket };
   const steps = history(events);
   const delivery = events.findLast((e) => e.type === "step.finished" && e.payload.kind === "deliver" && e.payload.status === "succeeded");
-  const finished = events.findLast((e) => e.type === "run.finished")!.payload;
-  const stopped = finished.stopped?.output as { failures?: string[]; blocking?: string[]; reason?: string; too_big?: unknown; rules?: RuleResult } | undefined;
+  const stop = run.state === "needs_person" || run.state === "failed" ? stoppedText(events) : { lines: [], agents: [] };
   const summary = (steps.findLast((s) => s.step === "revise")?.output as { summary?: string } | undefined)?.summary ?? "";
   const round = manifest.ticket.revise?.round ?? 0;
   const catchUp = !!manifest.ticket.revise?.catchUp;
@@ -1381,20 +1384,14 @@ export function reviseText(run: RunRow, events: Event[], pictures: Posted = NO_P
       catchUp ? `Conveyor brought ${to} up to date with its target branch. It is not counted: ${round} of ${MAX_REVISIONS} revisions are used.` : `Conveyor pushed revision ${round} of ${MAX_REVISIONS} to ${to}.`,
       ...(summary ? [summary.split("\n")[0]!.slice(0, 300)] : []), ...(oversize ? [oversize] : [])]
     : run.state === "cancelled" ? [`Conveyor cancelled ${named}. Nothing was pushed.`]
-    : run.state === "needs_person" ? [
-      `Conveyor could not finish ${named} and needs a person. Nothing was pushed.`,
-      ...(stopped?.failures?.length ? [`Failing gates: ${stopped.failures.join(", ")}`] : []),
-      ...(stopped?.rules?.findings ?? []).filter((f) => f.rule === "change-size" && f.mode === "block").map((f) => `${f.reason}.`),
-      ...(stopped?.too_big ? [finished.reason] : []),
-      ...(stopped?.blocking ?? []).map((b) => `Blocking: ${b}`),
-    ]
-    : [catchUp ? "Conveyor failed at bringing the branch up to date. Nothing was pushed." : `Conveyor's revision ${round} failed. Nothing was pushed.`, `Reason: ${whyFailed(finished.reason, steps)}`];
+    : run.state === "needs_person" ? [`Conveyor could not finish ${named} and needs a person. Nothing was pushed.`, ...stop.lines]
+    : [catchUp ? "Conveyor failed at bringing the branch up to date. Nothing was pushed." : `Conveyor's revision ${round} failed. Nothing was pushed.`, ...stop.lines];
   const unread = manifest.ticket.revise?.checksUnread;
-  if (unread) lines.push(`Conveyor could not read the failed checks (${unread}), so this revision was made without them.`);
+  if (unread) lines.push(...(stop.lines.length ? [""] : []), `Conveyor could not read the failed checks (${unread}), so this revision was made without them.`);
   const madeUp = run.state === "delivered" ? madeUpData(steps.map((s) => s.output)) : [];
   return [
     ...lines, ...(pictures.line ? [`Browser: ${pictures.line}`] : []), ...(madeUp.length ? ["", ...madeUpText(madeUp).slice(0, -1)] : []), ...(pictures.section.length ? ["", ...pictures.section] : []),
-    "", "<details><summary>For agents</summary>", "", `Run: ${run.runId}`, `State: ${run.state}`, `Workflow: ${run.workflow}`, "",
+    "", "<details><summary>For agents</summary>", "", `Run: ${run.runId}`, `State: ${run.state}`, `Workflow: ${run.workflow}`, ...stop.agents, "",
     ...(pictures.agents.length ? [...pictures.agents, ""] : []), ...captureText(madeUp),
     ...steps.map((s) => `- ${s.step}: ${s.status}`), "", "</details>", "",
   ].join("\n");

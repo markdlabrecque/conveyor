@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { migrateTickets, writeHealth } from "@conveyor/kernel";
+import { diagnose, diagnosisLines, migrateTickets, writeHealth } from "@conveyor/kernel";
 import { askTools, MAX_ANSWER, type Source } from "@conveyor/ask";
 import { clean, sandbox, write } from "../../kernel/test/support.ts";
 import { ALL, FIRST_46, OUT_OF_TURNS, recording, replayed, RETRIED, REVISION, SECOND_46, type Recording } from "./recordings.ts";
@@ -55,6 +55,17 @@ test("a retried run's story is told in order, with its cost, gates, retry and ch
   assert.deepEqual(at, [...at].sort((a, b) => a - b));
   // The sum of what the recording's finished steps cost.
   assert.match(story, /cost \$4\.2233 list price.*1 retry of the run/);
+});
+
+// Intent: CNV-155 - the ask tools say why a run stopped, in the same lines as the kernel's diagnosis, the CLI and run_get.
+test("a failed run's diagnosis reads the same in find_runs, run_story and the kernel", async () => {
+  const { ask, store } = await asking([recording(OUT_OF_TURNS), recording(SECOND_46)]);
+  const lines = diagnosisLines(diagnose(await store.events(OUT_OF_TURNS))!, "plain").join("\n");
+  assert.match(lines, /^  What happened\n    "implement" stopped: the agent used its limit of 60 turns before it finished\.\n  Possible fix\n    Run `convey retry r-mxr4m9us-5259ab`: the agent goes on from the files it left\./);
+  const found = await ask("find_runs", {});
+  assert.ok(found.includes(`GH-84 failed`) && found.includes(`]\n${lines}`), found);
+  assert.ok((await ask("run_story", { run: OUT_OF_TURNS })).includes(`\nstate failed: step "implement" could not run\n${lines}\n`));
+  assert.ok(!(await ask("run_story", { run: SECOND_46 })).includes("What happened"), "a run that did not fail has none");
 });
 
 test("a ticket with several runs gives its newest run and names the others", async () => {
