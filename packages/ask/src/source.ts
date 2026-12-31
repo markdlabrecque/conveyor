@@ -1,4 +1,4 @@
-import type { Artifacts, JournalStore } from "@conveyor/kernel";
+import type { Artifacts, Definitions, JournalStore } from "@conveyor/kernel";
 
 /** The Ask panel's own limits and spending, counted apart from the runs'. */
 export interface Chat {
@@ -21,6 +21,8 @@ export interface Source {
   dataDir: string;
   /** The git repository holding factory/, of which only HEAD is read; or a plain factory folder, read as it is now. */
   root: string;
+  /** The service's current definitions, its plain folder's last good version; read from root when not given. */
+  definitions?: () => Promise<{ definitions: Definitions; commit: string | null }>;
   dailyCapUsd?: number;
   /** Given by the Ask agent, whose tools then answer about the chat too. */
   chat?: () => Promise<Chat>;

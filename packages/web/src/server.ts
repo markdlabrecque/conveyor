@@ -13,7 +13,7 @@ import { promisify } from "node:util";
 import {
   bothNames,
   Artifacts, diagnose, factoryVersion, formatMetric, healthLine, isVersionId, loadDefinitions, pageOrigin, queue, readHealth, runFigures, runKind, SqliteJournal, standing, stats, ticketMatches, versionFiles, versionSavedAt,
-  type Bundle, type Manifest, type RunRow,
+  type Loaded, type Bundle, type Manifest, type RunRow,
 } from "@conveyor/kernel";
 import { APPLE_TOUCH_ICON } from "./icon.ts";
 import { tailscaleLogin } from "./identity.ts";
@@ -214,6 +214,8 @@ export interface ViewOptions {
   proxyUid?: number;
   /** Off unless set: /api/now then shows made-up tickets under the registered projects, and approves nothing. */
   demo?: boolean;
+  /** The service's current definitions, its plain folder's last good version; the factory's files are read when not given. */
+  definitions?: () => Promise<Loaded>;
 }
 
 /** A request's JSON body, or null when it is not a small JSON object. */
@@ -261,6 +263,12 @@ export function viewHandler(options: ViewOptions) {
   // Loading runs the factory's files, so the list is kept until the factory's HEAD, or a plain folder's files, change.
   let listed: { commit: string; list: Promise<WorkflowList> } | undefined;
   const workflows = async (factory: string) => {
+    if (options.definitions) {
+      const loaded = await options.definitions();
+      const commit = loaded.commit ?? "";
+      if (listed?.commit !== commit) listed = { commit, list: Promise.resolve(workflowList(loaded.definitions)) };
+      return listed.list;
+    }
     const commit = await factoryVersion(factory);
     if (listed?.commit !== commit) listed = { commit, list: loadDefinitions(factory, { commit, data: dataDir }).then((loaded) => workflowList(loaded.definitions)) };
     const mine = listed;

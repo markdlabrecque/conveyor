@@ -4,9 +4,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { Client } from "@modelcontextprotocol/client";
+import { cpSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { factoryVersion } from "@conveyor/kernel";
+import { Engine, factoryVersion, LastGood, SqliteJournal } from "@conveyor/kernel";
+import { conveyor, serveOverHttp } from "@conveyor/mcp-server";
 import { clean, plainVersions, sandbox } from "../../kernel/test/support.ts";
 
 const CLI = fileURLToPath(new URL("../../cli/src/conveyor.ts", import.meta.url));
@@ -50,4 +53,37 @@ test("the MCP server and its Ask tools answer from a plain factory folder", asyn
   const metrics = (await call("metrics", { compare: [first, second] })).text;
   assert.match(metrics, new RegExp(`A = ${first.slice(0, 19)}, B = ${second.slice(0, 19)}\\.`));
   assert.match(metrics, /Files that differ between A and B: workflows\/fix-and-test\.ts\./);
+});
+
+// Intent: CNV-176 - a service's MCP tools answer from its plain folder's last good version while the folder is broken,
+// and definitions_validate still reads the files as they are now.
+test("with a broken folder, project_list answers from the last good version and definitions_validate reports the errors", async (t) => {
+  const box = sandbox();
+  const plain = join(box.base, "plain");
+  cpSync(fileURLToPath(new URL("../../kernel/test/fixtures/factory", import.meta.url)), plain, { recursive: true });
+  const factory = new LastGood({ root: plain, dataDir: box.data });
+  const good = await factory.current();
+  writeFileSync(join(plain, "projects/greeter.ts"), "export default {{ broken");
+  const store = new SqliteJournal(join(box.data, "journal.sqlite"));
+  const engine = new Engine({ store, dataDir: box.data });
+  const server = await serveOverHttp(conveyor({ engine, root: plain, current: () => factory.current() }), { token: "test-token", port: 0 });
+  const client = new Client({ name: "test", version: "1" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
+  await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${(server.address() as { port: number }).port}/mcp`), {
+    requestInit: { headers: { authorization: "Bearer test-token" } },
+  }));
+  t.after(async () => {
+    await client.close();
+    server.close();
+    await store.close();
+  });
+  const call = async (name: string) => (await client.callTool({ name, arguments: {} })).structuredContent as any;
+
+  const projects = await call("project_list");
+  assert.equal(projects.commit, good.commit);
+  assert.ok(projects.projects.some((p: { id: string }) => p.id === "greeter"));
+  assert.match(factory.problem()!.errors.join("\n"), /greeter\.ts/);
+  const checked = await call("definitions_validate");
+  assert.equal(checked.valid, false);
+  assert.notEqual(checked.commit, good.commit);
+  assert.match(checked.errors.join("\n"), /greeter\.ts/);
 });
