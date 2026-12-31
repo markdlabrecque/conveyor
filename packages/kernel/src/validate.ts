@@ -14,7 +14,7 @@ const HOST = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/
 const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,98}[A-Za-z0-9])?$/;
 const SERVICE = /^[a-z][a-z0-9-]{0,30}$/;
 const SECOND_LOOK_GIVEN = ["inputs", "points", "diff", "checks", "pages"];
-const KINDS = ["command", "gate", "agent", "mcp", "human", "deliver", "browser", "update", "preflight", "site", "site-update", "capture"];
+const KINDS = ["command", "gate", "agent", "mcp", "human", "deliver", "browser", "update", "preflight", "site", "site-update", "site-check", "site-verdict", "capture"];
 /** Tools that start further agents, whose turns the step's limit would not count. */
 const SUBAGENT_TOOLS = ["Agent", "Task", "Workflow"];
 /** Names a prompt or an "in" list gives a meaning of its own, so no step may take them. */
@@ -32,7 +32,7 @@ const PLAN_REVISERS = PLAN_STEPS.filter((id) => id !== "plan");
 
 /** The first step that opens the network to any public host, or null when none does. */
 export function opensNetwork(flow: Workflow): string | null {
-  return Object.entries(flow.steps ?? {}).find(([, s]) => (s?.kind === "command" && s.network === "open") || s?.kind === "site-update")?.[0] ?? null;
+  return Object.entries(flow.steps ?? {}).find(([, s]) => (s?.kind === "command" && s.network === "open") || s?.kind === "site-update" || s?.kind === "site-check")?.[0] ?? null;
 }
 
 /** Why a workflow that is not a shared one may not open the network. */
@@ -146,7 +146,7 @@ export function validate(definitions: Definitions): string[] {
       if (flow && !project.site && Object.values(flow.steps).some((s) => s.kind === "capture")) {
         errors.push(`${at}: workflow "${name}" has a capture step and the project has no site settings`);
       }
-      for (const kind of ["site", "site-update"] as const) {
+      for (const kind of ["site", "site-update", "site-check"] as const) {
         if (!flow || !Object.values(flow.steps).some((s) => s.kind === kind)) continue;
         if (!project.site) errors.push(`${at}: workflow "${name}" has a ${kind} step and the project has no site settings`);
         if (!byEitherName(definitions.environments, project.environment)?.site) errors.push(`${at}: workflow "${name}" has a ${kind} step and environment "${project.environment}" has no site settings`);

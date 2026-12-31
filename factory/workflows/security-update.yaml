@@ -1,0 +1,76 @@
+# Security update: a site project's WordPress core and plugins, updated on a copy of the site and passed or failed on
+# its own. The locked dependencies are installed before the first update check and the baseline pictures; the pictures
+# before and after are compared, and an offline judge looks at each pair that differs. Only a pass opens a merge
+# request; a fail asks for a person and pushes nothing. There is no plan, approval or gate step. See the README.
+id: security-update
+title: Security update
+steps:
+  preflight: { kind: preflight }
+  copy: { kind: site }
+  check: { kind: site-check }
+  before: { kind: capture }
+  update: { kind: site-update }
+  after: { kind: capture, compare: before }
+  judge:
+    kind: agent
+    agent: site-judge
+    in: [before, after]
+    pictures: after
+    retries: 1
+    out:
+      type: object
+      required: [pages]
+      additionalProperties: false
+      properties:
+        pages:
+          type: array
+          items:
+            type: object
+            required: [name, verdict, reason]
+            additionalProperties: false
+            properties:
+              name: { type: string }
+              verdict: { type: string, enum: [same, material, cannot-judge] }
+              reason: { type: string }
+  verdict: { kind: site-verdict }
+  risk:
+    kind: agent
+    agent: risk-rater
+    in: [update]
+    retries: 2
+    backoff: 30s
+    out:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [name, risk, reason]
+            additionalProperties: false
+            properties:
+              name: { type: string }
+              risk: { type: string, enum: [low, medium, high] }
+              reason: { type: string }
+  deliver: { kind: deliver, in: [update, risk, verdict], timeout: 5m, retries: 2, backoff: 30s }
+vendor: { result: update, risk: risk }
+flow:
+  - preflight
+  - copy
+  - check
+  # Nothing offered: the run ends delivered with no merge request, no pictures and no model call.
+  - branch:
+      on: check.nothing
+      cases:
+        true: []
+        false:
+          - before
+          - update
+          - after
+          # Identical pairs need no model call.
+          - branch: { on: after.differs, cases: { true: [judge], false: [] } }
+          - verdict
+          - risk
+          - deliver

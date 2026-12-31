@@ -18,9 +18,10 @@ import { runChecks, SECOND_LOOK, type ChecksOutput } from "./ticket-checks.ts";
 import { git, mergeTree, revParse } from "./git.ts";
 import { repoPath } from "./repo-path.ts";
 import { PAGE_LIST, preflight } from "./preflight.ts";
-import { capturePagesAt, runCapture, type CaptureOutput } from "./capture.ts";
+import { capturePagesAt, capturePictures, runCapture, type CaptureOutput } from "./capture.ts";
 import { SITE_URL, siteLoaded, siteLoadOf } from "./site.ts";
-import { applyUpdates, cleanUrls } from "./site-update.ts";
+import { applyUpdates, checkUpdates, cleanUrls } from "./site-update.ts";
+import { siteVerdictOf } from "./site-verdict.ts";
 import { parseJunit, type TestReport, type TestStatus } from "./junit.ts";
 import { limitsTold, plannedProtected, stepInput, fitOf, waitsForList } from "./input.ts";
 import { addLinks, inFlight, type InFlight } from "./links.ts";
@@ -1109,19 +1110,33 @@ export class Engine {
         await workspace.loadSite(load, signal);
         return checked({ url: SITE_URL });
       }
+      case "site-check":
       case "site-update": {
         // The step installs and updates with the open network; everything it keeps has URL keys and passwords removed.
         if (!siteLoaded(bundle.workflow, past)) return { status: "failed", output: null, error: "no site step has served the site yet" };
         const load = siteLoadOf(bundle.project, bundle.environment);
         if (!load) return { status: "failed", output: null, error: "the project or its environment has no site settings" };
         if (!workspace.loadSite) return { status: "failed", output: null, error: "this executor cannot serve a site; run it with the Docker executor" };
-        const work = () => applyUpdates({ run: (command) => workspace.run(command, signal), docroot: load.docroot });
+        const options = { run: (command: string) => workspace.run(command, signal), docroot: load.docroot };
+        const work = async (): Promise<{ result: object; log: string }> => step.kind === "site-check" ? checkUpdates(options) : applyUpdates(options);
         try {
           const { value: { result, log }, hosts } = workspace.openNetwork ? await workspace.openNetwork(work) : { value: await work(), hosts: [] as string[] };
           return { ...checked({ ...result, hosts } as unknown as Json), artifacts: { log: await this.artifacts.write(runId, log) } };
         } catch (error) {
           return { status: "failed", output: null, error: cleanUrls(redact((error as Error).message)) };
         }
+      }
+      case "site-verdict": {
+        const kindOf = (r: StepRecord) => bundle.workflow.steps[r.step];
+        const update = past.findLast((r) => r.status === "succeeded" && kindOf(r)?.kind === "site-update");
+        const after = past.findLast((r) => r.status === "succeeded" && (kindOf(r) as { compare?: string } | undefined)?.compare !== undefined && kindOf(r)?.kind === "capture");
+        if (!update || !after) return { status: "failed", output: null, error: "no site update and compared capture to judge" };
+        const judged = past.findLast((r) => r.status === "succeeded" && (kindOf(r) as { pictures?: string } | undefined)?.pictures === after.step);
+        const verdict = siteVerdictOf({ update: update.output as never, after: after.output as never, judge: (judged?.output ?? null) as never });
+        const output = verdict as unknown as Json;
+        if (verdict.passed) return checked(output);
+        const named = [...verdict.pages.map((p) => `${p.name}: ${p.reason}`), ...verdict.pending.map((p) => `${p.name} still pending: ${p.reason}`)];
+        return { status: "failed", output, error: redact(`the update did not pass: ${named.join("; ")}`).slice(0, 2000) };
       }
       case "capture": {
         if (!workspace.capture) return { status: "failed", output: null, error: "this executor cannot photograph a site; run it with the Docker executor" };
@@ -1134,7 +1149,11 @@ export class Engine {
         return result.status === "succeeded" ? checked(result.output) : result;
       }
       case "agent": {
-        const pictures = step.pictures ? await picturesFor(this.artifacts, runId, (input.inputs as { [k: string]: Json } | undefined)?.[step.pictures]) : [];
+        const given = (input.inputs as { [k: string]: Json } | undefined) ?? {};
+        const shown = step.pictures ? given[step.pictures] as { compared?: string } | undefined : undefined;
+        // A compared capture shows the pairs that differ; a browser step's output, its own pictures.
+        const pictures = !step.pictures ? [] : typeof shown?.compared === "string"
+          ? await capturePictures(this.artifacts, runId, shown, given[shown.compared]) : await picturesFor(this.artifacts, runId, shown);
         const done = await this.#backends.agent!.run({
           ...context, agent: step.agent, input, schema: step.out!, lock: bundle.lock,
           servers: step.agent.mcp.map((name) => bundle.mcp[name]!),

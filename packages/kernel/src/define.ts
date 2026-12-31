@@ -54,6 +54,16 @@ export function preflight(options: StepOptions = {}): StepDef {
   return compact({ kind: "preflight" as const, timeout: "2m", ...options });
 }
 
+/** Installs the site's locked dependencies and lists the updates offered, with the open network, after a site step. */
+export function siteCheck(options: StepOptions = {}): StepDef {
+  return compact({ kind: "site-check" as const, timeout: "30m", ...options });
+}
+
+/** Passes or fails a site update from its pending list, the compared capture and the judge's verdicts. */
+export function siteVerdict(options: StepOptions = {}): StepDef {
+  return compact({ kind: "site-verdict" as const, timeout: "1m", ...options });
+}
+
 /** Photographs every listed page of the site; with `compare`, names the pages that differ from that earlier capture. */
 export function capture(options: StepOptions & { compare?: string } = {}): StepDef {
   return compact({ kind: "capture" as const, timeout: "30m", ...options });

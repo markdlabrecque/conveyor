@@ -72,10 +72,13 @@ step whose output this one replaces under that name) and `optional` (a failure l
 | `preflight` | none | `timeout: 2m` |
 | `site` | none | `timeout: 30m` |
 | `capture` | `compare` | `timeout: 30m` |
+| `site-check` | none | `timeout: 30m` |
+| `site-verdict` | none | `timeout: 1m` |
 
 - `in` lists the steps whose output a step reads; a name ending in `?` may be missing, and `step.field` reads one field.
 - `out` is the JSON Schema of an agent's or tool's result, written inline. `continues` is how many new sessions an agent
-  that runs out of turns may go on in; `pictures` names the browser step whose pictures it is shown.
+  that runs out of turns may go on in; `pictures` names the browser step whose pictures it is shown, or a capture with
+  `compare`, whose differing pairs it is shown both pictures of every part of.
 - `question` is a template: `{{ticket.id}}`, `{{plan.summary}}` and the like.
 - `gates: project` is the project's own gates (`projectGates` in TypeScript).
 - `preflight` checks a site project's snapshot folder and `.claude/ab-screenshot.json` at the base commit before anything
@@ -90,6 +93,12 @@ step whose output this one replaces under that name) and `optional` (a failure l
   when the decoded pixels or a picture's size differ, or the HTTP status, the load error or the PHP errors changed. Its
   output's `changed` names the pages that differ and `pairs` gives each page's reasons. A page that does not load there
   is recorded as differing, and the run goes on. `compare` must name a baseline capture step that has run on every path.
+  Its output's `differs` is true when any pair differs.
+- `site-check` comes after a `site` step and opens the network, so only a shared workflow may hold one. It installs the
+  locked Composer dependencies, when there is a `composer.json`, then lists what WordPress and Composer offer in
+  `offered`; `nothing` is true when nothing is offered. A failed install ends the run `needs_person`.
+- `site-verdict` passes a site update when the judge agent, whose `pictures` names the compared capture, found no page
+  materially different and the `site-update` step's second check left nothing pending. A fail ends the run `needs_person`.
 - `auto: unprotected` (the only value; anything else fails validation, as does a step whose `choices` lack `approve`):
   at the step's first visit, when the newest plan lists no protected files, the engine approves it itself and the run
   goes on without waiting. The journal records `gate.opened`, then `gate.answered` with `choice: approve` and
