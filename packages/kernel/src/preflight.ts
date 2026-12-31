@@ -17,7 +17,7 @@ export interface Preflight { passed: boolean; problems: string[]; snapshot: stri
 export function siteOf(project: Project, env: NodeJS.ProcessEnv = process.env): Required<SiteSettings> | null {
   if (!project.site) return null;
   const data = env.XDG_DATA_HOME || join(homedir(), ".local", "share");
-  return { tablePrefix: "wp_", snapshot: join(data, "conveyor-snapshots", project.id), ...project.site };
+  return { tablePrefix: project.site.cms === "drupal" ? "" : "wp_", snapshot: join(data, "conveyor-snapshots", project.id), ...project.site };
 }
 
 const statOf = (path: string) => {

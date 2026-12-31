@@ -84,6 +84,11 @@ test("the snapshot folder defaults to XDG_DATA_HOME/conveyor-snapshots/<project 
   assert.equal(siteOf({ ...site("/snap"), site: { cms: "wordpress", docroot: "web", tablePrefix: "shop_", snapshot: "/snap" } })!.tablePrefix, "shop_");
 });
 
+test("a Drupal site's table prefix defaults to none (CNV-140)", () => {
+  assert.equal(siteOf({ ...site(), site: { cms: "drupal", docroot: "web" } }, {})!.tablePrefix, "");
+  assert.equal(siteOf({ ...site(), site: { cms: "drupal", docroot: "web", tablePrefix: "d_" } }, {})!.tablePrefix, "d_");
+});
+
 // The engine, git and the workflow are real. The page list committed here is made-up test data.
 async function siteRun(folder: string, list: string) {
   const box = sandbox();

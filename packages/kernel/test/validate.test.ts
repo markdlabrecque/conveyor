@@ -321,13 +321,16 @@ test("the steps Conveyor finds by id keep their ids", () => {
   }
 });
 
-// Intent: CNV-130 - site settings on a project: CMS (wordpress only), docroot, table prefix, snapshot folder.
+// Intent: CNV-130 - site settings on a project: CMS (wordpress or, since CNV-140, drupal), docroot, table prefix, snapshot folder.
 test("a project's site settings are checked, and a preflight workflow needs them", () => {
   const site = (value: unknown) => errorsAfter((d) => { (d.projects["greeter"] as { site?: unknown }).site = value; });
   const good = { cms: "wordpress", docroot: "." };
   assert.equal(site(good), "");
   assert.equal(site({ ...good, docroot: "web/public", tablePrefix: "shop_", snapshot: "/srv/snapshots/greeter" }), "");
-  assert.match(site({ ...good, cms: "drupal" }), /site\.cms is "wordpress"/);
+  assert.equal(site({ ...good, cms: "drupal" }), "");
+  assert.equal(site({ ...good, cms: "drupal", tablePrefix: "" }), "", "a Drupal site may have no table prefix");
+  assert.match(site({ ...good, tablePrefix: "" }), /site\.tablePrefix must be 1 to 20/);
+  assert.match(site({ ...good, cms: "joomla" }), /site\.cms is "wordpress" or "drupal"/);
   assert.match(site({ ...good, docroot: "/var/www" }), /site\.docroot must be a folder inside the repository/);
   assert.match(site({ ...good, docroot: "web/../.." }), /site\.docroot must be a folder inside the repository/);
   assert.match(site({ ...good, tablePrefix: "wp-; drop" }), /site\.tablePrefix must be 1 to 20/);

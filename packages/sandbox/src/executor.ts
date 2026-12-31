@@ -9,7 +9,7 @@ import { basename, join } from "node:path";
 import type { Readable } from "node:stream";
 import {
   bothNames,
-  alive, git, patch, processStart, revParse, rewriteScript, siteExcludes, wpConfig, type BrowseRequest, type Browsed, type CaptureRequest, type Captured, type CommandResult, type Environment,
+  alive, configSyncOf, drupalSettings, git, patch, processStart, revParse, rewriteScript, siteExcludes, wpConfig, type BrowseRequest, type Browsed, type CaptureRequest, type Captured, type CommandResult, type Environment,
   type Executor, type RunSpec, type Service, type SiteLoad, type Workspace,
 } from "@conveyor/kernel";
 import { browse } from "./browser.ts";
@@ -635,6 +635,7 @@ class ContainerWorkspace implements SandboxWorkspace {
 
   /**
    * Loads the snapshot into the site's database and uploads folder, rewrites the stored address and serves the site.
+   * Drupal keeps no address in its database, so its site is served without a rewrite, its files in sites/default/files.
    * Each phase streams; its errors name the phase and exit code only, never the snapshot's rows or files.
    */
   async loadSite(load: SiteLoad, signal: AbortSignal): Promise<void> {
@@ -648,10 +649,11 @@ class ContainerWorkspace implements SandboxWorkspace {
     await this.#phase("loading the database", ["sh", "-c", `${client} -e "$SITE_DB_SQL" && gunzip -c | ${client} "$SITE_DB_NAME"`], env, createReadStream(join(load.snapshot, "db.sql.gz")), signal);
     const tar = spawn("tar", ["-C", join(load.snapshot, "files"), "-cf", "-", "."], { stdio: ["ignore", "pipe", "ignore"] });
     const packed = new Promise<number>((resolve) => { tar.on("error", () => resolve(127)); tar.on("close", (code) => resolve(code ?? 128)); });
-    await this.#phase("copying the uploads", ["sh", "-c", 'cd "$1" && mkdir -p wp-content && cd wp-content && rm -rf uploads && mkdir uploads && tar -xf - --no-same-owner -C uploads', "sh", this.#root(load)], {}, tar.stdout, signal);
+    const [parent, folder] = load.cms === "drupal" ? ["sites/default", "files"] : ["wp-content", "uploads"];
+    await this.#phase("copying the uploads", ["sh", "-c", 'cd "$1" && mkdir -p "$2" && cd "$2" && rm -rf "$3" && mkdir "$3" && tar -xf - --no-same-owner -C "$3"', "sh", this.#root(load), parent, folder], {}, tar.stdout, signal);
     const code = await packed;
     if (code !== 0) throw new Error(`loading the site: reading the uploads exited ${code}`);
-    await this.#phase("rewriting the address", ["sh", "-c", `cd "$1" && { [ -f wp-settings.php ] || cd wp; } && sh -c "$2"`, "sh", this.#root(load), rewriteScript()], {}, null, signal);
+    if (load.cms !== "drupal") await this.#phase("rewriting the address", ["sh", "-c", `cd "$1" && { [ -f wp-settings.php ] || cd wp; } && sh -c "$2"`, "sh", this.#root(load), rewriteScript()], {}, null, signal);
     await this.#serve(load);
   }
 
@@ -683,15 +685,21 @@ class ContainerWorkspace implements SandboxWorkspace {
     }
   }
 
-  /** The run's own wp-config.php, and the site's paths that no commit holds. A tracked wp-config.php is left out of commits too. */
+  /**
+   * The run's own wp-config.php or Drupal settings.php, and the site's paths that no commit holds. A tracked config is
+   * left out of commits too. Drupal's keeps the tracked settings.php's config sync directory.
+   */
   async #siteFiles(): Promise<void> {
     const load = this.#site!;
-    const config = load.docroot === "." ? "wp-config.php" : `${load.docroot}/wp-config.php`;
+    const drupal = load.cms === "drupal";
+    const file = drupal ? "sites/default/settings.php" : "wp-config.php";
+    const config = load.docroot === "." ? file : `${load.docroot}/${file}`;
+    const input = drupal ? drupalSettings(load, configSyncOf(await this.#shell('git show "HEAD:$1" 2>/dev/null || true', [config]))) : wpConfig(load);
     await this.#shell([
-      'set -e; cfg="$1"; shift; mkdir -p "$(dirname "$cfg")" .git/info; cat > "$cfg"; touch .git/info/exclude',
+      'set -e; cfg="$1"; shift; mkdir -p "$(dirname "$cfg")" .git/info; chmod u+w "$(dirname "$cfg")"; [ ! -e "$cfg" ] || chmod u+w "$cfg"; cat > "$cfg"; touch .git/info/exclude',
       'for line in "$@"; do grep -qxF -- "$line" .git/info/exclude || printf \'%s\\n\' "$line" >> .git/info/exclude; done',
       'if git ls-files --error-unmatch -- "$cfg" >/dev/null 2>&1; then git update-index --skip-worktree -- "$cfg"; fi',
-    ].join("\n"), [config, ...siteExcludes(load.docroot)], { input: wpConfig(load) });
+    ].join("\n"), [config, ...siteExcludes(load.docroot, load.cms)], { input });
   }
 
   /** Starts the site's web server and waits until it answers. */

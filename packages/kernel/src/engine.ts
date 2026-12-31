@@ -1119,7 +1119,7 @@ export class Engine {
         const load = siteLoadOf(bundle.project, bundle.environment);
         if (!load) return { status: "failed", output: null, error: "the project or its environment has no site settings" };
         if (!workspace.loadSite) return { status: "failed", output: null, error: "this executor cannot serve a site; run it with the Docker executor" };
-        const options = { run: (command: string) => workspace.run(command, signal), docroot: load.docroot };
+        const options = { run: (command: string) => workspace.run(command, signal), docroot: load.docroot, cms: load.cms };
         const repair = step.kind === "site-update" && step.repair !== undefined;
         const update = repair ? past.findLast((r) => r.status === "succeeded" && bundle.workflow.steps[r.step]?.kind === "site-update") : undefined;
         const repaired = repair ? past.findLast((r) => r.step === step.repair) : undefined;

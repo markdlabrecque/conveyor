@@ -1,10 +1,11 @@
-# Security update: a site project's WordPress core and plugins, updated on a copy of the site and passed or failed on
+# Security update: a site project's WordPress core and plugins, or Drupal core, modules and themes, updated on a copy of the site and passed or failed on
 # its own. The locked dependencies are installed before the first update check and the baseline pictures; the pictures
 # before and after are compared, and an offline judge looks at each pair that differs. Only a pass opens a merge
 # request; a fail asks for a person and pushes nothing. There is no plan, approval or gate step. See the README.
 # When the update fails to apply through Composer (a conflict or a patch), the site-repairer agent tries once, with the
 # network open, and the recheck installs, upgrades the database and checks what is pending again; the verdict, the risk
-# report and the merge request read the recheck. Without a failure the recheck hands on the update's result unchanged.
+# report and the merge request read the recheck. A Drupal site also runs drush updatedb, a config export that keeps only
+# what the updates changed, and a cache rebuild. Without a failure the recheck hands on the update's result unchanged.
 id: security-update
 title: Security update
 steps:

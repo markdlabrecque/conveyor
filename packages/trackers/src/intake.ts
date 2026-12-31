@@ -1209,10 +1209,13 @@ export function stoppedText(events: Event[]): { lines: string[]; agents: string[
   return { lines: found ? ["", ...diagnosisLines(found, "bold")] : [], agents: agents.map((l) => unpath(redact(l))) };
 }
 
-const NOTHING_TO_UPDATE = "Nothing to update: WordPress core and plugins are current. No merge request was opened.";
-/** Whether a site-check step of the run found nothing offered. */
-const nothingToUpdate = (events: Event[]): boolean => events.some((e) =>
-  e.type === "step.finished" && e.payload.kind === "site-check" && e.payload.status === "succeeded" && (e.payload.output as { nothing?: boolean } | null)?.nothing === true);
+/** The comment for a site-check that found nothing offered, by the CMS it names. */
+const nothingText = (cms?: string) =>
+  `Nothing to update: ${cms === "drupal" ? "Drupal core, modules and themes are" : "WordPress core and plugins are"} current. No merge request was opened.`;
+/** The output of a site-check step of the run that found nothing offered, if any. */
+const nothingToUpdate = (events: Event[]): { cms?: string } | undefined => events.find((e) =>
+  e.type === "step.finished" && e.payload.kind === "site-check" && e.payload.status === "succeeded" && (e.payload.output as { nothing?: boolean } | null)?.nothing === true)
+  ?.payload.output as { cms?: string } | undefined;
 
 /** Why a site update failed, when its run stopped at a site-verdict step: each failing page and each item still pending. */
 function verdictLines(events: Event[]): string[] {
@@ -1234,7 +1237,7 @@ export function endText(run: RunRow, events: Event[], noun: string = "pull reque
   const refused = refusedPlan(events);
   const stop = run.state === "needs_person" || run.state === "failed" ? stoppedText(events) : { lines: [], agents: [] };
   const proof = evidence ? ["", ...evidence] : [];
-  const lines = run.state === "delivered" && !delivery && nothingToUpdate(events) ? [NOTHING_TO_UPDATE] :
+  const lines = run.state === "delivered" && !delivery && nothingToUpdate(events) ? [nothingText(nothingToUpdate(events)!.cms)] :
     run.state === "cancelled" && refused ? [
       "Conveyor stopped before building: the plan changes workflow files that Conveyor cannot push. Nothing was delivered.", "",
       `- Files: ${refused.files.map((f) => `\`${f}\``).join(", ")}`, `- ${refused.why}`,
