@@ -16,8 +16,8 @@ export interface YamlContext {
 type Fields = { [key: string]: any };
 const COMMON = ["timeout", "retries", "backoff", "revises", "optional"];
 const KINDS: { [kind: string]: string[] } = {
-  command: ["run", "network"], gate: ["gates", "record"], agent: ["agent", "in", "out", "continues", "pictures"], mcp: ["server", "tool", "args", "out"],
-  human: ["question", "choices", "auto"], deliver: ["in"], update: [], preflight: [], site: [], "site-update": [], "site-check": [], "site-verdict": [], capture: ["compare"], browser: ["in", "checks", "judge"],
+  command: ["run", "network"], gate: ["gates", "record"], agent: ["agent", "in", "out", "continues", "pictures", "network"], mcp: ["server", "tool", "args", "out"],
+  human: ["question", "choices", "auto"], deliver: ["in"], update: [], preflight: [], site: [], "site-update": ["repair"], "site-check": [], "site-verdict": [], capture: ["compare"], browser: ["in", "checks", "judge"],
 };
 const AGENT = ["name", "model", "prompt", "tools", "mcp", "limits", "atTurnLimit", "backend"];
 const TOP = ["type", "id", "title", "steps", "flow", "extends", "browser", "replace", "insert", "remove", "vendor"];

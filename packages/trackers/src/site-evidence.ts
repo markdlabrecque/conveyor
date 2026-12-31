@@ -91,6 +91,9 @@ export function siteEvidence(events: Event[], pictures: SitePictures = { urls: n
   out.push(
     ...(pairs.length ? [] : [""]), "**Updates applied**", "",
     ...listed((update?.updated ?? []).map((u) => `- ${named(u.name)}: ${named(u.from)} → ${named(u.to)} (${named(u.via)})`)),
+    "", "**Repairs**", "",
+    ...listed((update?.repairs ?? []).map((r) => `- ${r.kind} ${named(r.name)}: ${named(r.from)} → ${named(r.to)}, ${oneLine(r.why)}`)),
+    ...(update?.repairFiles?.length ? ["", `Files the repair changed: ${update.repairFiles.map(named).join(", ")}`] : []),
     "", "**Database upgrades**", "",
     ...listed((update?.databaseUpgrades ?? []).map((d) => `- ${named(d.name)}: ${d.ok ? "ok" : `failed, ${oneLine(d.output.split("\n")[0] ?? "")}`}`)),
     ...(update?.databaseUpgrades?.length ? ["", "Reverting the files does not undo database upgrades."] : []),

@@ -61,3 +61,8 @@ export const siteJudge = defineAgent("site-judge", {
 export const riskRater = defineAgent("risk-rater", {
   model: "claude-sonnet-5-5", prompt: file("risk-rater.md"), tools: read, limits: { turns: 30, minutes: 10 },
 });
+// Repairs a site update that failed to apply through Composer (a conflict or a patch), once, on the run's copy of the
+// site with the network open. It never removes or downgrades a plugin, edits plugin code or updates a theme.
+export const siteRepairer = defineAgent("site-repairer", {
+  model: "claude-sonnet-5-5", prompt: file("site-repairer.md"), tools: write, limits: { turns: 60, minutes: 30 },
+});

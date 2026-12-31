@@ -210,6 +210,8 @@ export function vendorText(runId: string, ticket: { id: string }, input: { [k: s
       return `${quote(u.name)} (${u.kind}): ${quote(u.from)} → ${quote(u.to)}, ${risk ? `risk ${risk.risk}: ${oneLine(String(risk.reason ?? ""))}` : "risk not assessed"}`;
     })),
     ...section("Raised constraints", arr(result.raised).map((r) => `${quote(r.name)}: ${quote(r.from)} → ${quote(r.to)}`)),
+    ...section("Repairs", arr(result.repairs).map((r) => `${r.kind} ${quote(r.name)}: ${quote(r.from)} → ${quote(r.to)}: ${oneLine(r.why)}`)),
+    ...section("Files the repair changed", arr(result.repairFiles).map(String).map(quote)),
     ...(upgrades.length ? [
       ...section("Database upgrades", upgrades.map((d) => `${quote(d.name)}: ${d.ok ? "ok" : "failed"}`)).slice(0, -1),
       "", "Reverting these files does not undo a database upgrade; restore the database from a backup taken before it.", "",

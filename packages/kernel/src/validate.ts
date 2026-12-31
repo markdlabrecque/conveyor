@@ -32,7 +32,7 @@ const PLAN_REVISERS = PLAN_STEPS.filter((id) => id !== "plan");
 
 /** The first step that opens the network to any public host, or null when none does. */
 export function opensNetwork(flow: Workflow): string | null {
-  return Object.entries(flow.steps ?? {}).find(([, s]) => (s?.kind === "command" && s.network === "open") || s?.kind === "site-update" || s?.kind === "site-check")?.[0] ?? null;
+  return Object.entries(flow.steps ?? {}).find(([, s]) => ((s?.kind === "command" || s?.kind === "agent") && s.network === "open") || s?.kind === "site-update" || s?.kind === "site-check")?.[0] ?? null;
 }
 
 /** Why a workflow that is not a shared one may not open the network. */
@@ -246,6 +246,11 @@ export function validateWorkflow(flow: Workflow, definitions: Definitions): stri
     }
   }
   for (const [id, step] of Object.entries(flow.steps)) {
+    if (step?.kind === "site-update" && step.repair !== undefined && flow.steps[step.repair]?.kind !== "agent") {
+      error(`step "${id}" rechecks after "${step.repair}", which is not an agent step of the workflow`);
+    }
+  }
+  for (const [id, step] of Object.entries(flow.steps)) {
     if (step?.kind !== "capture" || step.compare === undefined) continue;
     const target = flow.steps[step.compare];
     if (step.compare === id || target?.kind !== "capture" || target.compare !== undefined) {
@@ -446,7 +451,7 @@ function checkStep(id: string, step: StepDef, definitions: Definitions, report: 
   };
   if (step.kind === "command" && !step.run) error("has no command");
   const { network } = step as { network?: unknown };
-  if (network !== undefined && step.kind !== "command") error("has a network value, which only a command step may have");
+  if (network !== undefined && step.kind !== "command" && step.kind !== "agent") error("has a network value, which only a command or agent step may have");
   else if (network !== undefined && network !== "open") error('has a network value that is not "open"');
   if (step.kind === "command" && templatePaths(step.run ?? "").some((p) => !p.startsWith("ticket."))) error("may name only the ticket in its command");
   if (step.kind === "gate" && Array.isArray(step.gates) && !step.gates.length) error("has no gate commands");

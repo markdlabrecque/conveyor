@@ -63,7 +63,7 @@ step whose output this one replaces under that name) and `optional` (a failure l
 | --- | --- | --- |
 | `command` | `run`: a shell command; `network: open`: any public host on ports 80 and 443 for this step alone, only in a shared workflow in `factory/workflows/` | |
 | `gate` | `gates`: `project`, or a list of `{ name, run, report: { format: junit, path } }`; `record: baseline` | |
-| `agent` | `agent`, `in`, `out`, `continues`, `pictures` | `in: []`; `timeout` is the agent's `limits.minutes` + 1, rounded up |
+| `agent` | `agent`, `in`, `out`, `continues`, `pictures`; `network: open`, as for `command`, while the agent runs | `in: []`; `timeout` is the agent's `limits.minutes` + 1, rounded up |
 | `mcp` | `server`, `tool`, `args`, `out` | `args: {}` |
 | `human` | `question`, `choices`, `auto` | `choices: [approve, reject]` |
 | `deliver` | `in` | `in: []` |
@@ -73,6 +73,7 @@ step whose output this one replaces under that name) and `optional` (a failure l
 | `site` | none | `timeout: 30m` |
 | `capture` | `compare` | `timeout: 30m` |
 | `site-check` | none | `timeout: 30m` |
+| `site-update` | `repair` | `timeout: 60m` |
 | `site-verdict` | none | `timeout: 1m` |
 
 - `in` lists the steps whose output a step reads; a name ending in `?` may be missing, and `step.field` reads one field.
@@ -97,6 +98,13 @@ step whose output this one replaces under that name) and `optional` (a failure l
 - `site-check` comes after a `site` step and opens the network, so only a shared workflow may hold one. It installs the
   locked Composer dependencies, when there is a `composer.json`, then lists what WordPress and Composer offer in
   `offered`; `nothing` is true when nothing is offered. A failed install ends the run `needs_person`.
+- `site-update` with `repair: <agent step>` is the recheck after that agent repaired a failed update: it installs again,
+  reruns the database upgrades and the pending check, recomputes `updated` against the base commit's lock, and lists the
+  agent's `changes` in `repairs` and the files changed since the update in `repairFiles`. A package the repair removed,
+  downgraded or moved to a new major, and a changed theme or plugin outside Composer, is pending. When the agent did not
+  run, it hands on the update's result unchanged and runs nothing. The update's `repairable` is true when a Composer
+  command failed; a Composer dry run that does not resolve is pending. An agent step with `network: open` never leads to
+  the dependency stage.
 - `site-verdict` passes a site update when the judge agent, whose `pictures` names the compared capture, found no page
   materially different and the `site-update` step's second check left nothing pending. A fail ends the run `needs_person`.
 - `auto: unprotected` (the only value; anything else fails validation, as does a step whose `choices` lack `approve`):

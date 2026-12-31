@@ -50,8 +50,8 @@ export { PAGE_LIST, pageProblems, preflight as preflightCheck, siteOf, snapshotP
 export type { Page, Preflight } from "./preflight.ts";
 export { rewriteScript, SITE_URL, siteExcludes, siteLoaded, siteLoadOf, wpConfig } from "./site.ts";
 export type { SiteDatabase, SiteLoad } from "./site.ts";
-export { applyUpdates, checkUpdates, cleanUrls, managedByComposer, pendingUpdates, STATE_PHP } from "./site-update.ts";
-export type { SiteCheckResult, SiteUpdateResult } from "./site-update.ts";
+export { applyUpdates, checkUpdates, cleanUrls, managedByComposer, pendingUpdates, recheckUpdates, STATE_PHP } from "./site-update.ts";
+export type { Repair, SiteCheckResult, SiteUpdateResult } from "./site-update.ts";
 export { siteVerdictOf } from "./site-verdict.ts";
 export type { JudgedPage, SiteVerdict } from "./site-verdict.ts";
 export { MODEL_ID, opensNetwork, validate, validateWorkflow } from "./validate.ts";

@@ -22,7 +22,8 @@ export const STEP_STATIONS: { [step: string]: number } = {
   update: REVIEW, remerged: REVIEW, mend: REVIEW, rereview: REVIEW,
   // A site's security update: the copy, the check and the baseline pictures come first, the update is built, and the
   // pictures after it are judged before its risk is rated.
-  copy: PLAN, check: PLAN, before: PLAN, after: CHECK, judge: CHECK, verdict: CHECK, risk: REVIEW,
+  // The repair of a failed update sits between the update and its recheck, which share their stations with fix-and-test.
+  copy: PLAN, check: PLAN, before: PLAN, repair: REVIEW, after: CHECK, judge: CHECK, verdict: CHECK, risk: REVIEW,
   deliver: PULL,
 };
 /** A step a project's own workflow adds is taken for building. */

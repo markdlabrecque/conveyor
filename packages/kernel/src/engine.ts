@@ -20,7 +20,7 @@ import { repoPath } from "./repo-path.ts";
 import { PAGE_LIST, preflight } from "./preflight.ts";
 import { capturePagesAt, capturePictures, runCapture, type CaptureOutput } from "./capture.ts";
 import { SITE_URL, siteLoaded, siteLoadOf } from "./site.ts";
-import { applyUpdates, checkUpdates, cleanUrls } from "./site-update.ts";
+import { applyUpdates, checkUpdates, cleanUrls, recheckUpdates, type Repair, type SiteUpdateResult } from "./site-update.ts";
 import { siteVerdictOf } from "./site-verdict.ts";
 import { parseJunit, type TestReport, type TestStatus } from "./junit.ts";
 import { limitsTold, plannedProtected, stepInput, fitOf, waitsForList } from "./input.ts";
@@ -765,12 +765,14 @@ export class Engine {
         baseline: step.kind === "gate" && step.record === "baseline" ? true : undefined,
       });
     };
+    // A site project's steps and an agent with the network open never lead to the dependency stage.
+    const noDependencies = !!bundle.project.site || (step.kind === "agent" && step.network === "open");
     const finished = async (result: Result, final: boolean, parked = false, mayContinue = false): Promise<Kept | null> => {
       let ref = await workspace.checkpoint(past.length + 1);
       let stop: DependencyStop | undefined;
       const update = step.kind === "update" ? result.output as { moved: boolean; target: string; conflicts: string[] } | null : null;
       // A lockfile with conflict markers cannot be fetched from: the fix that resolves it leads to the fetch.
-      if (!bundle.project.site && (step.kind === "agent" || step.kind === "command" || (update?.moved && !changedFolders(update.conflicts).length))) {
+      if (!noDependencies && (step.kind === "agent" || step.kind === "command" || (update?.moved && !changedFolders(update.conflicts).length))) {
         // A step that changed a manifest or lockfile leads to the one stage that fetches packages, or stops the run.
         try {
           if (await this.#dependencies(runId, bundle, workspace, manifest, startRef, ref, update?.target ?? merged(bundle, past))) ref = await workspace.checkpoint(past.length + 1);
@@ -780,7 +782,7 @@ export class Engine {
         }
       }
       // Packages the planner named that no lockfile holds are installed in the same one stage, then kept with the run.
-      if (step.kind === "agent" && result.status === "succeeded" && workspace.fetchDependencies && !bundle.project.site) {
+      if (step.kind === "agent" && result.status === "succeeded" && workspace.fetchDependencies && !noDependencies) {
         const names = await missingPackages(workspace.repository, ref, result.output);
         if (names.length && await installable(workspace.repository, ref, names)) {
           await this.#stage(runId, "dependencies", () => workspace.fetchDependencies!({
@@ -822,7 +824,7 @@ export class Engine {
 
     if (kept) {
       await workspace.reset(kept.ref);
-      if (!bundle.project.site) await this.#dependencies(runId, bundle, workspace, manifest, startRef, kept.ref, merged(bundle, past));
+      if (!noDependencies) await this.#dependencies(runId, bundle, workspace, manifest, startRef, kept.ref, merged(bundle, past));
     }
     for (;;) {
       let input: { [k: string]: Json };
@@ -1118,7 +1120,18 @@ export class Engine {
         if (!load) return { status: "failed", output: null, error: "the project or its environment has no site settings" };
         if (!workspace.loadSite) return { status: "failed", output: null, error: "this executor cannot serve a site; run it with the Docker executor" };
         const options = { run: (command: string) => workspace.run(command, signal), docroot: load.docroot };
-        const work = async (): Promise<{ result: object; log: string }> => step.kind === "site-check" ? checkUpdates(options) : applyUpdates(options);
+        const repair = step.kind === "site-update" && step.repair !== undefined;
+        const update = repair ? past.findLast((r) => r.status === "succeeded" && bundle.workflow.steps[r.step]?.kind === "site-update") : undefined;
+        const repaired = repair ? past.findLast((r) => r.step === step.repair) : undefined;
+        if (repair && !update) return { status: "failed", output: null, error: "no site update to check again" };
+        // No repair ran: the update's result stands, with no command and no network.
+        if (update && !repaired) return checked(update.output);
+        const before = update && finals(await this.store.events(runId)).findLast((e) => e.step === update.step)?.payload.ref as string;
+        const work = async (): Promise<{ result: object; log: string }> => step.kind === "site-check" ? checkUpdates(options)
+          : update ? recheckUpdates({
+            ...options, earlier: update.output as unknown as SiteUpdateResult, base: manifest.baseCommit, before: before!,
+            repairs: ((repaired!.output as { changes?: Repair[] } | null)?.changes ?? []),
+          }) : applyUpdates(options);
         try {
           const { value: { result, log }, hosts } = workspace.openNetwork ? await workspace.openNetwork(work) : { value: await work(), hosts: [] as string[] };
           return { ...checked({ ...result, hosts } as unknown as Json), artifacts: { log: await this.artifacts.write(runId, log) } };
@@ -1154,7 +1167,7 @@ export class Engine {
         // A compared capture shows the pairs that differ; a browser step's output, its own pictures.
         const pictures = !step.pictures ? [] : typeof shown?.compared === "string"
           ? await capturePictures(this.artifacts, runId, shown, given[shown.compared]) : await picturesFor(this.artifacts, runId, shown);
-        const done = await this.#backends.agent!.run({
+        const call = () => this.#backends.agent!.run({
           ...context, agent: step.agent, input, schema: step.out!, lock: bundle.lock,
           servers: step.agent.mcp.map((name) => bundle.mcp[name]!),
           gates: gatesOf(bundle), services: bundle.environment.services ?? [],
@@ -1162,6 +1175,8 @@ export class Engine {
           ...(pictures.length && { pictures }),
           ...(going.continues && { continues: going.continues }),
         });
+        // Only an agent step that asks for it runs with the network open; every other one reaches only the model.
+        const done = step.network === "open" && workspace.openNetwork ? (await workspace.openNetwork(call)).value : await call();
         // A backend that answers after the stop has not met the step's limit.
         signal.throwIfAborted();
         const artifacts = done.transcript === undefined ? undefined : { transcript: await this.artifacts.write(runId, done.transcript) };

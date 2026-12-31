@@ -1,11 +1,12 @@
 // Intent: CNV-134. One command step of a shared workflow may open the network to any public host; only that step runs
 // open, it closes after a failure too, and a project's own workflow that asks for it is refused.
+// CNV-139 - an agent step may ask for the open network too; every other agent step still reaches only the model.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
-  command, Engine, loadDefinitions, LocalExecutor, SqliteJournal, validate, ValidationError, type Executor, type Ticket, type Workflow, workflow,
+  command, Engine, history, type AgentBackend, loadDefinitions, LocalExecutor, SqliteJournal, validate, ValidationError, type Executor, type Ticket, type Workflow, workflow,
 } from "@conveyor/kernel";
 import { agentStandIn, forgeStandIn } from "./stand-ins.ts";
 import { commitAll, sandbox, write } from "./support.ts";
@@ -54,7 +55,7 @@ test("a project's own workflow that opens the network is refused, also by extend
   assert.ok(errors.some((e) => e.startsWith('factory/workflows/greeter/: workflow "more" opens the network in step "fetch"')), errors.join("\n"));
 });
 
-test("network is \"open\" or absent, and only on a command step", async () => {
+test("network is \"open\" or absent, and only on a command or agent step", async () => {
   const b = box({
     "factory/workflows/wide.yaml": OPENING("true").replace("id: opening", "id: wide").replace("network: open", "network: wide"),
     "factory/workflows/gated.ts": `import { gate, workflow } from "@conveyor/kernel";
@@ -63,7 +64,7 @@ export default workflow("gated", { steps: { g: { ...gate([{ name: "t", run: "tru
   });
   const errors = await errorsOf(b);
   assert.ok(errors.some((e) => e.includes('workflow "wide"') && e.includes('step "fetch" has a network value that is not "open"')), errors.join("\n"));
-  assert.ok(errors.some((e) => e.includes('workflow "gated"') && e.includes('step "g" has a network value, which only a command step may have')), errors.join("\n"));
+  assert.ok(errors.some((e) => e.includes('workflow "gated"') && e.includes('step "g" has a network value, which only a command or agent step may have')), errors.join("\n"));
 });
 
 test("a run given a graph that opens the network is refused", async () => {
@@ -139,4 +140,42 @@ test("a step that fails while open closes the network, and nothing runs open aft
   assert.deepEqual(steps, [["echo before", false], ["exit 3", true]]);
   const last = state.ran.findIndex(([line]) => line === "exit 3");
   assert.deepEqual(state.ran.slice(last + 1).filter(([, open]) => open), []);
+});
+
+const AGENT = (name: string) => `{ name: ${name}, model: claude-sonnet-5-5, prompt: "Go.", tools: [], limits: { turns: 3, minutes: 5 } }`;
+const AGENTS = `id: agents
+title: Agents
+steps:
+  plain: { kind: agent, agent: ${AGENT("plain")}, out: { type: object } }
+  wide: { kind: agent, agent: ${AGENT("wide")}, network: open, out: { type: object } }
+flow: [plain, wide]
+`;
+
+test("only the agent step that asks for it runs with the network open; the other reaches only the model", async () => {
+  const b = box({ "factory/workflows/agents.yaml": AGENTS }, "agents");
+  const { state, executor } = opening();
+  const calls: [string, boolean][] = [];
+  const agent: AgentBackend = {
+    async run({ agent: a }) {
+      calls.push([a.name, state.open]);
+      return { output: {}, usage: { inputTokens: 1, outputTokens: 1, costUsd: 0, turns: 1 } };
+    },
+  };
+  const store = new SqliteJournal(join(b.data, "journal.sqlite"));
+  const engine = new Engine({ store, dataDir: b.data, executor, backends: { agent, deliver: forgeStandIn() } });
+  const runId = await engine.createRun({ loaded: await loadDefinitions(b.factory), root: b.factory, project: "greeter", ticket });
+  assert.equal(await engine.drive(runId), "delivered");
+  const events = await store.events(runId);
+  await store.close();
+  assert.deepEqual(calls, [["plain", false], ["wide", true]]);
+  assert.deepEqual([state.open, state.opened, state.closed], [false, 1, 1]);
+  assert.deepEqual(history(events).map((r) => r.step), ["plain", "wide"]);
+  assert.ok(!events.some((e) => e.type === "stage.started" && e.payload.stage === "dependencies"));
+});
+
+test("a project's own workflow with an agent step that opens the network is refused", async () => {
+  const b = box({ "factory/workflows/greeter/own.yaml": AGENTS.replace("id: agents", "id: own") });
+  assert.ok((await errorsOf(b)).includes(
+    'factory/workflows/greeter/: workflow "own" opens the network in step "wide"; only a shared workflow in factory/workflows/ may',
+  ));
 });

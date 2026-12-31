@@ -3,6 +3,7 @@
 // project, and what the update applied, upgraded, left pending, left outside the constraints, could not check, and
 // which hosts did not load. A picture that fails to upload is named and the verdict stands; a long comment goes on in
 // numbered further comments; posting the same run again adds nothing. Hand-made events; GitLab is played.
+// CNV-139 - the patches and constraints a repair changed are listed with why.
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,6 +12,7 @@ import { after, test } from "node:test";
 import type { Event, RunRow } from "@conveyor/kernel";
 import { GitLabTickets, postSiteEvidence } from "@conveyor/trackers";
 import { standIn } from "./gitlab-stand-in.ts";
+import { siteEvidence } from "../src/site-evidence.ts";
 
 const TICKETS = "team/retainers";
 const png = (name: string) => readFileSync(new URL(`../../kernel/test/fixtures/browser/${name}.png`, import.meta.url));
@@ -80,7 +82,7 @@ async function setup() {
   return { gitlab, issue, uploads, post, images };
 }
 
-const SECTIONS = ["**Verdict:", "**Pages**", "**Before and after**", "**Updates applied**", "**Database upgrades**", "**Pending**", "**Outside constraints**", "**Could not be checked**", "**Hosts that did not load**"];
+const SECTIONS = ["**Verdict:", "**Pages**", "**Before and after**", "**Updates applied**", "**Repairs**", "**Database upgrades**", "**Pending**", "**Outside constraints**", "**Could not be checked**", "**Hosts that did not load**"];
 
 test("a pass: one note with the merge request, every page, the pictures of the differing page and what the update did", async () => {
   const { issue, uploads, post, images } = await setup();
@@ -158,4 +160,12 @@ test("posting the same run again adds no note and uploads nothing", async () => 
   await post(false);
   assert.equal(issue.notes.length, notes);
   assert.equal(uploads.size, files);
+});
+
+test("the repairs are listed with why, and read None. when there were none", () => {
+  assert.match(siteEvidence(events(true)).join("\n"), /\*\*Repairs\*\*\n\n- None\./);
+  const repairs = [{ kind: "patch-removed", name: "shop: fix cart rounding", from: "patches/shop-cart.patch", to: "", why: "The fix is in shop 2.9.1." }];
+  const repaired = events(true).map((e) => e.step === "update" ? { ...e, payload: { ...e.payload, output: { ...update, repairs, repairFiles: ["composer.json"] } } } : e);
+  const text = siteEvidence(repaired).join("\n");
+  assert.match(text, /\*\*Repairs\*\*\n\n- patch-removed shop: fix cart rounding: patches\/shop-cart\.patch → , The fix is in shop 2\.9\.1\.\n\nFiles the repair changed: composer\.json/);
 });
