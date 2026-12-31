@@ -1,0 +1,213 @@
+// The site-update step: applies WordPress core and plugin updates on the run's copy of a site, runs the database
+// upgrades, keeps only tracked paths, then checks again, on its own, what is still pending. Pure orchestration over a
+// `run` function: the sandbox runs the commands. Themes are never updated or counted; translations are never counted.
+import { posix } from "node:path";
+import { compareFiles } from "./dependencies.ts";
+import { redact } from "./rules.ts";
+
+export type Run = (command: string) => Promise<{ exitCode: number; output: string }>;
+
+export interface Updated { name: string; kind: Kind; from: string; to: string; via: "wp" | "composer" }
+export interface Pending { name: string; kind: Kind; version: string; offered: string | null; reason: string }
+export interface SiteUpdateResult {
+  updated: Updated[];
+  raised: { name: string; from: string; to: string }[];
+  databaseUpgrades: { name: string; ok: boolean; output: string }[];
+  failed: { name: string; output: string }[];
+  pending: Pending[];
+  availableNotApplied: { name: string; version: string; latest: string }[];
+  /** Plugins whose update source is not wordpress.org and that report no update: could not be checked for updates. */
+  unchecked: string[];
+  skippedThemes: string[];
+}
+type Kind = "core" | "plugin" | "package";
+
+const SCHEME = /\b([a-z][a-z0-9+.-]*:(?:\\?\/){2})/i.source;
+/** Removes `user:password@` and query strings from every URL in a text that is kept; a key in a URL's path stays. */
+export function cleanUrls(text: string): string {
+  return text
+    .replace(new RegExp(`${SCHEME}[^\\s/@"'<>\\\\]+@`, "gi"), "$1")
+    .replace(new RegExp(`(${SCHEME}[^\\s"'<>)?]*)\\?[^\\s"'<>)]*`, "gi"), "$1");
+}
+const clean = (text: string) => cleanUrls(redact(text)).trim().slice(-4000);
+
+/**
+ * What WordPress offers, run with `wp eval`. A download URL can hold the site's license key, so only whether there is
+ * one is printed. `checked`: wordpress.org, or the plugin's own updater, answered for it.
+ */
+export const STATE_PHP = `wp_version_check(); wp_update_plugins(); wp_update_themes();
+require_once ABSPATH . 'wp-admin/includes/plugin.php';
+global $wp_version; $core = array('version' => $wp_version, 'offer' => null, 'downloadable' => false);
+$c = get_site_transient('update_core');
+foreach ((isset($c->updates) ? $c->updates : array()) as $u) if (isset($u->response) && $u->response === 'upgrade') {
+  $core['offer'] = $u->current; $core['downloadable'] = !empty($u->package) || !empty($u->packages->full); break;
+}
+$p = get_site_transient('update_plugins'); $plugins = array();
+foreach (get_plugins() as $file => $data) {
+  $r = isset($p->response[$file]) ? $p->response[$file] : null;
+  $plugins[] = array('slug' => dirname($file) === '.' ? basename($file, '.php') : dirname($file), 'version' => $data['Version'],
+    'offer' => $r ? $r->new_version : null, 'downloadable' => $r ? !empty($r->package) : false, 'checked' => $r !== null || isset($p->no_update[$file]));
+}
+$t = get_site_transient('update_themes'); $themes = array();
+foreach ((isset($t->response) ? $t->response : array()) as $slug => $r) $themes[] = array('slug' => $slug, 'offer' => $r['new_version']);
+echo json_encode(array('core' => $core, 'plugins' => $plugins, 'themes' => $themes));`;
+
+interface Offer { version: string; offer: string | null; downloadable: boolean }
+interface State { core: Offer; plugins: (Offer & { slug: string; checked: boolean })[]; themes: { slug: string; offer: string }[] }
+interface LockPackage { name: string; version: string; type?: string }
+
+const q = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
+/** The JSON object in a command's output, which may have lines around it. */
+function jsonIn<T>(output: string): T | null {
+  const start = output.indexOf("{"), end = output.lastIndexOf("}");
+  try { return start < 0 ? null : JSON.parse(output.slice(start, end + 1)) as T; } catch { return null; }
+}
+
+/** Which of the site's core and plugin folders a package in composer.lock installs. */
+export function managedByComposer(composerJson: string | null, composerLock: string | null): { core: string[]; plugins: Map<string, string> } {
+  const json = jsonIn<{ extra?: { "installer-paths"?: { [path: string]: string[] } } }>(composerJson ?? "") ?? {};
+  const lock = jsonIn<{ packages?: LockPackage[] }>(composerLock ?? "") ?? {};
+  const paths = Object.entries(json.extra?.["installer-paths"] ?? {});
+  const core: string[] = [], plugins = new Map<string, string>();
+  for (const pkg of lock.packages ?? []) {
+    if (pkg.type === "wordpress-core") core.push(pkg.name);
+    const [vendor, name] = pkg.name.split("/") as [string, string];
+    const template = paths.find(([, names]) => names.includes(pkg.name))?.[0]
+      ?? paths.find(([, names]) => pkg.type && names.includes(`type:${pkg.type}`))?.[0]
+      ?? (pkg.type === "wordpress-plugin" ? "wp-content/plugins/{$name}/" : null);
+    if (!template) continue;
+    const folder = template.replaceAll("{$name}", name).replaceAll("{$vendor}", vendor).replace(/\/+$/, "");
+    if (/(^|\/)plugins\/[^/]+$/.test(folder)) plugins.set(posix.basename(folder), pkg.name);
+  }
+  return { core, plugins };
+}
+
+/** Applies every update the rules allow and reports what changed and what is left. The log is cleaned. */
+export async function applyUpdates({ run, docroot }: { run: Run; docroot: string }): Promise<{ result: SiteUpdateResult; log: string }> {
+  const lines: string[] = [];
+  const exec = async (command: string, label = command) => {
+    const done = await run(command);
+    lines.push(`$ ${label} (exit ${done.exitCode})\n${clean(done.output)}`);
+    return done;
+  };
+  const wp = (args: string, label = `wp ${args}`) => exec(`cd ${q(docroot)} && { [ -f wp-settings.php ] || cd wp; } && wp ${args}`, label);
+  const read = async (path: string) => { const r = await run(`cat -- ${q(path)}`); return r.exitCode === 0 ? r.output : null; };
+  const result: SiteUpdateResult = { updated: [], raised: [], databaseUpgrades: [], failed: [], pending: [], availableNotApplied: [], unchecked: [], skippedThemes: [] };
+  const attempt = async (name: string, done: Promise<{ exitCode: number; output: string }>) => {
+    const { exitCode, output } = await done;
+    if (exitCode !== 0) result.failed.push({ name, output: clean(output) });
+    return exitCode === 0;
+  };
+  const state = async (): Promise<State> => {
+    const { exitCode, output } = await wp(`eval ${q(STATE_PHP)}`, "wp eval <update state>");
+    const parsed = exitCode === 0 ? jsonIn<State>(output) : null;
+    if (!parsed) throw new Error(`could not read WordPress's update state: ${clean(output).slice(-1000)}`);
+    return parsed;
+  };
+  const audit = async () => {
+    const report = jsonIn<{ advisories?: { [name: string]: unknown[] } | unknown[] }>((await exec("composer audit --locked --format=json")).output);
+    return Array.isArray(report?.advisories) ? [] : Object.keys(report?.advisories ?? {});
+  };
+
+  const composer = (await run("test -f composer.json")).exitCode === 0;
+  if (composer) await attempt("composer install", exec("composer install --no-interaction"));
+  const composerJson = composer ? await read("composer.json") : null;
+  const lockBefore = composer ? await read("composer.lock") : null;
+  const managed = managedByComposer(composerJson, lockBefore);
+  const isManaged = (slug: string) => managed.plugins.has(slug);
+
+  const before = await state();
+  result.skippedThemes = before.themes.map((t) => t.slug);
+  if (!managed.core.length && before.core.offer && before.core.downloadable && await attempt("wordpress", wp("core update"))) {
+    result.updated.push({ name: "wordpress", kind: "core", from: before.core.version, to: before.core.offer, via: "wp" });
+  }
+  for (const p of before.plugins) {
+    if (isManaged(p.slug) || !p.offer || !p.downloadable) continue;
+    if (await attempt(p.slug, wp(`plugin update ${q(p.slug)}`))) result.updated.push({ name: p.slug, kind: "plugin", from: p.version, to: p.offer, via: "wp" });
+  }
+
+  const packages = [...managed.core, ...managed.plugins.values()];
+  const installed = (lock: string | null) => new Map((jsonIn<{ packages?: LockPackage[] }>(lock ?? "")?.packages ?? []).map((p) => [p.name, p.version]));
+  if (composer) {
+    if (packages.length) await attempt("composer update", exec(`composer update ${packages.map(q).join(" ")} -W --no-interaction`));
+    // A security fix may raise a constraint, within the major version installed.
+    const versions = installed(await read("composer.lock"));
+    for (const name of await audit()) {
+      const from = versions.get(name)?.replace(/^v/, "");
+      if (!from) continue;
+      const all = jsonIn<{ versions?: string[] }>((await exec(`composer show ${q(name)} --all --format=json`)).output)?.versions ?? [];
+      const to = all.map((v) => v.replace(/^v/, "")).filter((v) => /^\d+(\.\d+)*$/.test(v) && v.split(".")[0] === from.split(".")[0])
+        .sort(compareVersions).at(-1);
+      if (to && compareVersions(to, from) > 0 && await attempt(name, exec(`composer require ${q(`${name}:^${to}`)} -W --no-interaction`))) {
+        result.raised.push({ name, from, to });
+      }
+    }
+    const lockAfter = await read("composer.lock");
+    const kinds = new Map<string, Kind>([...managed.core.map((n) => [n, "core"] as const), ...[...managed.plugins.values()].map((n) => [n, "plugin"] as const)]);
+    for (const c of compareFiles("composer.lock", lockBefore, lockAfter).changed) {
+      result.updated.push({ name: c.name, kind: kinds.get(c.name) ?? "package", from: c.from, to: c.to, via: "composer" });
+    }
+  }
+
+  const db = await wp("core update-db");
+  result.databaseUpgrades.push({ name: "wordpress", ok: db.exitCode === 0, output: clean(db.output) });
+  // Translations are updated and kept in the tree, never counted.
+  await wp("language core update");
+  await wp("language plugin update --all");
+
+  // Only tracked paths: an untracked file outside every folder that holds a tracked file (the root and docroot aside) goes.
+  const tracked = (await run("git ls-files -z")).output.split("\0").filter(Boolean);
+  const folders = new Set(tracked.flatMap(ancestors));
+  folders.delete(posix.normalize(docroot));
+  const untracked = (await run("git status --porcelain -z --untracked-files=all")).output.split("\0")
+    .filter((e) => e.startsWith("?? ")).map((e) => e.slice(3));
+  const stray = untracked.filter((file) => !ancestors(file).some((d) => folders.has(d)));
+  if (stray.length) await exec(`git clean -fq -- ${stray.map(q).join(" ")}`, `git clean (${stray.length} files)`);
+
+  // The pending check, on its own: a fresh read of WordPress and Composer.
+  const after = await state();
+  const offered = (name: string, kind: Kind, o: Offer) => o.offer && result.pending.push({
+    name, kind, version: o.version, offered: o.offer, reason: o.downloadable ? "still offered after the update" : "cannot be downloaded",
+  });
+  if (!managed.core.length) offered("wordpress", "core", after.core);
+  for (const p of after.plugins) {
+    if (isManaged(p.slug)) continue;
+    offered(p.slug, "plugin", p);
+    if (!p.offer && !p.checked) result.unchecked.push(p.slug);
+  }
+  if (composer) {
+    const now = installed(await read("composer.lock"));
+    const kindOf = (name: string): Kind => managed.core.includes(name) ? "core" : packages.includes(name) ? "plugin" : "package";
+    if (packages.length) {
+      const dry = (await exec(`composer update ${packages.map(q).join(" ")} -W --dry-run --no-interaction`)).output;
+      for (const [, name, from, to] of dry.matchAll(/(?:Upgrading|Updating) (\S+) \((\S+) => (\S+)\)/g)) {
+        result.pending.push({ name: name!, kind: kindOf(name!), version: from!, offered: to!, reason: "update within constraints not applied" });
+      }
+    }
+    for (const name of await audit()) {
+      if (!result.pending.some((p) => p.name === name)) {
+        result.pending.push({ name, kind: kindOf(name), version: now.get(name) ?? "", offered: null, reason: "security fix needs a new major" });
+      }
+    }
+    const outdated = jsonIn<{ installed?: { name: string; version: string; latest: string; "latest-status"?: string }[] }>(
+      (await exec("composer outdated --direct --format=json")).output)?.installed ?? [];
+    for (const o of outdated) {
+      if (o["latest-status"] !== "up-to-date" && o.latest !== o.version && !result.pending.some((p) => p.name === o.name)) {
+        result.availableNotApplied.push({ name: o.name, version: o.version, latest: o.latest });
+      }
+    }
+  }
+  return { result, log: cleanUrls(redact(lines.join("\n"))) };
+}
+
+/** The folders a path lies in, deepest first, without the repository root. */
+function ancestors(path: string): string[] {
+  const parts = path.split("/").slice(0, -1);
+  return parts.map((_, i) => parts.slice(0, parts.length - i).join("/"));
+}
+
+function compareVersions(a: string, b: string): number {
+  const x = a.split(".").map(Number), y = b.split(".").map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) - (y[i] ?? 0);
+  return 0;
+}
