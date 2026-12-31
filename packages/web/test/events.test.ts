@@ -4,7 +4,7 @@
 process.env.TZ = "America/New_York";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { stats } from "@conveyor/kernel";
+import { diagnose, stats } from "@conveyor/kernel";
 import { eventsCache, runList, serveView, spans, type Span } from "@conveyor/web";
 import { library } from "../../kernel/test/stand-ins.ts";
 import { commitAll, sandbox, steppingClock, write } from "../../kernel/test/support.ts";
@@ -12,6 +12,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 // @ts-expect-error The page's own script, served as it is.
 import { cutAtMidnight, dayKey, eventsPage, groupDays, localMidnightAfter, reason } from "../page/events.js";
+// @ts-expect-error The page's own script, served as it is.
+import { diagnosisBlock } from "../page/diagnosis.js";
 
 const HOUR = 3_600_000;
 const ev = (type: string, at: number) => ({ type, at }) as { type: any; at: number };
@@ -66,7 +68,8 @@ test("a run retried after it finished is idle between its two ends, and an unfin
 
 test("a run retried after it was cached shows its new end", async () => {
   const row = { runId: "r1", project: "p", workflow: "w", definitions: null, ticket: "T-1", priority: 1, state: "failed" as const, reason: "x", createdAt: 0, finishedAt: 50 };
-  const events = [{ ...ev("run.manifest", 0), payload: { manifest: { ticket: { title: "Fix it" } } } }, ev("run.started", 10), ev("run.finished", 50)];
+  const events = [{ ...ev("run.manifest", 0), payload: { manifest: { ticket: { title: "Fix it" } } } }, ev("run.started", 10),
+    { ...ev("run.finished", 50), payload: { state: "failed", reason: "x" } }];
   const store = { runs: async () => [{ ...row }], events: async () => events as any, steps: async () => [{ costUsd: 0.25 }, { costUsd: 0.5 }] as any };
   const cache = eventsCache();
   const first = await runList(store, cache, 1000);
@@ -76,6 +79,36 @@ test("a run retried after it was cached shows its new end", async () => {
   const second = (await runList(store, cache, 1000))[0]!;
   assert.equal(second.state, "delivered");
   assert.deepEqual(shape(second.spans), [["idle", 0, 10], ["work", 10, 50], ["idle", 50, 70], ["work", 70, 90]]);
+});
+
+// Intent: CNV-158 - a failed or needs-person run carries what happened and a possible fix, also once it is cached.
+test("a failed and a needs-person run carry their diagnosis through the cache; delivered and running runs carry none", async () => {
+  const row = { project: "p", workflow: "w", definitions: null, ticket: "T-1", priority: 1, reason: null as string | null, createdAt: 0, finishedAt: 50 as number | null };
+  const rows = [
+    { ...row, runId: "failed", state: "failed" as const, reason: "engine error: the disk is full" },
+    { ...row, runId: "person", state: "needs_person" as const, reason: "no approval after 3 rounds" },
+    { ...row, runId: "done", state: "delivered" as const },
+    { ...row, runId: "going", state: "running" as const, finishedAt: null },
+  ];
+  const eventsOf = (r: (typeof rows)[number]) => [
+    { seq: 1, runId: r.runId, step: null, type: "run.manifest", at: 0, payload: { manifest: { ticket: { title: "Fix it" } } } },
+    { seq: 2, runId: r.runId, step: null, type: "run.started", at: 10, payload: {} },
+    ...(r.finishedAt === null ? [] : [{ seq: 3, runId: r.runId, step: null, type: "run.finished", at: 50, payload: { state: r.state, reason: r.reason } }]),
+  ] as any[];
+  let reads = 0;
+  const store = { runs: async () => rows, events: async (id: string) => (reads++, eventsOf(rows.find((r) => r.runId === id)!)), steps: async () => [] as any };
+  const cache = eventsCache();
+  const first = new Map((await runList(store, cache, 1000)).map((r) => [r.runId, r]));
+  for (const id of ["failed", "person"]) {
+    const d = first.get(id)!.diagnosis!;
+    assert.ok(d.what.length > 0 && d.fix.length > 0, id);
+    assert.deepEqual(d, diagnose(eventsOf(rows.find((r) => r.runId === id)!)));
+  }
+  assert.deepEqual([first.get("done")!.diagnosis, first.get("going")!.diagnosis], [null, null]);
+  reads = 0;
+  const second = new Map((await runList(store, cache, 1000)).map((r) => [r.runId, r]));
+  assert.equal(reads, 1, "only the running run is read again");
+  for (const id of ["failed", "person", "done"]) assert.deepEqual(second.get(id)!.diagnosis, first.get(id)!.diagnosis);
 });
 
 let box: ReturnType<typeof sandbox>;
@@ -147,6 +180,7 @@ const node = (tag: string): Node => {
     setAttribute: (k: string, v: unknown) => { made.attrs[k] = String(v); },
     addEventListener: (k: string, f: () => void) => { made.on[k] = f; },
     append: (...c: (Node | string)[]) => made.children.push(...c),
+    set textContent(words: string) { made.children = [String(words)]; },
     replaceChildren: (...c: (Node | string)[]) => { made.children = c; },
     style: { setProperty: (k: string, v: string) => { made.sizes[k] = v; } },
   };
@@ -217,4 +251,41 @@ test("the page draws runs as sized bars, opens a ticket's runs with their reason
   assert.equal(gone.nodes.find((n) => n.attrs["aria-pressed"] === "true")!.attrs.id, "ev-day-2026-12-22");
   const who = gone.nodes.find((n) => n.attrs.class === "ev-who")!;
   assert.deepEqual(who.children.map(text), ["HB-1"]);
+});
+
+const DIAGNOSIS = { what: ["\"verify\" failed: 1 test fails.", "The first failing test, in verify: slug keeps accents."], fix: ["Run `convey retry run-1` once the test is fixed."] };
+
+// Intent: CNV-158 - the opened run shows what happened and a possible fix in place of its raw reason.
+test("an opened failed or needs-person run shows its diagnosis in place of its reason; a cancelled run keeps its reason", () => {
+  const runs = [
+    made("run-1", "GR-1", "greeter", day(23, 9), { state: "failed", reason: "RAW failed reason", diagnosis: DIAGNOSIS }),
+    made("run-2", "GR-1", "greeter", day(23, 10), { state: "needs_person", reason: "RAW person reason", diagnosis: { what: ["Asked 3 times."], fix: ["Answer the plan."] } }),
+    made("run-3", "GR-1", "greeter", day(23, 11), { state: "cancelled", reason: "cancelled by alice" }),
+  ];
+  const shown = draw(runs);
+  click(shown.nodes.find((n) => n.attrs.id === "ev-lane-greeter_GR-1")!);
+  const page = shown.page.flatMap(all);
+  const said = shown.page.map(text).join(" ");
+  const blocks = page.filter((n) => n.attrs.class === "diagnosis");
+  assert.equal(blocks.length, 2);
+  for (const block of blocks) assert.deepEqual(all(block).filter((n) => n.attrs.class === "heading").map(text), ["What happened", "Possible fix"]);
+  for (const line of [...DIAGNOSIS.what.map((l) => l.replaceAll("`", "")), "Run", "convey retry run-1", "Asked 3 times.", "Answer the plan."]) assert.ok(said.includes(line), line);
+  assert.doesNotMatch(said, /RAW/);
+  assert.match(said, /cancelled by alice/);
+});
+
+test("a diagnosis block holds its lines as text, with code parts as code elements, and nothing for none", () => {
+  Object.assign(globalThis, { document: { createElement: node } });
+  try {
+    const block = diagnosisBlock({ what: ["It printed <b>x</b>."], fix: ["Run `convey retry <run>`."] }) as Node;
+    const items = all(block).filter((n) => n.tag === "li");
+    assert.deepEqual(items[0]!.children, ["It printed <b>x</b>."]);
+    assert.ok(!all(block).some((n) => n.tag === "b" && n.attrs.class !== "heading"));
+    const code = all(items[1]!).find((n) => n.tag === "code")!;
+    assert.deepEqual(code.children, ["convey retry <run>"]);
+    assert.equal(diagnosisBlock(null), null);
+    assert.equal(diagnosisBlock({ what: [], fix: [] }), null);
+  } finally {
+    delete (globalThis as { document?: unknown }).document;
+  }
 });

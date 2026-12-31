@@ -687,3 +687,20 @@ svg.graph .succeeded rect, svg.graph .running rect, svg.graph .waiting rect, svg
 /* The Metrics page's project picker, shown until a project or All projects is chosen. */
 .picker { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0; }
 .picker-all { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--line); }
+
+/* What happened and a possible fix, for a run that stopped short: on a Now card, an opened run of the Event Log and the run page.
+   Every line shows in full and wraps; colours come from the theme's variables, so light and dark both apply. */
+.diagnosis { max-width: 82ch; margin: 8px 0 10px; color: var(--text); font-size: 13.5px; line-height: 1.45; overflow-wrap: anywhere; white-space: normal; }
+.diagnosis .heading { display: block; margin: 8px 0 2px; color: var(--muted); font: var(--h3); letter-spacing: .04em; text-transform: uppercase; font-size: 11.5px; }
+.diagnosis .heading:first-child { margin-top: 0; }
+.diagnosis ul { margin: 0; padding-left: 18px; }
+.diagnosis li { margin: 2px 0; }
+.diagnosis code { padding: 0 4px; border-radius: 4px; background: var(--raised); font-size: 12px; }
+.ev-why .diagnosis { margin: 0; }
+.token .diagnosis { margin: 6px 0 2px; font-size: 12.5px; }
+.token .diagnosis .heading { margin-top: 6px; }
+.raw-reason { max-width: 82ch; font-size: 12.5px; overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .token .diagnosis { font-size: 12px; line-height: 1.4; }
+  .token .diagnosis ul { padding-left: 14px; }
+}

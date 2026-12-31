@@ -9,7 +9,7 @@
 // trackers; only the model is played.
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
-import { loadDefinitions, Scheduler, StepError } from "@conveyor/kernel";
+import { diagnose, loadDefinitions, Scheduler, StepError } from "@conveyor/kernel";
 import { serveView, STATIONS, STEP_STATIONS, type Now, type NowTicket } from "@conveyor/web";
 import { readFileSync } from "node:fs";
 // @ts-expect-error The page's own script, served as it is.
@@ -291,6 +291,9 @@ describe("a stopped ticket", () => {
     assert.deepEqual(place(n), ["stop", "Your answer"]);
     assert.ok(n.text && n.text === (await run.runs())[0]!.reason!.split("\n")[0]);
     assert.equal(n.since, (await run.runs())[0]!.finishedAt);
+    // Intent: CNV-158 - the card carries what happened and a possible fix, as the ticket comment words them.
+    assert.ok(n.diagnosis && n.diagnosis.what.length > 0 && n.diagnosis.fix.length > 0);
+    assert.deepEqual(n.diagnosis, diagnose(await run.events()));
     t.issue.state = "closed";
     await run.tick();
     await run.tick();
@@ -307,6 +310,20 @@ describe("a stopped ticket", () => {
     const n = (await ticket())!;
     assert.deepEqual([n.state, n.runId, n.startedAt], ["plan", second!.runId, second!.createdAt]);
   });
+});
+
+test("a failed run's ticket is stopped, with what happened and a possible fix", async () => {
+  const t = await played("github", { before: (agent) => { if (agent === "implementer") throw new StepError("the login has expired", "refused"); } });
+  const run = t.start();
+  const read = await reader(t.made.data);
+  await run.tick();
+  t.say("alice", `/convey approve ${t.plan()}`);
+  await run.tick();
+  assert.equal((await run.runs())[0]!.state, "failed");
+  const [n] = (await read()).tickets;
+  assert.equal(n!.state, "stop");
+  assert.ok(n!.diagnosis && n!.diagnosis.what.length > 0 && n!.diagnosis.fix.length > 0);
+  assert.deepEqual(n!.diagnosis, diagnose(await run.events()));
 });
 
 test("a cancelled ticket leaves", async () => {
@@ -349,6 +366,9 @@ test("a revision that stops leaves the ticket stopped, still linked to its chang
   assert.equal(revision.state, "needs_person");
   const n = (await ticket())!;
   assert.deepEqual([n.state, n.runId, n.change?.number], ["stop", revision.runId, String(t.change())]);
+  // The revision's own diagnosis, not the delivered run's.
+  assert.ok(n.diagnosis && n.diagnosis.what.length > 0 && n.diagnosis.fix.length > 0);
+  assert.deepEqual(n.diagnosis, diagnose(await run.engine.store.events(revision.runId)));
 });
 
 // Intent: CNV-114 - "Each card shows what it waits for and how many tickets wait on it";
@@ -457,4 +477,22 @@ test("a chain lights up on hover, focus or click, survives a redraw and clears o
 
   assert.deepEqual([...(chainOf(tickets, key("C")) as Set<string>)].sort(), [key("A"), key("B"), key("C")]);
   assert.deepEqual([...(chainOf(tickets, key("D")) as Set<string>)], [key("D")]);
+});
+
+// Intent: CNV-158 - a stopped card shows both parts in full; other cards look as before.
+test("a stopped card shows what happened and a possible fix in full; other cards and a stopped one without a diagnosis show none", async () => {
+  const long = `${"A long line that wraps on a narrow card rather than being cut. ".repeat(2)}End.`;
+  const diagnosis = { what: [long, "The first failing test, in verify: slug keeps accents."], fix: ["Run `convey retry r-1`.", "Say more in the ticket."] };
+  const nodes = await drawn((page) => page.nowPage!({ tickets: [
+    card("CNV-93", { state: "stop", station: 3, diagnosis }),
+    card("CNV-94", { state: "building", station: 3, diagnosis }),
+    card("CNV-95", { state: "stop", station: 3, diagnosis: null }),
+  ], usual: [], lastMerged: null }));
+  const blocks = withClass(nodes, "diagnosis");
+  assert.equal(blocks.length, 1);
+  assert.equal(withClass(nodes, "token").find((c) => all([c]).includes(blocks[0]!))!.attributes["data-key"], "pilot-CNV-93");
+  assert.deepEqual(withClass(blocks, "heading").map((h) => h.textContent), ["What happened", "Possible fix"]);
+  assert.deepEqual(all(blocks).filter((n) => n.tag === "li").map((n) => n.textContent),
+    [long, "The first failing test, in verify: slug keeps accents.", "Run convey retry r-1.", "Say more in the ticket."]);
+  assert.deepEqual(all(blocks).filter((n) => n.tag === "code").map((n) => n.textContent), ["convey retry r-1"]);
 });
