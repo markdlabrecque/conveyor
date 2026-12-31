@@ -1,6 +1,6 @@
 {
   "name": "@conveyor/mcp-server",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -8,7 +8,7 @@
   },
   "dependencies": {
     "@conveyor/ask": "*",
-    "@conveyor/kernel": "0.9.1",
+    "@conveyor/kernel": "0.10.0",
     "@modelcontextprotocol/node": "^2.1.2",
     "@modelcontextprotocol/server": "^2.5.0"
   },
