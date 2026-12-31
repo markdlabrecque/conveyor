@@ -18,6 +18,16 @@ export const DEFAULT_PROTECTED = [
 ];
 export const DEFAULT_LIMITS = { maxFiles: 30, maxLines: 1000, maxFileBytes: 1_000_000 };
 
+/** The rule modes of a vendor delivery: thousands of vendor files change, so only a likely secret is said, as a warning. */
+export const VENDOR_MODES: { readonly [rule in RuleName]: RuleMode } = {
+  "protected-path": "off", "change-size": "off", "deleted-test": "off", "binary-or-large": "off", secret: "warn",
+};
+
+/** A project's rule settings as a vendor delivery is checked by them. */
+export function vendorRules(settings: RuleSettings): RuleSettings {
+  return { ...settings, modes: { ...settings.modes, ...VENDOR_MODES } };
+}
+
 /** The most one change may hold, when the project blocks a larger one; null when it only warns or does not look. */
 export function changeLimits(settings: RuleSettings): ChangeLimits | null {
   if (modeOf(settings, "change-size") !== "block") return null;
