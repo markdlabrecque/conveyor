@@ -125,7 +125,9 @@ const USAGE = `convey <command> [options]
                                        failed): finished steps are reused, nothing in the journal is rewritten. A step
                                        that reached its own limit goes on from its files; --from <step> starts it over
 
-  --factory <dir>        git repository holding factory/ (default: the current directory)
+  --factory <dir>        git repository holding factory/, or a plain factory folder with projects/, agents/... at its top
+                         (default: the current directory). A plain folder is read as it is; each run saves the version it
+                         used in <data>/factories/, and --commit and --definitions take that id (folder-…) or a unique start of it
   --data <dir>           journal, artifacts and workspaces (default: CONVEYOR_HOME, or <factory>/.conveyor; the service: $XDG_DATA_HOME/conveyor/<name>,
                          which stats, replay, gate list, link, unlink, links and status read too when a service of that --name is installed)
                          The bench keeps its results in $XDG_DATA_HOME/conveyor/bench (~/.local/share), its fetched repositories
@@ -167,7 +169,7 @@ const readsService = !flags.help && flags.data === undefined && namedEnv("HOME")
 const dataDir = resolve(flags.data ?? namedEnv("HOME")
   ?? (positionals[0] === "service" || readsService || (positionals[0] === "status" && service.readState(serviceData)) ? serviceData : namedFolder(root, ".")));
 if (readsService) console.error(`reading the installed service's data: ${dataDir} (--data names another folder)`);
-const source = { ...(flags.commit && { commit: flags.commit }), ...(flags.dirty && { dirty: true }) };
+const source = { ...(flags.commit && { commit: flags.commit }), ...(flags.dirty && { dirty: true }), data: dataDir };
 const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
 const mcp = new McpSteps({ cwd: root });
 // A secret comes from the environment (development), or from a file of the unit's
@@ -969,7 +971,7 @@ async function main(): Promise<number> {
       const { definitions, commit } = await loadDefinitions(root, source);
       const errors = [...validate(definitions), ...(await mcp.check(Object.values(definitions.mcp), definitions.lock))];
       if (errors.length) throw new ValidationError(errors);
-      console.log(`valid: ${Object.keys(definitions.workflows).length} workflows, ${Object.keys(definitions.projects).length} projects at ${commit?.slice(0, 12) ?? "the working files"}`);
+      console.log(`valid: ${Object.keys(definitions.workflows).length} workflows, ${Object.keys(definitions.projects).length} projects at ${commit?.slice(0, commit.startsWith("folder-") ? 19 : 12) ?? "the working files"}`);
       return 0;
     }
     case "mcp": {
@@ -1006,7 +1008,7 @@ async function main(): Promise<number> {
       let definitions;
       if (flags.definitions || flags.dirty) {
         const commit = flags.definitions;
-        definitions = (await loadDefinitions(root, commit ? { commit } : { dirty: true })).definitions;
+        definitions = (await loadDefinitions(root, { ...(commit ? { commit } : { dirty: true }), data: dataDir })).definitions;
         const errors = validate(definitions);
         if (errors.length) throw new ValidationError(errors);
       }

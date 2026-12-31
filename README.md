@@ -59,7 +59,7 @@ npm run convey -- serve --stdio   # MCP on stdin and stdout
 npm run convey -- export <workflow>
 ```
 
-`--factory` names the git repository holding `factory/`. `--help` lists every option.
+`--factory` names the git repository holding `factory/`, or a plain factory folder (see [A plain factory folder](#a-plain-factory-folder)). `--help` lists every option.
 
 Temporary folders are in `conveyor-tmp-<pid>-…` under the system's temporary folder. Each process, a test too (`scratch` in `packages/kernel/test/scratch.ts`), removes its own when it ends; the next Conveyor process removes those of a killed one.
 
@@ -468,6 +468,14 @@ factory/mcp.ts         MCP servers, with mcp.lock.json beside it
 ```
 
 A run loads `factory/` from a commit. `--dirty` uses the working files and marks the run unpinned. Factory files may import `@conveyor/kernel`, Node's own modules and each other.
+
+### A plain factory folder
+
+A folder that is not a git repository can hold the factory too: `projects/`, `environments/`, `agents/`, `workflows/` and `mcp.ts` sit at its top, with no `factory/` subfolder. A folder is plain when it has any of these and no `factory/`; one with `factory/` is read from git as above.
+
+Its id, `folder-<sha256>`, covers the files the loader reads: not dotfiles or dot folders (`.git`, `.conveyor`), `node_modules` or the top `bench/`. The same contents give the same id. An edit counts the next time definitions are loaded; nothing needs committing, `--dirty` has no effect, and runs count as pinned. When a run is created, the version it used is saved under `<data>/factories/<id>/`, and `--commit` (validate, run, export) and `replay --definitions` take that id or a unique start of it. `convey clean` never removes saved versions. Links and paths outside the folder are refused, as in git. Keep `--data` outside the folder or under a dotted name, or it becomes part of the id.
+
+`mcp lock`, `project setup`, the bench, `stats --compare`, the MCP server, Ask, the web page and the service do not take a plain folder yet.
 
 `packages/kernel/test/fixtures/factory` is a working example with two projects and three workflows.
 
