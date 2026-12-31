@@ -7,6 +7,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { DEFAULT_CONCURRENCY, factoryHolder, namedFolder, SqliteJournal } from "@conveyor/kernel";
 import { promisify } from "node:util";
+import { confirmFill, discardUnconfirmed, isConfirmed, localFactory, namedFactory, readsPlainFolders, usesLocalFactory } from "./local-factory.ts";
 import { removeSkill } from "./skill.ts";
 
 const run = promisify(execFile);
@@ -277,8 +278,23 @@ async function mainRef(checkout: string): Promise<string> {
   return (await gitIn(checkout, "rev-parse", "--verify", "--quiet", "refs/heads/main").then(() => "refs/heads/main", () => "HEAD"));
 }
 
+/**
+ * The factory a new copy is validated against: the one it will read once it runs. A named one; else, for a version that
+ * keeps its factory in the data folder, that folder, or what its first start fills it from (the running copy, or the new
+ * copy itself on a fresh install); else the copy's own.
+ */
+export function validationTarget(data: string, copy: string, factory: string | null, running: string | null): string {
+  if (factory) return factory;
+  if (!usesLocalFactory(copy)) return copy;
+  if (isConfirmed(localFactory(data))) return localFactory(data);
+  return running && existsSync(running) ? running : copy;
+}
+
+/** Runs a copy's own `validate` against a factory. */
+const validateWith = (copy: string, factory: string) => tryRun(process.execPath, [programOf(copy), "validate", "--factory", factory]);
+
 /** A copy of Conveyor at `commit`, with its packages, in the data folder; refused when its definitions do not validate. */
-async function prepareVersion(source: string, commit: string, data: string, factory: string | null, log: (line: string) => void): Promise<string> {
+async function prepareVersion(source: string, commit: string, data: string, factory: string | null, running: string | null, log: (line: string) => void): Promise<string> {
   const dir = versionDirectory(data, commit);
   if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
   mkdirSync(dirname(dir), { recursive: true });
@@ -293,9 +309,10 @@ async function prepareVersion(source: string, commit: string, data: string, fact
     await gitIn(dir, "remote", "remove", "origin");
     log("installing its packages");
     await run("npm", ["ci", "--omit=dev", "--no-audit", "--no-fund", "--prefer-offline"], { cwd: dir, maxBuffer: 1 << 24 });
-    log("validating its definitions");
-    const checked = await tryRun(process.execPath, [programOf(dir), "validate", "--factory", factory ?? dir]);
-    if (!checked.ok) throw new Error(`the definitions of ${commit.slice(0, 12)} do not validate:\n${checked.out}`);
+    const target = validationTarget(data, dir, factory, running);
+    log(`validating its definitions${target === dir ? "" : ` in ${target}`}`);
+    const checked = await validateWith(dir, target);
+    if (!checked.ok) throw new Error(`the definitions of ${commit.slice(0, 12)} do not validate${target === dir ? "" : ` in ${target}`}:\n${checked.out}`);
   } catch (error) {
     rmSync(dir, { recursive: true, force: true });
     throw error;
@@ -380,13 +397,17 @@ async function switchTo(flags: ServiceFlags, state: State, target: State, log: (
   if (backup) lines.push(`journal backed up: ${backup}`);
   // What became of the `convey` file for the version started last: unsaid, a command left on an older copy goes unseen.
   let command: string | null = null;
+  const local = localFactory(flags.data);
   const start = async (to: State) => {
     writeState(flags.data, to);
     command = (await writeUnit(flags, to)).command;
     await systemctl("daemon-reload");
     await tryRun("systemctl", ["--user", "reset-failed", unit]);
     await systemctl("restart", unit);
-    return healthy(flags.name, to.factory ?? versionDirectory(flags.data, to.current), 45_000, 3_000);
+    const health = await healthy(flags.name, to.factory ?? versionDirectory(flags.data, to.current), 45_000, 3_000);
+    // A first fill of the local folder that started well is kept from now on.
+    if (health.ok && !to.factory && usesLocalFactory(versionDirectory(flags.data, to.current))) confirmFill(local);
+    return health;
   };
   log(`starting ${target.current.slice(0, 12)}`);
   const result = await start(target);
@@ -394,6 +415,9 @@ async function switchTo(flags: ServiceFlags, state: State, target: State, log: (
   if (result.ok) return { ok: true, lines: [...lines, `now running ${target.current.slice(0, 12)}: ${result.why}`, ...said()] };
   lines.push(`${target.current.slice(0, 12)} did not start: ${result.why}`);
   await tryRun("systemctl", ["--user", "stop", unit]);
+  // A first fill made by the version that did not start goes, so the next try fills it again; before going back, so a
+  // version that reads the folder itself never runs on a fill taken away under it.
+  discardUnconfirmed(local);
   log(`going back to ${state.current.slice(0, 12)}`);
   const back = await start(state);
   lines.push(back.ok ? `went back to ${state.current.slice(0, 12)}: ${back.why}` : `the previous version did not start either: ${back.why}. The journal copy above is the way back for the data`);
@@ -428,9 +452,11 @@ export async function install(flags: ServiceFlags, options: InstallOptions, log:
   if (options.moveExisting) out.push(moveExisting(namedFolder(flags.factory ?? source, "."), flags.data));
   const from = await sourceOf(source);
   const commit = from.worktree ? await resolveCommit(from.worktree, options.commit ?? "HEAD") : await resolveCommit(from.checkout, options.commit ?? await mainRef(from.checkout));
-  await prepareVersion(from.checkout, commit, flags.data, flags.factory ?? null, log);
   const earlier = readState(flags.data);
-  const state: State = { source: from.checkout, factory: flags.factory ?? null, current: commit, previous: earlier && earlier.current !== commit ? earlier.current : earlier?.previous ?? null,
+  // Without --factory, a factory named at an earlier install is kept; a version copy or the local folder is none.
+  const factory = flags.factory ? namedFactory(flags.data, flags.factory) : namedFactory(flags.data, earlier?.factory);
+  await prepareVersion(from.checkout, commit, flags.data, factory, earlier ? versionDirectory(flags.data, earlier.current) : null, log);
+  const state: State = { source: from.checkout, factory, current: commit, previous: earlier && earlier.current !== commit ? earlier.current : earlier?.previous ?? null,
     // Uninstall keeps the data folder; a service installed afresh does not take the old settings with it.
     ...settingsOf(flags, existsSync(join(unitDirectory(), `${flags.name}.service`)) ? earlier : null) };
   writeState(flags.data, state);
@@ -458,8 +484,9 @@ export async function upgrade(flags: ServiceFlags, to: string | undefined, sourc
     if (settings.allowHost === state.allowHost && settings.concurrency === state.concurrency) return { ok: true, lines: [`already running ${commit.slice(0, 12)}`] };
     return switchTo(flags, state, { ...versionsOf(state), ...settings }, log);
   }
-  await prepareVersion(found.checkout, commit, flags.data, state.factory, log);
-  const target: State = { source: found.checkout, factory: state.factory, current: commit, previous: state.current, ...settings };
+  const factory = namedFactory(flags.data, state.factory);
+  await prepareVersion(found.checkout, commit, flags.data, factory, versionDirectory(flags.data, state.current), log);
+  const target: State = { source: found.checkout, factory, current: commit, previous: state.current, ...settings };
   const result = await switchTo(flags, state, target, log);
   prune(flags.data, result.ok ? target : state);
   return result;
@@ -469,7 +496,20 @@ export async function rollback(flags: ServiceFlags, log: (line: string) => void)
   const state = readState(flags.data);
   if (!state) throw new Error(`${flags.name} is not installed here (no ${statePath(flags.data)})`);
   if (!state.previous || !existsSync(versionDirectory(flags.data, state.previous))) throw new Error("there is no previous version kept to go back to");
-  const target: State = { ...versionsOf(state), current: state.previous, previous: state.current, ...settingsOf(flags, state) };
+  // The local folder is never changed here. A version that can read it is checked against it first; one that keeps
+  // its factory there finds it itself, one that only reads plain folders is pointed at it, and an older one runs its own copy.
+  const copy = versionDirectory(flags.data, state.previous);
+  const local = localFactory(flags.data);
+  let factory = state.factory;
+  if (!namedFactory(flags.data, state.factory)) {
+    const reads = usesLocalFactory(copy) || readsPlainFolders(copy);
+    if (reads && existsSync(local)) {
+      const checked = await validateWith(copy, local);
+      if (!checked.ok) throw new Error(`${state.previous.slice(0, 12)} cannot load ${local}, so the service is not rolled back to it:\n${checked.out}`);
+    }
+    factory = reads && !usesLocalFactory(copy) && existsSync(local) ? local : null;
+  }
+  const target: State = { ...versionsOf(state), factory, current: state.previous, previous: state.current, ...settingsOf(flags, state) };
   return switchTo(flags, state, target, log);
 }
 
@@ -481,6 +521,8 @@ export async function versionLines(data: string): Promise<string[]> {
   const holder = existsSync(where) ? factoryHolder(where) : null;
   const running = holder ? state.current : null;
   const lines = [running ? `commit: ${running.slice(0, 12)}` : `commit: ${state.current.slice(0, 12)} installed, not running`];
+  const copy = versionDirectory(data, state.current);
+  lines.push(`factory: ${state.factory ?? (usesLocalFactory(copy) ? localFactory(data) : copy)}`);
   if (state.previous) lines.push(`previous: ${state.previous.slice(0, 12)} (convey service rollback)`);
   if (state.allowHost) lines.push(`web page also at: https://${state.allowHost}`);
   lines.push(`runs at once: ${state.concurrency ?? `${DEFAULT_CONCURRENCY} (default)`}`);

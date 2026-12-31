@@ -14,7 +14,7 @@ Tracker commands are in [GITHUB.md](GITHUB.md) and [GITLAB.md](GITLAB.md). Read 
 ## Steps
 
 1. **Investigate.** Read the code, docs and tickets the request touches. Facts are yours to find; the user only makes decisions. Also find:
-   - **The project's settings**, in `factory/projects/<project>.ts` of the factory repository: target `branch`, `rules` (`maxFiles` and `maxLines`, default 30 and 1000; `protectedPaths`), `labels`, `tracker.label`. When you cannot find the file, say so and use the defaults.
+   - **The project's settings**, for an installed service in `<data>/factory/projects/<project>.ts` (default `~/.local/share/conveyor/conveyor/factory/projects/`; `convey status` names the folder), else in `factory/projects/<project>.ts` of the factory repository: target `branch`, `rules` (`maxFiles` and `maxLines`, default 30 and 1000; `protectedPaths`), `labels`, `tracker.label`. When you cannot find the file, say so and use the defaults.
    - **Prerequisites**: everything the request assumes exists (a file, feature, setting, project, package). Check each on the target branch, not on your checkout. A missing one is part of this ticket or belongs to another ticket that this one waits for.
    - **Surfaces**: every place the change must reach, such as CLI, API or MCP, web, validation, docs, tests. Search for how a similar thing is wired today.
 
