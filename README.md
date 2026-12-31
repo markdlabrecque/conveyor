@@ -323,7 +323,7 @@ A workflow's `site-verdict` step (`siteVerdict()` in TypeScript, `kind: site-ver
 
 ### The security update
 
-The shared workflow `security-update` (`factory/workflows/security-update.yaml`) runs the whole routine: `preflight`, `site` (the copy), `site-check` (install and check), a baseline `capture`, `site-update`, a second `capture` compared with the baseline, the `site-judge` agent, `site-verdict`, the `risk-rater` agent and `deliver`. It has no plan, approval or gate step.
+The shared workflow `security-update` (`factory/workflows/security-update.yaml`) runs the whole routine: `preflight`, `site` (the copy), `site-check` (install and check), a baseline `capture`, `site-update`, the `site-repairer` agent and a recheck when the update failed to apply, a second `capture` compared with the baseline, the `site-judge` agent, `site-verdict`, the `risk-rater` agent and `deliver`. It has no plan, approval or gate step.
 
 - The `site-judge` agent has no tools and no network. It sees each differing pair's reasons and both pictures of every part of it; identical pairs need no model call, and when none differs it is not called. Changing content, such as dates or rotating items, is not material; a missing block, a broken layout, error text or a changed status is. A page it cannot judge, such as one whose picture could not be attached, is a fail.
 - Pass needs both: no materially different page, and nothing pending in the second check. Skipped themes and versions outside the constraints do not count.
@@ -334,7 +334,7 @@ The shared workflow `security-update` (`factory/workflows/security-update.yaml`)
 
 - Pass or fail, the ticket's end comment holds the proof: the verdict and its reasons, every page with its result, before and after pictures of each differing page (uploaded to the ticket's GitLab project), the updates applied, database upgrades, pending items, items outside the constraints, items that could not be checked, and the hosts that did not load. A picture that fails to upload is named and the verdict stands; a comment too long for one note goes on in further comments, "Continued (2 of 3)" and so on; reporting the same run again posts nothing twice.
 
-Failed updates are not repaired, and the project's gates do not run.
+When the update fails to apply through Composer (a dependency conflict, or a patch that no longer applies), the `site-repairer` agent tries once to fix it, on the site copy with the network open; the copy holds production data, cron stays off and mail stays dropped. It may rebase a patch, remove one only when its fix is in the new version, and change a constraint only to resolve the conflict, never to a new major. It never removes or downgrades a plugin, edits plugin code by hand or updates a theme. The recheck then installs, upgrades the database and checks what is pending again; anything still failing, or a broken rule, is pending, so the run fails as usual. Every patch rebased or removed and every constraint changed is listed with why in the ticket's comment and the merge request. Other failed updates, such as a download that needs a licence, are not repaired, and the project's gates do not run.
 
 ### Adding a site
 

@@ -2,9 +2,10 @@
 // themes, keeps Composer constraints except a same-major security raise, and checks pending updates again on its own.
 // Every wp-cli, Composer and WordPress output below is made up by hand to the documented formats; none was captured
 // from a real site. `npm run test:sandbox` with a real site still has to confirm them.
+// CNV-139 - the recheck after a repair (Composer's conflict text below is made up too).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyUpdates, cleanUrls, managedByComposer } from "@conveyor/kernel";
+import { applyUpdates, cleanUrls, managedByComposer, recheckUpdates, type SiteUpdateResult } from "@conveyor/kernel";
 
 type Answer = { exitCode: number; output: string } | string;
 interface Fake {
@@ -204,4 +205,61 @@ test("a license key in a URL's query or user:password@ is kept nowhere in the lo
 test("cleanUrls keeps a JSON string's closing quote and leaves a URL's path alone", () => {
   assert.equal(cleanUrls('{"url": "https://u:p@x.test/a/KEY?k=v&x=1"}'), '{"url": "https://x.test/a/KEY"}');
   assert.equal(cleanUrls("see (https://x.test/?k=v) or ftp://x.test?a. Done?"), "see (https://x.test/) or ftp://x.test Done?");
+});
+
+const FORMS = (version: string) => lock([["wpackagist-plugin/forms", version, "wordpress-plugin"]]);
+const EARLIER: SiteUpdateResult = {
+  updated: [{ name: "seo", kind: "plugin", from: "1.0", to: "1.1", via: "wp" }], raised: [], databaseUpgrades: [],
+  failed: [{ name: "composer update", output: "conflict" }, { name: "broken", output: "Download failed" }],
+  pending: [], availableNotApplied: [], unchecked: [], skippedThemes: ["twentytwenty"], repairable: true,
+};
+const REPAIR = { kind: "constraint-changed" as const, name: "psr/log", from: "^1.0", to: "^1.1", why: "forms 2.1 needs psr/log 1.1." };
+const recheck = (now: string, atUpdate: string, diff: string, answers: Fake["answers"] = []) => {
+  const f = fake({
+    states: [{ core: core("6.5.0"), plugins: [plugin("seo", "1.1"), plugin("forms", now)], themes: [] }],
+    files: { "composer.json": COMPOSER_JSON, "composer.lock": FORMS(now) },
+    answers: [...answers, [/git show 'base:/, FORMS("2.0")], [/git show 'upd:/, FORMS(atUpdate)], [/git diff --name-only 'upd'/, diff],
+      [/composer audit/, '{"advisories": []}'], [/composer outdated/, '{"installed": []}']],
+  });
+  return { ...f, done: recheckUpdates({ run: f.run, docroot: ".", earlier: EARLIER, base: "base", before: "upd", repairs: [REPAIR] }) };
+};
+
+test("the recheck installs again, reruns the database upgrades and recomputes what was updated from the base lock", async () => {
+  const { done, commands } = recheck("2.1", "2.0", "composer.json\ncomposer.lock\n");
+  const { result } = await done;
+  assert.ok(commands.includes("composer install --no-interaction"));
+  assert.ok(commands.some((c) => c.endsWith("wp core update-db")));
+  assert.deepEqual(result.updated, [EARLIER.updated[0], { name: "wpackagist-plugin/forms", kind: "plugin", from: "2.0", to: "2.1", via: "composer" }]);
+  assert.deepEqual(result.databaseUpgrades.map((d) => [d.name, d.ok]), [["wordpress", true]]);
+  assert.deepEqual(result.failed, [{ name: "broken", output: "Download failed" }], "Composer's failure is the repair's; WordPress's stands");
+  assert.deepEqual([result.pending, result.repairs, result.repairFiles], [[], [REPAIR], ["composer.json", "composer.lock"]]);
+});
+
+test("a package the repair downgraded or moved to a new major, a theme it changed and plugin code it edited stay pending", async () => {
+  const major = (await recheck("3.0", "2.1", "").done).result.pending;
+  assert.deepEqual(major.map((p) => p.reason), ["the repair moved it to a new major, which it may not"]);
+  const { result } = await recheck("2.0", "2.1", "wp-content/themes/twentytwenty/style.css\nwp-content/plugins/seo/seo.php\n").done;
+  assert.deepEqual(result.pending.map((p) => [p.name, p.reason]), [
+    ["wpackagist-plugin/forms", "the repair downgraded it, which it may not"],
+    ["wp-content/themes/twentytwenty/style.css", "the repair changed a theme, which it may not"],
+    ["wp-content/plugins/seo/seo.php", "the repair edited plugin code by hand, which it may not"],
+  ]);
+});
+
+test("an install that still fails after the repair is failed and pending", async () => {
+  const { result } = await recheck("2.1", "2.0", "", [[/composer install/, { exitCode: 2, output: "patch does not apply" }]]).done;
+  assert.deepEqual(result.failed.at(-1), { name: "composer install", output: "patch does not apply" });
+  assert.deepEqual(result.pending[0], { name: "composer install", kind: "package", version: "", offered: null, reason: "still fails to apply: patch does not apply" });
+});
+
+test("a failed Composer update makes the result repairable, and a dry run that does not resolve is pending", async () => {
+  const { run } = fake({
+    states: [{ core: core("6.5.0"), plugins: [plugin("forms", "2.0")], themes: [] }],
+    files: { "composer.json": COMPOSER_JSON, "composer.lock": FORMS("2.0") },
+    answers: [[/composer update .*-W --(dry-run|no-interaction)/, { exitCode: 2, output: "Your requirements could not be resolved" }],
+      [/composer audit/, '{"advisories": []}'], [/composer outdated/, '{"installed": []}']],
+  });
+  const { result } = await applyUpdates({ run, docroot: "web" });
+  assert.equal(result.repairable, true);
+  assert.deepEqual(result.pending, [{ name: "composer", kind: "package", version: "", offered: null, reason: "does not resolve: Your requirements could not be resolved" }]);
 });

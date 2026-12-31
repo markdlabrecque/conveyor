@@ -19,8 +19,14 @@ export interface SiteUpdateResult {
   /** Plugins whose update source is not wordpress.org and that report no update: could not be checked for updates. */
   unchecked: string[];
   skippedThemes: string[];
+  /** A Composer command failed (install, update or a raised constraint): a repair step may try to fix it. */
+  repairable?: boolean;
+  /** The recheck's: what the repair agent says it changed, and the files changed since the update step. */
+  repairs?: Repair[];
+  repairFiles?: string[];
 }
-type Kind = "core" | "plugin" | "package";
+export interface Repair { kind: "patch-rebased" | "patch-removed" | "constraint-changed"; name: string; from: string; to: string; why: string }
+type Kind = "core" | "plugin" | "package" | "theme";
 
 const SCHEME = /\b([a-z][a-z0-9+.-]*:(?:\\?\/){2})/i.source;
 /** Removes `user:password@` and query strings from every URL in a text that is kept; a key in a URL's path stays. */
@@ -134,9 +140,10 @@ export async function pendingUpdates(t: SiteTools, site: SiteComposer, offered: 
   }
   if (composer) {
     const versions = installed(await t.read("composer.lock"));
-    const kindOf = (name: string): Kind => managed.core.includes(name) ? "core" : packages.includes(name) ? "plugin" : "package";
+    const kindOf = (name: string) => kindIn(site, name);
     if (packages.length) {
-      const dry = (await t.exec(`composer update ${packages.map(q).join(" ")} -W --dry-run --no-interaction`)).output;
+      const { exitCode, output: dry } = await t.exec(`composer update ${packages.map(q).join(" ")} -W --dry-run --no-interaction`);
+      if (exitCode !== 0) pending.push({ name: "composer", kind: "package", version: "", offered: null, reason: `does not resolve: ${clean(dry).slice(-500)}` });
       for (const [, name, from, to] of dry.matchAll(/(?:Upgrading|Updating) (\S+) \((\S+) => (\S+)\)/g)) {
         pending.push({ name: name!, kind: kindOf(name!), version: from!, offered: to!, reason: "update within constraints not applied" });
       }
@@ -192,15 +199,16 @@ export async function applyUpdates({ run, docroot }: { run: Run; docroot: string
   const lines: string[] = [];
   const t = tools(run, docroot, lines);
   const { exec, wp, read } = t;
-  const result: SiteUpdateResult = { updated: [], raised: [], databaseUpgrades: [], failed: [], pending: [], availableNotApplied: [], unchecked: [], skippedThemes: [] };
-  const attempt = async (name: string, done: Promise<{ exitCode: number; output: string }>) => {
+  const result: SiteUpdateResult = { updated: [], raised: [], databaseUpgrades: [], failed: [], pending: [], availableNotApplied: [], unchecked: [], skippedThemes: [], repairable: false };
+  const attempt = async (name: string, done: Promise<{ exitCode: number; output: string }>, composer = false) => {
     const { exitCode, output } = await done;
     if (exitCode !== 0) result.failed.push({ name, output: clean(output) });
+    if (exitCode !== 0 && composer) result.repairable = true;
     return exitCode === 0;
   };
 
   const hasComposer = (await run("test -f composer.json")).exitCode === 0;
-  if (hasComposer) await attempt("composer install", exec("composer install --no-interaction"));
+  if (hasComposer) await attempt("composer install", exec("composer install --no-interaction"), true);
   const site = await composerOf(t, hasComposer);
   const { composer, managed, packages, lock: lockBefore } = site;
   const isManaged = (slug: string) => managed.plugins.has(slug);
@@ -216,7 +224,7 @@ export async function applyUpdates({ run, docroot }: { run: Run; docroot: string
   }
 
   if (composer) {
-    if (packages.length) await attempt("composer update", exec(`composer update ${packages.map(q).join(" ")} -W --no-interaction`));
+    if (packages.length) await attempt("composer update", exec(`composer update ${packages.map(q).join(" ")} -W --no-interaction`), true);
     // A security fix may raise a constraint, within the major version installed.
     const versions = installed(await read("composer.lock"));
     for (const name of await t.audit()) {
@@ -225,15 +233,12 @@ export async function applyUpdates({ run, docroot }: { run: Run; docroot: string
       const all = jsonIn<{ versions?: string[] }>((await exec(`composer show ${q(name)} --all --format=json`)).output)?.versions ?? [];
       const to = all.map((v) => v.replace(/^v/, "")).filter((v) => /^\d+(\.\d+)*$/.test(v) && v.split(".")[0] === from.split(".")[0])
         .sort(compareVersions).at(-1);
-      if (to && compareVersions(to, from) > 0 && await attempt(name, exec(`composer require ${q(`${name}:^${to}`)} -W --no-interaction`))) {
+      if (to && compareVersions(to, from) > 0 && await attempt(name, exec(`composer require ${q(`${name}:^${to}`)} -W --no-interaction`), true)) {
         result.raised.push({ name, from, to });
       }
     }
     const lockAfter = await read("composer.lock");
-    const kinds = new Map<string, Kind>([...managed.core.map((n) => [n, "core"] as const), ...[...managed.plugins.values()].map((n) => [n, "plugin"] as const)]);
-    for (const c of compareFiles("composer.lock", lockBefore, lockAfter).changed) {
-      result.updated.push({ name: c.name, kind: kinds.get(c.name) ?? "package", from: c.from, to: c.to, via: "composer" });
-    }
+    result.updated.push(...composerUpdates(site, lockBefore, lockAfter));
   }
 
   const db = await wp("core update-db");
@@ -242,7 +247,22 @@ export async function applyUpdates({ run, docroot }: { run: Run; docroot: string
   await wp("language core update");
   await wp("language plugin update --all");
 
-  // Only tracked paths: an untracked file outside every folder that holds a tracked file (the root and docroot aside) goes.
+  await keepTracked(t, docroot);
+
+  // The pending check, on its own: a fresh read of WordPress and Composer.
+  const left = await pendingUpdates(t, site, "still offered after the update");
+  Object.assign(result, { pending: left.pending, unchecked: left.unchecked, availableNotApplied: left.availableNotApplied });
+  return { result, log: cleanUrls(redact(lines.join("\n"))) };
+}
+
+/** The Composer packages whose locked version changed, as updates. */
+function composerUpdates(site: SiteComposer, before: string | null, after: string | null): Updated[] {
+  return compareFiles("composer.lock", before, after).changed.map((c) => ({ name: c.name, kind: kindIn(site, c.name), from: c.from, to: c.to, via: "composer" }));
+}
+const kindIn = ({ managed }: SiteComposer, name: string): Kind => managed.core.includes(name) ? "core" : [...managed.plugins.values()].includes(name) ? "plugin" : "package";
+
+/** Only tracked paths: an untracked file outside every folder that holds a tracked file (the root and docroot aside) goes. */
+async function keepTracked({ run, exec }: SiteTools, docroot: string) {
   const tracked = (await run("git ls-files -z")).output.split("\0").filter(Boolean);
   const folders = new Set(tracked.flatMap(ancestors));
   folders.delete(posix.normalize(docroot));
@@ -250,10 +270,62 @@ export async function applyUpdates({ run, docroot }: { run: Run; docroot: string
     .filter((e) => e.startsWith("?? ")).map((e) => e.slice(3));
   const stray = untracked.filter((file) => !ancestors(file).some((d) => folders.has(d)));
   if (stray.length) await exec(`git clean -fq -- ${stray.map(q).join(" ")}`, `git clean (${stray.length} files)`);
+}
 
-  // The pending check, on its own: a fresh read of WordPress and Composer.
+export interface RecheckOptions {
+  run: Run; docroot: string;
+  /** The update step's result, its commit (`before`) and the run's base commit. */
+  earlier: SiteUpdateResult; base: string; before: string;
+  repairs: Repair[];
+}
+
+/**
+ * After the repair agent: installs again, reruns the database upgrades and the pending check, and recomputes what was
+ * updated from the base commit's lock. A repair that broke a rule (a package removed or downgraded, a new major, a theme
+ * or a plugin outside Composer edited) leaves that item pending. The log is cleaned.
+ */
+export async function recheckUpdates({ run, docroot, earlier, base, before, repairs }: RecheckOptions): Promise<{ result: SiteUpdateResult; log: string }> {
+  const lines: string[] = [];
+  const t = tools(run, docroot, lines);
+  const pending: Pending[] = [];
+  const blocked = (name: string, kind: Kind, reason: string) => pending.push({ name, kind, version: "", offered: null, reason });
+  // Composer's failures were what the repair was for; WordPress's stand.
+  const failed = earlier.failed.filter((f) => !f.name.startsWith("composer") && !f.name.includes("/"));
+  const hasComposer = (await run("test -f composer.json")).exitCode === 0;
+  if (hasComposer) {
+    const done = await t.exec("composer install --no-interaction");
+    if (done.exitCode !== 0) {
+      failed.push({ name: "composer install", output: clean(done.output) });
+      blocked("composer install", "package", `still fails to apply: ${clean(done.output).slice(-500)}`);
+    }
+  }
+  const site = await composerOf(t, hasComposer);
+  const db = await t.wp("core update-db");
+  await keepTracked(t, docroot);
   const left = await pendingUpdates(t, site, "still offered after the update");
-  Object.assign(result, { pending: left.pending, unchecked: left.unchecked, availableNotApplied: left.availableNotApplied });
+
+  const lockAt = async (ref: string) => { const r = await run(`git show ${q(`${ref}:composer.lock`)}`); return r.exitCode === 0 ? r.output : null; };
+  const baseLock = await lockAt(base);
+  const updated = [...earlier.updated.filter((u) => u.via === "wp"), ...composerUpdates(site, baseLock, site.lock)];
+  const since = compareFiles("composer.lock", await lockAt(before), site.lock);
+  const v = (version: string | undefined) => version?.replace(/^v/, "") ?? "";
+  for (const r of since.removed) blocked(r.name, kindIn(site, r.name), "the repair removed it, which it may not");
+  for (const c of since.changed) {
+    const was = v(installed(baseLock).get(c.name));
+    if (compareVersions(v(c.to), v(c.from)) < 0) blocked(c.name, kindIn(site, c.name), "the repair downgraded it, which it may not");
+    else if (was && was.split(".")[0] !== v(c.to).split(".")[0]) blocked(c.name, kindIn(site, c.name), "the repair moved it to a new major, which it may not");
+  }
+  const repairFiles = (await run(`git diff --name-only ${q(before)}`)).output.split("\n").filter(Boolean);
+  for (const file of repairFiles) {
+    const plugin = /(?:^|\/)plugins\/([^/]+)\//.exec(file)?.[1];
+    if (/(?:^|\/)themes\//.test(file)) blocked(file, "theme", "the repair changed a theme, which it may not");
+    else if (plugin && !site.managed.plugins.has(plugin)) blocked(file, "plugin", "the repair edited plugin code by hand, which it may not");
+  }
+  const result: SiteUpdateResult = {
+    updated, raised: earlier.raised, databaseUpgrades: [{ name: "wordpress", ok: db.exitCode === 0, output: clean(db.output) }], failed,
+    pending: [...pending, ...left.pending], availableNotApplied: left.availableNotApplied, unchecked: left.unchecked,
+    skippedThemes: earlier.skippedThemes, repairable: false, repairs, repairFiles,
+  };
   return { result, log: cleanUrls(redact(lines.join("\n"))) };
 }
 

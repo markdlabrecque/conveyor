@@ -1,8 +1,10 @@
 // Intent: CNV-137 - the shared security-update workflow runs the whole routine on a site project: install the locked
 // dependencies, check, capture, update, capture again, judge, and only a pass delivers. A fail pushes nothing; nothing to
 // update ends delivered with no delivery, no picture and no model call after the check.
-// The wp-cli state, Composer answers and pictures below are made up by hand; none was captured from a real site. The
-// judge and the risk rater are played.
+// CNV-139 - a Composer failure in the update is repaired once by the site-repairer agent, with the network open, and
+// the recheck decides; with no failure there is no agent call and the recheck hands on the update's result.
+// The wp-cli state, Composer answers (the conflict text too) and pictures below are made up by hand; none was captured
+// from a real site, and real conflict output still needs a capture. The judge, risk rater and repairer are played.
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -41,7 +43,8 @@ function box(files: { [path: string]: string } = {}) {
     "factory/workflows/security-update.yaml": readFileSync(REAL("workflows/security-update.yaml"), "utf8"),
     "factory/agents/site-judge.md": readFileSync(REAL("agents/site-judge.md"), "utf8"),
     "factory/agents/risk-rater.md": readFileSync(REAL("agents/risk-rater.md"), "utf8"),
-    "factory/agents/site.ts": `export { siteJudge, riskRater } from ${JSON.stringify(REAL("agents/agents.ts"))};\n`,
+    "factory/agents/site-repairer.md": readFileSync(REAL("agents/site-repairer.md"), "utf8"),
+    "factory/agents/site.ts": `export { siteJudge, riskRater, siteRepairer } from ${JSON.stringify(REAL("agents/agents.ts"))};\n`,
     "factory/projects/greeter.ts": greeter,
     "factory/environments/node.ts": `import { environment } from "@conveyor/kernel";
 export default environment("node-24", { image: "node:24-slim", site: { serve: "conveyor-serve", database: ${JSON.stringify(DB)} } });
@@ -66,18 +69,29 @@ interface Play {
   after?: { [page: string]: Buffer };
   install?: { exitCode: number; output: string };
   judge?: { name: string; verdict: string; reason: string }[];
+  /** The answer of `composer update` in the update step. */
+  update?: { exitCode: number; output: string };
+  /** The answers of the Composer dry runs, in order: the check, the update's second check and the recheck. */
+  dry?: { exitCode: number; output: string }[];
+  /** The played site-repairer: changes the files in its working directory and returns its changes. */
+  repair?: (dir: string) => Json;
 }
 
-function executor(play: Play, seen: { order: string[]; pictures: number }): Executor {
+interface Seen { order: string[]; pictures: number; open: boolean; repairOpen?: boolean }
+
+function executor(play: Play, seen: Seen): Executor {
   const local = new LocalExecutor();
-  let reads = 0, captures = 0;
+  let reads = 0, captures = 0, dries = 0;
   return {
     async prepare(spec) {
       const ws: Workspace = await local.prepare(spec);
       const run = ws.run.bind(ws);
       return Object.assign(ws, {
         async loadSite() {},
-        async openNetwork<T>(work: () => Promise<T>) { return { value: await work(), hosts: ["downloads.wordpress.org"] }; },
+        async openNetwork<T>(work: () => Promise<T>) {
+          seen.open = true;
+          try { return { value: await work(), hosts: ["downloads.wordpress.org"] }; } finally { seen.open = false; }
+        },
         async capture({ pages }: { pages: typeof PAGES }) {
           seen.order.push("capture");
           const second = captures++ > 0;
@@ -94,6 +108,8 @@ function executor(play: Play, seen: { order: string[]; pictures: number }): Exec
           }
           if (command.startsWith("composer audit")) return { exitCode: 0, output: '{"advisories": []}' };
           if (command.startsWith("composer outdated")) return { exitCode: 0, output: '{"installed": []}' };
+          if (command.includes("--dry-run")) return play.dry?.[Math.min(dries++, play.dry.length - 1)] ?? { exitCode: 0, output: "Nothing to modify in lock file" };
+          if (command.startsWith("composer update")) return play.update ?? { exitCode: 0, output: "" };
           if (command.startsWith("composer")) return { exitCode: 0, output: "" };
           if (!/\bwp /.test(command)) return run(command, signal);
           if (command.includes("wp eval")) {
@@ -110,21 +126,28 @@ function executor(play: Play, seen: { order: string[]; pictures: number }): Exec
 
 async function drive(play: Play, files: { [path: string]: string } = {}) {
   const { b, repo } = box(files);
-  const seen = { order: [] as string[], pictures: 0 };
+  const seen: Seen = { order: [], pictures: 0, open: false };
   const agents: string[] = [];
   const agent: AgentBackend = {
-    async run({ agent: a, pictures }) {
+    async run({ agent: a, pictures, workspace }) {
       agents.push(a.name);
       const usage = { inputTokens: 100, outputTokens: 10, costUsd: 0.001, turns: 1 };
       if (a.name === "site-judge") {
         seen.pictures = pictures?.filter((p) => p.png).length ?? 0;
         return { output: { pages: play.judge ?? [] } as unknown as Json, usage };
       }
+      if (a.name === "site-repairer" && play.repair) {
+        seen.repairOpen = seen.open;
+        return { output: play.repair(workspace.dir), usage };
+      }
       if (a.name === "risk-rater") return { output: { items: [{ name: "seo", risk: "low", reason: "A patch release." }] }, usage };
       throw new Error("the stand-in model gives no diagnosis");
     },
   };
   const forge = forgeStandIn();
+  const handed: Json[] = [];
+  const deliver = forge.deliver.bind(forge);
+  forge.deliver = async (request) => { handed.push(request.input as Json); return deliver(request); };
   const store = new SqliteJournal(join(b.data, "journal.sqlite"));
   const engine = new Engine({ store, dataDir: b.data, executor: executor(play, seen), backends: { agent, deliver: forge } });
   const runId = await engine.createRun({ loaded: await loadDefinitions(b.factory), root: b.factory, project: "greeter", ticket });
@@ -134,7 +157,8 @@ async function drive(play: Play, files: { [path: string]: string } = {}) {
   await store.close();
   const steps = Object.fromEntries(history(events).map((r) => [r.step, r]));
   const branches = [repo, join(b.data, "runs", runId, "workspace")].map((dir) => git(dir, "branch", "--list", "--all", "*conveyor*"));
-  return { end, reason, steps, order: seen.order, pictures: seen.pictures, agents: agents.filter((n) => n !== "diagnoser"), delivered: forge.delivered.size, branches };
+  const stages = events.filter((e) => e.type === "stage.started").map((e) => e.payload.stage);
+  return { end, reason, steps, stages, seen, handed, order: seen.order, pictures: seen.pictures, agents: agents.filter((n) => n !== "diagnoser"), delivered: forge.delivered.size, branches };
 }
 
 const noBranch = (r: Awaited<ReturnType<typeof drive>>) => assert.deepEqual(r.branches, ["", ""]);
@@ -224,4 +248,65 @@ test("a project's own workflow with a site-check step is refused as opening the 
   assert.ok(validate(definitions).includes(
     'factory/workflows/greeter/: workflow "own" opens the network in step "check"; only a shared workflow in factory/workflows/ may',
   ));
+});
+
+const CONFLICT = { exitCode: 2, output: "Your requirements could not be resolved to an installable set of packages.\n  Problem 1\n    - wpackagist-plugin/shop 2.9.1 requires php-http/client ^2.0" };
+const CHANGE = { kind: "constraint-changed", name: "php-http/client", from: "^1.0", to: "^1.4", why: "1.4 satisfies shop 2.9.1 within the installed major." };
+
+test("a Composer conflict is repaired once with the network open, the recheck passes it, and the repair is handed to the merge request", async () => {
+  const r = await drive({
+    states: ["1.1", "1.1", null], update: CONFLICT, dry: [{ exitCode: 0, output: "" }, CONFLICT, { exitCode: 0, output: "" }],
+    repair: (dir) => {
+      writeFileSync(join(dir, "composer.json"), JSON.stringify({ ...JSON.parse(COMPOSER["composer.json"]), require: { "wpackagist-plugin/shop": "^2.8", "php-http/client": "^1.4" } }));
+      return { changes: [CHANGE], summary: "Raised php-http/client within its major." };
+    },
+  }, COMPOSER);
+  assert.equal(r.end, "delivered", r.reason ?? "");
+  assert.equal((r.steps.update!.output as { repairable: boolean }).repairable, true);
+  assert.deepEqual(r.agents, ["site-repairer", "risk-rater"]);
+  assert.equal(r.seen.repairOpen, true, "the repair ran with the network open");
+  const recheck = r.steps.recheck!.output as { repairs: Json; repairFiles: string[]; pending: Json; failed: Json };
+  assert.deepEqual(recheck.repairs, [CHANGE]);
+  assert.deepEqual(recheck.repairFiles, ["composer.json"]);
+  assert.deepEqual([recheck.pending, recheck.failed], [[], []]);
+  assert.ok(!r.stages.includes("dependencies"), "no dependency stage after the repair");
+  assert.equal(r.delivered, 1);
+  const given = r.handed[0] as { vendor: { result: string }; inputs: { recheck: { repairs: Json } } };
+  assert.equal(given.vendor.result, "recheck");
+  assert.deepEqual(given.inputs.recheck.repairs, [CHANGE]);
+});
+
+test("a repair that leaves the conflict fails: the conflict is pending, a person is needed and nothing is delivered", async () => {
+  const r = await drive({
+    states: ["1.1", "1.1", null], update: CONFLICT, dry: [{ exitCode: 0, output: "" }, CONFLICT],
+    repair: () => ({ changes: [], summary: "Could not resolve the conflict." }),
+  }, COMPOSER);
+  assert.equal(r.end, "needs_person");
+  const pending = (r.steps.verdict!.output as { pending: { name: string; reason: string }[] }).pending;
+  assert.deepEqual(pending.map((p) => p.name), ["composer"]);
+  assert.match(pending[0]!.reason, /^does not resolve: .*php-http\/client \^2\.0/s);
+  assert.equal(r.delivered, 0);
+  noBranch(r);
+});
+
+test("with no failure there is no repair call, and the recheck hands on the update's result unchanged", async () => {
+  const r = await drive({ states: ["1.1", "1.1", null] }, COMPOSER);
+  assert.equal(r.end, "delivered", r.reason ?? "");
+  assert.deepEqual(r.agents, ["risk-rater"]);
+  assert.equal(r.steps.repair, undefined);
+  assert.deepEqual(r.steps.recheck!.output, r.steps.update!.output);
+});
+
+test("a repair that edits a file and then fails is still rechecked, and its edit is listed", async () => {
+  const r = await drive({
+    states: ["1.1", "1.1", null], update: CONFLICT, dry: [{ exitCode: 0, output: "" }, CONFLICT, { exitCode: 0, output: "" }],
+    repair: (dir) => {
+      writeFileSync(join(dir, "composer.json"), JSON.stringify({ require: { "wpackagist-plugin/shop": "^2.8", "php-http/client": "^1.4" } }));
+      throw new Error("out of turns");
+    },
+  }, COMPOSER);
+  assert.equal(r.steps.repair!.status, "error");
+  const recheck = r.steps.recheck!.output as { repairs: Json; repairFiles: string[] };
+  assert.deepEqual(recheck.repairs, []);
+  assert.deepEqual(recheck.repairFiles, ["composer.json"]);
 });

@@ -59,7 +59,7 @@ interface StepBase {
 export type StepDef = StepBase & (
   | { kind: "command"; run: string; /** Any public host for this step alone. Only a shared workflow in factory/workflows/ may say so. */ network?: "open" }
   | { kind: "gate"; gates: GateCommand[] | { from: "project" }; record?: "baseline" }
-  | { kind: "agent"; agent: AgentDef; in: string[]; out?: Schema; /** How often a try that used up its turns is followed by one that goes on from its files. */ continues?: number; /** The input, a browser step's output, whose pictures the agent is shown with its prompt. */ pictures?: string; }
+  | { kind: "agent"; agent: AgentDef; in: string[]; out?: Schema; /** How often a try that used up its turns is followed by one that goes on from its files. */ continues?: number; /** The input, a browser step's output, whose pictures the agent is shown with its prompt. */ pictures?: string; /** Any public host while the agent runs. Only a shared workflow in factory/workflows/ may say so. */ network?: "open" }
   | { kind: "mcp"; server: string; tool: string; args: { [key: string]: Json }; out?: Schema }
   | {
     kind: "human"; question: string; choices: string[];
@@ -77,8 +77,10 @@ export type StepDef = StepBase & (
   /**
    * After a site step, with the network open: updates WordPress core and plugins, runs the database upgrades, keeps the
    * file changes in the run's tree and reports what is still pending. Only a shared workflow in factory/workflows/ may hold one.
+   * With `repair`, the id of an agent step that repaired a failed update, it is the recheck after it: the install, the
+   * database upgrades and the pending check run again. When that agent did not run, it hands on the update's result unchanged.
    */
-  | { kind: "site-update" }
+  | { kind: "site-update"; repair?: string }
   /**
    * After a site step, with the network open: installs the site's locked Composer dependencies, which change no tracked
    * file, then lists what WordPress and Composer offer. `nothing` is true when nothing is offered.

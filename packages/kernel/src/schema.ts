@@ -14,7 +14,10 @@ export function outputSchema(step: StepDef, lock: McpLock | null): Schema | null
     case "browser": return object({ outcome: { type: "string" }, head: { type: "string" }, line: { type: "string" }, broken: { type: "boolean" }, pages: { type: "array" }, pictures: { type: "array" }, reason: { type: "string" }, notes: { type: "array" }, measured: { type: "array" }, tests: { type: "object" }, results: { type: "array" }, faults: { type: "array" }, of: { type: "string" }, points: { type: "array" }, corrections: { type: "array" }, stuck: { type: "boolean" }, text: { type: "array" }, artifact: { type: "string" } });
     case "preflight": return object({ passed: { type: "boolean" }, problems: { type: "array", items: { type: "string" } }, snapshot: { type: "string" }, pages: { type: "array" } });
     case "site": return object({ url: { type: "string" } });
-    case "site-update": return object(Object.fromEntries(["updated", "raised", "databaseUpgrades", "failed", "pending", "availableNotApplied", "unchecked", "skippedThemes", "hosts"].map((k) => [k, { type: "array" }])));
+    case "site-update": return object({
+      ...Object.fromEntries(["updated", "raised", "databaseUpgrades", "failed", "pending", "availableNotApplied", "unchecked", "skippedThemes", "hosts", "repairs", "repairFiles"].map((k) => [k, { type: "array" }])),
+      repairable: { type: "boolean" },
+    });
     case "site-check": return object({ installed: { type: "boolean" }, offered: { type: "array" }, unchecked: { type: "array" }, skippedThemes: { type: "array" }, nothing: { type: "boolean" }, hosts: { type: "array" } });
     case "site-verdict": return object({ passed: { type: "boolean" }, pages: { type: "array" }, pending: { type: "array" } });
     case "capture": return object({ differs: { type: "boolean" }, pages: { type: "array" }, notes: { type: "array", items: { type: "string" } }, compared: { type: "string" }, pairs: { type: "array" }, changed: { type: "array", items: { type: "string" } } });

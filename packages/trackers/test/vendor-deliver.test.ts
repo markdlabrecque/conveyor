@@ -3,6 +3,7 @@
 // and the secret warnings; it has no plan.
 // The update result and risk report below are made up for this test; a real site-update result and a real risk report
 // (CNV-135) are still needed to check the description end to end.
+// CNV-139 - the patches and constraints a repair changed are listed with why, and the files it changed.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Json } from "@conveyor/kernel";
@@ -70,4 +71,11 @@ test("with no risk report it says the risk was not assessed, and a name cannot b
   } as unknown as { [k: string]: Json });
   assert.match(text, /^1 updated, risk not assessed\./);
   assert.match(text, /- `bad'name # heading` \(plugin\): `1` → `2`, risk not assessed/);
+});
+
+test("it lists each repair with its kind, old and new value and why, and the files the repair changed", () => {
+  const repairs = [{ kind: "constraint-changed", name: "php-http/client", from: "^1.0", to: "^1.4", why: "1.4 satisfies\nshop 2.9.1." }];
+  const text = vendorText("run-3", { id: "CNV-202" }, { ...input, inputs: { update: { ...madeUpResult, repairs, repairFiles: ["composer.json"] }, risk: madeUpRisk } } as unknown as { [k: string]: Json });
+  assert.match(text, /\*\*Repairs\*\*\n\n- constraint-changed `php-http\/client`: `\^1\.0` → `\^1\.4`: 1\.4 satisfies shop 2\.9\.1\.\n/);
+  assert.match(text, /\*\*Files the repair changed\*\*\n\n- `composer\.json`/);
 });

@@ -21,7 +21,7 @@ export function gate(gates: GateCommand[] | { from: "project" }, options: StepOp
   return compact({ kind: "gate" as const, gates, ...options });
 }
 
-export function agent(definition: AgentDef, options: StepOptions & { in?: string[]; out?: Schema; pictures?: string; optional?: boolean; continues?: number } = {}): StepDef {
+export function agent(definition: AgentDef, options: StepOptions & { in?: string[]; out?: Schema; pictures?: string; optional?: boolean; continues?: number; network?: "open" } = {}): StepDef {
   // The backend stops the agent at its minutes; the step's timeout is the backstop behind that.
   const timeout = options.timeout ?? (definition.limits?.minutes ? `${Math.ceil(definition.limits.minutes) + 1}m` : undefined);
   return compact({ kind: "agent" as const, agent: definition, ...options, in: options.in ?? [], timeout });
@@ -75,7 +75,7 @@ export function site(options: StepOptions = {}): StepDef {
 }
 
 /** Applies the pending WordPress core and plugin updates with the open network, after a site step. */
-export function siteUpdate(options: StepOptions = {}): StepDef {
+export function siteUpdate(options: StepOptions & { repair?: string } = {}): StepDef {
   return compact({ kind: "site-update" as const, timeout: "60m", ...options });
 }
 
