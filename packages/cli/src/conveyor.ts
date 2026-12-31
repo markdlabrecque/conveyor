@@ -10,8 +10,8 @@ import {
   benchDefinitions, ceiling, checkCases, formatChecks, formatRolePlan, formatRoleReport, formatRoleScores, loadSuite, pinStarts, planRole, roleScores, runRole, startsFor, planRoleBench, runRoleBench, compareBench, describePlan, formatCeiling, formatComparison, formatScores, formatTrials, keepReadme, lastingPlaces, loadCases, loadReviewSet, parseModelFlags, pendingReviews, pinCases, reviewSetDir, writeRealStarts, reviewStep, runBench, runReviewBench, savedResults, savedReviews, scoreModel, withModels,
 } from "@conveyor/bench";
 import {
-  acquire, holdFactory, addLinks, answerWaiting, diagnose, diagnosisLines, LINKS_RUN, openLinks, removeLinks, UNDER_WAY_NOTE, underWay, type Link, Artifacts, checkProject, MERGED_LOOKED_AT, clean as cleanUp, compare, diskUsed, durationMs, Engine, formatCheck, formatMetric, gateLimitMs, GROUPS, healthLine, loadDefinitions, lockPath, LocalExecutor, migrateTickets,
-  DEFAULT_CONCURRENCY, parseAllowHost, parseSince, parseTicket, queue, readHealth, type TokenHealth, replay, repoPath, Scheduler, SqliteJournal, standing, stats, byEitherName, dropEnv, factoryHolder, namedEnv, namedFolder, validate, ValidationError, VERSION, workflowOf, writeHealth,
+  acquire, holdFactory, addLinks, answerWaiting, diagnose, diagnosisLines, LINKS_RUN, openLinks, removeLinks, UNDER_WAY_NOTE, underWay, type Link, Artifacts, checkProject, MERGED_LOOKED_AT, clean as cleanUp, compare, diskUsed, durationMs, Engine, formatCheck, formatMetric, gateLimitMs, GROUPS, healthLine, LastGood, loadDefinitions, lockPath, LocalExecutor, migrateTickets,
+  DEFAULT_CONCURRENCY, parseAllowHost, parseSince, parseTicket, queue, readHealth, type TokenHealth, replay, repoPath, Scheduler, SqliteJournal, standing, stats, byEitherName, dropEnv, factoryHolder, namedEnv, namedFolder, validate, ValidationError, VERSION, watchesFolder, workflowOf, writeHealth, type FactoryProblem, type Loaded,
   factoryFolder, isPlainFactory, shortVersion, type Executor, type Group, type PollHealth, type Project, type Workflow,
 } from "@conveyor/kernel";
 import { McpSteps, writeLock } from "@conveyor/mcp-steps";
@@ -700,6 +700,16 @@ async function serveCommand(): Promise<void> {
   // held too, so the health check and status of an older `convey` find this process.
   const releaseRoot = flags.stdio ? () => {} : acquire(lockPath(root), root, dataDir);
   let releaseAlias = () => {};
+  // A plain folder is reloaded when it changes; while it does not validate, the last good version stays in use.
+  let flush = () => {};
+  const factory = flags.stdio || !watchesFolder(root) ? null : new LastGood({
+    root, dataDir, check: (definitions) => mcp.check(Object.values(definitions.mcp), definitions.lock),
+    onProblem: (problem) => {
+      warn(problem ? `factory: does not validate, using ${problem.using}: ${problem.errors.join("; ")}` : "factory: valid again");
+      flush();
+    },
+  });
+  const current = factory ? () => factory.current() : undefined;
   try {
     if (serving?.alias) releaseAlias = holdFactory(lockPath(serving.alias), serving.alias, dataDir);
     if (serving?.filled) {
@@ -708,6 +718,8 @@ async function serveCommand(): Promise<void> {
       const errors = [...validate(definitions), ...(await mcp.check(Object.values(definitions.mcp), definitions.lock))];
       if (errors.length) throw new ValidationError(errors);
     }
+    // A broken folder with no last good version fails the start.
+    await factory?.current();
   } catch (error) {
     releaseAlias();
     releaseRoot();
@@ -733,7 +745,7 @@ async function serveCommand(): Promise<void> {
   const conveyor = engine();
   const served = server.conveyor({
     engine: conveyor, root, concurrency: concurrency(), ...(dailyCap() !== undefined && { dailyCapUsd: dailyCap()! }),
-    check: (definitions) => mcp.check(Object.values(definitions.mcp), definitions.lock),
+    check: (definitions) => mcp.check(Object.values(definitions.mcp), definitions.lock), ...(current && { current }),
   });
   // A server that was killed may have left containers; they go now, not at the first run.
   await served.engine.start();
@@ -746,14 +758,14 @@ async function serveCommand(): Promise<void> {
   const ask = askService({
     source: {
       store: new SqliteJournal(join(dataDir, "journal.sqlite"), Date.now, { readOnly: true }),
-      artifacts: new Artifacts(dataDir), dataDir, root, ...(dailyCap() !== undefined && { dailyCapUsd: dailyCap()! }),
+      artifacts: new Artifacts(dataDir), dataDir, root, ...(current && { definitions: current }), ...(dailyCap() !== undefined && { dailyCapUsd: dailyCap()! }),
     },
     sandbox: docker(), warn, ...(allowHost && { allowHost }),
   });
   await ask.start();
   let intake: Intake | null = null;
   const view = viewHandler({
-    dataDir, factory: root, gitlabUrl: gitlabServer, ...(allowHost && { allowHost }), demo: flags.demo === true,
+    dataDir, factory: root, gitlabUrl: gitlabServer, ...(allowHost && { allowHost }), demo: flags.demo === true, ...(current && { definitions: current }),
     // The intake starts after the page does, and holds who may approve what.
     approvals: {
       offer: async (runId, identity) => intake?.pageOffer(runId, identity) ?? null,
@@ -776,7 +788,10 @@ async function serveCommand(): Promise<void> {
   let diskBytes: number | null = null;
   let polls: PollHealth[] = [];
   let tokenHealth: TokenHealth | undefined;
-  const flush = () => writeHealth(dataDir, { pid: process.pid, writtenAt: Date.now(), polls, diskBytes, ...(tokenHealth && { gitlabToken: tokenHealth }) });
+  flush = () => {
+    const problem: FactoryProblem | null = factory?.problem() ?? null;
+    writeHealth(dataDir, { pid: process.pid, writtenAt: Date.now(), polls, diskBytes, ...(tokenHealth && { gitlabToken: tokenHealth }), ...(problem && { factory: problem }) });
+  };
   const measure = () => { diskBytes = diskUsed(dataDir); flush(); };
   measure();
   const timers = [setInterval(measure, 5 * 60_000)];
@@ -820,7 +835,7 @@ async function serveCommand(): Promise<void> {
   }
 
   // In demo mode nothing real starts: no intake, and no unfinished run goes on.
-  if (!flags.demo) intake = await poll(served, (health) => { polls = health; flush(); }, () => stopping);
+  if (!flags.demo && !stopping) intake = poll(served, (health) => { polls = health; flush(); }, current);
   if (stopping) return;
 
   if (gitlabToken && !flags.demo) {
@@ -852,36 +867,33 @@ async function serveCommand(): Promise<void> {
   timers.push(setInterval(() => void daily(), 24 * 3_600_000));
 }
 
-/** Watches the GitHub and GitLab projects of the committed definitions, when there is a token for them. */
-async function poll(served: { engine: Engine; scheduler: Scheduler }, onHealth: (health: PollHealth[]) => void, stopping: () => boolean): Promise<Intake | null> {
-  const loaded = await loadDefinitions(root).catch((error) => void warn(`no intake: ${(error as Error).message}`));
-  if (stopping()) return null;
-  const projects = Object.values(loaded?.definitions.projects ?? {});
-  const access = projects.map((project) => ({ project, ...signIn(project, credentials) }));
-  const unwatched = new Map<string, string[]>();
-  for (const { project, hosted, tracker, reason } of access) {
-    if (hosted && !tracker && !project.paused) unwatched.set(reason!, [...(unwatched.get(reason!) ?? []), project.id]);
-  }
-  for (const [reason, ids] of unwatched) warn(`no intake for ${ids.join(", ")}: ${reason}`);
-  const watched = access.filter((a) => a.tracker);
-  if (!watched.length) return null;
+/**
+ * Watches the GitHub and GitLab projects of the current definitions that it has a token for. It reads them again at
+ * every poll, so a project added later is watched, and warned about once when it cannot be.
+ */
+function poll(served: { engine: Engine; scheduler: Scheduler }, onHealth: (health: PollHealth[]) => void, current?: () => Promise<Loaded>): Intake {
+  const told = new Set<string>();
+  const once = (key: string, say: () => void) => {
+    if (!told.has(key)) told.add(key), say();
+  };
   const intake = new Intake({
     engine: served.engine,
     scheduler: served.scheduler,
     root,
+    ...(current && { definitions: current }),
     tracker: (project) => {
-      const { tracker } = signIn(project, credentials);
-      return tracker && { source: tracker.tickets(), forge: tracker.forge(), label: tracker.label };
+      const where = signIn(project, credentials);
+      if (where.hosted && !where.tracker && !project.paused) once(`unwatched ${project.id} ${where.reason}`, () => warn(`no intake for ${project.id}: ${where.reason}`));
+      if (!where.tracker) return null;
+      const tickets = where.ticketRepository !== where.repository ? ` (tickets in ${where.ticketRepository})` : "";
+      once(`watched ${project.id} ${where.repository}${tickets} ${where.label}`, () => console.log(`intake: ${where.repository}${tickets}, label ${where.label}`));
+      return { source: where.tracker.tickets(), forge: where.tracker.forge(), label: where.tracker.label };
     },
     owns: (id, project) => projectTicketNumber(id, project) !== null,
     onHealth,
     warn,
   });
   intake.start();
-  for (const where of watched) {
-    const tickets = where.ticketRepository !== where.repository ? ` (tickets in ${where.ticketRepository})` : "";
-    console.log(`intake: ${where.repository}${tickets}, label ${where.label}`);
-  }
   return intake;
 }
 
@@ -899,6 +911,7 @@ async function statusCommand(): Promise<number> {
   for (const p of health?.polls ?? []) {
     if (p.lastError) console.log(`  ${p.project}: last error: ${p.lastError}${p.nextPollAt ? ` (next try ${new Date(p.nextPollAt).toISOString()})` : ""}`);
   }
+  for (const error of health?.factory?.errors ?? []) console.log(`  factory: ${error}`);
   return holder ? 0 : 3;
 }
 

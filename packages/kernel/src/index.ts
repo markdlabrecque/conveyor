@@ -20,6 +20,8 @@ export {
 export type { InFlight, Link, TicketRef } from "./links.ts";
 export { factoryFolder, folderId, factoryVersion, isPlainFactory, isVersionId, shortVersion, loadDefinitions, saveVersion, versionFiles, versionSavedAt, versionsFolder } from "./load.ts";
 export type { Loaded } from "./load.ts";
+export { LastGood, lastGoodPath, watchesFolder } from "./last-good.ts";
+export type { FactoryProblem, LastGoodOptions } from "./last-good.ts";
 export { yamlDocuments, yamlWorkflow } from "./yaml-workflow.ts";
 export type { YamlContext } from "./yaml-workflow.ts";
 export { exportTrace, parseTraceparent, traceId, tracePayload } from "./otel.ts";

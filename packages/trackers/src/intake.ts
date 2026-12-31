@@ -7,7 +7,7 @@ import {
   allowLine, answerWaiting, listedProtected, PLAN_STEP, plannedFiles,
   BACKOFF_FROM, backoff, bothNames, byEitherName, git, hasEitherName, otherTicketPrefix, projectTicketNumber, pagesOf, type BrowserOutput, type Json, diagnose, diagnosisLines, hashOf, history, loadDefinitions, redact, unpath, repoPath, type ChangeRequest, type Engine, type Event, type Forge, type GateRow, type OpenGate, planId, standing as runStanding,
   LINKS_RUN, openLinks, ticketMatches, waitsFor, type Link,
-  type PollHealth, type Project, type ReviewForge, type RuleResult, type RunRow, type Scheduler, type SiteVerdict, type Ticket, type TicketComment, type TicketSource, takesRevisions, workflowOf,
+  type Loaded, type PollHealth, type Project, type ReviewForge, type RuleResult, type RunRow, type Scheduler, type SiteVerdict, type Ticket, type TicketComment, type TicketSource, takesRevisions, workflowOf,
 } from "@conveyor/kernel";
 import { meansCommand, parseCommand, readCommands, readTrusted, type Given } from "./commands.ts";
 import { branchName, captureText, isOwnEmail, madeUpData, madeUpText } from "./deliver.ts";
@@ -59,8 +59,10 @@ export interface IntakeOptions {
   intervalMs?: number;
   /** How long a repository the token was not given waits before it is asked about again; RECHECK_MS when not set. */
   recheckMs?: number;
-  /** Called after each project's poll, with every project's health so far. */
+  /** Called after each project's poll, and at the end of every tick, with every watched project's health so far. */
   onHealth?: (health: PollHealth[]) => void;
+  /** The definitions to poll with; `loadDefinitions(root)` when not given. A service gives its folder's last good version. */
+  definitions?: () => Promise<Loaded>;
   warn?: (message: string) => void;
 }
 
@@ -169,11 +171,30 @@ export class Intake {
     await this.#ticking;
   }
 
+  #definitions(): Promise<Loaded> {
+    return this.#options.definitions?.() ?? loadDefinitions(this.#options.root);
+  }
+
   async tick(): Promise<void> {
-    const loaded = await loadDefinitions(this.#options.root);
+    const loaded = await this.#definitions();
     this.#loaded = loaded;
     this.#ids = new Map();
     const interval = this.#options.intervalMs ?? 30_000;
+    // A project removed from the definitions, or no longer watched, is not polled and drops out of health.
+    for (const id of this.#health.keys()) {
+      const project = Object.hasOwn(loaded.definitions.projects, id) ? loaded.definitions.projects[id] : undefined;
+      if (project && this.#options.tracker(project)) continue;
+      this.#health.delete(id);
+      for (const map of [this.#reached, this.#askedAt]) for (const key of map.keys()) if (key.startsWith(`${id} `)) map.delete(key);
+    }
+    try {
+      await this.#poll(loaded, interval);
+    } finally {
+      this.#options.onHealth?.(this.health());
+    }
+  }
+
+  async #poll(loaded: Loaded, interval: number): Promise<void> {
     for (const project of Object.values(loaded.definitions.projects)) {
       const tracker = this.#options.tracker(project);
       if (!tracker) continue;
@@ -231,7 +252,7 @@ export class Intake {
   /** The plan of this run that this person may approve from the web page now, or null. `identity` is their Tailscale login. */
   async pageOffer(runId: string, identity: string): Promise<PageOffer | null> {
     // Asked every second by an open page: the definitions of the last poll are new enough to draw a button from.
-    const found = await this.#pageGate(runId, identity, this.#loaded ?? await loadDefinitions(this.#options.root));
+    const found = await this.#pageGate(runId, identity, this.#loaded ?? await this.#definitions());
     return "refused" in found ? null : { plan: planId(found.run, found.gate), allows: found.allows };
   }
 
@@ -242,7 +263,7 @@ export class Intake {
    */
   async approveFromPage(runId: string, plan: string, identity: string): Promise<PageRefusal | null> {
     const { engine, scheduler } = this.#options;
-    const found = await this.#pageGate(runId, identity, await loadDefinitions(this.#options.root));
+    const found = await this.#pageGate(runId, identity, await this.#definitions());
     if ("refused" in found) return found;
     const { run, gate, tracker, approver, project } = found;
     const stale = (reason: string): PageRefusal => ({ refused: 409, reason });
