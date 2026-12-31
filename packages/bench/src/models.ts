@@ -1,15 +1,15 @@
 // A bench variant is a definitions commit plus the models swapped in for some agents. The swap is made on the loaded
 // definitions, so no commit is needed to try another model for one role.
 import { createHash } from "node:crypto";
-import { MODEL_ID, type AgentDef, type Definitions, type Workflow } from "@conveyor/kernel";
+import { DIAGNOSER, MODEL_ID, type AgentDef, type Definitions, type Workflow } from "@conveyor/kernel";
 
 /** Agent name to the full model id that replaces its defined model. */
 export type ModelOverrides = { [role: string]: string };
 
-/** The agents of every workflow, shared or a project's own, and the browser steps' judges. */
+/** The agents of every workflow, shared or a project's own, and the browser steps' judges; not the diagnoser, which no trial asks. */
 function agentsOf(definitions: Definitions): AgentDef[] {
   const workflows: Workflow[] = [...Object.values(definitions.workflows), ...Object.values(definitions.projectWorkflows ?? {}).flatMap((w) => Object.values(w))];
-  const found = Object.values(definitions.agents);
+  const found = Object.values(definitions.agents).filter((a) => a.name !== DIAGNOSER);
   for (const w of workflows) {
     for (const step of Object.values(w.steps)) {
       if (step.kind === "agent") found.push(step.agent);

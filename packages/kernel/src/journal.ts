@@ -10,6 +10,11 @@ export type EventType =
   | "run.based"
   /** A finished run goes on from a checkpoint; payload: keep (finished steps reused), from, reason. Nothing before it changes. */
   | "run.retried"
+  /**
+   * The diagnoser's explanation of a stop no written rule knows, written once per end just before run.finished;
+   * payload: what, fix (lines), model, usage. Code that does not know it ignores it.
+   */
+  | "run.diagnosed"
   /** The scheduler holds a queued run back; payload: reason, capUsd, spentUsd. */
   | "run.held"
   /** The run's ticket id was renamed by `convey tickets migrate`; payload: ticket, legacy (the old id, or null when undone). */

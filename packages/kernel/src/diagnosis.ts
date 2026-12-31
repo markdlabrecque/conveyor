@@ -1,9 +1,11 @@
 // Why a run ended failed or needing a person, and what to do about it, read from its journal events alone: the one
-// place that words it, so a comment, the CLI and the tools all say the same, for old runs too. No model is called.
+// place that words it, so a comment, the CLI and the tools all say the same, for old runs too. Readers never call a model:
+// for a cause no rule knows, the engine asked the diagnoser once as the run ended, and its `run.diagnosed` answer is shown.
 import { UNNAMED } from "./gates.ts";
 import type { Event } from "./journal.ts";
 import { redact } from "./rules.ts";
 import { finals } from "./standing.ts";
+import type { Json, Schema, Ticket } from "./types.ts";
 
 /** At most 2 lines of each; a line is one sentence of at most `LINE_MAX` characters. */
 export interface Diagnosis { what: string[]; fix: string[] }
@@ -84,6 +86,36 @@ export function clean(text: string): string {
   if (line.length <= LINE_MAX) return line;
   const space = line.lastIndexOf(" ", LINE_MAX - 1);
   return `${line.slice(0, space > LINE_MAX / 2 ? space : LINE_MAX - 1).replace(/[\s,;:.]+$/, "")}…`;
+}
+
+/** The agent the engine asks about a stop no rule knows, and the one answer it gives. */
+export const DIAGNOSER = "diagnoser";
+const lines = { type: "array", items: { type: "string" } };
+export const DIAGNOSIS_SCHEMA: Schema = { type: "object", required: ["what", "fix"], properties: { what: lines, fix: lines } };
+/** How much of the stopping step's output the diagnoser is given: its end. */
+export const OUTPUT_TAIL = 8000;
+
+const hidden = (text: string) => unpath(redact(text));
+/**
+ * All the diagnoser is given: the ticket's id and title, the stopping step, the run's reason, the step's error and the
+ * last 8,000 characters of its output, each with secrets and local paths taken out.
+ */
+export function explainInput(f: Facts, ticket: Pick<Ticket, "id" | "title">): { [k: string]: Json } {
+  const output = typeof f.output.output === "string" ? f.output.output : JSON.stringify(f.output);
+  return {
+    ticket: { id: ticket.id, title: hidden(ticket.title) },
+    inputs: { step: f.step ?? f.stage ?? "(none)", reason: hidden(f.reason), error: hidden(f.error ?? "(none)"), output: hidden(output).slice(-OUTPUT_TAIL) },
+  };
+}
+
+/** A model's answer as it is shown: secrets and paths out, at most 2 lines of each, cut to the limit; null when unusable. */
+export function fitted(answer: unknown): Diagnosis | null {
+  if (!answer || typeof answer !== "object") return null;
+  const part = (v: unknown) => (typeof v === "string" ? [v] : Array.isArray(v) && v.every((l) => typeof l === "string") ? v as string[] : [])
+    .map(clean).filter(Boolean).slice(0, 2);
+  const { what, fix } = answer as { what?: unknown; fix?: unknown };
+  const d = { what: part(what), fix: part(fix) };
+  return d.what.length && d.fix.length ? d : null;
 }
 
 const at = (f: Facts) => f.step ? `"${f.step}"` : "The run";
@@ -262,7 +294,7 @@ const RULES: Rule[] = [
 
 /**
  * What is said of a cause no rule knows: the step, the first line of the actual error, and general next steps.
- * The one seam a model's own explanation goes in.
+ * Shown when the diagnoser was not asked, or gave no usable answer.
  */
 export function fallback(f: Facts): Diagnosis {
   return {
@@ -271,12 +303,18 @@ export function fallback(f: Facts): Diagnosis {
   };
 }
 
+/** What the written rules say: one the run's reason names first, then the first in order; undefined for a cause none knows. */
+export function ruled(f: Facts): Diagnosis | undefined {
+  return RULES.filter((r) => r.names?.test(f.reason)).map((r) => r.make(f)).find(Boolean) ?? RULES.map((r) => r.make(f)).find(Boolean);
+}
+
 /** Why a run ended failed or needing a person, and what to do about it; null for any other end, or none yet. */
 export function diagnose(events: Event[]): Diagnosis | null {
   const f = factsOf(events);
   if (!f) return null;
-  const made = RULES.filter((r) => r.names?.test(f.reason)).map((r) => r.make(f)).find(Boolean)
-    ?? RULES.map((r) => r.make(f)).find(Boolean) ?? fallback(f);
+  const retried = events.findLast((e) => e.type === "run.retried")?.seq ?? -1;
+  const told = events.findLast((e) => e.type === "run.diagnosed" && e.seq > retried);
+  const made = ruled(f) ?? (told && fitted(told.payload)) ?? fallback(f);
   return { what: made.what.map(clean).filter(Boolean).slice(0, 2), fix: made.fix.map(clean).filter(Boolean).slice(0, 2) };
 }
 

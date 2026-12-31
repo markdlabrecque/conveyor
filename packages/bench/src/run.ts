@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
   byEitherName,
-  allowLine, Engine, git, listedProtected, loadDefinitions, LocalExecutor, SqliteJournal, standing, stats, validate, ValidationError,
+  allowLine, DIAGNOSER, Engine, git, listedProtected, loadDefinitions, LocalExecutor, SqliteJournal, standing, stats, validate, ValidationError,
   type AgentBackend, type Definitions, type EndState, type Executor, type Project, type RunState, type Ticket, type Workspace,
 } from "@conveyor/kernel";
 import { branchOf, LocalForge, TicketDeliverer } from "@conveyor/trackers";
@@ -238,8 +238,10 @@ export async function setUpWork(c: BenchCase, definitions: Definitions, work: st
   const forge = join(work, "forge.git");
   await git(work, "clone", "--quiet", "--bare", repo, forge);
   const owner = caseWorkflow(definitions, c.workflow)?.owner;
+  // A trial is measured on its steps alone: no diagnoser is asked when it stops.
+  const { [DIAGNOSER]: _, ...agents } = definitions.agents;
   const withProject = {
-    ...definitions, projects: { ...definitions.projects, [`bench-${c.id}`]: project(c, repo, forge) },
+    ...definitions, agents, projects: { ...definitions.projects, [`bench-${c.id}`]: project(c, repo, forge) },
     ...(owner && { projectWorkflows: { ...definitions.projectWorkflows, [`bench-${c.id}`]: definitions.projectWorkflows![owner]! } }),
   };
   const problems = validate(withProject);

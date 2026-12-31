@@ -382,3 +382,23 @@ test("gate_answer approving a plan allows the protected files it lists, and noth
     await client.close();
   }
 });
+
+// Intent: CNV-156 - run_get shows the diagnoser's lines a run's journal holds for a cause no rule knows.
+test("run_get gives the diagnoser's lines as the diagnosis of an unknown cause", { timeout: 60_000 }, async (t) => {
+  const box = sandbox();
+  const runId = "r-mydiag-0c0d0e";
+  const store = new SqliteJournal(join(box.data, "journal.sqlite"));
+  const manifest = { project: "greeter", workflow: "fix-and-test", definitions: { commit: null, pinned: false, hash: "x" }, ticket: { id: "GR-60", title: "t" }, baseCommit: "0".repeat(40) };
+  const what = ["The script ran out of widgets."];
+  const fix = ["Give it more widgets, then retry the run."];
+  await store.append(runId, { type: "run.manifest", payload: { manifest } });
+  await store.append(runId, { type: "step.finished", step: "implement", attempt: 1, payload: { visit: 1, final: true, kind: "command", status: "error", output: null, error: "frobnicator ran dry", errorClass: "engine" } });
+  await store.append(runId, { type: "run.diagnosed", payload: { what, fix, model: "claude-sonnet-5-5", usage: { inputTokens: 1, outputTokens: 1, costUsd: 0.001, turns: 1 } } });
+  await store.append(runId, { type: "run.finished", payload: { state: "failed", reason: 'step "implement" could not run', routed: true } });
+  store.close?.();
+  const { client } = await stdio(t, box);
+  const { diagnosis } = await call(client, "run_get", { run_id: runId });
+  assert.deepEqual(diagnosis, { what, fix });
+  const events = (await call(client, "run_events", { run_id: runId, limit: 1000 })).events.map((e: any) => ({ ...e, runId, at: Date.parse(e.at) }));
+  assert.deepEqual(diagnose(events), diagnosis);
+});

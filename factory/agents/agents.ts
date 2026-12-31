@@ -45,3 +45,9 @@ export const reviewer = defineAgent("reviewer", {
 export const reviser = defineAgent("reviser", {
   model: "claude-sonnet-5-5", prompt: file("reviser.md"), tools: write, limits: { turns: 60, minutes: 30 },
 });
+
+// Explains, once as a run ends, a stop that no written rule knows: two short lines of what happened and two of a fix.
+// It reads no files and runs nothing; the engine gives it only redacted facts about the stopping step.
+export const diagnoser = defineAgent("diagnoser", {
+  model: "claude-sonnet-5-5", prompt: file("diagnoser.md"), tools: [], limits: { turns: 3, minutes: 5 },
+});
