@@ -184,6 +184,8 @@ export interface TicketSource {
   get(id: string): Promise<TrackedTicket | null>;
   /** Posts once: nothing is posted when a comment with this key is already there. */
   comment(id: string, body: string, key: string): Promise<void>;
+  /** Whether Conveyor's own comment with this key is already on the ticket. */
+  posted?(id: string, key: string): Promise<boolean>;
   setLabels(id: string, change: { add: string[]; remove: string[] }): Promise<void>;
   /** The comments of people, oldest first. Conveyor's own and the tracker's system notes are left out. */
   comments?(id: string): Promise<TicketComment[]>;

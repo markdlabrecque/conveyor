@@ -332,7 +332,9 @@ The shared workflow `security-update` (`factory/workflows/security-update.yaml`)
 - On a fail, nothing is pushed and no branch is made. The ticket gets `conveyor:needs-person` and a comment with the reason for each failing page and each pending item. A failed install ends the same way, with no pictures, and the comment names the install.
 - With nothing to update, the run ends delivered after the check: no pictures, no model call and no merge request. The ticket gets `conveyor:review` and the comment "Nothing to update: WordPress core and plugins are current. No merge request was opened." The install still runs before the check.
 
-Pictures and the full evidence are not posted on the ticket, failed updates are not repaired, and the project's gates do not run.
+- Pass or fail, the ticket's end comment holds the proof: the verdict and its reasons, every page with its result, before and after pictures of each differing page (uploaded to the ticket's GitLab project), the updates applied, database upgrades, pending items, items outside the constraints, items that could not be checked, and the hosts that did not load. A picture that fails to upload is named and the verdict stands; a comment too long for one note goes on in further comments, "Continued (2 of 3)" and so on; reporting the same run again posts nothing twice.
+
+Failed updates are not repaired, and the project's gates do not run.
 
 ### Adding a site
 

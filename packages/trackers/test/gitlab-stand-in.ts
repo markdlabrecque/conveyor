@@ -50,7 +50,7 @@ export async function standIn(gitRoot: string, projects: string[] = []) {
   const { issues, merges, labels, uploads, sh } = spaces.get(PROJECT)!;
   /** Pipelines by commit: failed jobs with their logs. */
   const pipelines = new Map<string, { id: number; jobs: { id: number; name: string; log: string }[] }>();
-  const state = { lost: false, refuseChecks: false, refuseThreads: false };
+  const state = { lost: false, refuseChecks: false, refuseThreads: false, refuseUpload: null as RegExp | null };
   /** Answers to the next requests that would open a merge request, in order, in place of opening it. */
   const refusals: [number, unknown][] = [];
   /** Every API request, by path. */
@@ -225,6 +225,8 @@ export async function standIn(gitRoot: string, projects: string[] = []) {
       if (request.method === "POST" && into && request.headers["private-token"] === TOKEN) {
         const { uploads } = into;
         const file = filePart(Buffer.concat(chunks), String(request.headers["content-type"]));
+        // An upload whose file name matches `state.refuseUpload` fails, as a server error would.
+        if (state.refuseUpload?.test(file.name)) return void response.writeHead(500, { "content-type": "application/json" }).end(JSON.stringify({ message: "500 Internal Server Error" }));
         const path = `/uploads/${(uploads.size + 1).toString(16).padStart(32, "0")}/${file.name}`;
         uploads.set(path, file);
         return void response.writeHead(201, { "content-type": "application/json" }).end(JSON.stringify({ alt: file.name, url: path, full_path: `/${into.path}${path}`, markdown: `![${file.name}](${path})` }));
