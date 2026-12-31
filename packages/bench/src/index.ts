@@ -1,3 +1,4 @@
+export { benchDefinitions, benchHome, CONVEYOR } from "./factory.ts";
 export { benchDir, fetchSource, HIDDEN_DIR, loadCases, makeRepository, materialize, pinCases, sourcesDir } from "./cases.ts";
 export type { AnswerRule, BenchCase, Source } from "./cases.ts";
 export { checkCases, formatChecks, treeFor, waysOf } from "./check.ts";

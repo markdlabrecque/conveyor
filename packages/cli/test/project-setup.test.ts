@@ -81,3 +81,30 @@ test("project setup refuses an id that is not a slug and writes nothing", async 
   assert.ok(!existsSync(join(tmp, "factory/workflows/Bad_Id")));
   assert.ok(!existsSync(join(tmp, "factory/projects/Bad_Id.ts")));
 });
+
+test("project setup writes into a plain factory folder and says nothing about committing", async (t) => {
+  const tmp = mkdtempSync(join(tmpdir(), "project-setup-plain-"));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const plain = join(tmp, "plain");
+  cpSync(join(ROOT, "factory"), plain, { recursive: true, filter: (src) => src !== join(ROOT, "factory", "bench") });
+  const env = { ...process.env, CONVEYOR_HOME: "", NODE_TEST_CONTEXT: "" };
+  const done = await new Promise<{ code: number; out: string }>((resolve) => {
+    execFile(process.execPath, [CLI, "project", "setup", "shop", "--repo", "../shop", "--factory", plain, "--data", join(tmp, "data")], { env },
+      (error, stdout, stderr) => resolve({ code: error ? Number(error.code) : 0, out: stdout + stderr }));
+  });
+  assert.equal(done.code, 0, done.out);
+  assert.deepEqual(readdirSync(join(plain, "workflows/shop")).sort(), ["careful-development.yaml", "quick-merge-request.yaml", "ticket-to-merge-request.yaml"]);
+  assert.ok(existsSync(join(plain, "projects/shop.ts")));
+  assert.match(readFileSync(join(plain, "projects/shop.ts"), "utf8"), /in workflows\/shop\//);
+  assert.ok(!existsSync(join(plain, "factory")));
+  assert.match(done.out, /^copied workflows\/shop\/ticket-to-merge-request\.yaml$/m);
+  assert.match(done.out, /^copied projects\/shop\.ts$/m);
+  assert.match(done.out, /^next: edit the gates$/m);
+  assert.doesNotMatch(done.out, /commit/);
+
+  const defs = (await loadDefinitions(plain)).definitions;
+  assert.deepEqual(defs.loadErrors, []);
+  assert.deepEqual(validate(defs), []);
+  assert.deepEqual(Object.keys(defs.projectWorkflows!.shop!).sort(), ["shop-careful-development", "shop-quick-merge-request", "shop-ticket-to-merge-request"]);
+  assert.equal(selectWorkflow(defs.projects.shop!, parseTicket({ id: "T-1", title: "x" })), "shop-ticket-to-merge-request");
+});

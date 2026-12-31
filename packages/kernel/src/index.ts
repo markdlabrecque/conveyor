@@ -18,7 +18,7 @@ export {
   underWay, WaitFor, waitsFor, WHY_MAX,
 } from "./links.ts";
 export type { InFlight, Link, TicketRef } from "./links.ts";
-export { folderId, isPlainFactory, loadDefinitions, saveVersion, versionsFolder } from "./load.ts";
+export { factoryFolder, folderId, isPlainFactory, shortVersion, loadDefinitions, saveVersion, versionsFolder } from "./load.ts";
 export type { Loaded } from "./load.ts";
 export { yamlDocuments, yamlWorkflow } from "./yaml-workflow.ts";
 export type { YamlContext } from "./yaml-workflow.ts";
