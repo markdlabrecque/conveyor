@@ -4,8 +4,9 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { factoryHolder, holdFactory, lockPath, repoPath } from "@conveyor/kernel";
-import { confirmFill, localFactory, namedFactory, readsPlainFolders, serveFactory, usesLocalFactory } from "../src/local-factory.ts";
+import { fileURLToPath } from "node:url";
+import { factoryHolder, holdFactory, loadDefinitions, lockPath, repoPath, validate } from "@conveyor/kernel";
+import { confirmFill, fillLocal, localFactory, namedFactory, readsPlainFolders, serveFactory, usesLocalFactory } from "../src/local-factory.ts";
 import { write } from "../../kernel/test/support.ts";
 import { scratch } from "../../kernel/test/scratch.ts";
 
@@ -26,6 +27,20 @@ function installed() {
   writeFileSync(join(data, "service.json"), JSON.stringify({ source: data, factory: null, current: NEW, previous: OLD }));
   return { data, copy, local: localFactory(data) };
 }
+
+// Intent: CNV-165, "Conveyor's repository no longer defines anyone's real projects ... A fresh install is complete when it validates."
+test("a fresh install, filled from this repository's factory, holds only the made-up projects and validates", async () => {
+  const local = join(scratch("fresh-install"), "factory");
+  fillLocal(fileURLToPath(new URL("../../..", import.meta.url)), local);
+  assert.equal(existsSync(join(local, "bench")), false, "bench/ is not copied");
+  const { definitions } = await loadDefinitions(local);
+  assert.deepEqual(definitions.loadErrors, []);
+  assert.deepEqual(validate(definitions), []);
+  assert.deepEqual(Object.keys(definitions.projects).sort(), ["pilot", "sample"]);
+  for (const id of ["conveyor", "converse", "pi-dispatcher", "pi-voice-mode", "fleet", "registry", "seymour"]) {
+    assert.equal(existsSync(join(local, "projects", `${id}.ts`)), false, id);
+  }
+});
 
 test("a --factory in the versions folder means the local folder, filled from the version that ran before", () => {
   const { data, copy, local } = installed();

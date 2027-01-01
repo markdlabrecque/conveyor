@@ -120,11 +120,11 @@ export const REWRITES = {
     ["assert.match(refused.err, /--executor takes docker or local, not \"neither\"/);",
       "assert.match(refused.err, /--executor takes docker or local, not \"neither\"/);\n  const both = box.cli([\"run\", \"--project\", \"greeter\", \"--ticket\", box.ticket(\"T-2\")], { CONVEYOR_EXECUTOR: \"neither\", FOUNDRY_EXECUTOR: \"local\" });\n  assert.match(both.err, /--executor takes docker or local, not \"neither\"/, \"set under both names, the new one's value wins\");"],
   ],
-  "factory/environments/fleet.Dockerfile": [
+  "factory/bench/fixtures/environments/fleet.Dockerfile": [
     ["> /opt/conveyor/nextest.toml",
       "> /opt/conveyor/nextest.toml\n# The recorded bench cases' commands read the settings by the path they had before the rename.\nRUN ln -s conveyor /opt/foundry"],
   ],
-  "factory/environments/seymour.Dockerfile": [
+  "factory/bench/fixtures/environments/seymour.Dockerfile": [
     ["> /opt/conveyor/nextest.toml",
       "> /opt/conveyor/nextest.toml\n# The recorded bench cases' commands read the settings by the path they had before the rename.\nRUN ln -s conveyor /opt/foundry"],
   ],

@@ -9,8 +9,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { before, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import type { AgentBackend } from "@conveyor/kernel";
-import { checkCases, fetchSource, loadCases, materialize, runBench, treeFor, waysOf } from "@conveyor/bench";
+import { byEitherName, loadDefinitions, type AgentBackend } from "@conveyor/kernel";
+import { benchDefinitions, checkCases, fetchSource, loadCases, materialize, runBench, treeFor, waysOf } from "@conveyor/bench";
 import { commitAll, factoryWithTwoPrompts, git } from "./support.ts";
 import { scratch } from "../../kernel/test/scratch.ts";
 
@@ -73,6 +73,21 @@ test("the six real cases name where to fetch their base and hold no copy of any 
     assert.deepEqual(readdirSync(c.dir).sort(), ["case.json", "hidden", "starts"], `${c.id} holds more than its description, its hidden check and its starts`);
     assert.doesNotMatch(c.source!.url, /\/\/[^/]*@/, `${c.id}: a credential in its url`);
   }
+});
+
+// Intent: CNV-165, "Environments that bench cases still need (fleet, registry, seymour, conveyor) move to a fixtures folder
+// under factory/bench/, and the bench reads them from there."
+test("the factory ships no bench-only environment, and the bench still finds every case's environment", async () => {
+  const made = factoryWithTwoPrompts();
+  const shipped = (await loadDefinitions(made.factory)).definitions.environments;
+  for (const id of ["fleet", "seymour", "registry", "conveyor"]) assert.equal(byEitherName(shipped, id), undefined, `the factory ships ${id}`);
+  const { definitions } = await benchDefinitions({ factory: made.factory });
+  assert.deepEqual(definitions.loadErrors, []);
+  const cases = await loadCases(made.factory);
+  assert.ok(!cases.some((c) => c.id === "fixtures"), "the fixtures folder is read as a case");
+  const envs = new Set(cases.map((c) => c.environment));
+  for (const id of ["foundry", "fleet", "seymour", "registry"]) assert.ok(envs.has(id), id);
+  for (const id of envs) assert.ok(byEitherName(definitions.environments, id)?.dockerfileText ?? byEitherName(definitions.environments, id)?.image, `no environment ${id}`);
 });
 
 test("a case is refused when its repository is both kept and fetched, or its pins are not full commit ids", async () => {
