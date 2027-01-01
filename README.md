@@ -26,7 +26,7 @@ CONVEYOR_REVIEW_LIVE=1 node --test packages/trackers/test/review.journey.ts  # r
 npm run test:agent:live  # real model calls on CLAUDE_CODE_OAUTH_TOKEN; run when Claude Code's version changes, report kept in .conveyor/live.log
 ```
 
-Pull requests into `main` run the full suite in GitHub Actions (`.github/workflows/release.yml`): the type check, the unit tests and every Docker suite above except the live ones, plus `test:recovery`, `test:service` and `test:bench:browser`. Pull requests into `develop` run nothing on GitHub.
+Pull requests into `main` run the full suite in GitHub Actions (`.github/workflows/release.yml`): the type check, the unit tests and every Docker suite above except the live ones, plus `test:recovery`, `test:service` and `test:bench:browser`. Pull requests into `develop` run only the type check and unit tests (`.github/workflows/ci.yml`).
 
 ```sh
 npm run convey -- validate
