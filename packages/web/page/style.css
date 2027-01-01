@@ -119,7 +119,7 @@ svg.graph .edge-label { fill: var(--muted); font-size: 11px; }
 .seg { display: inline-flex; gap: var(--seg-gap); align-items: center; flex-wrap: wrap; }
 .seg > .muted { margin-right: 8px; font: var(--label); letter-spacing: var(--label-track); text-transform: var(--label-case); }
 .seg button { padding: 5px 12px; }
-select { font: inherit; background: var(--surface); color: var(--text); border: 1px solid var(--line-2); border-radius: var(--r-s); padding: 5px 8px; max-width: 100%; }
+select { font: inherit; -webkit-appearance: none; appearance: none; background-color: var(--surface); background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%); background-position: right 14px center, right 9px center; background-size: 5px 5px; background-repeat: no-repeat; color: var(--text); border: 1px solid var(--line-2); border-radius: var(--r-s); padding: 5px 28px 5px 8px; max-width: 100%; text-overflow: ellipsis; cursor: pointer; }
 .q { margin-top: var(--q-gap); padding: var(--q-pad); border-top: var(--q-rule); background: var(--q-bg); border-radius: var(--q-r); box-shadow: var(--q-shadow); }
 .q > h2 { margin: 0; }
 .qb { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 10px 32px; margin: 12px 0 18px; }
@@ -482,6 +482,7 @@ form .buttons { margin-top: 6px; }
 /* Paper: calm and soft. Fraunces, a serif, for headings and the big numbers; Instrument Sans for words.
    Rounded cards on warm paper, colour as a wash, and motion that takes its time. */
 :root {
+  color-scheme: light;
   --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 3 5 5-5 5'/%3E%3C/svg%3E");
   --font: "Instrument Sans", system-ui, sans-serif; --display: "Fraunces", Georgia, serif; --mono: ui-monospace, "SF Mono", Menlo, monospace; --num: var(--font); --feat: normal; --fs: 14.5px;
   --pad: 32px; --max: 1164px; --bar-h: 64px; --strip-h: 30px;
@@ -523,6 +524,7 @@ form .buttons { margin-top: 6px; }
   --ask-bg: var(--surface); --ask-shadow: -18px 0 40px -28px #5a402066; --chip-r: 99px; --bubble-r: 18px; --beacon-r: 50%;
 }
 :root[data-theme="dark"] {
+  color-scheme: dark;
   --bg: #17161b; --surface: #201f25; --raised: #2a2830; --line: #302e37; --line-2: #4a4752; --text: #d6d1d9; --head: #f6f2ec; --muted: #a29caa; --faint: #6c6774;
   --a: #a5a8ff; --a-soft: #2a2b52; --a-ink: #c4c6ff; --on-a: #14142e;
   --b: #ff9558; --b-soft: #452818; --b-ink: #ffb68d; --on-b: #2b1203;
