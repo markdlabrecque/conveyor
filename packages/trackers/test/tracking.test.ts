@@ -10,14 +10,15 @@ import { before, describe, test } from "node:test";
 import { loadDefinitions, replay, validate, type Event, type RunRow } from "@conveyor/kernel";
 import { endText, reviseText } from "@conveyor/trackers";
 import { played } from "./harness.ts";
+import { NUMBERED } from "./fixtures/tracking.ts";
 
 before(() => void delete process.env.NODE_TEST_CONTEXT);
 
 const TITLE = "{ pattern: \"{type}: #{number} {subject}\", types: { bug: \"fix\", feature: \"feat\" }, fallback: \"chore\" }";
-// The Registry's stages. `remove` names a label that Conveyor does not set itself.
+// A project's stages. `remove` names a label that Conveyor does not set itself.
 const settings = (close: boolean) => `tracking: { title: ${TITLE}, closeOnMerge: ${close}, labels: {
     start: { add: ["stage::building"], remove: ["stage::triage"] }, review: { add: ["stage::review"] }, merge: { add: ["stage::ready-to-release"] } } },`;
-/** The labels people had put on Registry issue 263 when its run started. */
+/** Labels people put on an issue before its run started. */
 const PERSONS = ["feature", "priority::next", "risk::data", "stage::ready"];
 const noun = (kind: string) => (kind === "gitlab" ? "merge request" : "pull request");
 
@@ -238,13 +239,12 @@ test("no failed or needs-person comment is only its headline, for new work or a 
   }
 });
 
-test("the validator checks a project's tracking settings, and the real projects pass", async () => {
-  const loaded = await loadDefinitions(new URL("../../..", import.meta.url).pathname);
+test("the validator checks a project's tracking settings", async () => {
+  const loaded = await loadDefinitions(new URL("../../..", import.meta.url).pathname, { dirty: true });
   assert.deepEqual(validate(loaded.definitions), []);
-  const registry = loaded.definitions.projects.registry!;
-  assert.equal(registry.tracking?.closeOnMerge, false);
-  assert.equal(loaded.definitions.projects.seymour!.tracking?.closeOnMerge, true);
-  const check = (tracking: unknown) => validate({ ...loaded.definitions, projects: { ...loaded.definitions.projects, registry: { ...registry, tracking: tracking as any } } }).join("\n");
+  const projects = loaded.definitions.projects;
+  const check = (tracking: unknown) => validate({ ...loaded.definitions, projects: { ...projects, pilot: { ...projects.pilot!, tracking: tracking as any } } }).join("\n");
+  assert.equal(check(NUMBERED), "");
   assert.match(check({ title: { pattern: "{type}: #{number}", types: {}, fallback: "chore" } }), /pattern must be a text with \{subject\}/);
   assert.match(check({ title: { pattern: "{kind} {subject}", types: {}, fallback: "chore" } }), /has \{kind\}/);
   assert.match(check({ title: { pattern: "{subject}", types: { bug: "Fix" }, fallback: "chore" } }), /lower-case type words/);

@@ -145,18 +145,14 @@ test("careful-development holds the standard workflow's steps, and always waits 
   assert.deepEqual([approve.loop.onFail].flat(), ["replan"]);
 });
 
-test("conveyor, fleet, pilot and sample run careful-development for tickets labelled conveyor:careful", async () => {
+test("pilot and sample run careful-development for tickets labelled conveyor:careful", async () => {
   const { definitions } = await loadDefinitions(ROOT, { dirty: true });
   assert.deepEqual(validate(definitions).filter((e) => /workflow/.test(e)), []);
-  for (const id of ["conveyor", "fleet", "pilot", "sample"]) {
+  for (const id of ["pilot", "sample"]) {
     const project = definitions.projects[id]!;
     assert.equal(selectWorkflow(project, ticket(["conveyor:careful"])), "careful-development", id);
     assert.equal(selectWorkflow(project, ticket()), "ticket-to-merge-request", id);
     assert.ok(workflowsOf(project).includes("careful-development"), id);
-  }
-  for (const id of ["registry", "seymour"]) {
-    const project = definitions.projects[id];
-    if (project) assert.equal(workflowsOf(project).includes("careful-development"), false, id);
   }
 });
 
