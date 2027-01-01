@@ -1,13 +1,14 @@
 // A bench case is a folder in factory/bench: the ticket, the repository at a pinned
 // base commit, the end state a run should reach and the hidden checks. The hidden
 // folder is read here only to be hashed and, after a run has ended, to be put on
-// the delivered tree in a fresh workspace. It is never given to a run.
+// the delivered tree in a fresh workspace. It is never given to a run. The fixtures folder beside the cases holds what
+// they need that no factory ships, such as bench-only environments, and is not a case.
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join, relative } from "node:path";
-import { benchHome } from "./factory.ts";
+import { benchHome, FIXTURES } from "./factory.ts";
 import { parseTicket, type BrowserSettings, type EndState, type GateCommand, type Ticket } from "@conveyor/kernel";
 
 /**
@@ -114,7 +115,7 @@ export async function loadCases(factory: string): Promise<BenchCase[]> {
   const root = benchDir(factory);
   if (!existsSync(root)) throw new Error(`no cases: ${root} does not exist`);
   const cases: BenchCase[] = [];
-  for (const entry of (await readdir(root, { withFileTypes: true })).filter((e) => e.isDirectory()).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+  for (const entry of (await readdir(root, { withFileTypes: true })).filter((e) => e.isDirectory() && e.name !== FIXTURES).sort((a, b) => (a.name < b.name ? -1 : 1))) {
     const dir = join(root, entry.name);
     const where = `factory/bench/${entry.name}`;
     const raw = JSON.parse(await readFile(join(dir, "case.json"), "utf8").catch(() => {
