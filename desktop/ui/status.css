@@ -389,6 +389,7 @@ form .buttons { margin-top: 6px; }
 /* Paper: calm and soft. Fraunces, a serif, for headings and the big numbers; Instrument Sans for words.
    Rounded cards on warm paper, colour as a wash, and motion that takes its time. */
 :root {
+  color-scheme: light;
   --font: "Instrument Sans", system-ui, sans-serif; --display: "Fraunces", Georgia, serif; --mono: ui-monospace, "SF Mono", Menlo, monospace; --num: var(--font); --feat: normal; --fs: 14.5px;
   --pad: 32px; --max: 1164px; --bar-h: 64px; --strip-h: 30px;
   --r-s: 9px; --r-m: 14px; --r-l: 18px; --r-pill: 99px;
@@ -430,6 +431,7 @@ form .buttons { margin-top: 6px; }
   --ask-bg: var(--surface); --ask-shadow: -18px 0 40px -28px #5a402066; --chip-r: 99px; --bubble-r: 18px; --beacon-r: 50%;
 }
 :root[data-theme="dark"] {
+  color-scheme: dark;
   --bg: #17161b; --surface: #201f25; --raised: #2a2830; --line: #302e37; --line-2: #4a4752; --text: #d6d1d9; --head: #f6f2ec; --muted: #a29caa; --faint: #6c6774;
   --a: #a5a8ff; --a-soft: #2a2b52; --a-ink: #c4c6ff; --on-a: #14142e;
   --b: #ff9558; --b-soft: #452818; --b-ink: #ffb68d; --on-b: #2b1203;
