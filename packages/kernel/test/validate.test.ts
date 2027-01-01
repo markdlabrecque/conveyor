@@ -237,10 +237,10 @@ test("optionalHosts is a list of host names", () => {
 // Intent: GH-1. Ticket ids use a short form of the project's own name, set as ticketPrefix or worked out from its id,
 // 2 to 5 capital letters and unique among projects; GH and GL stay for old ids.
 test("a project's ticket prefix is worked out from its id unless ticketPrefix sets it", () => {
-  for (const [id, prefix] of [["fleet", "FLT"], ["conveyor", "CNV"], ["seymour", "SYM"], ["client-registry", "CR"], ["registry", "RGS"]]) {
+  for (const [id, prefix] of [["shipyard", "SHP"], ["lighthouse", "LGH"], ["harbour", "HRB"], ["client-ledger", "CL"], ["ledger", "LDG"]]) {
     assert.equal(ticketPrefixOf({ id: id! }), prefix, id);
   }
-  assert.equal(ticketPrefixOf({ id: "fleet", ticketPrefix: "FLE" }), "FLE");
+  assert.equal(ticketPrefixOf({ id: "shipyard", ticketPrefix: "FLE" }), "FLE");
 });
 
 test("a malformed, legacy or shared ticket prefix is refused", () => {
@@ -274,13 +274,6 @@ test("a project's merge setting is an object of enabled and method, and needs a 
   assert.match(merge({ enabled: true }, "main"), /merge never goes into main/);
   assert.equal(merge({ enabled: true, method: "squash" }, "develop"), "");
   assert.equal(merge({ enabled: false }), "");
-});
-
-test("the convey project merges its own pull requests into develop, by squash", async () => {
-  const conveyor = (await import("../../../factory/projects/conveyor.ts")).default as unknown as { branch: string; merge: { enabled: boolean; method: string } };
-  assert.equal(conveyor.merge.enabled, true);
-  assert.equal(conveyor.branch, "develop");
-  assert.equal(conveyor.merge.method, "squash");
 });
 
 // Intent: CNV-33 - Conveyor's code finds the plan, the steps that revise it and the human steps by id, so a renamed

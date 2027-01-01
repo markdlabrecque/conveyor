@@ -119,7 +119,7 @@ const USAGE = `convey <command> [options]
   service credential <name>            reads the value on stdin, encrypts it with systemd-creds --user for the unit
                                        (github-token, gitlab-token, mcp-token, claude-oauth-token, anthropic-api-key)
   tickets migrate [--apply] [--rollback]
-                                       gives runs with GH-n or GL-n ids their project's prefix (FLT-n), keeping the old id
+                                       gives runs with GH-n or GL-n ids their project's prefix (SHP-n), keeping the old id
                                        as an alias; prints the plan per project and changes nothing without --apply. --apply
                                        backs up the journal to <data>/backups first and needs the service stopped;
                                        --rollback --apply gives them their old ids back

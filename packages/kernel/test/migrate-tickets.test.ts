@@ -9,16 +9,16 @@ import { migrateTickets, SqliteJournal, ticketMatches } from "@conveyor/kernel";
 import { scratch } from "./scratch.ts";
 
 const PROJECTS = {
-  fleet: { id: "fleet" },
-  "client-registry": { id: "client-registry" },
+  shipyard: { id: "shipyard" },
+  "client-ledger": { id: "client-ledger" },
   "field-tools": { id: "field-tools" },
 };
 
 async function journal() {
   const store = new SqliteJournal(join(scratch("migrate"), "journal.sqlite"));
   const runs: [string, string, string][] = [
-    ["r-1", "fleet", "GH-3"], ["r-2", "client-registry", "GL-4"], ["r-3", "field-tools", "GH-3"],
-    ["r-4", "retired", "GH-7"], ["r-5", "fleet", "FLT-8"],
+    ["r-1", "shipyard", "GH-3"], ["r-2", "client-ledger", "GL-4"], ["r-3", "field-tools", "GH-3"],
+    ["r-4", "retired", "GH-7"], ["r-5", "shipyard", "SHP-8"],
   ];
   for (const [runId, project, ticket] of runs) {
     await store.append(runId, {
@@ -37,17 +37,17 @@ test("migrating renames by each run's project, keeps the old id, and can be undo
 
   const dry = await migrateTickets(store, PROJECTS);
   assert.deepEqual(await tickets(store), before);
-  assert.deepEqual(dry.changes.map((c) => [c.runId, c.to]), [["r-1", "FLT-3"], ["r-2", "CR-4"], ["r-3", "FT-3"]]);
+  assert.deepEqual(dry.changes.map((c) => [c.runId, c.to]), [["r-1", "SHP-3"], ["r-2", "CL-4"], ["r-3", "FT-3"]]);
   assert.deepEqual(dry.lines, [
-    "fleet: 1 run GH-n -> FLT-n, 1 run already done",
-    "client-registry: 1 run GL-n -> CR-n",
+    "shipyard: 1 run GH-n -> SHP-n, 1 run already done",
+    "client-ledger: 1 run GL-n -> CL-n",
     "field-tools: 1 run GH-n -> FT-n",
     "retired: 1 run left as they are, project no longer exists",
   ]);
 
   await migrateTickets(store, PROJECTS, { apply: true });
   const migrated = {
-    "r-1": ["FLT-3", "GH-3"], "r-2": ["CR-4", "GL-4"], "r-3": ["FT-3", "GH-3"], "r-4": ["GH-7", null], "r-5": ["FLT-8", null],
+    "r-1": ["SHP-3", "GH-3"], "r-2": ["CL-4", "GL-4"], "r-3": ["FT-3", "GH-3"], "r-4": ["GH-7", null], "r-5": ["SHP-8", null],
   };
   assert.deepEqual(await tickets(store), migrated);
   assert.equal((await migrateTickets(store, PROJECTS, { apply: true })).changes.length, 0);
@@ -55,10 +55,10 @@ test("migrating renames by each run's project, keeps the old id, and can be undo
   assert.deepEqual(await tickets(store), migrated);
 
   const run = (await store.run("r-1"))!;
-  assert.ok(ticketMatches(run, "gh-3") && ticketMatches(run, "FLT-3") && !ticketMatches(run, "GH-4"));
+  assert.ok(ticketMatches(run, "gh-3") && ticketMatches(run, "SHP-3") && !ticketMatches(run, "GH-4"));
   const events = await store.events("r-1");
   assert.equal(events[0]!.payload.manifest.ticket.id, "GH-3");
-  assert.deepEqual(events.at(-1)!.payload, { ticket: "FLT-3", legacy: "GH-3" });
+  assert.deepEqual(events.at(-1)!.payload, { ticket: "SHP-3", legacy: "GH-3" });
 
   const back = await migrateTickets(store, PROJECTS, { apply: true, rollback: true });
   assert.equal(back.changes.length, 3);

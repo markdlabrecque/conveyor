@@ -16,12 +16,12 @@ import { action } from "../page/now.js";
 /** A seeded random, so each run of the tests sees the same tickets. */
 const seeded = (seed: number) => () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
 const FITS: { [station: number]: string[] } = { 0: ["line", "held", "blocked"], 1: ["planning"], 2: ["plan", "question"], 3: ["building", "stop"], 4: ["checking"], 5: ["reviewing"], 6: ["pr", "checks"] };
-const made = demoNow(["pilot", "sample", "fleet", "seymour"], seeded(7), 1_000_000_000);
+const made = demoNow(["pilot", "sample", "orchard", "harbour"], seeded(7), 1_000_000_000);
 
 test("the made-up tickets sit only under real projects, never sample or pilot", () => {
   assert.equal(made.tickets.length, 13);
   assert.equal(made.demo, true);
-  for (const t of made.tickets) assert.ok(["fleet", "seymour"].includes(t.project), t.project);
+  for (const t of made.tickets) assert.ok(["orchard", "harbour"].includes(t.project), t.project);
 });
 
 test("they are spread over stations, each in a state and step that fits its station", () => {
@@ -57,7 +57,7 @@ test("the made-up chains: after names tickets on the page in their states, and h
   assert.ok(head);
   const middle = made.tickets.find((t) => t.after.some((b) => key(b) === key(head)))!;
   const tail = made.tickets.find((t) => t.after.some((b) => key(b) === key(middle)))!;
-  assert.deepEqual(new Set([head, middle, tail].map((t) => t.project)), new Set(["fleet", "seymour"]));
+  assert.deepEqual(new Set([head, middle, tail].map((t) => t.project)), new Set(["orchard", "harbour"]));
   assert.ok(made.tickets.some((t) => t.state === "blocked" && t.after.length === 1 && t.after[0]!.state === "stopped"));
 });
 
@@ -74,7 +74,7 @@ test("titles are distinct and read like real tickets, and nothing links anywhere
 });
 
 test("a made-up plan has steps and files to review", () => {
-  const plans = [1, 2, 3, 4, 5, 6].flatMap((seed) => demoNow(["fleet"], seeded(seed)).tickets).filter((t) => t.state === "plan");
+  const plans = [1, 2, 3, 4, 5, 6].flatMap((seed) => demoNow(["orchard"], seeded(seed)).tickets).filter((t) => t.state === "plan");
   assert.ok(plans.length > 0);
   for (const t of plans) {
     assert.ok(t.plan!.steps.length > 0);
@@ -85,7 +85,7 @@ test("a made-up plan has steps and files to review", () => {
 // Intent: CNV-158 - demo mode shows an example of what a stopped card says.
 test("the made-up stopped ticket says what happened and a possible fix, and no other made-up ticket does", () => {
   for (const seed of [1, 2, 3, 7]) {
-    const tickets = demoNow(["fleet", "seymour"], seeded(seed)).tickets;
+    const tickets = demoNow(["orchard", "harbour"], seeded(seed)).tickets;
     const stopped = tickets.filter((t) => t.state === "stop");
     assert.equal(stopped.length, 1);
     const { what, fix } = stopped[0]!.diagnosis!;
@@ -156,7 +156,7 @@ test("ticket keys are unique across many seeds, even with one project", () => {
   for (let seed = 1; seed <= 500; seed++) {
     let x = seed;
     const random = () => ((x = (x * 1664525 + 1013904223) % 4294967296) / 4294967296);
-    const keys = demoNow(["fleet"], random).tickets.map((t) => `${t.project}-${t.ticket}`);
+    const keys = demoNow(["orchard"], random).tickets.map((t) => `${t.project}-${t.ticket}`);
     assert.equal(new Set(keys).size, keys.length);
   }
 });
