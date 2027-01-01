@@ -7,7 +7,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import type { ChangeRequest, DeliveryRequest, Forge, Json, Project } from "@conveyor/kernel";
+import type { ChangeRequest, DeliveryRequest, Forge, Json, MergeResult, Project } from "@conveyor/kernel";
 import { gatesPassed, TicketDeliverer } from "../src/deliver.ts";
 
 const PASSED = { checks: { baseline: { results: [{ name: "test", exitCode: 1 }], preexisting: [] }, verify: { results: [{ name: "test", exitCode: 0 }], preexisting: [] } } };
@@ -33,7 +33,7 @@ function repository(): { dir: string; base: string; head: string } {
 }
 
 /** A forge that holds what it was given, and answers a merge with `answer`. */
-function stub(answer: () => Promise<{ merged: true } | { merged: false; reason: string }>) {
+function stub(answer: () => Promise<MergeResult>) {
   const merges: { change: ChangeRequest; options: { base: string; method: string; headSha?: string } }[] = [];
   let pushed = "";
   const forge: Forge = {
@@ -46,7 +46,7 @@ function stub(answer: () => Promise<{ merged: true } | { merged: false; reason: 
   return { forge, merges, pushed: () => pushed };
 }
 
-async function deliver(project: Partial<Project>, input: { [k: string]: Json } = PASSED as never, answer = async () => ({ merged: true as const })) {
+async function deliver(project: Partial<Project>, input: { [k: string]: Json } = PASSED as never, answer: () => Promise<MergeResult> = async () => ({ merged: true })) {
   const repo = repository();
   const made = stub(answer);
   const full = { type: "project", id: "conveyor", repo: repo.dir, environment: "node-24", gates: [], workflow: "w", branch: "develop", ...project } as Project;
@@ -99,4 +99,19 @@ test("a refused or failed merge leaves the delivery as it was, and says why", as
   const thrown = await deliver({ merge: { enabled: true } }, PASSED as never, async () => { throw new Error("GitHub PUT /merge: 500\nmore"); });
   assert.equal(thrown.delivery.url, "https://forge/pr/1");
   assert.equal(thrown.delivery.merged, "left open: GitHub PUT /merge: 500");
+});
+
+// CNV-191: a forge that merges later, once the required checks pass, is not said to have merged.
+test("a merge the forge queued says it will merge when the required checks pass", async () => {
+  const { delivery, merges } = await deliver({ merge: { enabled: true } }, PASSED as never, async () => ({ merged: false, queued: true }));
+  assert.equal(merges.length, 1);
+  assert.equal(delivery.url, "https://forge/pr/1");
+  assert.equal(delivery.merged, "will merge into develop when its required checks pass");
+});
+
+test("a refused auto-merge leaves the request open with the forge's reason, and the delivery stands", async () => {
+  const { delivery } = await deliver({ merge: { enabled: true } }, PASSED as never,
+    async () => ({ merged: false, reason: "GitHub did not turn on auto-merge: Auto merge is not allowed for this repository" }));
+  assert.equal(delivery.url, "https://forge/pr/1");
+  assert.equal(delivery.merged, "left open: GitHub did not turn on auto-merge: Auto merge is not allowed for this repository");
 });

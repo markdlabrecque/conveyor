@@ -938,6 +938,8 @@ export class Intake {
     const tried = had.runs.find((r) => r.run.workflow === CATCH_UP && sameCommits(r.revise, standing));
     if (standing.behind && !standing.conflicts && !tried) {
       const original = (await engine.manifest(run.runId)).ticket;
+      // So that the old commits cannot merge under the run; its successful delivery turns auto-merge on again.
+      await forge.stopAutoMerge?.(change);
       scheduler.submit(await engine.createRun({
         loaded, root, project: project.id, base: head, workflow: CATCH_UP,
         ticket: {
@@ -1117,6 +1119,8 @@ export class Intake {
       branch: change.branch,
       revise: { head, round, ...(catchUp && { catchUp: "agent" as const }), command, originalBase: base, ...(pages.length && { pages: pages as unknown as Json[] }), ...(behind && { merge: base }), ...(checksUnread && { checksUnread }) },
     };
+    // So that the old commits cannot merge under the revision; its successful delivery turns auto-merge on again.
+    await tracker.forge.stopAutoMerge?.(change);
     return engine.createRun({
       loaded, root, project: project.id, ticket, base: head,
       workflow: `${behind ? "revise-and-merge-base" : "revise-merge-request"}${project.browser ? "-browser" : ""}`,

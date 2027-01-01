@@ -331,7 +331,8 @@ export class TicketDeliverer implements Deliverer {
 
   /**
    * Merges the change request when the project opted in, its gates passed, and it goes into the project's branch, which
-   * is never main. Anything else leaves it open and says why; a failed merge never undoes the delivery.
+   * is never main. A forge that merges it later once its required checks pass says so. Anything else leaves it open and
+   * says why; a failed merge never undoes the delivery.
    */
   async #merge(project: Project, forge: Forge, change: ChangeRequest, input: { [k: string]: Json }, headSha: string): Promise<{ merged?: string }> {
     if (project.merge?.enabled !== true) return {};
@@ -343,7 +344,9 @@ export class TicketDeliverer implements Deliverer {
     if (!forge.merge) return open("this forge cannot merge");
     try {
       const done = await forge.merge(change, { base, method: project.merge.method ?? "squash", headSha });
-      return done.merged ? { merged: `merged into ${base}` } : open(done.reason);
+      if (done.merged) return { merged: `merged into ${base}` };
+      // Not merged: GitHub merges it later, and only its merge is recorded as one.
+      return "queued" in done ? { merged: `will merge into ${base} when its required checks pass` } : open(done.reason);
     } catch (error) {
       return open((error as Error).message.split("\n")[0]!);
     }

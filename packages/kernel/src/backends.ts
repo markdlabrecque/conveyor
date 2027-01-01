@@ -58,7 +58,10 @@ export interface Delivery {
   text?: string;
   /** Set when a revised change request, as it was pushed, is over the project's size limit: what a person is told. */
   oversize?: string;
-  /** Set when the project opted in to merging: "merged into <branch>", or "left open: <why>". */
+  /**
+   * Set when the project opted in to merging: "merged into <branch>", "will merge into <branch> when its required checks
+   * pass" when the forge merges it later, or "left open: <why>".
+   */
   merged?: string;
 }
 
@@ -97,6 +100,12 @@ export interface ChangeRequest {
   headSha?: string;
 }
 
+/**
+ * What a merge came to. `queued`: the forge's own auto-merge is on and the forge merges later, once what it requires has
+ * passed. That is not merged: only the forge saying the change request is merged is.
+ */
+export type MergeResult = { merged: true } | { merged: false; queued: true } | { merged: false; reason: string };
+
 /** Where a delivery goes: a repository that takes branches and holds change requests. */
 export interface Forge {
   /** What this forge calls a change request; "pull request" when not set. */
@@ -116,7 +125,9 @@ export interface Forge {
    * Merges the change request into `base` when the forge says it is open, targets `base` and has no conflicts; never
    * forced. `headSha` is the commit it must still end on. Absent for a forge that cannot merge.
    */
-  merge?(change: ChangeRequest, options: { base: string; method: "squash" | "merge"; headSha?: string }): Promise<{ merged: true } | { merged: false; reason: string }>;
+  merge?(change: ChangeRequest, options: { base: string; method: "squash" | "merge"; headSha?: string }): Promise<MergeResult>;
+  /** Turns the forge's own auto-merge of the change request off when it is on; whether it was on. Absent for a forge without it. */
+  stopAutoMerge?(change: ChangeRequest): Promise<boolean>;
 }
 
 /** What a person said about a change, as one thread of a review. Only trusted authors' words are here. */
