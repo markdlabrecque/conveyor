@@ -4,7 +4,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-  checkPng, type ChangeCommit, type ChangeRequest, type FailedCheck, type Forge, type ReviewForge, type ReviewThread, type TicketComment,
+  checkPng, type ChangeCommit, type ChangeRequest, type FailedCheck, type Forge, type MergeResult, type ReviewForge, type ReviewThread, type TicketComment,
   type CommentReactions, type TicketSource, type TrackedTicket,
 } from "@conveyor/kernel";
 import { holdsMark, isConveyorCommand, isOwnText, OWN_KEY } from "./commands.ts";
@@ -51,7 +51,7 @@ export class GitHubError extends Error {
 
 interface Issue { number: number; title: string; body: string | null; state: string; labels: ({ name: string } | string)[]; author_association: string; pull_request?: unknown }
 interface Comment { id?: number; body: string | null; author_association: string; user?: { id: number } | null; created_at?: string; updated_at?: string }
-interface Pull { number: number; html_url: string; title: string; body: string | null; head: { ref: string; sha?: string }; base: { ref: string }; state?: string; merged_at?: string | null; mergeable?: boolean | null; mergeable_state?: string }
+interface Pull { number: number; html_url: string; title: string; body: string | null; head: { ref: string; sha?: string }; base: { ref: string }; state?: string; merged_at?: string | null; mergeable?: boolean | null; mergeable_state?: string; node_id?: string; auto_merge?: object | null }
 
 class Client {
   repository: string;
@@ -330,6 +330,8 @@ interface Thread {
 interface CheckRun { id: number; name: string; conclusion: string | null; output?: { title?: string | null; summary?: string | null; text?: string | null } }
 
 const THREADS = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100){nodes{isResolved path line comments(first:50){nodes{body authorAssociation author{login}}}}}}}}`;
+const ENABLE_AUTO_MERGE = `mutation($input:EnablePullRequestAutoMergeInput!){enablePullRequestAutoMerge(input:$input){clientMutationId}}`;
+const DISABLE_AUTO_MERGE = `mutation($input:DisablePullRequestAutoMergeInput!){disablePullRequestAutoMerge(input:$input){clientMutationId}}`;
 
 /** The comments of people, as the tracker's own ids and times give them. */
 function comments(all: Comment[], selfId: string | null): TicketComment[] {
@@ -353,8 +355,8 @@ export const EVIDENCE_BRANCH = "conveyor-evidence";
 
 /** How long, and how often, a merge waits for GitHub to work out whether a pull request has conflicts. */
 export const MERGEABLE_WAIT = { tries: 5, ms: 1000 };
-/** States in which GitHub would refuse the merge, or Conveyor should not try it. */
-const UNMERGEABLE = new Set(["dirty", "blocked", "behind", "unknown", "draft"]);
+/** States in which GitHub would refuse the merge, or Conveyor should not try it. `blocked` waits for auto-merge instead. */
+const UNMERGEABLE = new Set(["dirty", "behind", "unknown", "draft"]);
 
 export class GitHubForge implements Forge, ReviewForge {
   #client: Client;
@@ -484,19 +486,24 @@ export class GitHubForge implements Forge, ReviewForge {
     await post(this.#client, `/issues/${request.id}/comments`, body, key);
   }
 
-  /** Only an open pull request into `base` that GitHub calls mergeable is merged. A refusal is told, never forced. */
-  async merge(request: ChangeRequest, options: { base: string; method: "squash" | "merge"; headSha?: string }): Promise<{ merged: true } | { merged: false; reason: string }> {
+  /**
+   * Only an open pull request into `base` that GitHub calls mergeable is merged. One GitHub calls blocked, by required
+   * checks or reviews, gets GitHub's auto-merge at the delivered commit instead, and GitHub merges it later. A refusal is
+   * told, never forced.
+   */
+  async merge(request: ChangeRequest, options: { base: string; method: "squash" | "merge"; headSha?: string }): Promise<MergeResult> {
     let pull = await this.#client.request<Pull>("GET", `/pulls/${request.id}`);
     // GitHub works out `mergeable` after it is asked; null means not yet.
     for (let tries = 1; pull.mergeable == null && pull.state === "open" && tries < MERGEABLE_WAIT.tries; tries++) {
       await new Promise((resolve) => setTimeout(resolve, MERGEABLE_WAIT.ms));
       pull = await this.#client.request<Pull>("GET", `/pulls/${request.id}`);
     }
-    if (pull.state !== "open" || pull.merged_at) return { merged: false, reason: "the pull request is not open" };
-    if (pull.base.ref !== options.base) return { merged: false, reason: `the pull request targets ${pull.base.ref}, not ${options.base}` };
-    if (pull.mergeable == null) return { merged: false, reason: "GitHub has not yet said whether the pull request has conflicts" };
-    if (!pull.mergeable || pull.mergeable_state === "dirty") return { merged: false, reason: "the pull request has conflicts" };
-    if (UNMERGEABLE.has(pull.mergeable_state ?? "")) return { merged: false, reason: `GitHub says the pull request is ${pull.mergeable_state}` };
+    const why = unmergeable(pull, options.base);
+    if (why) return { merged: false, reason: why };
+    return pull.mergeable_state === "blocked" ? this.#queue(request, pull, options) : this.#put(request, options);
+  }
+
+  async #put(request: ChangeRequest, options: { method: "squash" | "merge"; headSha?: string }): Promise<MergeResult> {
     try {
       const done = await this.#client.request<{ merged?: boolean; message?: string }>("PUT", `/pulls/${request.id}/merge`, {
         merge_method: options.method, ...(options.headSha && { sha: options.headSha }),
@@ -506,6 +513,33 @@ export class GitHubForge implements Forge, ReviewForge {
       if (error instanceof GitHubError && [403, 405, 409].includes(error.status)) return { merged: false, reason: error.message };
       throw error;
     }
+  }
+
+  /**
+   * Turns on GitHub's auto-merge, refused by GitHub when the head is no longer the delivered commit. After another
+   * refusal the pull request is read once more, and merged now if GitHub would take it.
+   */
+  async #queue(request: ChangeRequest, pull: Pull, options: { base: string; method: "squash" | "merge"; headSha?: string }): Promise<MergeResult> {
+    try {
+      await this.#client.graphql(ENABLE_AUTO_MERGE, {
+        input: { pullRequestId: pull.node_id, mergeMethod: options.method === "merge" ? "MERGE" : "SQUASH", expectedHeadOid: options.headSha ?? pull.head.sha },
+      });
+      return { merged: false, queued: true };
+    } catch (error) {
+      if (!(error instanceof GitHubError) || ![200, 403].includes(error.status)) throw error;
+      const message = error.message.replace(/^GitHub POST \/graphql: /, "");
+      if (/already/i.test(message)) return { merged: false, queued: true };
+      const again = await this.#client.request<Pull>("GET", `/pulls/${request.id}`);
+      if (!unmergeable(again, options.base) && again.mergeable_state !== "blocked") return this.#put(request, options);
+      return { merged: false, reason: `GitHub did not turn on auto-merge: ${message}` };
+    }
+  }
+
+  async stopAutoMerge(request: ChangeRequest): Promise<boolean> {
+    const pull = await this.#client.request<Pull>("GET", `/pulls/${request.id}`);
+    if (!pull.auto_merge) return false;
+    await this.#client.graphql(DISABLE_AUTO_MERGE, { input: { pullRequestId: pull.node_id } });
+    return true;
   }
 
   async recentMergedBases(limit: number): Promise<string[]> {
@@ -528,6 +562,16 @@ export class GitHubForge implements Forge, ReviewForge {
     });
     return change(pull);
   }
+}
+
+/** Why GitHub would not merge the pull request into `base`, now or later; null when it might. */
+function unmergeable(pull: Pull, base: string): string | null {
+  if (pull.state !== "open" || pull.merged_at) return "the pull request is not open";
+  if (pull.base.ref !== base) return `the pull request targets ${pull.base.ref}, not ${base}`;
+  if (pull.mergeable == null) return "GitHub has not yet said whether the pull request has conflicts";
+  if (!pull.mergeable || pull.mergeable_state === "dirty") return "the pull request has conflicts";
+  if (UNMERGEABLE.has(pull.mergeable_state ?? "")) return `GitHub says the pull request is ${pull.mergeable_state}`;
+  return null;
 }
 
 function change(pull: Pull): ChangeRequest {

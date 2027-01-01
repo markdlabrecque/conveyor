@@ -73,6 +73,10 @@ export async function standIn(gitRoot: string, app?: StandInApp) {
     number: number; title: string; body: string; head: string; base: string; state: "open" | "closed"; merged: boolean;
     comments: StandInIssue["comments"];
     threads: { resolved: boolean; path: string; line: number; association: string; login: string; body: string }[];
+    /** What GitHub calls its merge state; `state.mergeableState` when not set. */
+    mergeableState?: string;
+    /** GitHub's auto-merge, when it is on: the method and the head it was turned on for. */
+    autoMerge?: { method: string; head: string } | null;
   }
   const pulls: PullRecord[] = [];
   /** Checks of Actions by commit; a commit not named has none. */
@@ -86,7 +90,13 @@ export async function standIn(gitRoot: string, app?: StandInApp) {
   /** Every API request, by path. */
   const asked: string[] = [];
   /** Set to lose the repository, as a token without access to it does: every route answers 404. */
-  const state = { lost: false, staleList: null as number[] | null, refuseLabels: false, refuseChecks: false, refuseThreads: false, /** Another writer moves the pictures' branch just before the next update of it, which is refused. */ raceOnce: false };
+  const state = { lost: false, staleList: null as number[] | null, refuseLabels: false, refuseChecks: false, refuseThreads: false, /** Another writer moves the pictures' branch just before the next update of it, which is refused. */ raceOnce: false,
+    /** What GitHub calls a pull request's merge state; "blocked" plays a branch that requires checks not yet passed. */
+    mergeableState: "clean",
+    /** GitHub's message when it refuses to turn auto-merge on, as when the repository does not allow it. */
+    refuseAutoMerge: null as string | null };
+  /** The auto-merge mutations, in order: `enable <number>` and `disable <number>`. */
+  const mutations: string[] = [];
   let url = "";
   let nextComment = 1000;
 
@@ -110,6 +120,7 @@ export async function standIn(gitRoot: string, app?: StandInApp) {
   const pullJson = (p: PullRecord) => ({
     number: p.number, html_url: `${url}/${REPO}/pull/${p.number}`, title: p.title, body: p.body,
     head: { ref: p.head, sha: headOf(p) }, base: { ref: p.base }, state: p.state, merged_at: p.merged ? "2026-01-01T00:00:00Z" : null,
+    node_id: `PR_${p.number}`, mergeable: true, mergeable_state: p.mergeableState ?? state.mergeableState, auto_merge: p.autoMerge ? { merge_method: p.autoMerge.method.toLowerCase() } : null,
   });
 
   /** Every commit made through the git data routes: its message, and whether it has a parent. */
@@ -178,6 +189,25 @@ export async function standIn(gitRoot: string, app?: StandInApp) {
     const user = /^\/users\/([A-Za-z0-9-]+)$/.exec(path);
     if (user) return Object.hasOwn(USERS, user[1]!) ? [200, { id: USERS[user[1] as keyof typeof USERS] }] : missing;
     if (path === "/graphql") {
+      // The two mutations as GitHub documents them; a refusal is an `errors` array. Their wording is hand-written, not GitHub's answer.
+      const mutation = /(enable|disable)PullRequestAutoMerge/.exec(body.query);
+      if (mutation) {
+        const input = body.variables.input;
+        const pull = pulls.find((p) => `PR_${p.number}` === input.pullRequestId);
+        const refuse = (message: string): [number, unknown] => [200, { errors: [{ message }] }];
+        if (!pull) return refuse("Could not resolve to a node");
+        if (mutation[1] === "disable") {
+          pull.autoMerge = null;
+          mutations.push(`disable ${pull.number}`);
+          return [200, { data: { disablePullRequestAutoMerge: { clientMutationId: null } } }];
+        }
+        if (state.refuseAutoMerge) return refuse(state.refuseAutoMerge);
+        if ((pull.mergeableState ?? state.mergeableState) === "clean") return refuse("Pull request is in clean status");
+        if (input.expectedHeadOid !== headOf(pull)) return refuse("Head sha didn't match expected head sha");
+        pull.autoMerge = { method: input.mergeMethod, head: input.expectedHeadOid };
+        mutations.push(`enable ${pull.number}`);
+        return [200, { data: { enablePullRequestAutoMerge: { clientMutationId: null } } }];
+      }
       if (state.refuseThreads) return [502, { message: "Server Error" }];
       const pull = pulls.find((p) => p.number === body.variables.number);
       if (!pull) return [200, { errors: [{ message: "Could not resolve to a PullRequest" }] }];
@@ -257,6 +287,17 @@ export async function standIn(gitRoot: string, app?: StandInApp) {
       found.labels = found.labels.filter((l) => l !== name);
       return [200, []];
     }
+    const onePull = /^\/pulls\/(\d+)(\/merge)?$/.exec(rest);
+    const found = onePull && pulls.find((p) => p.number === Number(onePull[1]));
+    if (onePull && !found) return missing;
+    if (found && !onePull![2] && method === "GET") return [200, pullJson(found)];
+    if (found && onePull![2] && method === "PUT") {
+      if (body.sha && body.sha !== headOf(found)) return [409, { message: "Head branch was modified. Review and try the merge again." }];
+      if ((found.mergeableState ?? state.mergeableState) === "blocked") return [405, { message: "Required status check \"check\" is expected." }];
+      found.merged = true;
+      found.state = "closed";
+      return [200, { merged: true, message: "Pull Request successfully merged" }];
+    }
     if (rest === "/pulls" && method === "GET" && !query.get("head")) {
       return [200, pulls.filter((p) => query.get("state") === "all" || p.state === query.get("state")).reverse().map(pullJson)];
     }
@@ -333,7 +374,7 @@ export async function standIn(gitRoot: string, app?: StandInApp) {
     options: { repository: REPO, ...(app ? {} : { token: TOKEN }), api: url, remote: `${url}/git/pilot.git`, web: url },
     issued,
     dataCommits,
-    issues, issue, say, pulls, writes, labels, asked, state, leaked,
+    issues, issue, say, pulls, writes, labels, asked, state, leaked, mutations,
     /** A person puts a label on the issue, which the issue's events then say. */
     addLabel: (i: StandInIssue, login: keyof typeof USERS, name: string, at = Date.now()) => {
       i.labels = [...new Set([...i.labels, name])];
