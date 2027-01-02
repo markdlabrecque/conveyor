@@ -19,12 +19,13 @@ import { DockerExecutor, conveyorImages } from "@conveyor/sandbox";
 import {
   DEFAULT_SERVER, foreignCopy, GitHubApp, Intake, LocalForge, projectTicketNumber, TicketDeliverer,
 } from "@conveyor/trackers";
-import { viewHandler } from "@conveyor/web";
+import { issueLink, tracked, viewHandler } from "@conveyor/web";
 import { connect } from "./github-connect.ts";
 import { setupProject } from "./project-setup.ts";
 import { leftForAnother, mergedBasesReader, signIn, type Credentials } from "./sign-in.ts";
 import { confirmFill, discardUnconfirmed, localFactory, namedFactory, serveFactory } from "./local-factory.ts";
 import * as service from "./service.ts";
+import { readNotifySettings, sendNotification, watchRuns } from "./notify.ts";
 import { installSkill } from "./skill.ts";
 import { renewToken, TokenWatch } from "./token-renewal.ts";
 
@@ -784,6 +785,23 @@ async function serveCommand(): Promise<void> {
   console.log(`factory: ${serving?.filled ? `${root}, filled now; it is never overwritten` : root}`);
   if (allowHost) console.log(`the web page also answers to: https://${allowHost}`);
   if (flags.demo) console.log("demo: the page shows made-up tickets; the intake and unfinished runs are not started");
+  // The owner's phone hears of the runs this process drives, when notify.json is beside the credentials folder.
+  const notify = readNotifySettings(flags.credentials, warn);
+  if (notify) {
+    console.log("notify: on");
+    watchRuns(conveyor.store, {
+      warn,
+      send: (message) => sendNotification(notify, message, warn),
+      facts: async (runId) => {
+        const manifest = await conveyor.manifest(runId);
+        const source = tracked(manifest.ticket.id, (await conveyor.bundle(runId)).project);
+        return {
+          project: manifest.project, ticket: manifest.ticket.id, title: manifest.ticket.title, workflow: manifest.workflow,
+          issueUrl: issueLink(source, gitlabServer), polled: source !== null && !flags.demo,
+        };
+      },
+    });
+  }
 
   let diskBytes: number | null = null;
   let polls: PollHealth[] = [];

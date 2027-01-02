@@ -3,7 +3,7 @@ export type { Graph, GraphEdge, GraphNode } from "./layout.ts";
 export { serveView, viewHandler } from "./server.ts";
 export type { Approvals, ViewOptions } from "./server.ts";
 export { DEMO_TITLES, demoNow } from "./demo.ts";
-export { STATIONS, STEP_STATIONS } from "./now.ts";
+export { issueLink, STATIONS, STEP_STATIONS, tracked } from "./now.ts";
 export type { Now, NowState, NowTicket } from "./now.ts";
 export { lineChart, lineStops, workflowList } from "./workflows.ts";
 export type { ChartEdge, ChartNode, LineChart, LineStop, WorkflowLine, WorkflowList, WorkflowRow } from "./workflows.ts";
