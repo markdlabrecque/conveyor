@@ -403,6 +403,23 @@ npm run convey -- status    # holder of the lock, last poll per project, last er
 - `convey tickets migrate` gives runs made before projects had their own ticket prefix (`GH-n`, `GL-n`) their project's prefix: `GH-85` of project `seymour` becomes `SYM-85`. The new id goes by the run's project, since several projects share a forge; a run whose project no longer exists is left as it is. Without `--apply` it only prints the plan per project. `--apply` copies the journal to `<data>/backups/` first, then appends a `run.renamed` event per run, keeping the old id as an alias, so nothing recorded is rewritten; running it again changes nothing. It takes the factory's lock, so stop the service first (and let no `convey run` be under way). `--rollback --apply` gives the runs their old ids back. For a full restore, stop the service and copy the backup over `<data>/journal.sqlite`. The old ids keep finding the runs in Ask and the MCP server's ask tools, and on the web page (`#/runs/GH-85` shows that ticket's newest run). Comments, branches and pull requests already posted keep the old id. An older Conveyor ignores `run.renamed` and shows the old ids.
 - `npm run test:service` installs a unit under a scratch name with fake credentials and a free port, kills it, and removes it again.
 
+## Notifications
+
+`convey serve` can tell your phone when a run it drives needs you or ends. Write `notify.json` in the folder that holds the service's credentials folder, `~/.config/conveyor/<name>/notify.json` (beside `credentials/`), and restart the service:
+
+```json
+{ "url": "http://127.0.0.1:8799/x/mark.notify/send", "tokenFile": "~/.config/pi-notify/token" }
+```
+
+- A leading `~/` means your home folder. The token is read from `tokenFile` at each send, trimmed, and never copied into another file.
+- Each notification is `POST <url>` with `Authorization: Bearer <token>`, `Content-Type: application/json` and `{"title": ..., "body": ..., "url": ...}`. The title is cut to 200 characters and the body to 2000; a `url` longer than 1000 characters, or not `http`/`https`, is left out. The receiver answers 200.
+- `Conveyor: needs you`: a plan approval, a clarifying question, a protected file or any other gate waits for a person (for a tracker ticket, once the question is posted on the ticket), or a run ends `needs_person`. `Conveyor: run failed`: a run ends `failed`. `Conveyor: ready for review`: a run or a revision ends `delivered`, with or without automatic merge.
+- Nothing is sent for a gate Conveyor answers itself (`auto`, or a label that skips approval), a `cancelled` run (a refused plan included), step progress, an automatic merge, or a catch-up revision that the tracker reports nothing about.
+- The body is `<project> <ticket id>: <ticket title>`: no output, error, diff or question, since the message passes through outside services. The `url` is the change request for a delivery, otherwise the ticket's page on its tracker, as the web page links it.
+- One notification per gate and per run end; a restart sends nothing again. One still being sent when the service stops is lost.
+- A send times out after 10 seconds and is not retried; a failure is one line in `service logs`, never with the token. Sending never delays, fails or changes a run.
+- Only `convey serve` with `--credentials` sends (the service always has it); with `--stdio` nothing is sent. A missing `notify.json` means off. An unreadable or invalid one is one line at start, and the service starts without notifications. A change takes effect at the next start; to stop, delete the file and restart.
+
 ## Web page
 
 `convey serve` serves a web page with four tabs:
